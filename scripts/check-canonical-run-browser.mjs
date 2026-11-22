@@ -24,11 +24,29 @@ const server = await createServer({root:process.cwd(),logLevel:"error",optimizeD
     res.on("close",()=>streams.delete(res))
   })}
 }],server:{host:"127.0.0.1",port:0,watch:null,hmr:false}})
-let browser
+let browser, diagnosticPage
+const diagnostics = { navigations: [], viteMessages: [] }
+const observeRefresh = () => diagnosticPage.evaluate(() => ({
+  identity: window.fixtureRefreshIdentity, documentOrigin: performance.timeOrigin, count: window.fixtureRefreshCount,
+}))
+const assertObserverOwner = (actual, expected) => {
+  assert.equal(actual.documentOrigin, expected.documentOrigin, "observation must stay in the same document")
+  assert.equal(actual.identity, expected.identity, "observation must stay in the same fixture module instance")
+}
 try {
   await server.listen();browser = await chromium.launch({executablePath,headless:true})
   const page = await browser.newPage({locale:"zh-CN"}), errors=[]
+  diagnosticPage = page
   page.on("pageerror",error=>errors.push(error.message))
+  page.on("framenavigated",frame=>{
+    if(frame === page.mainFrame()) diagnostics.navigations.push({url:frame.url(),time:Date.now()})
+  })
+  page.on("console",message=>{
+    if(message.text().includes("[vite]")) {
+      diagnostics.viteMessages.push({text:message.text(),time:Date.now()})
+      if(diagnostics.viteMessages.length > 20) diagnostics.viteMessages.shift()
+    }
+  })
   await page.route("**/gateway/**",async route=>{
     const url=new URL(route.request().url()),path=url.pathname,id=url.searchParams.get("conversation_id") ?? "refresh-conversation"
     if(path.endsWith("/subscribe")) return route.continue()
@@ -150,8 +168,12 @@ try {
     await page.goto(url);await page.getByText("STATE_FIXTURE",{exact:true}).waitFor()
     await page.evaluate(()=>window.dispatchEvent(new CustomEvent("fixture:poll-list")))
     await publish([conversation("refresh-conversation")]);await select(null)
-    const before=await page.evaluate(()=>window.fixtureRefreshCount)
+    const observerOwner=await observeRefresh()
+    assert.equal(typeof observerOwner.identity,"string")
+    assert.ok(observerOwner.identity.length > 0)
+    const before=observerOwner.count
     await page.waitForFunction(before=>window.fixtureRefreshCount>=before+2,before,{timeout:12000})
+    assertObserverOwner(await observeRefresh(),observerOwner)
     if(kind === "awaiting-human") {
       status="streaming";version=4;epoch++;seq=45
       await page.waitForTimeout(5500)
@@ -168,10 +190,20 @@ try {
     await menuRow.getByText("已完成",{exact:true}).waitFor({timeout:12000})
     assert.equal(await menuRow.getByText("已完成",{exact:true}).count(),1)
     await page.keyboard.press("Escape")
-    const finished=await page.evaluate(()=>window.fixtureRefreshCount)
+    const finished=await observeRefresh()
+    assertObserverOwner(finished,observerOwner)
     await page.waitForTimeout(5500)
-    assert.equal(await page.evaluate(()=>window.fixtureRefreshCount),finished,"terminal background work stops timed observation")
+    const idle=await observeRefresh()
+    assertObserverOwner(idle,observerOwner)
+    assert.equal(idle.count,finished.count,"terminal background work stops timed observation")
   }
   assert.deepEqual(errors,[])
   console.log("generic/sandbox approvals, unfinished run observation and async view ownership browser checks passed")
+} catch(error) {
+  const fixture=await diagnosticPage?.evaluate(()=>({
+    identity:window.fixtureRefreshIdentity,documentOrigin:performance.timeOrigin,count:window.fixtureRefreshCount,
+    visibility:document.visibilityState,
+  })).catch(()=>null)
+  console.error("canonical observation failure diagnostics",JSON.stringify({mode,status,version,epoch,seq,...diagnostics,fixture}))
+  throw error
 } finally {heldStop?.();heldOlder?.();for(const stream of streams) stream.end();await browser?.close();await server.close()}
