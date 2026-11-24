@@ -336,6 +336,7 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
   const ignoredWorkspaceEventKeysRef = React.useRef(new Set<string>())
   const contentLoadRequestRef = React.useRef(0)
   const previewRequestRef = React.useRef(0)
+  const liveBodyRead = React.useRef<{ request: number; version: string } | null>(null)
   const currentObjectRouteRef = React.useRef("")
   const deletedObjectRouteRef = React.useRef<string | null>(null)
   // A confirmed deletion can arrive after metadata succeeded and the content read returned 404.
@@ -347,9 +348,13 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
   const inlineText = !!object && workspaceFileCapabilities(object).text && !!version && version.size_bytes <= 1024 * 1024
   const isDirty = savedBaseline === null || content !== savedBaseline
   const dirtyRef = React.useRef(isDirty); dirtyRef.current = isDirty
-  const currentVersionIdRef = React.useRef(version?.id); currentVersionIdRef.current = version?.id
+  const previewVersionIdRef = React.useRef<string | undefined>(undefined)
   const deniedRead = React.useRef<AbortController | null>(null)
-  React.useLayoutEffect(() => () => deniedRead.current?.abort(), [accessToken, contentScope])
+  React.useLayoutEffect(() => {
+    const lifetime = new AbortController()
+    deniedRead.current = lifetime
+    return () => lifetime.abort()
+  }, [accessToken, contentScope])
   const clearRestrictedContent = React.useCallback(() => {
     contentLoadRequestRef.current += 1
     previewRequestRef.current += 1
@@ -364,13 +369,26 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
   }, [book, editor, workspaceId, objectId])
   React.useLayoutEffect(() => book.onRestriction((space, id, version) => {
     if (space !== workspaceId || (id && id !== objectId)) return
-    if (version && (editor.snapshot.object || currentVersionIdRef.current !== version)) return
+    if (version) {
+      if (liveBodyRead.current?.version === version && liveBodyRead.current.request === contentLoadRequestRef.current) {
+        contentLoadRequestRef.current++
+        liveBodyRead.current = null
+        setIsLoading(false)
+        if (!editor.snapshot.object) setError(t("fileReferences.unavailable"))
+      }
+      if (version === previewVersionIdRef.current) {
+        previewRequestRef.current++
+        previewVersionIdRef.current = undefined
+        setPreviewContent(null); setPreviewVersion(null); setIsPreviewLoading(false)
+      }
+      return
+    }
     contentLoadRequestRef.current++
     previewRequestRef.current++
     versionRequest.current++
     setVerified(null); setPreviewContent(null); setPreviewVersion(null); setVersions([])
-    setIsHistoryOpen(false); setIsPreviewLoading(false); setLoadingVersions(false)
-  }), [book, editor, workspaceId, objectId])
+    setIsHistoryOpen(false); setIsPreviewLoading(false); setLoadingVersions(false); setIsLoading(false)
+  }), [book, workspaceId, objectId, editor, setError, t])
   const accessStatus = accessResource.error?.status
   React.useLayoutEffect(() => {
     if (accessStatus === 401 || accessStatus === 403 || accessStatus === 404) {
@@ -493,6 +511,7 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
     let bodyVersion: string | undefined
     const startingRevision = editor.revision
     const baselineVersionId = editor.snapshot.version?.id
+    const draftVersionId = editor.draftVersion
     if (!revalidate) {
       setIsLoading(true)
       setError(null)
@@ -527,6 +546,7 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
       const head = fileVersions.find(item => item.id === entry.current_version_id)
       const metadataOnly = (head && head.size_bytes > 1024 * 1024) || !workspaceFileCapabilities(entry).text
       bodyVersion = !metadataOnly && group ? head?.id : undefined
+      liveBodyRead.current = bodyVersion ? { request: requestId, version: bodyVersion } : null
       const contentResponse = metadataOnly
         ? { object: entry, version: head ?? null, content: "" }
         : bodyVersion ? await getWorkspaceObjectVersionContent(accessToken, workspaceId, bodyVersion)
@@ -556,7 +576,7 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
           setVersion(loadedVersion)
           setSavedContent(contentResponse.content)
         }
-        if (contentResponse.version?.id !== baselineVersionId) {
+        if (editor.dirty && draftVersionId && contentResponse.version?.id !== draftVersionId) {
           setSaveState("conflict")
           setError(t("workspace.feedback.conflict"))
         }
@@ -580,12 +600,11 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
       if (!ownsRead()) {
         return
       }
+      liveBodyRead.current = null
       const { kind, status } = normalizeAppError(loadError)
       if (bodyVersion && status && deniedWorkspaceRead(loadError)) {
-        deniedRead.current?.abort()
-        const check = new AbortController()
-        deniedRead.current = check
-        void confirmWorkspaceRestriction(book, accessToken, workspaceId, objectId, bodyVersion, status, check.signal)
+        const signal = deniedRead.current?.signal
+        if (signal) void confirmWorkspaceRestriction(book, accessToken, workspaceId, objectId, bodyVersion, status, signal)
         if (ownsRead() && editor.snapshot.version?.id === baselineVersionId && editor.revision === startingRevision) {
           setVerified(null)
           setError(t("fileReferences.unavailable"))
@@ -606,6 +625,7 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
         "read",
       )
     } finally {
+      if (liveBodyRead.current?.request === requestId) liveBodyRead.current = null
       window.removeEventListener(WORKSPACE_OBJECTS_CHANGED_EVENT, observeDeletion)
       if (ownsRead()) {
         setIsLoading(false)
@@ -712,6 +732,7 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
       const isCurrent = captureScope()
       const request = ++previewRequestRef.current
       setPreviewContent(null)
+      previewVersionIdRef.current = targetVersion.id
       setPreviewVersion(targetVersion)
       if (!workspaceFileCapabilities({ kind: "file", mime_type: targetVersion.mime_type }).text ||
           targetVersion.size_bytes > 1024 * 1024) {
@@ -732,6 +753,13 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
         setPreviewContent(response.content)
       } catch (previewError) {
         if (!isCurrent() || request !== previewRequestRef.current) return
+        const status = normalizeAppError(previewError).status
+        const signal = deniedRead.current?.signal
+        if (status && signal && deniedWorkspaceRead(previewError)) {
+          void confirmWorkspaceRestriction(book, accessToken, workspaceId, objectId, targetVersion.id, status, signal)
+          setError(t("fileReferences.unavailable"))
+          return
+        }
         reportActionError(
           previewError,
           t("workspace.feedback.previewFailed"),
@@ -742,7 +770,7 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
         if (isCurrent() && request === previewRequestRef.current) setIsPreviewLoading(false)
       }
     },
-    [accessToken, captureScope, objectId, reportActionError, setError, showUnavailableFile, t, workspaceId]
+    [accessToken, book, captureScope, objectId, reportActionError, setError, showUnavailableFile, t, workspaceId]
   )
 
   const restoreHistoricalVersion = React.useCallback(
@@ -1314,10 +1342,10 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
                   <RefreshCwIcon />
                   {t("workspace.actions.reload")}
                 </Button>
-                <Button type="button" variant="outline" size="sm" onClick={() => void saveAsFile()}>
+                {canWrite && <Button type="button" variant="outline" size="sm" onClick={() => void saveAsFile()}>
                   <CopyPlusIcon />
                   {t("workspace.actions.saveAs")}
-                </Button>
+                </Button>}
               </span>
             ) : null}
           </div>

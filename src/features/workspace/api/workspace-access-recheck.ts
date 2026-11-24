@@ -7,6 +7,11 @@ export function deniedWorkspaceRead(error: unknown) {
   return [401, 403, 404, 410].includes(normalizeAppError(error).status ?? 0)
 }
 
+export async function confirmWorkspaceAccess(book: DocumentEditors, token: string, workspace: string, signal: AbortSignal) {
+  try { await getWorkspaceAccess(token, workspace, signal) }
+  catch (cause) { if (!signal.aborted && deniedWorkspaceRead(cause)) book.restrictResource(workspace) }
+}
+
 export async function confirmWorkspaceRestriction(
   book: DocumentEditors, token: string, workspace: string, object: string,
   version: string | undefined, status: number, signal: AbortSignal,
@@ -21,7 +26,5 @@ export async function confirmWorkspaceRestriction(
       book.restrictResource(workspace, object)
     }
   }
-  try { await getWorkspaceAccess(token, workspace, signal) }
-  catch (cause) { if (!signal.aborted && deniedWorkspaceRead(cause)) book.restrictResource(workspace) }
+  await confirmWorkspaceAccess(book, token, workspace, signal)
 }
-

@@ -166,6 +166,14 @@ export type CapabilityCatalogEntry = {
   family?: string | null
 }
 
+export type CapabilityCatalogSkill = {
+  key: CapabilityExposureKey
+  name: string
+  description: string
+  provider_name: string
+  source: "local" | "remote" | { custom: string }
+}
+
 export type AdminCapabilityFamilyCatalogEntry = {
   family: string
   display_name: string
@@ -1264,7 +1272,7 @@ export function listConversationCapabilityCatalog(
   if (sandboxEnvironmentId) {
     params.set("sandbox_environment_id", sandboxEnvironmentId)
   }
-  return requestApiJson<{ items: CapabilityCatalogEntry[] }>(
+  return requestApiJson<{ items: CapabilityCatalogEntry[]; skills?: CapabilityCatalogSkill[] }>(
     `/gateway/v1/conversations/capability-catalog?${params.toString()}`,
     { accessToken, workspaceId }
   )

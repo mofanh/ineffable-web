@@ -928,6 +928,7 @@ export const resources = {
           capabilityLoadFailed: "能力目录读取失败",
           capabilityLoadFailedTitle: "能力配置加载失败",
           capabilityRetry: "重试能力配置",
+          readableSkills: "可读取的技能",
           capabilityEmpty: "当前范围没有匹配的可用能力",
           capabilityBudget: "自动暴露预算：{{count}} 个工具",
           capabilityUpdateFailed: "无法更新本会话的能力模式。",
@@ -2894,6 +2895,7 @@ export const resources = {
           capabilityLoadFailed: "Could not load capabilities",
           capabilityLoadFailedTitle: "Unable to load capability settings",
           capabilityRetry: "Retry capability settings",
+          readableSkills: "Readable skills",
           capabilityEmpty:
             "No matching capabilities are available in this scope",
           capabilityBudget: "Automatic exposure budget: {{count}} tools",

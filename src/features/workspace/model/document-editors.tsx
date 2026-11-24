@@ -21,6 +21,7 @@ export class DocumentEditor {
   private listeners = new Set<() => void>()
   private write?: Promise<boolean>
   private authority = 0
+  private retainedVersion?: string
   private alive = true
   private readonly onDenied?: () => void
   constructor(onDenied?: () => void) { this.onDenied = onDenied }
@@ -29,12 +30,15 @@ export class DocumentEditor {
   setCursor = (anchor: number, head: number) => { this.cursor = { anchor, head } }
   revision = 0
   get snapshot() { return this.state }
+  get draftVersion() { return this.retainedVersion ?? this.state.version?.id }
   get dirty() { return this.state.baseline === null || this.state.content !== this.state.baseline }
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener) } }
   set<K extends keyof EditorState>(key: K, value: SetStateAction<EditorState[K]>) {
     const current = this.state[key]
     const next = typeof value === "function" ? value(current) : value
-    if (next === current || !this.alive) return
+    if (!this.alive) return
+    if (key === "baseline" && next === this.state.content) this.retainedVersion = undefined
+    if (next === current) return
     if (key === "content") this.revision++
     this.state = { ...this.state, [key]: next }
     for (const listener of this.listeners) listener()
@@ -42,6 +46,7 @@ export class DocumentEditor {
   restrict() {
     this.authority++
     const draft = this.dirty ? this.state.content : undefined
+    this.retainedVersion = draft === undefined ? undefined : this.retainedVersion ?? this.state.version?.id
     this.state = { ...fresh(), content: draft ?? "", baseline: draft !== undefined ? null : "" }
     for (const listener of this.listeners) listener()
   }
@@ -55,9 +60,10 @@ export class DocumentEditor {
     this.set("saving", true)
     this.set("error", null)
     const work = updateWorkspaceObjectContent(token, object.workspace_id, object.id, {
-      content, mime_type: object.mime_type, expected_version_id: version.id,
+      content, mime_type: object.mime_type, expected_version_id: this.draftVersion ?? version.id,
     }).then(receipt => {
       if (this.alive && owner === this.authority) {
+        this.retainedVersion = undefined
         this.set("object", receipt.object); this.set("version", receipt.version)
         this.set("baseline", content); this.set("result", "saved")
       }
@@ -81,7 +87,17 @@ export class DocumentEditor {
 
 type RestrictionListener = (workspace: string, object?: string, version?: string) => void
 
+type PathObserver = (workspace: string, path: string) => { objectId: string; version?: string }[]
+
 export class DocumentEditors {
+  private pathObservers = new Set<PathObserver>()
+  onMissingPath(observer: PathObserver) {
+    this.pathObservers.add(observer)
+    return () => { this.pathObservers.delete(observer) }
+  }
+  invalidatePath(workspace: string, path: string) {
+    return [...this.pathObservers].flatMap(observer => observer(workspace, path))
+  }
   private entries = new Map<string, DocumentEditor>()
   editor(key: string) {
     let editor = this.entries.get(key)
@@ -98,9 +114,9 @@ export class DocumentEditors {
     return () => { this.restrictions.delete(callback) }
   }
   restrictResource(workspace: string, object?: string, version?: string) {
-    for (const [key, editor] of this.entries) {
+    if (!version) for (const [key, editor] of this.entries) {
       const [, space, id] = key.split("/")
-      if (space === workspace && (!object || object === id) && (!version || editor.snapshot.version?.id === version)) editor.restrict()
+      if (space === workspace && (!object || object === id)) editor.restrict()
     }
     for (const notify of this.restrictions) notify(workspace, object, version)
   }

@@ -440,6 +440,8 @@ export function GatewayChatSidebar({
   const [capabilityCatalog, setCapabilityCatalog] = React.useState<
     CapabilityCatalogEntry[]
   >([])
+  const [capabilitySkills, setCapabilitySkills] = React.useState<NonNullable<Awaited<ReturnType<typeof listConversationCapabilityCatalog>>["skills"]>>([])
+  const [catalogOpen, setCatalogOpen] = React.useState(false)
   const [capabilityCatalogStatus, setCapabilityCatalogStatus] = React.useState<
     "idle" | "loading" | "ready" | "error"
   >("idle")
@@ -1099,12 +1101,14 @@ export function GatewayChatSidebar({
     const requestId = ++capabilityCatalogRequestRef.current
     if (
       !accessToken ||
-      (capabilityExposureSelection?.mode !== "custom" && imageDraft.items.length === 0)
+      (!catalogOpen && capabilityExposureSelection?.mode !== "custom" && imageDraft.items.length === 0)
     ) {
       setCapabilityCatalog([])
       setCapabilityCatalogStatus("idle")
       return
     }
+    setCapabilityCatalog([])
+    setCapabilitySkills([])
     setCapabilityCatalogStatus("loading")
     void listConversationCapabilityCatalog(
       accessToken,
@@ -1121,6 +1125,7 @@ export function GatewayChatSidebar({
           return
         }
         setCapabilityCatalog(response.items)
+        setCapabilitySkills(response.skills ?? [])
         setCapabilityCatalogStatus("ready")
       })
       .catch(() => {
@@ -1137,6 +1142,7 @@ export function GatewayChatSidebar({
     accessToken,
     capabilityExposureSelection?.mode,
     capabilityCatalogRevision,
+    catalogOpen,
     imageDraft.items.length,
     currentConversationId,
     selectedSandboxEnvironmentId,
@@ -4317,6 +4323,8 @@ export function GatewayChatSidebar({
                 capabilityExposurePolicy={capabilityExposurePolicy}
                 capabilityExposureDraftStatus={capabilityExposureDraftStatus}
                 capabilityCatalog={capabilityCatalog}
+                capabilitySkills={capabilitySkills}
+                onCatalogOpenChange={setCatalogOpen}
                 capabilityCatalogStatus={capabilityCatalogStatus}
                 onCapabilityCatalogRefresh={() =>
                   setCapabilityCatalogRevision((revision) => revision + 1)

@@ -40,8 +40,18 @@ export async function checkDocumentAccess({ page, gateway, headers, space, conve
   const cached = await inline.getAttribute("src")
   assert.match(cached, /^blob:/)
   const checked = page.waitForResponse(r => new URL(r.url()).pathname.endsWith("/stat") && new URL(r.url()).searchParams.get("version_id") === markdown.version.id)
+  const imageCheck = page.waitForResponse(r => new URL(r.url()).pathname.endsWith("/" + img.version + "/image"))
+  const downloads = []
+  const countPreview = request => {
+    if (new URL(request.url()).pathname.endsWith("/" + img.version + "/image-preview")) downloads.push(request.url())
+  }
+  page.on("request", countPreview)
   await page.evaluate(() => window.dispatchEvent(new Event("focus")))
-  await checked
+  const responses = await Promise.all([checked, imageCheck])
+  await Promise.all(responses.map(response => response.finished()))
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  page.off("request", countPreview)
+  assert.equal(downloads.length, 0, "rechecking a cached image must reuse its already authorized bytes")
   assert.equal(await inline.getAttribute("src"), cached, "rechecking the same Markdown keeps the authorized image bytes")
   const point = url => url.pathname.endsWith("/stat") && url.searchParams.get("object_id") === image.object_id && url.searchParams.get("version_id") === image.version_id
   // Only the image document's recheck gets 410. Previously authorized Markdown stays visible.

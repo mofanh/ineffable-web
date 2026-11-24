@@ -30,7 +30,7 @@ import { SidebarFooter } from "@/components/ui/sidebar"
 import type {
   CapabilityExposurePolicy,
   CapabilityExposureSelection,
-  CapabilityCatalogEntry,
+  CapabilityCatalogEntry, CapabilityCatalogSkill,
 } from "@/lib/api/api-client"
 import { cn } from "@/lib/utils"
 import {
@@ -106,6 +106,8 @@ type ChatComposerProps = {
   capabilityExposurePolicy: CapabilityExposurePolicy | null
   capabilityExposureDraftStatus: "idle" | "loading" | "ready" | "error"
   capabilityCatalog: CapabilityCatalogEntry[]
+  capabilitySkills?: CapabilityCatalogSkill[]
+  onCatalogOpenChange?: (open: boolean) => void
   capabilityCatalogStatus: "idle" | "loading" | "ready" | "error"
   onCapabilityCatalogRefresh: () => void
   agentIterationRequested: boolean
@@ -156,6 +158,8 @@ export function ChatComposer({
   capabilityExposurePolicy,
   capabilityExposureDraftStatus,
   capabilityCatalog,
+  capabilitySkills,
+  onCatalogOpenChange,
   capabilityCatalogStatus,
   onCapabilityCatalogRefresh,
   agentIterationRequested,
@@ -515,7 +519,7 @@ export function ChatComposer({
                 capabilityExposureSelection={capabilityExposureSelection}
                 capabilityExposurePolicy={capabilityExposurePolicy}
                 capabilityExposureDraftStatus={capabilityExposureDraftStatus}
-                capabilityCatalog={capabilityCatalog}
+                capabilityCatalog={capabilityCatalog} capabilitySkills={capabilitySkills} onCatalogOpenChange={onCatalogOpenChange}
                 capabilityCatalogStatus={capabilityCatalogStatus}
                 onCapabilityCatalogRefresh={onCapabilityCatalogRefresh}
                 onCapabilityExposureChange={onCapabilityExposureChange}

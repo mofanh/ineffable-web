@@ -9,11 +9,13 @@ import { isWorkspaceResourceId, parseReferenceUri, workspaceDocumentPage } from 
 import { normalizeAppError } from "@/lib/app/api-errors"
 import { statWorkspaceObject, statWorkspacePath, type WorkspaceObject } from "../api/workspace-api"
 
-import { confirmWorkspaceRestriction, deniedWorkspaceRead } from "../api/workspace-access-recheck"
+import { confirmWorkspaceAccess, confirmWorkspaceRestriction, deniedWorkspaceRead } from "../api/workspace-access-recheck"
 import { useDocumentBook } from "../model/document-editors"
 
 type ImageTarget = { objectId: string; version?: string }
 type ImageIdentity = ImageTarget & { version: string }
+
+class MissingWorkspacePath extends Error {}
 
 const pixel = "data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=#"
 function sourcePath(base: string, value: string) {
@@ -51,7 +53,8 @@ async function describe(token: string, object: Pick<WorkspaceObject, "workspace_
   if (versions.length > 1 || (versions.length === 1 && !isWorkspaceResourceId(versions[0]))) return
   const found = await statWorkspacePath(token, object.workspace_id, path, signal)
   const entry = found.object
-  if (!entry || entry.workspace_id !== object.workspace_id || entry.path !== path) return
+  if (!entry) throw new MissingWorkspacePath()
+  if (entry.workspace_id !== object.workspace_id || entry.path !== path) return
   if (versions.length) {
     identify?.({ objectId: entry.id, version: versions[0] })
     const exact = await statWorkspaceObject(token, object.workspace_id, entry.id, versions[0], signal)
@@ -118,6 +121,20 @@ export function ResourceMarkdown({ object, content }: { object: WorkspaceObject;
       if (next) urls.set(value, next)
       else urls.delete(value)
     }
+    const unsubscribePath = book.onMissingPath((workspace, path) => {
+      const observed: ImageTarget[] = []
+      if (workspace !== origin.workspace_id) return observed
+      for (const value of new Set(nodes.values())) {
+        if (sourcePath(origin.path, value.split(/[?#]/, 1)[0]) !== path) continue
+        const request = inFlight.get(value)
+        const known = urls.get(value) ?? request?.target
+        if (known) observed.push(known)
+        request?.controller.abort()
+        queue.delete(value)
+        update(value)
+      }
+      return observed
+    })
     const unsubscribe = book.onRestriction((workspace, id, version) => {
       if (workspace !== origin.workspace_id) return
       const matches = (target?: ImageTarget) =>
@@ -150,20 +167,31 @@ export function ResourceMarkdown({ object, content }: { object: WorkspaceObject;
           if (!signal.aborted) update(value, { ...target, url: URL.createObjectURL(bytes) })
         })().catch(async cause => {
           if (signal.aborted) return
-          const previous = urls.get(value)
-          update(value)
-          if (!deniedWorkspaceRead(cause)) return
-          let target = request.target
-          if (!target && previous) {
-            // A relative path may have moved while its former object is still readable.
-            try { await statWorkspaceObject(accessToken, origin.workspace_id, previous.objectId, previous.version, signal); return }
+          const target = request.target
+          if (!deniedWorkspaceRead(cause) && !(cause instanceof MissingWorkspacePath)) { update(value); return }
+          if (target) {
+            update(value)
+            await confirmWorkspaceRestriction(book, accessToken, origin.workspace_id, target.objectId, target.version, normalizeAppError(cause).status!, controller.signal)
+            return
+          }
+          // A missing path invalidates in-flight opens at that path. Its former object
+          // may have moved and can still be opened by stable object/version identity.
+          const path = sourcePath(origin.path, value.split(/[?#]/, 1)[0])
+          if (!path) { update(value); return }
+          const affected = book.invalidatePath(origin.workspace_id, path)
+          await confirmWorkspaceAccess(book, accessToken, origin.workspace_id, controller.signal)
+          const checked = new Set<string>()
+          for (const previous of affected) {
+            const key = JSON.stringify([previous.objectId, previous.version])
+            if (controller.signal.aborted || checked.has(key)) continue
+            checked.add(key)
+            try { await statWorkspaceObject(accessToken, origin.workspace_id, previous.objectId, previous.version, controller.signal) }
             catch (verification) {
-              if (signal.aborted || !deniedWorkspaceRead(verification)) return
-              target = previous
-              cause = verification
+              if (!controller.signal.aborted && deniedWorkspaceRead(verification)) await confirmWorkspaceRestriction(
+                book, accessToken, origin.workspace_id, previous.objectId, previous.version, normalizeAppError(verification).status!, controller.signal,
+              )
             }
           }
-          if (target) await confirmWorkspaceRestriction(book, accessToken, origin.workspace_id, target.objectId, target.version, normalizeAppError(cause).status!, controller.signal)
         }).finally(() => {
           inFlight.delete(value)
           pump()
@@ -194,7 +222,7 @@ export function ResourceMarkdown({ object, content }: { object: WorkspaceObject;
     window.addEventListener("online", refresh); window.addEventListener("focus", refresh)
     document.addEventListener("visibilitychange", refresh)
     return () => {
-      unsubscribe(); controller.abort(); observer.disconnect(); clearInterval(interval)
+      unsubscribe(); unsubscribePath(); controller.abort(); observer.disconnect(); clearInterval(interval)
       window.removeEventListener("online", refresh); window.removeEventListener("focus", refresh); document.removeEventListener("visibilitychange", refresh)
       for (const img of nodes.keys()) img.removeAttribute("src")
       for (const request of inFlight.values()) request.controller.abort()
