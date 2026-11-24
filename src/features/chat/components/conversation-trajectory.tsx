@@ -29,7 +29,7 @@ type Props = {
 export function ConversationTrajectory({ entries, hasOlder, loadOlder, loading, initialLoading, accessToken, conversation, selectedRun, focus, selectRun, inspect, returnTo }: Props) {
   const { t, i18n } = useTranslation()
   const [selection, setSelection] = useState<TraceRecord | null>(null)
-  const turns = useMemo(() => trajectoryTurns(entries, n => t("workbench.trajectoryStep", { n }), status => t("trajectory.statuses." + status, { defaultValue: status })), [entries, t])
+  const turns = useMemo(() => trajectoryTurns(entries, n => t("workbench.trajectoryStep", { n }), status => t(`trajectory.statuses.${status}`, { defaultValue: status })), [entries, t])
   const rows = useMemo(() => new Map(entries.map(entry => [chatEntryIdentity(entry), entry])), [entries])
   const selected = selection && rows.get(selection.row)
   const assistant = selected?.role === "assistant" ? selected : null

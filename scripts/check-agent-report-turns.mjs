@@ -45,6 +45,9 @@ assert.equal(trace(page([question, input(2, false)])).length, 1, "a persisted gu
 for (const [outcome, expected] of Object.entries({ failed: "error", cancelled: "cancelled", awaiting_human: "waiting", suspended: "waiting", streaming: "running" })) {
   const record = trace(page([question, { ...prefix, run_status: outcome }]))[0].groups.at(-1).cells[0]
   assert.deepEqual(record.status, { state: expected, label: outcome }, "restored partial answer must show its actual run state")
+  const preceding = trace(page([question, { ...prefix, run_status: outcome }, receipt]))[0].groups.flatMap(group => group.cells)
+  assert.equal(preceding.at(-1).kind, "context")
+  assert.deepEqual(preceding.find(cell => cell.kind === "message").status, record.status, "a later mailbox receipt cannot hide the authoritative run state")
 }
 const cache = new WebNodeProjectionCache()
 const nodes = cache.project(turn.pane,{streaming:false,canRespondToUserInput:false},undefined,turn.reportTurn)

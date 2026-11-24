@@ -83,19 +83,22 @@ export function trajectoryTurns(entries: ChatEntry[], stepLabel: (step: number) 
       continue
     }
     const sections = entry.reportTurn ?? [entry]
+    let lastAssistant = sections.length - 1
+    while (lastAssistant >= 0 && sections[lastAssistant].role !== "assistant") lastAssistant--
     for (const [partIndex, section] of sections.entries()) {
       if (section.role === "agent-report") {
         exchange.groups.push({ title: section.report.name, cells: [textCell(row, JSON.stringify(["agent-report", section.id]), "context", section.report.content)] })
         continue
       }
-      const segments = section.segments ? orderedAssistantSegments(section.segments) : [section]
+      const ordered = section.segments ? orderedAssistantSegments(section.segments) : []
+      const segments = ordered.length ? ordered : [section]
       for (const segment of segments) {
         const sourceRow = chatEntryIdentity(section)
         const recordId = segment.segmentIdentity ? JSON.stringify([sourceRow, segment.segmentIdentity.id]) : sourceRow
         const { blocks, calls } = assistantBlocks(segment, recordId, section, partIndex)
         const message = blocks.filter(b => b.type === "text").map(b => b.content).join("\n")
         const thought = blocks.filter(b => b.type === "reasoning").map(b => b.content).join("\n")
-        const last = segment === segments.at(-1) && section === sections.at(-1)
+        const last = segment === segments.at(-1) && partIndex === lastAssistant
         const runStatus = last ? section.runStatus ?? (section.status === "error" ? "failed" : section.status === "streaming" ? "streaming" : undefined) : undefined
         const state = runStatus && runStates[runStatus]
         const status = runStatus && state ? { state, label: statusLabel(runStatus) } : undefined

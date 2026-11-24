@@ -134,9 +134,16 @@ try {
   await page.keyboard.press("Escape")
   await page.getByRole("button", { name: "Fixture owner" }).click()
   await page.getByRole("menuitem", { name: /invitation.*\(1\)/i }).waitFor()
+  await page.keyboard.press("Escape")
+  for (const message of messages) if (message.run_id) message.run_status = "failed"
+  await page.reload()
+  await page.getByRole("tab", { name: "Trajectory", exact: true }).click()
+  await ledger.locator('tr[data-kind="message"]').last().click()
+  await ledger.getByRole("tab", { name: "Summary", exact: true }).click()
+  await ledger.getByRole("tabpanel").getByText("Failed", { exact: true }).waitFor()
   assert.deepEqual(observedWrites, [])
   assert.deepEqual(fixture.errors, [])
-  console.log("DSH navigation, keyboard session selection, call folding, payload/result search, record inspection and draft return passed.")
+  console.log("DSH sidebar, repeated calls, draft return, exact-version image denial and restored run status passed.")
 } finally {
   await browser.close()
   await server.httpServer.close()
