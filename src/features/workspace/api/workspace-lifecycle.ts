@@ -11,8 +11,8 @@ export type WorkspaceAccess = {
   can_leave: boolean
   last_owner: boolean
 }
-export function getWorkspaceAccess(accessToken: string, workspaceId: string) {
-  return requestApiJson<WorkspaceAccess>(`/gateway/v1/workspaces/${encodeURIComponent(workspaceId)}/access`, { accessToken })
+export function getWorkspaceAccess(accessToken: string, workspaceId: string, signal?: AbortSignal) {
+  return requestApiJson<WorkspaceAccess>(`/gateway/v1/workspaces/${encodeURIComponent(workspaceId)}/access`, { accessToken, signal })
 }
 export function listWorkspaceDirectoryEntries(accessToken: string, status: string) {
   return requestApiJson<{ entries: { workspace: Workspace; role: string }[] }>(`/gateway/v1/workspaces/directory?${new URLSearchParams({ status })}`, { accessToken })

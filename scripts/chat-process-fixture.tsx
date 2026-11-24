@@ -81,7 +81,9 @@ function Fixture() {
     }
     const id="artifact"
     if(stage==="final-stream") next.pane={...next.pane,blockOrder:[...next.pane.blockOrder.slice(0,-1),id,...next.pane.blockOrder.slice(-1)],blocks:{...next.pane.blocks,[id]:{id,type:"tool",toolId:id}},tools:{...next.pane.tools,[id]:{
-      id,name:"workspace",input:"{}",status:"succeeded",output:JSON.stringify({workspace_id:"workspace",object_id:"object",path:"notes/result.md",mime_type:"text/markdown",version_id:"version",size_bytes:2048}),
+      id, name: "workspace", input: "{}", status: "succeeded",
+          workspaceChanges: [{ workspaceId: "10000000-0000-4000-8000-000000000001", objectId: "20000000-0000-4000-8000-000000000002", versionId: "30000000-0000-4000-8000-000000000003", path: "notes/result.md", action: "write_file", writeBase: { kind: "created" } }],
+          output: JSON.stringify({ workspace_id: "10000000-0000-4000-8000-000000000001", object_id: "20000000-0000-4000-8000-000000000002", version_id: "30000000-0000-4000-8000-000000000003", mime_type: "text/markdown", size_bytes: 2048 }),
     }}}
     if(status==="awaiting_human") {
       const id="question"

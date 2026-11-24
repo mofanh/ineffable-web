@@ -2,6 +2,7 @@ import { useContext } from "react"
 import { useTranslation } from "react-i18next"
 import { Button } from "@/components/ui/button"
 import { useConversationSession } from "@/features/auth/app-session"
+import { notify } from "@/lib/app/notifications"
 import type { WorkspaceFileReference } from "@/lib/workspace-file-reference"
 import { DocumentScope } from "../model/document-editors"
 
@@ -14,7 +15,10 @@ export function AddFileToConversation({ file }: { file: WorkspaceFileReference }
   const { getConversationSelectionIdentity } = useConversationSession()
   if (!scope) return null
   return <Button size="sm" variant="ghost" onClick={() => {
-    window.dispatchEvent(new CustomEvent<AddFileRequest>(ADD_WORKSPACE_REFERENCE, { detail: { ...getConversationSelectionIdentity(), file } }))
+    const request = new CustomEvent<AddFileRequest>(ADD_WORKSPACE_REFERENCE, {
+      cancelable: true, detail: { ...getConversationSelectionIdentity(), file },
+    })
+    if (window.dispatchEvent(request)) notify.info({ title: t("workbench.composerBusy") })
   }}>{t("workbench.addReference")}</Button>
 }
 

@@ -11,6 +11,7 @@ import { useAuthSession } from "@/features/auth/app-session"
 import { normalizeAppError } from "@/lib/app/api-errors"
 import { workspaceDocumentPage, type WorkspaceFileReference } from "@/lib/workspace-file-reference"
 import { refreshWorkspaceDocument, workspaceDocumentAddress, type WorkspaceDocumentValue } from "../api/workspace-resource-provider"
+import { getWorkspaceAccess } from "../api/workspace-lifecycle"
 import { statWorkspaceObject } from "../api/workspace-api"
 import { readPinnedWorkspaceBytes } from "../api/workspace-version-document"
 import { downloadBlob } from "../model/download"
@@ -59,9 +60,15 @@ function VersionContent({ file, source }: { file: WorkspaceFileReference; source
     // A missing or unreadable historical version alone says nothing about the current file.
     const check = new AbortController()
     verification.current = check
-    void statWorkspaceObject(accessToken, workspaceId, objectId, undefined, check.signal).catch(error => {
-      const code = normalizeAppError(error).status
-      if (!check.signal.aborted && code && [401, 403, 404].includes(code)) book.restrictResource(workspaceId, objectId)
+    const accessDenied = (error: unknown) => [401, 403, 404].includes(normalizeAppError(error).status ?? 0)
+    void statWorkspaceObject(accessToken, workspaceId, objectId, undefined, check.signal).catch(async error => {
+      if (check.signal.aborted || !accessDenied(error)) return
+      book.restrictResource(workspaceId, objectId)
+      try {
+        await getWorkspaceAccess(accessToken, workspaceId, check.signal)
+      } catch (workspaceError) {
+        if (!check.signal.aborted && accessDenied(workspaceError)) book.restrictResource(workspaceId)
+      }
     })
   }, [accessToken, book, objectId, versionId, workspaceId])
   const deniedStatus = value?.state === "unavailable" ? value.status ?? 401 : undefined

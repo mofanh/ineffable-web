@@ -9,6 +9,10 @@ import { isWorkspaceResourceId, parseReferenceUri, workspaceDocumentPage } from 
 import { normalizeAppError } from "@/lib/app/api-errors"
 import { statWorkspaceObject, statWorkspacePath, type WorkspaceObject } from "../api/workspace-api"
 
+import { useDocumentBook } from "../model/document-editors"
+
+type ImageIdentity = { objectId: string; version: string }
+
 const pixel = "data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=#"
 function sourcePath(base: string, value: string) {
   if (/^[a-z][\w+.-]*:|^[\\/]{2}/i.test(value)) return
@@ -23,7 +27,7 @@ function sourcePath(base: string, value: string) {
   }
   return segments.join("/")
 }
-async function describe(token: string, object: WorkspaceObject, value: string, signal: AbortSignal) {
+async function describe(token: string, object: Pick<WorkspaceObject, "workspace_id" | "path">, value: string, signal: AbortSignal) {
   const [destination] = value.split("#")
   const pinned = parseReferenceUri(destination)
   const queryIndex = destination.indexOf("?")
@@ -55,6 +59,8 @@ async function describe(token: string, object: WorkspaceObject, value: string, s
 
 export function ResourceMarkdown({ object, content }: { object: WorkspaceObject; content: string }) {
   const { accessToken } = useAuthSession()
+  const book = useDocumentBook()
+  const origin = useMemo(() => ({ workspace_id: object.workspace_id, path: object.path }), [object.workspace_id, object.path])
   const { t } = useTranslation()
   const navigate = useNavigate()
   const article = useRef<HTMLElement>(null)
@@ -94,10 +100,11 @@ export function ResourceMarkdown({ object, content }: { object: WorkspaceObject;
       } else if (img.dataset.resourceImageKey) nodes.set(img, img.dataset.resourceImageKey)
     }
     const visible = new Set<HTMLImageElement>()
-    const urls = new Map<string, { url: string; version: string }>()
+    const urls = new Map<string, ImageIdentity & { url: string }>()
     const queue = new Set<string>()
-    const inFlight = new Map<string, AbortController>()
-    const update = (value: string, next?: { url: string; version: string }) => {
+    type ImageRequest = { controller: AbortController; target?: ImageIdentity }
+    const inFlight = new Map<string, ImageRequest>()
+    const update = (value: string, next?: ImageIdentity & { url: string }) => {
       for (const [img, source] of nodes) if (source === value) {
         if (next) img.src = next.url
         else img.removeAttribute("src")
@@ -107,23 +114,42 @@ export function ResourceMarkdown({ object, content }: { object: WorkspaceObject;
       if (next) urls.set(value, next)
       else urls.delete(value)
     }
+    const unsubscribe = book.onRestriction((workspace, id, version) => {
+      if (workspace !== origin.workspace_id) return
+      const matches = (target?: ImageIdentity) =>
+        !target || ((!id || target.objectId === id) && (!version || target.version === version))
+      for (const [value, request] of inFlight) if (matches(request.target)) {
+        request.controller.abort()
+        queue.delete(value)
+      }
+      for (const value of queue) if (matches(urls.get(value))) queue.delete(value)
+      for (const [value, loaded] of urls) if (matches(loaded)) update(value)
+    })
     const pump = () => {
       for (const value of queue) {
         if (controller.signal.aborted || inFlight.size >= 4) break
         if (inFlight.has(value)) continue
-        const request = new AbortController()
-        const signal = request.signal
+        const request: ImageRequest = { controller: new AbortController() }
+        const signal = request.controller.signal
         queue.delete(value)
         inFlight.set(value, request)
         void (async () => {
-          const found = await describe(accessToken, object, value, signal)
-          if (!found?.version || found.object.workspace_id !== object.workspace_id || found.object.kind !== "file") throw Error("unavailable")
+          const found = await describe(accessToken, origin, value, signal)
+          if (!found?.version || found.object.workspace_id !== origin.workspace_id || found.object.kind !== "file") throw Error("unavailable")
+          if (signal.aborted) return
+          request.target = { objectId: found.object.id, version: found.version }
           const image = await getImageReference(accessToken, found.version, signal)
           if (image.workspace_id !== found.object.workspace_id || image.object_id !== found.object.id || image.version_id !== found.version) throw Error("unavailable")
           if (signal.aborted || urls.get(value)?.version === found.version) return
           const bytes = await loadImageBlob(accessToken, image, signal, true)
-          if (!signal.aborted) update(value, { url: URL.createObjectURL(bytes), version: found.version })
-        })().catch(() => { if (!signal.aborted) update(value) }).finally(() => {
+          if (!signal.aborted) update(value, { ...request.target, url: URL.createObjectURL(bytes) })
+        })().catch(cause => {
+          if (signal.aborted) return
+          update(value)
+          const status = normalizeAppError(cause).status
+          if (request.target && status && [401, 403, 404, 410].includes(status))
+            book.restrictResource(origin.workspace_id, request.target.objectId, request.target.version)
+        }).finally(() => {
           inFlight.delete(value)
           pump()
         })
@@ -133,13 +159,13 @@ export function ResourceMarkdown({ object, content }: { object: WorkspaceObject;
     const refresh = () => {
       const wanted = new Set(document.visibilityState === "visible" ? [...visible].map(img => nodes.get(img)!) : [])
       for (const value of queue) if (!wanted.has(value)) queue.delete(value)
-      for (const [value, request] of inFlight) if (!wanted.has(value)) request.abort()
+      for (const [value, request] of inFlight) if (!wanted.has(value)) request.controller.abort()
       for (const value of urls.keys()) if (!wanted.has(value)) update(value)
       const values = [...wanted]
       for (let index = 0; index < Math.min(16, values.length); index++) {
         const value = values[(nextImage + index) % values.length]
         const current = inFlight.get(value)
-        if (!current || current.signal.aborted) queue.add(value)
+        if (!current || current.controller.signal.aborted) queue.add(value)
       }
       nextImage = values.length ? (nextImage + 16) % values.length : 0
       pump()
@@ -153,21 +179,21 @@ export function ResourceMarkdown({ object, content }: { object: WorkspaceObject;
     window.addEventListener("online", refresh); window.addEventListener("focus", refresh)
     document.addEventListener("visibilitychange", refresh)
     return () => {
-      controller.abort(); observer.disconnect(); clearInterval(interval)
+      unsubscribe(); controller.abort(); observer.disconnect(); clearInterval(interval)
       window.removeEventListener("online", refresh); window.removeEventListener("focus", refresh); document.removeEventListener("visibilitychange", refresh)
       for (const img of nodes.keys()) img.removeAttribute("src")
-      for (const request of inFlight.values()) request.abort()
+      for (const request of inFlight.values()) request.controller.abort()
       queue.clear()
       for (const { url } of urls.values()) URL.revokeObjectURL(url)
     }
-  }, [parsed, accessToken, object.workspace_id, object.path, object.id, object])
+  }, [parsed, accessToken, origin, book])
   const open = async (key: string) => {
     const value = parsed.links.get(key) ?? parsed.links.get("./" + key)
     const signal = lifetime.current?.signal
     if (!value || !accessToken || !signal || signal.aborted) return
     if (value.startsWith("#")) { jump(value); return }
     try {
-      const found = await describe(accessToken, object, value, signal)
+      const found = await describe(accessToken, origin, value, signal)
       if (signal.aborted) return
       if (!found) { setError(t("fileReferences.unavailable")); return }
       setError("")

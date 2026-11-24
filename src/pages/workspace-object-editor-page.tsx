@@ -487,7 +487,7 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
 
     const route = `${currentSessionId}:${workspaceId}:${objectId}`
     const startingRevision = editor.revision
-    const baselineVersionId = currentVersionIdRef.current
+    const baselineVersionId = editor.snapshot.version?.id
     if (!revalidate) {
       setIsLoading(true)
       setError(null)
@@ -497,8 +497,7 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
     contentLoadRequestRef.current = requestId
     const ownsAuthority = editor.ownsAccess()
     const ownsRead = () => ownsAuthority() && contentLoadRequestRef.current === requestId &&
-      currentObjectRouteRef.current === route &&
-      (!revalidate || currentVersionIdRef.current === baselineVersionId)
+      currentObjectRouteRef.current === route
 
     // A parent deletion can arrive before the first response reveals this file's path.
     const deletions: WorkspaceObjectsChangedEvent["detail"][] = []
@@ -541,14 +540,15 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
         ? { ...contentResponse.version, size_bytes: new TextEncoder().encode(contentResponse.content).byteLength }
         : contentResponse.version
       setVerified(route)
-      // Recheck after the read: the user may have started typing while it was in flight.
-      if (editor.dirty && (!discard || editor.revision !== startingRevision)) {
+      // A sibling pane may have saved, typed, or undone an edit since this read began.
+      if (editor.snapshot.version?.id !== baselineVersionId) return
+      if (editor.revision !== startingRevision || (editor.dirty && !discard)) {
         // If permission was regained, attach the retained local draft to the newly verified object.
         if (!editor.snapshot.object) {
           setObject(contentResponse.object)
           setVersion(loadedVersion)
         }
-        if (contentResponse.version?.id !== currentVersionIdRef.current) {
+        if (contentResponse.version?.id !== editor.snapshot.version?.id) {
           setSaveState("conflict")
           setError(t("workspace.feedback.conflict"))
         }
@@ -578,6 +578,7 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
         else showUnavailableFile(Boolean(baselineVersionId))
         return
       }
+      if (editor.snapshot.version?.id !== baselineVersionId || editor.revision !== startingRevision) return
       if (!revalidate) setObject(null)
       reportActionError(
         loadError,

@@ -274,8 +274,10 @@ export function ChatComposer({
     function receive(event: Event) {
       const data = (event as CustomEvent<AddFileRequest>).detail
       const current = getConversationSelectionIdentity?.()
-      if (current && data.sessionId === current.sessionId && data.version === current.version)
+      if (editable && current && data.sessionId === current.sessionId && data.version === current.version) {
+        event.preventDefault()
         addReferences([data.file], draft.text, draft.text.length)
+      }
     }
     window.addEventListener(ADD_WORKSPACE_REFERENCE, receive)
     return () => window.removeEventListener(ADD_WORKSPACE_REFERENCE, receive)

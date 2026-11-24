@@ -1,5 +1,6 @@
 // Exercise the document and navigation contracts against a disposable, authenticated Gateway.
 import assert from "node:assert/strict"
+import { checkDocumentAccess } from "./check-dsh-document-access.mjs"
 import { randomUUID } from "node:crypto"
 import { existsSync } from "node:fs"
 import { chromium } from "playwright-core"
@@ -147,12 +148,29 @@ try {
   await page.unroute(body, hold)
   await panes.first().locator(".cm-content").waitFor()
   for (const pane of await panes.all()) assert.match(await pane.locator(".cm-content").innerText(), /Typed after confirmation/)
+  // Typing back the exact clean baseline still supersedes a discard already in flight.
+  await panes.first().getByRole("button", { name: /reload/i }).first().click()
+  let baselineRead, allowRead
+  const waiting = new Promise(resolve => { baselineRead = resolve })
+  const allow = new Promise(resolve => { allowRead = resolve })
+  const holdClean = async route => { baselineRead(); await allow; await route.continue() }
+  await page.route(body, holdClean)
+  await page.getByRole("alertdialog").getByRole("button", { name: /reload/i }).click()
+  await Promise.race([waiting, new Promise((_, reject) => { const timer = setTimeout(() => reject(Error("second discard did not read metadata")), 15000); timer.unref() })])
+  await panes.nth(1).locator(".cm-content").fill("# Concurrent revision")
+  const baselineResponse = page.waitForResponse(r => body(new URL(r.url())))
+  allowRead()
+  await baselineResponse
+  await page.unroute(body, holdClean)
+  await panes.first().locator(".cm-content").waitFor()
+  for (const pane of await panes.all()) assert.match(await pane.locator(".cm-content").innerText(), /Concurrent revision/)
   const deletion = await page.request.delete(gateway + "workspace-objects/" + initial.object.id, { headers: { ...headers, "X-Workspace-Id": space } })
   assert.ok(deletion.ok())
   await page.evaluate(() => window.dispatchEvent(new Event("focus")))
   await page.waitForFunction(() => !document.querySelector(".cm-content"))
   assert.equal(await dock.getByText("Concurrent revision", { exact: false }).count(), 0)
   assert.equal(await tabs.filter({ hasText: name }).count(), 0, "object denial clears both active and background tab labels")
+  await checkDocumentAccess({ page, gateway, headers, space, conversation: b, file, id, dock })
   assert.deepEqual(crossSpaceReads, [])
   assert.deepEqual(remoteImages, [])
   assert.deepEqual(sends, [])
