@@ -131,8 +131,7 @@ try {
   const savedConflict = page.waitForResponse(r => r.request().method() === "PATCH" && r.url().includes(initial.object.id))
   await panes.first().getByRole("button", { name: "Save", exact: true }).click()
   assert.equal((await savedConflict).status(), 409)
-  const head = (await latest.json()).version.id
-  const body = url => url.pathname.endsWith("/" + head + "/content")
+  const body = url => url.pathname.endsWith("/" + initial.object.id + "/versions")
   let started, release
   const reading = new Promise(resolve => { started = resolve })
   const resume = new Promise(resolve => { release = resolve })
