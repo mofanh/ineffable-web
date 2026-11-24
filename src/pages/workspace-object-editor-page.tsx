@@ -348,7 +348,8 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
   const inlineText = !!object && workspaceFileCapabilities(object).text && !!version && version.size_bytes <= 1024 * 1024
   const isDirty = savedBaseline === null || content !== savedBaseline
   const dirtyRef = React.useRef(isDirty); dirtyRef.current = isDirty
-  const displayedVersion = React.useRef(version?.id); displayedVersion.current = version?.id
+  const displayedVersion = React.useRef<string | null | undefined>(null)
+  displayedVersion.current = version?.id ?? object?.current_version_id
   const previewVersionIdRef = React.useRef<string | undefined>(undefined)
   const deniedRead = React.useRef<AbortController | null>(null)
   React.useLayoutEffect(() => {
@@ -436,11 +437,11 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
     if (recheckAccess) void reloadAccess()
   }, [clearRestrictedContent, reloadAccess, setError, setSaveState, t])
 
-  const handleImageReadError = React.useCallback((cause: unknown) => {
+  const handleImageReadError = React.useCallback((cause: unknown, imageVersionId: string) => {
     const { status } = normalizeAppError(cause)
     const signal = deniedRead.current?.signal
     if (currentObjectRouteRef.current === contentScope && signal && accessToken && workspaceId && objectId && status && deniedWorkspaceRead(cause)) {
-      void confirmWorkspaceRestriction(book, accessToken, workspaceId, objectId, displayedVersion.current, status, signal)
+      void confirmWorkspaceRestriction(book, accessToken, workspaceId, objectId, imageVersionId, status, signal)
     }
   }, [accessToken, book, contentScope, objectId, workspaceId])
 

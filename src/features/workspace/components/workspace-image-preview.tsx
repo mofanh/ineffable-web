@@ -9,7 +9,7 @@ import { normalizeAppError } from "@/lib/app/api-errors"
 import { notify } from "@/lib/app/notifications"
 import { prepareImageReferenceTarget, requestImageReference } from "@/lib/image-reference-events"
 
-export function WorkspaceImagePreview({ object, versionId = object.current_version_id, onReadError }: { object: WorkspaceObject; versionId?: string | null; onReadError: (cause: unknown) => void }) {
+export function WorkspaceImagePreview({ object, versionId = object.current_version_id, onReadError }: { object: WorkspaceObject; versionId?: string | null; onReadError: (cause: unknown, versionId: string) => void }) {
   const { t } = useTranslation()
   const { accessToken, currentSessionId } = useAuthSession()
   const { getConversationSelectionIdentity } = useConversationSession()
@@ -25,6 +25,9 @@ export function WorkspaceImagePreview({ object, versionId = object.current_versi
   const [image, setImage] = React.useState<ImageReference | null>(null)
   const [error, setError] = React.useState<string | null>(null)
   const [retry, setRetry] = React.useState(0)
+  const reportReadError = React.useCallback((cause: unknown) => {
+    if (versionId) onReadError(cause, versionId)
+  }, [onReadError, versionId])
   React.useEffect(() => {
     setImage(null)
     setError(null)
@@ -38,11 +41,11 @@ export function WorkspaceImagePreview({ object, versionId = object.current_versi
       setImage(reference)
     }).catch(cause => {
       if (controller.signal.aborted) return
-      onReadError(cause)
+      reportReadError(cause)
       setError(normalizeAppError(cause, { fallbackMessage: t("images.loadFailed") }).message)
     })
     return () => controller.abort()
-  }, [accessToken, versionId, object.id, object.workspace_id, onReadError, retry, t])
+  }, [accessToken, versionId, object.id, object.workspace_id, reportReadError, retry, t])
   const addReference = async (reference: ImageReference) => {
     if (pendingReference.current) return
     const owner = getConversationSelectionIdentity()
@@ -66,7 +69,7 @@ export function WorkspaceImagePreview({ object, versionId = object.current_versi
   }
   return <div className="mx-auto flex min-h-72 max-w-4xl flex-col items-center justify-center gap-3 px-4 py-8">
     {image ? <>
-      <ImageGallery images={[image]} accessToken={accessToken} onReference={addReference} onReadError={onReadError} />
+      <ImageGallery images={[image]} accessToken={accessToken} onReference={addReference} onReadError={reportReadError} />
       <span className="text-xs text-muted-foreground">{image.width} × {image.height}</span>
       <Button variant="outline" size="sm" disabled={isPreparingReference} onClick={() => void addReference(image)}>{t("images.useReference")}</Button>
     </> : <div role="status" className="text-sm text-muted-foreground">

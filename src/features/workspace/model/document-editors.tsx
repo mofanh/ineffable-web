@@ -119,7 +119,7 @@ export class DocumentEditors {
   restrictResource(workspace: string, object?: string, version?: string) {
     for (const [key, editor] of this.entries) {
       const [, space, id] = key.split("/")
-      if (space === workspace && (!object || object === id) && (!version || editor.snapshot.version?.id === version)) {
+      if (space === workspace && (!object || object === id) && (!version || (editor.snapshot.version?.id ?? editor.snapshot.object?.current_version_id) === version)) {
         editor.restrict()
       }
     }
