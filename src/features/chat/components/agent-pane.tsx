@@ -1,3 +1,5 @@
+import { InspectToolCall } from "./tool-trajectory-link"
+import { DockActions } from "@/app/dsh/resource-actions"
 import { ChatProcessNodes } from "./chat-process-nodes"
 import { AgentReportStep } from "./agent-report-step"
 import type { AgentReport } from "../model/input-progress"
@@ -138,6 +140,7 @@ const WorkspaceArtifactCard = React.memo(function WorkspaceArtifactCard({
   artifact: WorkspaceArtifactReference
 }) {
   useTranslation()
+  const actions=React.useContext(DockActions)
   const title = artifact.path.split("/").filter(Boolean).at(-1) ?? artifact.path
   const size = formatArtifactSize(artifact.sizeBytes)
   return (
@@ -162,6 +165,11 @@ const WorkspaceArtifactCard = React.memo(function WorkspaceArtifactCard({
           <p>{i18n.t("presentation.fileType")}: {artifact.mimeType}</p>
           <p>{i18n.t("presentation.fileVersion")}: {artifact.versionId ?? i18n.t("chat.agent.currentVersion")}</p>
           {artifact.writeBase?.kind === "created" && <p>{i18n.t("chat.agent.fileCreated")}</p>}
+          {actions && artifact.versionId && artifact.writeBase?.kind === "version" && <Button variant="link" size="sm" onClick={()=>{
+            if(!artifact.versionId || artifact.writeBase?.kind!=="version")return
+            const doc={kind:"document" as const,workspace:artifact.workspaceId,object:artifact.objectId}
+            actions.compare({...doc,version:artifact.writeBase.versionId},{...doc,version:artifact.versionId})
+          }}>{i18n.t("workbench.compare")}</Button>}
           {artifact.writeBase?.kind === "version" && (
             <Link className="underline" to={workspaceArtifactHref({ ...artifact, versionId: artifact.writeBase.versionId })}>
               {i18n.t("chat.agent.openPreviousVersion")}
@@ -981,6 +989,7 @@ const ToolNodeRenderer: WebNodeRenderer<ToolWebNodePayload | null> = ({
         (node.payload.tool.needId ?? node.payload.tool.protocolId) === context.activeHumanNeedId}
       onSubmitUserInput={context.onSubmitUserInput}
     />
+    <InspectToolCall id={node.payload.tool.protocolId || node.payload.tool.id} />
     {node.payload.tool.settlementStatus === "outcome_unknown" ? <p className="break-words text-xs text-amber-700 dark:text-amber-400">
       {i18n.t("images.unknownOperation")}{node.payload.tool.operation?.executionIdentity ? <code className="ml-1 select-all">{node.payload.tool.operation.executionIdentity}</code> : null}
     </p> : null}

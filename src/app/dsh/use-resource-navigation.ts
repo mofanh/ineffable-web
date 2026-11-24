@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react"
+import { useTranslation } from "react-i18next"
 import { useDocumentBook } from "@/features/workspace/model/document-editors"
 import { useLocation, useNavigate } from "react-router-dom"
 import { useAuthSession, useConversationSession } from "@/features/auth/app-session"
 import type { WorkspaceTabs } from "./client-profile.js"
-import { fileAddress, filePath, fileTarget, targetOf } from "./resource-address"
+import { fileAddress, filePath, fileTarget, targetOf, type FileTarget } from "./resource-address"
 
 export function useResourceNavigation(tabs: WorkspaceTabs) {
   const book = useDocumentBook()
+  const { t } = useTranslation()
   const location = useLocation()
   const navigate = useNavigate()
   const { currentUser, currentSessionId } = useAuthSession()
@@ -19,7 +21,10 @@ export function useResourceNavigation(tabs: WorkspaceTabs) {
   const committed = useRef<{ from: string; url: string } | null>(null)
   const syncUrl = useCallback((replace: boolean) => {
     const active = tabs.active()
-    const url = active && tabs.getSnapshot()?.expanded ? filePath(targetOf(active.contentId)) : "/chat"
+    const target=active && targetOf(active.contentId)
+    const local=target && ["machine","terminal","child"].includes(target.kind)
+    const url=target && !local ? filePath(target) : "/chat"
+    if(local)replace=true
     if (url === location.pathname + location.search) return
     committed.current = { from: location.key, url }
     void navigate(url, { replace })
@@ -65,6 +70,7 @@ export function useResourceNavigation(tabs: WorkspaceTabs) {
     }
     function endLogin(e: Event) {
       if ((e as CustomEvent).detail !== currentSessionId) return
+      book.dispose()
       tabs.discard(scope)
       try {
         for (const key of Object.keys(localStorage)) {
@@ -72,21 +78,43 @@ export function useResourceNavigation(tabs: WorkspaceTabs) {
         }
       } catch { /* Storage is optional. */ }
     }
+    const denied=(e:Event)=>{
+      const {session,conversation}=(e as CustomEvent<{session:string;conversation:string}>).detail
+      if(session!==currentSessionId)return
+      const key=prefix+"conversation."+conversation
+      book.dropScope(key);tabs.discard(key)
+      try {for(const k of Object.keys(localStorage))if(k.startsWith("ineffable.read."+key+"."))localStorage.removeItem(k)}catch{/* storage optional */}
+    }
+    window.addEventListener("ineffable:conversation-denied",denied)
     window.addEventListener("ineffable:session-ended", endLogin)
     window.addEventListener("ineffable:draft:accepted", promote)
     window.addEventListener("ineffable:draft:capture", capture)
-    return () => { window.removeEventListener("ineffable:session-ended", endLogin); window.removeEventListener("ineffable:draft:accepted", promote); window.removeEventListener("ineffable:draft:capture", capture) }
+    return () => { window.removeEventListener("ineffable:conversation-denied",denied); window.removeEventListener("ineffable:session-ended", endLogin); window.removeEventListener("ineffable:draft:accepted", promote); window.removeEventListener("ineffable:draft:capture", capture) }
   }, [tabs, draft, currentConversationId, currentSessionId, prefix, scope, book])
   const newDraft = () => {
-    book.dropScope(prefix + "draft." + draft)
+    const abandoned = prefix + "draft." + draft
+    if (book.hasUnsaved(abandoned) && !window.confirm(t("interaction.unsavedHint"))) return false
+    book.dropScope(abandoned)
     tabs.discard(prefix + "draft." + draft)
     setDraft(crypto.randomUUID())
+    return true
   }
   const reveal = () => {
     if (!tabs.active()) void navigate("/files")
     else { tabs.action("setExpanded", true); syncUrl(false) }
   }
-  const hide = () => { tabs.action("setExpanded", false); syncUrl(false) }
-  return { tabs, scope, layout, syncUrl, newDraft, reveal, hide }
+  const hide = () => { tabs.action("setExpanded", false) }
+  const openLocal=(target:FileTarget)=>{
+    const active=tabs.active()
+    const replaceTab=target.kind==="machine" && target.directory && active?.kind==="files"? active.id:undefined
+    tabs.open(fileAddress(target),replaceTab?{replaceTab}:undefined)
+    syncUrl(true)
+  }
+  const compare=(before:FileTarget,after:FileTarget)=>{
+    tabs.open(fileAddress(before))
+    tabs.open(fileAddress(after),{preferNewPane:true,revealIfOpened:false})
+    syncUrl(false)
+  }
+  return { tabs, scope, layout, syncUrl, openLocal, compare, newDraft, reveal, hide }
 }
 export type ResourceNavigation = ReturnType<typeof useResourceNavigation>

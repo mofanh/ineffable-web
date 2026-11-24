@@ -50,8 +50,10 @@ function installFrame(ctx, slots) {
     inject: () => ({ hooks: { foldedLandscape } }),
   }, AppFrame)
   slots.register({ name: "sidebar" }, SidebarSeat)
-  slots.register({ name: "main", key: "conversation", children: { "conversation.view": { kind: "list", scope: "session" } } }, MainSeat)
+  slots.register({ name: "main", key: "conversation", children: { "conversation.view": { kind: "list", scope: "session" }, "conversation.session.panel.section": { kind: "list", scope: "session" }, "plugins.item": { kind: "list", scope: "root" } } }, MainSeat)
   for (const [order, id] of ["chat", "trajectory"].entries()) slots.register({ name: "conversation.view", id, order }, ConversationViewSeat)
+  for (const [order,id] of ["environment","children","commands","mailboxes"].entries()) slots.register({name:"conversation.session.panel.section",id,order},ConversationViewSeat)
+  for (const [order,id] of ["subagents","web","loop","sandbox"].entries()) slots.register({name:"plugins.item",id,order},ConversationViewSeat)
   slots.register({ name: "rightbar" }, RightbarSeat)
   const root = slots.renderSlot("root", {})
   return {

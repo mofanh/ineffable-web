@@ -8,10 +8,11 @@ import type { WorkspaceObject } from "@/features/workspace/api/workspace-api"
 export function WorkspaceCodeEditor({
   object,
   value,
-  onChange,
+  onChange, cursor,
 }: {
   object: WorkspaceObject | null
   value: string
+  cursor?: {anchor:number;head:number}
   onChange: (value: string) => void
 }) {
   const { resolvedTheme } = useTheme()
@@ -53,6 +54,8 @@ export function WorkspaceCodeEditor({
       }}
       theme={editorTheme}
       extensions={languageExtensions}
+      onCreateEditor={view=>{if(cursor){const end=view.state.doc.length;view.dispatch({selection:{anchor:Math.min(cursor.anchor,end),head:Math.min(cursor.head,end)}})}}}
+      onUpdate={update=>{if(cursor && update.selectionSet){cursor.anchor=update.state.selection.main.anchor;cursor.head=update.state.selection.main.head}}}
       onChange={onChange}
       className="h-full min-h-[560px] text-sm [&_.cm-editor]:min-h-[560px] [&_.cm-scroller]:font-mono"
     />

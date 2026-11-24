@@ -1297,6 +1297,7 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
             }
           >
             <WorkspaceCodeEditor
+              cursor={editor.cursor}
               object={object}
               value={content}
               onChange={setContent}

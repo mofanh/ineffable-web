@@ -5,3 +5,4 @@ export { observeComposition } from "@deepseek-ai/dsh-client-ui-primitives/src/ke
 export { focusWithoutRing } from "@deepseek-ai/dsh-client-ui-primitives/src/focus.ts"
 export { modalSelector } from "@deepseek-ai/dsh-client-ui-primitives/src/useModalLayer.ts"
 export { IconCloseFillRegular, IconCloseOutlineRegular, IconPanelLeftOutlineRegular, IconPlusOutlineRegular } from "@deepseek-ai/dsh-client-ui-primitives/src/icons/index.tsx"
+export { Button } from "@deepseek-ai/dsh-client-ui-primitives/src/Button.tsx"

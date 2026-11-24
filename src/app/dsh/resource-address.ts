@@ -5,6 +5,8 @@ export type FileTarget =
   | { kind: "workspace"; workspace: string; path: string; cursor?: string }
   | { kind: "document"; workspace: string; object: string; version?: string }
   | { kind: "machine"; environment: string; path: string; directory: boolean }
+  | { kind: "terminal"; environment: string; session: string }
+  | { kind: "child"; conversation: string; agent: string }
   | { kind: "invalid" }
 
 const root = "dsh-resource://"
@@ -33,6 +35,7 @@ export function fileTarget(pathname: string, search: string): FileTarget | null 
 }
 
 export function filePath(target: FileTarget): string {
+  if (target.kind === "terminal" || target.kind === "child") return "/chat"
   if (target.kind === "locations") return "/files"
   if (target.kind === "invalid") return "/files?unavailable=1"
   if (target.kind === "machine") {
@@ -49,6 +52,8 @@ export function filePath(target: FileTarget): string {
 }
 
 export function fileAddress(target: FileTarget): string {
+  if (target.kind === "terminal") return root + "terminal/" + target.environment + "/" + target.session
+  if (target.kind === "child") return root + "child/" + target.conversation + "/" + target.agent
   if (target.kind === "document") return root + "workspace-file/" + target.workspace + "/" + target.object + (target.version ? "/" + target.version : "")
   if (target.kind === "machine" && !target.directory) return root + "sandbox-file/" + segment(target.environment) + "/" + segment(target.path)
   return root + "files/" + segment(filePath(target))
@@ -60,6 +65,10 @@ export function targetOf(address: string): FileTarget {
     const url = new URL(address)
     if (url.protocol !== "dsh-resource:") return { kind: "invalid" }
     const parts = url.pathname.slice(1).split("/")
+    if (parts.length === 2 && parts.every(isWorkspaceResourceId)) {
+      if (url.host === "terminal") return {kind:"terminal", environment:parts[0],session:parts[1]}
+      if (url.host === "child") return {kind:"child",conversation:parts[0],agent:parts[1]}
+    }
     if (url.host === "workspace-file" && (parts.length === 2 || parts.length === 3))
       return fileTarget("/workspace/" + parts[0] + "/objects/" + parts[1], parts[2] ? "?version=" + parts[2] : "") || { kind: "invalid" }
     if (url.host === "sandbox-file" && parts.length === 2)

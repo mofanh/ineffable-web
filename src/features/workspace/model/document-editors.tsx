@@ -21,6 +21,7 @@ export class DocumentEditor {
   private write?: Promise<boolean>
   private authority = 0
   private alive = true
+  cursor = { anchor:0,head:0 }
   revision = 0
   get snapshot() { return this.state }
   get dirty() { return this.state.baseline === null || this.state.content !== this.state.baseline }
@@ -87,6 +88,10 @@ export class DocumentEditors {
       const next = to + key.slice(from.length)
       if (!this.entries.has(next)) { this.entries.delete(key); this.entries.set(next, doc) }
     }
+  }
+  hasUnsaved(scope: string) {
+    for (const [key, editor] of this.entries) if (key.startsWith(scope + "/") && (editor.dirty || editor.snapshot.saving)) return true
+    return false
   }
   dropScope(scope: string) { for (const key of this.entries.keys()) if (key.startsWith(scope + "/")) this.close(key) }
   dispose() { for (const value of this.entries.values()) value.dispose(); this.entries.clear() }

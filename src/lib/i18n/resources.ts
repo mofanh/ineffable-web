@@ -1,7 +1,9 @@
 export const resources = {
   "zh-CN": {
     translation: {
-      workbench: { unavailableConversation: "会话不可访问", code: "代码", wrap: "自动换行", unwrap: "取消换行", footnotes: "脚注", uncertainSave: "保存结果待核实", verifySave: "核对当前版本", dialogue: "对话", trajectory: "轨迹", arguments: "工具参数", result: "工具结果", noTrajectory: "还没有执行轨迹", approval: "等待审批", assistantTurn: "助手回复", modelObservation: "模型调用", reasoning: "思考", files: "文件", invalidResult: "机器返回了无法读取的文件结果", machineStatus: "{{status}}", resumeRead: "继续查看读取结果", addTab: "打开文件位置", closeTab: "关闭标签", compare: "并排对照", tooNarrow: "展开工作区后可并排查看", twoPanes: "已打开两个分栏", dock: "停靠", left: "左侧", right: "右侧", top: "顶部", bottom: "底部", conversations: "会话", resources: "工作区", focus: "专注资源", split: "返回会话与资源", closeResource: "隐藏资源", resizeNavigation: "调整导航宽度", resizeResource: "调整资源宽度", empty: "还没有会话" },
+      sessionPanel:{mailboxes:"外部任务信箱",noReport:"尚无发给会话的回报",title:"会话面板",lastEnvironment:"上次运行的环境",children:"子智能体",commands:"后台任务",terminal:"打开终端",inspect:"在右栏查看",follow:"跟读输出",stop:"停止进程",confirmStop:"确认停止进程",exit:"退出码 {{code}}",more:"显示其余 {{count}} 个",empty:"当前会话还没有执行记录",unavailable:"执行记录不可访问",pending:"仍在等待原执行回执",inputLimit:"一次终端输入最多 16 KiB"},
+      terminalView:{title:"Sandbox 终端",new:"重新查看",loading:"正在读取终端",connecting:"正在连接",reconnect:"重新连接",connectingTerminal:"正在连接终端",disconnected:"连接已中断",creating:"正在创建",exited:"已退出（{{code}}）",closed:"已结束",unavailable:"终端不可用",readonly:"只读",control:"接管输入",retry:"重试",failed:"{{message}}",missingTerminal:"终端不可访问"},
+      workbench: { searchTrace: "搜索已加载的轨迹", recordedDuration: "按已记录时长显示", noTraceMatch: "没有匹配的轨迹", unavailableConversation: "会话不可访问", code: "代码", wrap: "自动换行", unwrap: "取消换行", footnotes: "脚注", uncertainSave: "保存结果待核实", verifySave: "核对当前版本", dialogue: "对话", trajectory: "轨迹", arguments: "工具参数", result: "工具结果", noTrajectory: "还没有执行轨迹", approval: "等待审批", assistantTurn: "助手回复", modelObservation: "模型调用", reasoning: "思考", files: "文件", invalidResult: "机器返回了无法读取的文件结果", machineStatus: "{{status}}", resumeRead: "继续查看读取结果", addTab: "打开文件位置", closeTab: "关闭标签", compare: "并排对照", tooNarrow: "展开工作区后可并排查看", twoPanes: "已打开两个分栏", dock: "停靠", left: "左侧", right: "右侧", top: "顶部", bottom: "底部", conversations: "会话", resources: "工作区", focus: "专注资源", split: "返回会话与资源", closeResource: "隐藏资源", resizeNavigation: "调整导航宽度", resizeResource: "调整资源宽度", empty: "还没有会话" },
       interaction: {
         suspendedSpace: "空间已停用，请联系管理员处理。", ownerChanged: "空间所有者已变化，请刷新后重试。", spaceQuota: "恢复后将超出空间数量额度，请先调整其他空间或套餐。", credentialUnknown: "轮换结果尚未确认，旧凭据可能已失效。一次性凭据无法找回；确认影响后，可再次显式轮换。",
         settings: "设置", general: "通用", account: "账号与偏好", models: "模型与能力", connections: "连接与渠道", advanced: "高级",
@@ -345,6 +347,7 @@ export const resources = {
         shortChinese: "中文",
       },
       common: {
+        copy: "复制", save: "保存", refresh: "刷新",
         loadMore: "加载更多",
         close: "关闭",
         cancel: "取消",
@@ -1941,7 +1944,9 @@ export const resources = {
   },
   "en-US": {
     translation: {
-      workbench: { unavailableConversation: "Conversation unavailable", code: "Code", wrap: "Wrap lines", unwrap: "Unwrap lines", footnotes: "Footnotes", uncertainSave: "Save confirmation pending", verifySave: "Check current version", dialogue: "Chat", trajectory: "Trajectory", arguments: "Arguments", result: "Result", noTrajectory: "No execution steps yet", approval: "Approval", assistantTurn: "Assistant response", modelObservation: "Model calls", reasoning: "Reasoning", files: "Files", invalidResult: "The environment returned an invalid file result", machineStatus: "{{status}}", resumeRead: "Continue observing", addTab: "Browse files", closeTab: "Close tab", compare: "Split pane", tooNarrow: "Expand the work area to split a pane", twoPanes: "Both panes are open", dock: "Dock", left: "Left", right: "Right", top: "Top", bottom: "Bottom", conversations: "Conversations", resources: "Workspace", focus: "Focus resource", split: "Show conversation and resource", closeResource: "Hide resource", resizeNavigation: "Resize navigation", resizeResource: "Resize resource", empty: "No conversations yet" },
+      sessionPanel:{mailboxes:"External task mailboxes",noReport:"No report to this conversation yet",title:"Session panel",lastEnvironment:"Last run environment",children:"Subagents",commands:"Background tasks",terminal:"Open terminal",inspect:"Open in sidebar",follow:"Follow output",stop:"Stop process",confirmStop:"Confirm stop",exit:"Exit code {{code}}",more:"Show {{count}} more",empty:"No execution records for this conversation yet",unavailable:"Execution unavailable",pending:"Waiting for the original execution receipt",inputLimit:"Terminal input is limited to 16 KiB"},
+      terminalView:{title:"Sandbox terminal",new:"Inspect again",loading:"Reading terminal",connecting:"Connecting",reconnect:"Reconnect",connectingTerminal:"Connecting to terminal",disconnected:"Disconnected",creating:"Creating",exited:"Exited ({{code}})",closed:"Ended",unavailable:"Terminal unavailable",readonly:"Read only",control:"Take control",retry:"Retry",failed:"{{message}}",missingTerminal:"Terminal unavailable"},
+      workbench: { searchTrace: "Search loaded trajectory", recordedDuration: "Use recorded duration", noTraceMatch: "No matching records", unavailableConversation: "Conversation unavailable", code: "Code", wrap: "Wrap lines", unwrap: "Unwrap lines", footnotes: "Footnotes", uncertainSave: "Save confirmation pending", verifySave: "Check current version", dialogue: "Chat", trajectory: "Trajectory", arguments: "Arguments", result: "Result", noTrajectory: "No execution steps yet", approval: "Approval", assistantTurn: "Assistant response", modelObservation: "Model calls", reasoning: "Reasoning", files: "Files", invalidResult: "The environment returned an invalid file result", machineStatus: "{{status}}", resumeRead: "Continue observing", addTab: "Browse files", closeTab: "Close tab", compare: "Split pane", tooNarrow: "Expand the work area to split a pane", twoPanes: "Both panes are open", dock: "Dock", left: "Left", right: "Right", top: "Top", bottom: "Bottom", conversations: "Conversations", resources: "Workspace", focus: "Focus resource", split: "Show conversation and resource", closeResource: "Hide resource", resizeNavigation: "Resize navigation", resizeResource: "Resize resource", empty: "No conversations yet" },
       interaction: {
         suspendedSpace: "This space is suspended. Contact an administrator.", ownerChanged: "The workspace owner changed. Refresh before retrying.", spaceQuota: "Restoring would exceed the workspace limit. Review other spaces or your plan first.", credentialUnknown: "The rotation result is unconfirmed; the old credential may be invalid. A one-time credential cannot be recovered. Review the impact before explicitly rotating again.",
         settings: "Settings", general: "General", account: "Account and preferences", models: "Models and capabilities", connections: "Connections and channels", advanced: "Advanced",
@@ -2285,6 +2290,7 @@ export const resources = {
         shortChinese: "中文",
       },
       common: {
+        copy: "Copy", save: "Save", refresh: "Refresh",
         loadMore: "Load more",
         close: "Close",
         cancel: "Cancel",

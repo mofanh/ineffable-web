@@ -27,6 +27,8 @@ import { SettingsOverlayProvider } from "@/app/shell/settings-overlay-context"
 
 import { useWorkbenchProfile } from "@/app/dsh/workbench-profile"
 import { FrameSeats } from "@/app/dsh/frame-seats"
+import { DockActions } from "@/app/dsh/resource-actions"
+import { SessionPanel } from "@/features/chat/components/session-panel"
 import { ResourceDock } from "@/app/dsh/resource-dock"
 import { useResourceNavigation, type ResourceNavigation } from "@/app/dsh/use-resource-navigation"
 import type { ProductFrame, WorkspaceTabs } from "@/app/dsh/client-profile.js"
@@ -140,7 +142,7 @@ function WorkbenchContent({ layout, frame, dock, geometry, view, setView }: {
   }, [revealChat])
 
   const revealNewChat = useCallback(() => {
-    dock?.newDraft()
+    if (dock && !dock.newDraft()) return false
     revealChat()
     // Starting a draft is an explicit chat-only view, not a navigation away
     // from the mounted resource (which may still contain an unsaved editor).
@@ -161,6 +163,7 @@ function WorkbenchContent({ layout, frame, dock, geometry, view, setView }: {
             <header data-slot="workbench-conversation-header" className="flex h-12 shrink-0 items-center gap-1 border-b pr-3 pl-5">
               {drawer ? <SidebarTrigger aria-label={t("shell.sidebar.toggle")} title={t("shell.sidebar.toggle")} /> : null}
               <div ref={setHeaderTarget} data-slot="conversation-header-content" className="flex min-w-0 flex-1 items-center" />
+              {dock && <SessionPanel navigation={dock} />}
               {hasResource || dock ? (
                 <Button variant="ghost" size="icon-sm" onClick={openResource} aria-label={t("workbench.resources")} title={t("workbench.resources")} aria-pressed={showResource}>
                   <FolderOpenIcon />
@@ -212,9 +215,9 @@ function WorkbenchContent({ layout, frame, dock, geometry, view, setView }: {
             </div>
           </section>)
   if (frame) {
-    return <FrameSeats.Provider value={{ sidebar, main: <>{chat}{global && resource}</>, rightbar: !hasResource ? null : resource, fullscreen: resourceFocused, visible: showResource && !global }}>
+    return <DockActions.Provider value={dock ?? null}><FrameSeats.Provider value={{ sidebar, main: <>{chat}{global && resource}</>, rightbar: !hasResource ? null : resource, fullscreen: resourceFocused, visible: showResource && !global }}>
       <div data-slot="dsh-workbench" className="h-full min-h-0 w-full min-w-0">{frame.root}</div>
-    </FrameSeats.Provider>
+    </FrameSeats.Provider></DockActions.Provider>
   }
   return <>
     {sidebar}

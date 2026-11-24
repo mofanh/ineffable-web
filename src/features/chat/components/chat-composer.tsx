@@ -424,7 +424,7 @@ export function ChatComposer({
 
         {showFileMenu && trigger && <div className="flex gap-2 px-2"><Button type="button" variant={referenceSource === "files" ? "secondary" : "ghost"} size="sm" onClick={() => setReferenceSource("files")}>{t("workbench.files")}</Button><Button type="button" size="sm" variant={referenceSource === "conversations" ? "secondary" : "ghost"} onClick={() => setReferenceSource("conversations")}>{t("workbench.conversations")}</Button></div>}
         {showFileMenu && trigger && referenceSource === "conversations" && <ConversationReferenceMenu conversations={conversations} query={trigger.query} select={(id, label) => {
-          const link = "[" + label.replace(/[\[\]\r\n]/g, " ") + "](conversation://" + id + ") "
+          const link = "[" + label.replace(/[[\]\r\n]/g, " ") + "](conversation://" + id + ") "
           addReferences([], draft.text.slice(0, trigger.start) + link + draft.text.slice(trigger.end), trigger.start + link.length)
         }} />}
         {showFileMenu && referenceSource === "files" && <WorkspaceFileMenu key={scope} ref={menuRef} accessToken={accessToken!} workspaces={workspaces} currentWorkspaceId={currentWorkspaceId} query={trigger?.query ?? ""} onSelect={selectReference} />}

@@ -489,7 +489,11 @@ export type SandboxPathGrantListResponse = {
   grants: SandboxPathGrant[]
 }
 
+export type TerminalControlAction = {kind:"acquire";take_over:boolean} | {kind:"release"} | {kind:"resize";rows:number;cols:number} | {kind:"input";chars:string}
 export type SandboxFileOperation =
+  | { operation:"terminal_read"; session_id:string; cursor?:number; cursor_generation?:number; max_bytes:number; yield_time_ms:number }
+  | { operation:"terminal_stop"; session_id:string }
+  | { operation:"terminal_control"; session_id:string; controller:string; action:TerminalControlAction }
   | { operation: "list_dir"; path: string; cursor?: string; limit?: number }
   | { operation: "read_file"; path: string; offset?: number; line_byte_offset?: number; limit?: number }
   | { operation: "write_file"; path: string; content: string }

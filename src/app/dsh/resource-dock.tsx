@@ -14,6 +14,8 @@ import { PinnedWorkspaceDocumentView } from "@/features/workspace/components/pin
 import { targetOf } from "./resource-address"
 import type { ResourceNavigation } from "./use-resource-navigation"
 
+const TerminalDocument = lazy(async () => ({default:(await import("@/features/workspace/components/sandbox-terminal")).SandboxTerminal}))
+const ChildDocument = lazy(async () => ({default:(await import("@/features/chat/components/session-panel")).ChildDocument}))
 const LiveDocument = lazy(async () => ({ default: (await import("@/pages/workspace-object-editor-page")).LiveWorkspaceObjectEditor }))
 
 function DocumentPane({ tab, scope }: {tab: TabRecord; scope: string}) {
@@ -51,7 +53,9 @@ function DocumentPane({ tab, scope }: {tab: TabRecord; scope: string}) {
     return () => { stop(); node.removeEventListener("wheel", stop); node.removeEventListener("pointerdown", stop); node.removeEventListener("scrollend", save) }
   }, [anchor, scope])
   let body
-  if (target.kind === "locations") body = <FileLocations />
+  if (target.kind === "terminal") body = <TerminalDocument key={tab.contentId} environment={target.environment} session={target.session} />
+  else if (target.kind === "child") body = <ChildDocument key={tab.contentId} conversation={target.conversation} agent={target.agent} />
+  else if (target.kind === "locations") body = <FileLocations />
   else if (target.kind === "machine") body = <MachineFiles key={tab.contentId} target={target} />
   else if (target.kind === "invalid") body = <p role="status" className="p-4">{t("fileReferences.unavailable")}</p>
   else if (target.kind === "document" && target.version)
@@ -86,7 +90,7 @@ export function ResourceDock({ navigation }: { navigation: ResourceNavigation })
   const intents = useMemo<DockIntents>(() => {
     const commit = (name: string, ...args: unknown[]) => { tabs.action(name, ...args); syncUrl(true) }
     return {
-      focusTab: id => commit("focusTab", id), focusPane: id => commit("focusPane", id),
+      focusTab: id => { tabs.action("focusTab",id);syncUrl(false) }, focusPane: id => commit("focusPane", id),
       splitPane: id => commit("splitPane", id),
       addTab: paneId => { tabs.open("sidebar://files", { paneId }); syncUrl(false) },
       closeTab: id => {
