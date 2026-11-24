@@ -8,6 +8,13 @@ export async function checkDocumentAccess({ page, gateway, headers, space, conve
   })
   assert.ok(upload.ok())
   const { image } = await upload.json()
+  const thumbnail = await page.request.get(gateway + "workspace-object-versions/" + image.version_id + "/image-preview", {
+    headers: { ...headers, "X-Workspace-Id": space },
+  })
+  assert.ok(thumbnail.ok())
+  const preview = await thumbnail.body()
+  assert.equal(preview.subarray(1, 4).toString(), "PNG")
+  const thumbnailWidth = preview.readUInt32BE(16)
   const markdown = await file("embedded-" + id + ".md", "# Embedded picture\n\n![Embedded test picture](workspace://" + space + "/" + image.object_id + "/" + image.version_id + ")")
   const md = { object: markdown.object.id, version: markdown.version.id }
   const img = { object: image.object_id, version: image.version_id }
@@ -35,7 +42,7 @@ export async function checkDocumentAccess({ page, gateway, headers, space, conve
   }, { cid: conversation.id, addresses: [resource(md),resource(img)] })
   await page.reload()
   const inline = dock.locator("[data-document-markdown] img")
-  await page.waitForFunction(() => document.querySelector("[data-document-markdown] img")?.naturalWidth === 2)
+  await page.waitForFunction(width => document.querySelector("[data-document-markdown] img")?.naturalWidth === width, thumbnailWidth)
   const cached = await inline.getAttribute("src")
   assert.match(cached, /^blob:/)
   const checked = page.waitForResponse(r => new URL(r.url()).pathname.endsWith("/stat") && new URL(r.url()).searchParams.get("version_id") === markdown.version.id)
