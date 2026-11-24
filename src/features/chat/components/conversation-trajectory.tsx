@@ -29,7 +29,7 @@ type Props = {
 export function ConversationTrajectory({ entries, hasOlder, loadOlder, loading, initialLoading, accessToken, conversation, selectedRun, focus, selectRun, inspect, returnTo }: Props) {
   const { t, i18n } = useTranslation()
   const [selection, setSelection] = useState<TraceRecord | null>(null)
-  const turns = useMemo(() => trajectoryTurns(entries, n => t("workbench.trajectoryStep", { n })), [entries, t])
+  const turns = useMemo(() => trajectoryTurns(entries, n => t("workbench.trajectoryStep", { n }), status => t("trajectory.statuses." + status, { defaultValue: status })), [entries, t])
   const rows = useMemo(() => new Map(entries.map(entry => [chatEntryIdentity(entry), entry])), [entries])
   const selected = selection && rows.get(selection.row)
   const assistant = selected?.role === "assistant" ? selected : null
@@ -39,6 +39,7 @@ export function ConversationTrajectory({ entries, hasOlder, loadOlder, loading, 
       loading={loading} initialLoading={initialLoading} loadOlder={earlier} focus={focus} onSelected={setSelection} /></div>
     {selected && <div className="flex shrink-0 flex-wrap items-center gap-2 border-t px-3" data-trajectory-actions="">
       <Button size="sm" variant="ghost" onClick={() => returnTo(chatEntryIdentity(selected))}>{t("workbench.dialogue")}</Button>
+      {selection?.protocolId && <code className="select-all text-xs">{t("workbench.callId")} · {selection.protocolId}</code>}
       {assistant?.runId && accessToken && conversation && <>
         <FrozenSettings key={assistant.runId} token={accessToken} conversation={conversation} run={assistant.runId} />
         {inspect && <Button size="sm" variant="ghost" onClick={() => selectRun(selectedRun === assistant.runId ? undefined : assistant.runId!)}>{t("workbench.modelObservation")}</Button>}

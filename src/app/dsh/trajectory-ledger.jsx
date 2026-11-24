@@ -76,7 +76,7 @@ export function TrajectoryLedger({ turns, language, accessToken, hasOlder, loadi
   }
   useEffect(() => {
     if (!focus || focus === appliedFocus.current) return
-    const target = records.find(cell => cell.row === focus.row && (!focus.call || cell.callId === focus.call))
+    const target = records.find(cell => cell.row === focus.row && (!focus.call || cell.nodeId === focus.call))
     if (target) { appliedFocus.current = focus; select(target.index) }
   })
   useEffect(() => { onSelected(indexes.get(selectedIndex) ?? null) }, [onSelected, indexes, selectedIndex])

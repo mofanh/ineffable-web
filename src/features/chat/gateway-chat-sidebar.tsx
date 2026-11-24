@@ -1,7 +1,6 @@
 import { NewSessionAction } from "@/app/dsh/frame-seats"
 import { ConversationView } from "@/app/dsh/frame-seats"
 import { ChildDocument } from "./components/session-panel"
-import { ConversationTrajectory } from "./components/conversation-trajectory"
 import { pendingInputErrorKey } from "@/features/chat/model/pending-queue-presentation"
 import { acceptsRunLifecycleEvent } from "./runtime/conversation-run-reducer"
 import { removeImageFileReference } from "@/lib/workspace-file-reference"
@@ -199,6 +198,8 @@ import type {
 } from "@/lib/api/chat/gateway-events"
 import { i18n } from "@/lib/i18n/i18n"
 import { modelFailurePresentationFromEvent } from "@/features/chat/model/model-failure-presentation"
+
+const ConversationTrajectory = React.lazy(() => import("./components/conversation-trajectory").then(module => ({ default: module.ConversationTrajectory })))
 
 function formatSendErrorMessage(message: string) {
   return message.trim() === "no_available_model"
@@ -1563,7 +1564,6 @@ export function GatewayChatSidebar({
     : null
   const pendingTimelineReadRef = React.useRef<string | null>(null)
   const displayTurns = useAgentReportTurns(visibleEntries, scrollViewportRef)
-  const trajectoryEntries = React.useMemo(() => visibleEntries.slice(-renderedEntryLimit), [visibleEntries, renderedEntryLimit])
   const renderedEntries = React.useMemo(
     () => displayTurns.slice(Math.max(0, displayTurns.length - renderedEntryLimit)),
     [renderedEntryLimit, displayTurns]
@@ -4264,14 +4264,14 @@ export function GatewayChatSidebar({
         <button role="tab" aria-selected={!trajectoryOpen} className="h-full aria-selected:border-b-2 aria-selected:border-primary" onClick={() => setTrajectoryFor(null)}>{i18n.t("workbench.dialogue")}</button>
         <button role="tab" disabled={!currentConversationId} aria-selected={trajectoryOpen} className="h-full aria-selected:border-b-2 aria-selected:border-primary" onClick={() => { setTrajectoryFor(currentConversationId); window.dispatchEvent(new Event("ineffable:trajectory-open")) }}>{i18n.t("workbench.trajectory")}</button>
       </div>}
-      {trajectoryOpen && <ConversationView id="trajectory">{childView && childView.conversation===currentConversationId && <div className="max-h-[40%] overflow-auto border-b"><button type="button" className="float-right m-2" aria-label={i18n.t("common.close")} onClick={()=>setChildView(null)}>×</button><ChildDocument conversation={childView.conversation} agent={childView.agent} /></div>}<ConversationTrajectory key={currentConversationId ?? "draft"} initialLoading={isLoadingMessages && !trajectoryEntries.length} entries={trajectoryEntries} focus={trajectoryFocus?.conversation === currentConversationId ? trajectoryFocus ?? undefined : undefined} hasOlder={visibleEntries.length > renderedEntryLimit || hasOlderMessages} loading={isLoadingOlderEntries} loadOlder={() => {
-          if (visibleEntries.length <= renderedEntryLimit) return loadOlderConversationMessagesPage()
+      {trajectoryOpen && <ConversationView id="trajectory">{childView && childView.conversation===currentConversationId && <div className="max-h-[40%] overflow-auto border-b"><button type="button" className="float-right m-2" aria-label={i18n.t("common.close")} onClick={()=>setChildView(null)}>×</button><ChildDocument conversation={childView.conversation} agent={childView.agent} /></div>}<React.Suspense fallback={<p role="status">{i18n.t("common.loading")}</p>}><ConversationTrajectory key={currentConversationId ?? "draft"} initialLoading={isLoadingMessages && !renderedEntries.length} entries={renderedEntries} focus={trajectoryFocus?.conversation === currentConversationId ? trajectoryFocus ?? undefined : undefined} hasOlder={hasOlderEntries} loading={isLoadingOlderEntries} loadOlder={() => {
+          if (!hasHiddenLoadedEntries) return loadOlderConversationMessagesPage()
           setRenderedEntryLimit(n => n + RENDERED_ENTRY_INCREMENT)
           return true
         }}
         accessToken={accessToken} conversation={currentConversationId} inspect={canInspectRun} selectedRun={inspectedRun?.runId}
         selectRun={id => setInspectedRun(id && currentConversationId ? { conversationId: currentConversationId, runId: id } : null)}
-        returnTo={key => { pendingJump.current = key; setTrajectoryFor(null) }} /></ConversationView>}
+        returnTo={key => { pendingJump.current = key; setTrajectoryFor(null) }} /></React.Suspense></ConversationView>}
       <ConversationView id="chat"><div hidden={trajectoryOpen} className={trajectoryOpen ? "hidden" : "flex min-h-0 flex-1 flex-col"}>
       <SidebarContent className={workbench ? "overflow-hidden bg-background" : "overflow-hidden bg-sidebar/50"}>
         <ChatScrollBody

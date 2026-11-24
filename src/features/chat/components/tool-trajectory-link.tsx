@@ -7,5 +7,5 @@ export const ToolTrajectoryLink = createContext<((id: string) => void) | null>(n
 export function InspectToolCall({ id }: { id: string }) {
   const inspect = useContext(ToolTrajectoryLink)
   const { t } = useTranslation()
-  return inspect && <Button size="sm" variant="ghost" onClick={() => inspect(id)}>{t("trajectory.open")}</Button>
+  return inspect && <Button size="sm" variant="ghost" onClick={() => inspect(id)}>{t("workbench.inspectTrajectory")}</Button>
 }

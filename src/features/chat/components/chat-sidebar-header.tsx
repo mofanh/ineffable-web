@@ -1,4 +1,3 @@
-import { DshSessionList } from "@/app/dsh/sidebar"
 import { NewSessionAction } from "@/app/dsh/frame-seats"
 import * as React from "react"
 import { createPortal } from "react-dom"
@@ -30,6 +29,8 @@ import {
   RefreshCcwIcon,
   SearchIcon,
 } from "lucide-react"
+
+const DshSessionList = React.lazy(() => import("@/app/dsh/sidebar").then(module => ({ default: module.DshSessionList })))
 
 type ChatSidebarHeaderProps = {
   headerTarget?: HTMLElement | null
@@ -167,7 +168,7 @@ export function ConversationNavigation({
   const searchButtonRef = React.useRef<HTMLButtonElement>(null)
   const filtered = conversations.filter(item => item.title.toLowerCase().includes(query.trim().toLowerCase()))
   const dsh = React.useContext(NewSessionAction)
-  if (dsh) return <DshSessionList selected={selectedConversationId} items={conversations} onSelect={onSelectConversation} onRefresh={onRefreshConversations} />
+  if (dsh) return <React.Suspense fallback={null}><DshSessionList selected={selectedConversationId} items={conversations} onSelect={onSelectConversation} onRefresh={onRefreshConversations} /></React.Suspense>
   const newChat = <Button variant="ghost" aria-label={t("chat.header.newChat")} title={t("chat.header.newChat")} className="h-[38px] w-full min-w-0 justify-start gap-1.5 px-2 group-data-[collapsible=icon]:size-8 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:p-0" onClick={onStartNewChat}><PlusIcon className="size-4" /><span className="group-data-[collapsible=icon]:hidden">{t("chat.header.newChat")}</span></Button>
   return <>
     {actionsTarget ? createPortal(newChat, actionsTarget) : newChat}

@@ -8,8 +8,10 @@ Reference checkout remote: https://github.com/mofanh/deepseek-harness
 The workbench redesign derives presentation geometry and interaction structure
 from the following upstream source families. Actual adaptation locations are
 recorded with the implementation stages in source comments and this notice.
-The DSH workbench build includes the pinned AppFrame, slot renderer, resource
-and right-sidebar controllers, dock model, and Typert Host dispatcher. The
+The DSH workbench build includes the pinned AppFrame, slot renderer, SidebarRoot,
+SessionNodeItem, trajectory toolbar, timeline and record inspector, resource and
+right-sidebar controllers, dock model, and Typert Host dispatcher. The small
+vendor/trajectory-status.patch adds Gateway run states to the native inspector. The
 source archive and its SHA-256 and per-package inventory are tracked in
 vendor/dsh-source.json. Cordis, Cosmokit and Schemastery in that archive
 are Copyright (c) 2021-present Shigma and licensed under the MIT terms below.
@@ -56,7 +58,7 @@ Implemented adaptation inventory:
   and ConversationRoot.module.css
   -> src/app/app-shell.tsx, src/features/chat/components/chat-sidebar-header.tsx:
      title-first, grouped actions and aligned resource chrome. A single 48px row
-     replaces duplicate toolbars; no fictitious trace tabs or DSH session runtime.
+     provides the title and actions above the conversation and trajectory tabs.
 
 MIT License
 

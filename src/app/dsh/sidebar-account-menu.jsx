@@ -18,7 +18,7 @@ export function SidebarAccountMenu({ wide, closeDrawer }) {
   const [open, setOpen] = useState(false)
   const invitations = useApiResource({ enabled: !!accessToken, cacheKey: ["workspace-invitations", currentSessionId],
     load: useCallback(() => listIncomingWorkspaceInvitations(accessToken), [accessToken]) })
-  const pending = invitations.data?.invitations.filter(invite => invite.status === "pending").length ?? 0
+  const pending = invitations.data?.invitations.filter(item => item.invitation.status === "pending").length ?? 0
   const label = currentUser?.display_name || currentUser?.email || t("sidebar.account.fallbackUser")
   const items = [
     { id: "settings", label: t("interaction.settings"), icon: <Settings size={16} /> },

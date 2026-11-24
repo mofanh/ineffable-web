@@ -1,4 +1,6 @@
 import assert from "node:assert/strict"
+import { trajectoryTurns } from "../src/features/chat/model/trajectory-records.ts"
+import { chatEntryIdentity } from "../src/features/chat/gateway-chat-types.ts"
 import { mapConversationMessagesToEntries } from "../src/features/chat/model/chat-history.ts"
 import { isAgentReportInput, needsReportSource, projectAgentReportTurns } from "../src/features/chat/model/agent-report-turns.ts"
 import { bindAssistantToHumanBoundary } from "../src/features/chat/model/human-input-timeline.ts"
@@ -33,6 +35,17 @@ assert.equal(human.content,envelope,"identical human wording stays a human messa
 assert.equal(isAgentReportInput(human),false)
 assert.equal(turn.reportTurn.length,5)
 assert.equal(assistantAnswerText(turn),"answer 6")
+const trace = list => trajectoryTurns(projectAgentReportTurns(list), String, String)
+const [exchange] = trace(rows)
+assert.equal(trace(rows).length, 1)
+const cells = exchange.groups.flatMap(group => group.cells)
+assert.deepEqual(cells.map(cell => cell.previewMarkdown), [envelope, "answer 4", "report 2", "answer 5", "report 3", "answer 6"])
+assert.deepEqual(cells.slice(1).map(cell => cell.row), Array(5).fill(chatEntryIdentity(turn)))
+assert.equal(trace(page([question, input(2, false)])).length, 1, "a persisted guided input continues the same human turn")
+for (const [outcome, expected] of Object.entries({ failed: "error", cancelled: "cancelled", awaiting_human: "waiting", suspended: "waiting", streaming: "running" })) {
+  const record = trace(page([question, { ...prefix, run_status: outcome }]))[0].groups.at(-1).cells[0]
+  assert.deepEqual(record.status, { state: expected, label: outcome }, "restored partial answer must show its actual run state")
+}
 const cache = new WebNodeProjectionCache()
 const nodes = cache.project(turn.pane,{streaming:false,canRespondToUserInput:false},undefined,turn.reportTurn)
 assert.deepEqual(nodes.map(n=>n.payload.content),["answer 4","report 2","answer 5","report 3","answer 6"])

@@ -1,4 +1,4 @@
-import { Fragment, Suspense, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
+import { Fragment, Suspense, lazy, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import type { CSSProperties, Dispatch, SetStateAction } from "react"
 import type { TFunction } from "i18next"
 import type { Workspace } from "@/features/workspace/api/workspace-api"
@@ -27,7 +27,6 @@ import { SettingsOverlayProvider } from "@/app/shell/settings-overlay-context"
 
 import { useWorkbenchProfile } from "@/app/dsh/workbench-profile"
 import { FrameSeats, NewSessionAction, type SidebarGeometry } from "@/app/dsh/frame-seats"
-import { DshSidebar } from "@/app/dsh/sidebar"
 import { DockActions } from "@/app/dsh/resource-actions"
 import { SessionPanel } from "@/features/chat/components/session-panel"
 import { ResourceDock } from "@/app/dsh/resource-dock"
@@ -38,6 +37,7 @@ type Geometry = { width: number; drawer: boolean; columns: { sidebar: number; ri
 type WorkbenchView = { navigationKey: string; open: boolean; focused: boolean }
 
 const NavigationSidebar = memo(AppSidebar)
+const DshSidebar = lazy(() => import("@/app/dsh/sidebar").then(module => ({ default: module.DshSidebar })))
 
 export function AppShell() {
   const { frame, tabs } = useWorkbenchProfile()
@@ -221,7 +221,7 @@ function WorkbenchContent({ layout, frame, dock, geometry, view, setView }: {
           </section>)
   if (frame) {
     return <DockActions.Provider value={dock ?? null}><NewSessionAction.Provider value={newSessionAction}><FrameSeats.Provider value={{ sidebar: (geometry: SidebarGeometry) =>
-      <DshSidebar {...geometry} toggleSidebar={frame.toggleSidebar} startSession={() => newSessionAction.current?.()}>{conversationSlot}</DshSidebar>, main: <>{chat}{global && resource}</>, rightbar: global || !hasResource ? null : resource, fullscreen: resourceFocused, visible: showResource && !global }}>
+      <Suspense fallback={null}><DshSidebar {...geometry} toggleSidebar={frame.toggleSidebar} startSession={() => newSessionAction.current?.()}>{conversationSlot}</DshSidebar></Suspense>, main: <>{chat}{global && resource}</>, rightbar: global || !hasResource ? null : resource, fullscreen: resourceFocused, visible: showResource && !global }}>
       <div data-slot="dsh-workbench" className="h-full min-h-0 w-full min-w-0">{frame.root}</div>
     </FrameSeats.Provider></NewSessionAction.Provider></DockActions.Provider>
   }
