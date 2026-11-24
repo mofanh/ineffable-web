@@ -272,15 +272,13 @@ export function WorkspaceObjectEditorPage() {
   const [params] = useSearchParams()
   const { currentSessionId } = useAuthSession()
   const versions = params.getAll("version")
-  if (versions.length === 0) return <LiveWorkspaceObjectEditor />
+  if (versions.length === 0) return <LiveWorkspaceObjectEditor workspaceId={workspaceId} objectId={objectId} directoryParams={params} />
   const ref = versions.length === 1 ? parseReferenceUri(`workspace://${workspaceId}/${objectId}/${versions[0]}`) : null
   return <PinnedWorkspaceDocumentView key={JSON.stringify([currentSessionId, workspaceId, objectId, versions])} file={ref} />
 }
 
-function LiveWorkspaceObjectEditor() {
+export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryParams }: { workspaceId?: string; objectId?: string; directoryParams: URLSearchParams }) {
   const { t } = useTranslation()
-  const { workspaceId, objectId } = useParams()
-  const [directoryParams] = useSearchParams()
   const directoryPath = directoryParams.get("path") ?? ""
   const navigate = useNavigate()
   const { setHeaderContent } = useAppHeader()
@@ -1263,7 +1261,7 @@ function LiveWorkspaceObjectEditor() {
     return (
       <section className="space-y-4 px-4 py-6 sm:px-8">
         {directoryParams.has("path") || directoryParams.has("cursor") ? (
-          <WorkspaceDirectory workspaceId={workspaceId} notice={!canWrite && <Notice>{t(access.workspace.status === "archived" ? "workspaceLifecycle.readOnly" : "interaction.readOnly")}</Notice>} />
+          <WorkspaceDirectory workspaceId={workspaceId} directoryParams={directoryParams} notice={!canWrite && <Notice>{t(access.workspace.status === "archived" ? "workspaceLifecycle.readOnly" : "interaction.readOnly")}</Notice>} />
         ) : (
           <>
             {!canWrite && <Notice>{t(access.workspace.status === "archived" ? "workspaceLifecycle.readOnly" : "interaction.readOnly")}</Notice>}

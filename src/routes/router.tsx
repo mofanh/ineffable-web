@@ -218,6 +218,8 @@ export const router = createBrowserRouter([
         path: "workspace/:workspaceId/objects/:objectId?",
         element: <WorkspaceObjectEditorPage />,
       },
+      { path: "files", element: null },
+      { path: "files/machines/:environment", element: null },
       { path: "team-spaces", element: <TeamWorkspaceDirectoryPage /> },
       { path: "team-spaces/archived", element: <Navigate to="/team-spaces?status=archived" replace /> },
       {

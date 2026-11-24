@@ -5,7 +5,7 @@ import { defineConfig } from "vite"
 import { dshSources } from "./scripts/dsh-sources.mjs"
 
 const sources = dshSources(__dirname)
-const clientSources = Object.entries(sources).filter(([name]) => name.startsWith("@deepseek-ai/dsh-client-") || name.endsWith("util-crypto") || ["@deepseek-ai/cordis", "@deepseek-ai/cosmokit"].includes(name))
+const clientSources = Object.entries(sources).filter(([name]) => name.startsWith("@deepseek-ai/dsh-client-") || name.includes("/dsh-util-") || ["@deepseek-ai/cordis", "@deepseek-ai/cosmokit"].includes(name))
 
 
 // https://vite.dev/config/
@@ -26,7 +26,8 @@ export default defineConfig({
   },
   resolve: {
     alias: [
-      { find: /^@deepseek-ai\/dsh-client-ui-dockkit$/, replacement: path.resolve(__dirname, "src/app/dsh/dock-engine.js") },
+      { find: /^@deepseek-ai\/dsh-client-ui-dockkit$/, replacement: path.join(sources["@deepseek-ai/dsh-client-ui-dockkit"], "index.ts") },
+      { find: /^@deepseek-ai\/dsh-client-ui-primitives$/, replacement: path.resolve(__dirname, "src/app/dsh/document-primitives.js") },
       ...clientSources.flatMap(([name, dir]) => [
         { find: new RegExp("^" + name + "/src/(.*)$"), replacement: dir + "/$1" },
         { find: new RegExp("^" + name + "$"), replacement: path.join(dir, "index.ts") },

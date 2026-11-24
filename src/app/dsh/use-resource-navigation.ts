@@ -1,0 +1,85 @@
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react"
+import { useLocation, useNavigate } from "react-router-dom"
+import { useAuthSession, useConversationSession } from "@/features/auth/app-session"
+import type { WorkspaceTabs } from "./client-profile.js"
+import { fileAddress, filePath, fileTarget, targetOf } from "./resource-address"
+
+export function useResourceNavigation(tabs: WorkspaceTabs) {
+  const location = useLocation()
+  const navigate = useNavigate()
+  const { currentUser, currentSessionId } = useAuthSession()
+  const { currentConversationId } = useConversationSession()
+  const prefix = "ineffable." + encodeURIComponent(currentUser!.id) + "."
+  const [draft, setDraft] = useState(() => crypto.randomUUID())
+  const scope = prefix + (currentConversationId ? "conversation." + currentConversationId : "draft." + draft)
+  const layout = useSyncExternalStore(tabs.subscribe, tabs.getSnapshot)
+  const last = useRef<{ key: string; scope: string } | null>(null)
+  const committed = useRef<{ from: string; url: string } | null>(null)
+  const syncUrl = useCallback((replace: boolean) => {
+    const active = tabs.active()
+    const url = active && tabs.getSnapshot()?.expanded ? filePath(targetOf(active.contentId)) : "/chat"
+    if (url === location.pathname + location.search) return
+    committed.current = { from: location.key, url }
+    void navigate(url, { replace })
+  }, [location.key, location.pathname, location.search, navigate, tabs])
+  useLayoutEffect(() => {
+    const previous = last.current
+    if (previous?.scope === scope && previous.key === location.key) return
+    const changedScope = previous && previous.scope !== scope
+    last.current = { key: location.key, scope }
+    tabs.select(scope, !currentConversationId)
+    const target = fileTarget(location.pathname, location.search)
+    if (changedScope && previous.key === location.key) {
+      if (target || location.pathname === "/chat") syncUrl(true)
+      return
+    }
+    const owned = committed.current
+    committed.current = null
+    if (owned?.from === previous?.key && owned?.url === location.pathname + location.search) return
+    if (target) {
+      const address = fileAddress(target)
+      const active = tabs.active()
+      // All directories are browsed in the Files tab. Documents keep independent identities.
+      const navigator = active && ["files", "guide"].includes(active.kind) && ["workspace", "locations", "machine"].includes(target.kind)
+        && (target.kind !== "machine" || target.directory)
+      tabs.open(address, navigator ? { replaceTab: active.id } : undefined)
+    } else if (location.pathname === "/chat") {
+      if (previous && !changedScope) tabs.action("setExpanded", false)
+      else if (tabs.getSnapshot()?.expanded) syncUrl(true)
+    }
+  }, [tabs, scope, currentConversationId, location, syncUrl])
+
+  useEffect(() => {
+    function promote(e: Event) {
+      const data = (e as CustomEvent<{ sessionId: string; draft: string; conversationId: string }>).detail
+      if (data.sessionId === currentSessionId && data.draft === draft) tabs.promote(prefix + "draft." + draft, prefix + "conversation." + data.conversationId)
+    }
+    function capture(e: Event) {
+      if (!currentConversationId) (e as CustomEvent<{ draft?: string }>).detail.draft = draft
+    }
+    function endLogin(e: Event) {
+      if ((e as CustomEvent).detail !== currentSessionId) return
+      tabs.discard(scope)
+      try {
+        for (const key of Object.keys(localStorage)) {
+          if (key.startsWith("dsh.sidebar-right.v1." + prefix) || key.startsWith("ineffable.read." + prefix)) localStorage.removeItem(key)
+        }
+      } catch { /* Storage is optional. */ }
+    }
+    window.addEventListener("ineffable:session-ended", endLogin)
+    window.addEventListener("ineffable:draft:accepted", promote)
+    window.addEventListener("ineffable:draft:capture", capture)
+    return () => { window.removeEventListener("ineffable:session-ended", endLogin); window.removeEventListener("ineffable:draft:accepted", promote); window.removeEventListener("ineffable:draft:capture", capture) }
+  }, [tabs, draft, currentConversationId, currentSessionId, prefix, scope])
+  const newDraft = () => {
+    tabs.discard(prefix + "draft." + draft)
+    setDraft(crypto.randomUUID())
+  }
+  const reveal = () => {
+    if (!tabs.active()) void navigate("/files")
+    else { tabs.action("setExpanded", true); syncUrl(false) }
+  }
+  const hide = () => { tabs.action("setExpanded", false); syncUrl(false) }
+  return { tabs, scope, layout, syncUrl, newDraft, reveal, hide }
+}
+export type ResourceNavigation = ReturnType<typeof useResourceNavigation>

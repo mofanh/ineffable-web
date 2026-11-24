@@ -3626,6 +3626,8 @@ export function GatewayChatSidebar({
       && runtimePreferenceRevisionRef.current === submissionPreferenceRevision
     setIsSubmittingInput(true)
 
+    const resourceDraft: { draft?: string } = {}
+    if (!submissionConversationId) window.dispatchEvent(new CustomEvent("ineffable:draft:capture", { detail: resourceDraft }))
     let targetConversationId = submissionConversationId
     if (!targetConversationId) {
       try {
@@ -3704,6 +3706,9 @@ export function GatewayChatSidebar({
         return
       }
       accepted = true
+      if (resourceDraft.draft && isCurrentSubmission()) window.dispatchEvent(new CustomEvent("ineffable:draft:accepted", {
+        detail: { sessionId: submissionOwner.session, conversationId: targetConversationId, draft: resourceDraft.draft },
+      }))
       releaseSubmission()
       if (ownsSession() && typeof window !== "undefined") {
         if (commitSelection) {

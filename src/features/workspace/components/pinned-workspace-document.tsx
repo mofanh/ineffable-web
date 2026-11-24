@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next"
 import type { Resources } from "@deepseek-ai/dsh-client-resources/client"
 import { useWorkbenchProfile } from "@/app/dsh/workbench-profile"
 import { Button } from "@/components/ui/button"
-import { useAuthSession, useConversationSession } from "@/features/auth/app-session"
+import { useAuthSession } from "@/features/auth/app-session"
 import { normalizeAppError } from "@/lib/app/api-errors"
 import { workspaceDocumentPage, type WorkspaceFileReference } from "@/lib/workspace-file-reference"
 import { refreshWorkspaceDocument, workspaceDocumentAddress, type WorkspaceDocumentValue } from "../api/workspace-resource-provider"
@@ -19,21 +19,10 @@ export function PinnedWorkspaceDocumentView({ file }: { file: WorkspaceFileRefer
 }
 
 function VersionReader({ file }: { file: WorkspaceFileReference }) {
-  const { t } = useTranslation()
-  const { resources, tabs } = useWorkbenchProfile()
-  const { currentConversationId } = useConversationSession()
+  const { resources } = useWorkbenchProfile()
   const address = workspaceDocumentAddress(file)
-  const scope = currentConversationId ?? "draft"
-  const direct = React.useMemo(() => tabs ? null : resources.source(address), [resources, tabs, address])
-  const [active, setActive] = React.useState<{ scope: string; address: string; source: ReturnType<Resources["source"]> } | null>(null)
-  React.useLayoutEffect(() => {
-    if (!tabs) return
-    const opened = tabs.open(scope, address)
-    setActive({ scope, address, source: opened.source })
-    return opened.release
-  }, [tabs, scope, address])
-  const source = active?.scope === scope && active.address === address ? active.source : direct
-  return source ? <VersionContent key={scope + address} file={file} source={source} /> : <p role="status" className="p-4">{t("common.loading")}</p>
+  const source = React.useMemo(() => resources.source(address), [resources, address])
+  return <VersionContent key={address} file={file} source={source} />
 }
 
 function VersionContent({ file, source }: { file: WorkspaceFileReference; source: ReturnType<Resources["source"]> }) {

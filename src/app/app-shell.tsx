@@ -27,7 +27,9 @@ import { SettingsOverlayProvider } from "@/app/shell/settings-overlay-context"
 
 import { useWorkbenchProfile } from "@/app/dsh/workbench-profile"
 import { FrameSeats } from "@/app/dsh/frame-seats"
-import type { ProductFrame } from "@/app/dsh/client-profile.js"
+import { ResourceDock } from "@/app/dsh/resource-dock"
+import { useResourceNavigation, type ResourceNavigation } from "@/app/dsh/use-resource-navigation"
+import type { ProductFrame, WorkspaceTabs } from "@/app/dsh/client-profile.js"
 
 type Geometry = { width: number; drawer: boolean; columns: { sidebar: number; right: number }; navigationExpanded: boolean }
 type WorkbenchView = { navigationKey: string; open: boolean; focused: boolean }
@@ -35,9 +37,9 @@ type WorkbenchView = { navigationKey: string; open: boolean; focused: boolean }
 const NavigationSidebar = memo(AppSidebar)
 
 export function AppShell() {
-  const { frame } = useWorkbenchProfile()
+  const { frame, tabs } = useWorkbenchProfile()
   return <AppHeaderProvider><SettingsOverlayProvider>
-    {frame ? <DshShell frame={frame} /> : <RoutedShell />}
+    {frame && tabs ? <DshShell frame={frame} tabs={tabs} /> : <RoutedShell />}
   </SettingsOverlayProvider></AppHeaderProvider>
 }
 
@@ -69,7 +71,8 @@ function RoutedShell() {
   )
 }
 
-function DshShell({ frame }: { frame: ProductFrame }) {
+function DshShell({ frame, tabs }: { frame: ProductFrame; tabs: WorkspaceTabs }) {
+  const dock = useResourceNavigation(tabs)
   const state = useSyncExternalStore(frame.subscribe, frame.getSnapshot)
   const { width, open, drawer, columns } = frame.geometry(state)
   const { view, setView } = useWorkbenchView()
@@ -78,11 +81,12 @@ function DshShell({ frame }: { frame: ProductFrame }) {
   useLayoutEffect(() => frame.selectSession(currentConversationId, title), [frame, currentConversationId, title])
   const setOpen = (next: boolean) => { if (next !== open) frame.toggleSidebar() }
   return <SidebarProvider compact={false} open={open} onOpenChange={setOpen} persistCookie={false} className="relative h-svh min-h-0 overflow-hidden">
-    <WorkbenchContent frame={frame} geometry={{ width, drawer, navigationExpanded: open, columns: { sidebar: columns.sidebar, right: columns.rightbar } }} view={view} setView={setView} />
+    <WorkbenchContent frame={frame} dock={dock} geometry={{ width, drawer, navigationExpanded: open, columns: { sidebar: columns.sidebar, right: columns.rightbar } }} view={view} setView={setView} />
   </SidebarProvider>
 }
 
-function WorkbenchContent({ layout, frame, geometry, view, setView }: {
+function WorkbenchContent({ layout, frame, dock, geometry, view, setView }: {
+  dock?: ResourceNavigation
   layout?: ReturnType<typeof useWorkbenchLayout>; frame?: ProductFrame; geometry: Geometry
   view: WorkbenchView; setView: Dispatch<SetStateAction<WorkbenchView>>
 }) {
@@ -105,11 +109,11 @@ function WorkbenchContent({ layout, frame, geometry, view, setView }: {
   const conversationActionsSlot = useMemo(() => <div ref={setNavigationActionsTarget} data-slot="conversation-navigation-actions" className="shrink-0 pb-2 group-data-[collapsible=icon]:flex group-data-[collapsible=icon]:justify-center" />, [])
   // Panel preferences are local view state, never conversation/run ownership.
   // A new deep link opens its resource; hiding/focusing keeps the Outlet mounted.
-  const hasResource = kind === "resource"
+  const hasResource = dock ? !!dock.layout?.expanded || !!dock.layout?.floats.length : kind === "resource"
   const global = kind === "global"
-  const resourceOpen = hasResource && (view.navigationKey !== navigationKey || view.open)
+  const resourceOpen = dock ? !!dock.layout?.expanded || !!dock.layout?.floats.length : hasResource && (view.navigationKey !== navigationKey || view.open)
   const compact = columns.right === 0
-  const resourceFocused = resourceOpen && (compact || (view.navigationKey === navigationKey && view.focused))
+  const resourceFocused = resourceOpen && (compact || (dock ? dock.layout?.mode === "fullscreen" : view.navigationKey === navigationKey && view.focused))
   // Preserve the interacted surface and its portals when side-by-side space disappears.
   const [compactChat, setCompactChat] = useState<string | null>(null)
   const [compactNavigationKey, setCompactNavigationKey] = useState(navigationKey)
@@ -136,13 +140,15 @@ function WorkbenchContent({ layout, frame, geometry, view, setView }: {
   }, [revealChat])
 
   const revealNewChat = useCallback(() => {
+    dock?.newDraft()
     revealChat()
     // Starting a draft is an explicit chat-only view, not a navigation away
     // from the mounted resource (which may still contain an unsaved editor).
     setView({ navigationKey, open: false, focused: false })
-  }, [navigationKey, revealChat, setView])
+  }, [navigationKey, revealChat, setView, dock])
 
   function openResource() {
+    if (dock) dock.reveal()
     setCompactChat(null)
     setView({ navigationKey, open: true, focused: false })
   }
@@ -150,12 +156,12 @@ function WorkbenchContent({ layout, frame, geometry, view, setView }: {
   useLayoutEffect(() => {
     frame?.showRightbar(showResource && !global, resourceFocused)
   }, [frame, showResource, global, resourceFocused])
-  const sidebar = <NavigationSidebar collapsible={frame ? "none" : "icon"} actions={conversationActionsSlot}>{conversationSlot}</NavigationSidebar>
+  const sidebar = <NavigationSidebar locationsInFiles={!!dock} collapsible={frame ? "none" : "icon"} actions={conversationActionsSlot}>{conversationSlot}</NavigationSidebar>
   const chat = (<section aria-label={t("workbench.conversations")} data-slot="chat-workbench" onPointerDownCapture={() => setCompactChat(navigationKey)} onFocusCapture={() => setCompactChat(navigationKey)} className={cn("min-h-0 min-w-0 flex-1 flex-col", showChat ? "flex" : "hidden")}>
             <header data-slot="workbench-conversation-header" className="flex h-12 shrink-0 items-center gap-1 border-b pr-3 pl-5">
               {drawer ? <SidebarTrigger aria-label={t("shell.sidebar.toggle")} title={t("shell.sidebar.toggle")} /> : null}
               <div ref={setHeaderTarget} data-slot="conversation-header-content" className="flex min-w-0 flex-1 items-center" />
-              {hasResource ? (
+              {hasResource || dock ? (
                 <Button variant="ghost" size="icon-sm" onClick={openResource} aria-label={t("workbench.resources")} title={t("workbench.resources")} aria-pressed={showResource}>
                   <FolderOpenIcon />
                 </Button>
@@ -196,13 +202,13 @@ function WorkbenchContent({ layout, frame, geometry, view, setView }: {
                 )}
               </div>
               {headerContent?.trailing}
-              {hasResource && !compact ? <Button variant="ghost" size="icon-sm" onClick={() => setView({ navigationKey, open: true, focused: !resourceFocused })} aria-label={t(resourceFocused ? "workbench.split" : "workbench.focus")} title={t(resourceFocused ? "workbench.split" : "workbench.focus")}>
+              {hasResource && !compact ? <Button variant="ghost" size="icon-sm" onClick={() => dock ? dock.tabs.action("setMode", resourceFocused ? "push" : "fullscreen") : setView({ navigationKey, open: true, focused: !resourceFocused })} aria-label={t(resourceFocused ? "workbench.split" : "workbench.focus")} title={t(resourceFocused ? "workbench.split" : "workbench.focus")}>
                 {resourceFocused ? <Minimize2Icon /> : <Maximize2Icon />}
               </Button> : null}
-              {hasResource ? <Button variant="ghost" size="icon-sm" onClick={() => setView({ navigationKey, open: false, focused: false })} aria-label={t("workbench.closeResource")} title={t("workbench.closeResource")}><XIcon /></Button> : null}
+              {hasResource ? <Button variant="ghost" size="icon-sm" onClick={() => dock ? dock.hide() : setView({ navigationKey, open: false, focused: false })} aria-label={t("workbench.closeResource")} title={t("workbench.closeResource")}><XIcon /></Button> : null}
             </header>
             <div className="min-h-0 min-w-0 flex-1 overflow-auto">
-              <Suspense fallback={<RouteLoading />}><Outlet /></Suspense>
+              {dock && !global ? <ResourceDock navigation={dock} /> : <Suspense fallback={<RouteLoading />}><Outlet /></Suspense>}
             </div>
           </section>)
   if (frame) {

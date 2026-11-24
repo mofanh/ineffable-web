@@ -1,7 +1,7 @@
 {
   "revision": "2e39e70496aa02986ca6a820c5d497e816b69d7e",
   "archive": "dsh-workbench-2e39e704.tar.gz",
-  "sha256": "7c65bd8030b9cf464bd0011e4dd31491622f28fdefb91e2721d6486ca2d880b6",
+  "sha256": "80dd7953db693aa304c364829fa7b0263767e7001d146f0c78ce860ecc1740c5",
   "licenses": [
     "LICENSE",
     "vendor/cordis/LICENSE",
@@ -28,6 +28,10 @@
     "@deepseek-ai/dsh-timeout": "packages/util/timeout/src",
     "@deepseek-ai/cordis": "vendor/cordis/src",
     "@deepseek-ai/cosmokit": "vendor/cosmokit/src",
-    "@deepseek-ai/schemastery": "vendor/schemastery/src"
+    "@deepseek-ai/schemastery": "vendor/schemastery/src",
+    "@deepseek-ai/dsh-client-ui-primitives": "packages/client/ui-primitives/src",
+    "@deepseek-ai/dsh-client-ui-sidebar-documentpreview": "packages/client/ui-sidebar-documentpreview/src",
+    "@deepseek-ai/dsh-util-code-language": "packages/util/code-language/src",
+    "@deepseek-ai/dsh-util-workspace-path": "packages/util/workspace-path/src"
   }
 }

@@ -1,0 +1,97 @@
+import { lazy, Suspense, useCallback, useLayoutEffect, useMemo, useRef } from "react"
+import { useTranslation } from "react-i18next"
+import { Link } from "react-router-dom"
+import { DockSurface, FloatLayer, dockPaneIds, type DockIntents, type DockLabels, type TabRecord } from "@deepseek-ai/dsh-client-ui-dockkit"
+import { AppHeaderProvider, useAppHeader } from "@/app/shell/app-header-context"
+import { RouteLoading } from "@/components/app/route-loading"
+import { FileLocations, MachineFiles } from "@/features/workspace/components/workbench-files"
+import { PinnedWorkspaceDocumentView } from "@/features/workspace/components/pinned-workspace-document"
+import { targetOf } from "./resource-address"
+import type { ResourceNavigation } from "./use-resource-navigation"
+
+const LiveDocument = lazy(async () => ({ default: (await import("@/pages/workspace-object-editor-page")).LiveWorkspaceObjectEditor }))
+
+function DocumentPane({ tab, scope }: {tab: TabRecord; scope: string}) {
+  const { t } = useTranslation()
+  const { headerContent } = useAppHeader()
+  const target = useMemo(() => targetOf(tab.contentId), [tab.contentId])
+  const directory = useMemo(() => {
+    const params = new URLSearchParams()
+    if (target.kind === "workspace") {
+      if (target.path) params.set("path", target.path)
+      if (target.cursor) params.set("cursor", target.cursor)
+    }
+    return params
+  }, [target])
+  const scroll = useRef<HTMLDivElement>(null)
+  const anchor = "ineffable.read." + scope + "." + tab.id
+  useLayoutEffect(() => {
+    const node = scroll.current
+    if (!node) return
+    let position = 0
+    if (!scope.includes(".draft.")) {
+      try { position = Number(localStorage.getItem(anchor)) || 0 } catch { /* private mode */ }
+    }
+    // Content may still be loading. Restore once it has enough height, and stop on user intent.
+    const restore = () => { if (node.scrollHeight > position) node.scrollTop = position }
+    const observer = new ResizeObserver(restore)
+    if (node.firstElementChild) observer.observe(node.firstElementChild)
+    restore()
+    const stop = () => observer.disconnect()
+    const save = () => {
+      if (!scope.includes(".draft.")) try { localStorage.setItem(anchor, String(node.scrollTop)) } catch { /* storage unavailable */ }
+    }
+    node.addEventListener("wheel", stop, { passive: true }); node.addEventListener("pointerdown", stop)
+    node.addEventListener("scrollend", save)
+    return () => { stop(); node.removeEventListener("wheel", stop); node.removeEventListener("pointerdown", stop); node.removeEventListener("scrollend", save) }
+  }, [anchor, scope])
+  let body
+  if (target.kind === "locations") body = <FileLocations />
+  else if (target.kind === "machine") body = <MachineFiles key={tab.contentId} target={target} />
+  else if (target.kind === "invalid") body = <p role="status" className="p-4">{t("fileReferences.unavailable")}</p>
+  else if (target.kind === "document" && target.version)
+    body = <PinnedWorkspaceDocumentView file={{ workspaceId: target.workspace, objectId: target.object, versionId: target.version, label: "" }} />
+  else body = <LiveDocument workspaceId={target.workspace} objectId={target.kind === "document" ? target.object : undefined} directoryParams={directory} />
+  return <div className="flex h-full min-h-0 flex-col">
+    {(headerContent || target.kind === "workspace") && <header className="flex min-h-9 items-center gap-2 border-b px-2">
+      <Link className="shrink-0 text-sm underline" to="/files">{t("workbench.files")}</Link><div className="min-w-0 flex-1 truncate">{headerContent?.leading}</div>{headerContent?.trailing}
+    </header>}
+    <div ref={scroll} className="min-h-0 flex-1 overflow-auto"><div className="min-h-full"><Suspense fallback={<RouteLoading />}>{body}</Suspense></div></div>
+  </div>
+}
+
+export function ResourceDock({ navigation }: { navigation: ResourceNavigation }) {
+  const { t } = useTranslation()
+  const { tabs, layout, scope, syncUrl } = navigation
+  const intents = useMemo<DockIntents>(() => {
+    const commit = (name: string, ...args: unknown[]) => { tabs.action(name, ...args); syncUrl(true) }
+    return {
+      focusTab: id => commit("focusTab", id), focusPane: id => commit("focusPane", id),
+      splitPane: id => commit("splitPane", id),
+      addTab: paneId => { tabs.open("sidebar://files", { paneId }); syncUrl(false) },
+      closeTab: id => { tabs.close(id); syncUrl(true) },
+      duplicateTab: id => commit("duplicateTab", id), floatTab: (id, rect) => commit("floatTab", id, rect),
+      unfloatPane: id => commit("unfloatPane", id), placeTab: (id, pane, at) => commit("placeTab", id, pane, at),
+      dropTab: (id, pane, zone) => commit("dropTab", id, pane, zone), moveFloat: (id, x, y) => tabs.action("moveFloat", id, x, y),
+      resizeFloat: (id, rect) => tabs.action("resizeFloat", id, rect), resizeSplit: (id, sizes) => tabs.action("resizeSplit", id, sizes),
+    }
+  }, [tabs, syncUrl])
+  const labels: DockLabels = {
+    emptyPane: t("workbench.files"), addTab: t("workbench.addTab"), closeTab: t("workbench.closeTab"),
+    splitPane: t("workbench.compare"), splitPaneNarrow: t("workbench.tooNarrow"), splitPaneDisabled: t("workbench.twoPanes"),
+    dockFloat: t("workbench.dock"), closeFloat: t("workbench.closeTab"),
+    dropZone: { left: t("workbench.left"), right: t("workbench.right"), center: t("workbench.dock"), top: t("workbench.top"), bottom: t("workbench.bottom") },
+  }
+  const renderTab = useCallback((tab: TabRecord) => <AppHeaderProvider key={scope + tab.id + tab.contentId}><DocumentPane scope={scope} tab={tab} /></AppHeaderProvider>, [scope])
+  const renderTabTitle = (tab: TabRecord) => {
+    const target = targetOf(tab.contentId)
+    if (target.kind === "document") return <span title={tab.contentId}>{target.object.slice(0, 8)}{target.version && " · " + target.version.slice(0, 6)}</span>
+    return tab.title
+  }
+  if (!layout) return null
+  return <div className="relative h-full min-h-0" data-slot="resource-dock">
+    <DockSurface state={layout} intents={intents} labels={labels} canSplit={dockPaneIds(layout).length < 2} dropZones="horizontal"
+      renderTab={renderTab} renderTabTitle={renderTabTitle} onRoom={fits => tabs.measure(pane => fits.get(pane)?.row ?? true)} />
+    <FloatLayer state={layout} intents={intents} labels={labels} renderTab={renderTab} renderTabTitle={renderTabTitle} />
+  </div>
+}

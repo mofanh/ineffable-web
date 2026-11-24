@@ -1,7 +1,7 @@
 export const resources = {
   "zh-CN": {
     translation: {
-      workbench: { conversations: "会话", resources: "工作区", focus: "专注资源", split: "返回会话与资源", closeResource: "隐藏资源", resizeNavigation: "调整导航宽度", resizeResource: "调整资源宽度", empty: "还没有会话" },
+      workbench: { files: "文件", invalidResult: "机器返回了无法读取的文件结果", machineStatus: "{{status}}", resumeRead: "继续查看读取结果", addTab: "打开文件位置", closeTab: "关闭标签", compare: "并排对照", tooNarrow: "展开工作区后可并排查看", twoPanes: "已打开两个分栏", dock: "停靠", left: "左侧", right: "右侧", top: "顶部", bottom: "底部", conversations: "会话", resources: "工作区", focus: "专注资源", split: "返回会话与资源", closeResource: "隐藏资源", resizeNavigation: "调整导航宽度", resizeResource: "调整资源宽度", empty: "还没有会话" },
       interaction: {
         suspendedSpace: "空间已停用，请联系管理员处理。", ownerChanged: "空间所有者已变化，请刷新后重试。", spaceQuota: "恢复后将超出空间数量额度，请先调整其他空间或套餐。", credentialUnknown: "轮换结果尚未确认，旧凭据可能已失效。一次性凭据无法找回；确认影响后，可再次显式轮换。",
         settings: "设置", general: "通用", account: "账号与偏好", models: "模型与能力", connections: "连接与渠道", advanced: "高级",
@@ -1941,7 +1941,7 @@ export const resources = {
   },
   "en-US": {
     translation: {
-      workbench: { conversations: "Conversations", resources: "Workspace", focus: "Focus resource", split: "Show conversation and resource", closeResource: "Hide resource", resizeNavigation: "Resize navigation", resizeResource: "Resize resource", empty: "No conversations yet" },
+      workbench: { files: "Files", invalidResult: "The environment returned an invalid file result", machineStatus: "{{status}}", resumeRead: "Continue observing", addTab: "Browse files", closeTab: "Close tab", compare: "Split pane", tooNarrow: "Expand the work area to split a pane", twoPanes: "Both panes are open", dock: "Dock", left: "Left", right: "Right", top: "Top", bottom: "Bottom", conversations: "Conversations", resources: "Workspace", focus: "Focus resource", split: "Show conversation and resource", closeResource: "Hide resource", resizeNavigation: "Resize navigation", resizeResource: "Resize resource", empty: "No conversations yet" },
       interaction: {
         suspendedSpace: "This space is suspended. Contact an administrator.", ownerChanged: "The workspace owner changed. Refresh before retrying.", spaceQuota: "Restoring would exceed the workspace limit. Review other spaces or your plan first.", credentialUnknown: "The rotation result is unconfirmed; the old credential may be invalid. A one-time credential cannot be recovered. Review the impact before explicitly rotating again.",
         settings: "Settings", general: "General", account: "Account and preferences", models: "Models and capabilities", connections: "Connections and channels", advanced: "Advanced",

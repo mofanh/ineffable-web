@@ -153,7 +153,7 @@ function SidebarGlobalNavigation() {
   </SidebarMenuItem></SidebarMenu>
 }
 
-export function AppSidebar({ children, actions, ...props }: React.ComponentProps<typeof Sidebar> & { actions?: React.ReactNode }) {
+export function AppSidebar({ children, actions, locationsInFiles, ...props }: React.ComponentProps<typeof Sidebar> & { actions?: React.ReactNode; locationsInFiles?: boolean }) {
   const { t } = useTranslation()
   const { accessToken, currentSessionId, currentUser, logout } = useAuthSession()
   const invitations = useApiResource({ enabled: Boolean(accessToken), cacheKey: ["workspace-invitations", currentSessionId], load: React.useCallback(() => listIncomingWorkspaceInvitations(accessToken!), [accessToken]) })
@@ -161,7 +161,7 @@ export function AppSidebar({ children, actions, ...props }: React.ComponentProps
     <SidebarHeader className="gap-0 px-2 py-0"><SidebarBrand />{actions}</SidebarHeader>
     <SidebarContent className="gap-0 overflow-hidden px-0 [container-type:size]">
       <SidebarNavigationScroll global={<SidebarGlobalNavigation />}>
-        <SidebarWorkspaceRoots />{children}
+        {!locationsInFiles && <SidebarWorkspaceRoots />}{children}
       </SidebarNavigationScroll>
     </SidebarContent>
     <SidebarFooter className="gap-1 px-2 pb-2 pt-1">

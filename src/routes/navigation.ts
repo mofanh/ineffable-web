@@ -116,7 +116,7 @@ function resolveRouteMeta(definition: RouteMetaDefinition): RouteMeta {
 const workspaceResourcePath = /^\/workspace\/[^/]+\/objects(?:\/|$)/
 
 export function getRouteMeta(pathname: string) {
-  if (workspaceResourcePath.test(pathname)) {
+  if (pathname === "/files" || pathname.startsWith("/files/machines/") || workspaceResourcePath.test(pathname)) {
     return {
       kind: "resource" as const,
       path: pathname,
@@ -134,6 +134,6 @@ export function getRouteMeta(pathname: string) {
 
 // Unknown business/deep routes are global, never contextual merely because they are not chat.
 export function getRouteKind(pathname: string): RouteKind {
-  if (workspaceResourcePath.test(pathname)) return "resource"
+  if (pathname === "/files" || pathname.startsWith("/files/machines/") || workspaceResourcePath.test(pathname)) return "resource"
   return routeMetaMap.get(pathname)?.kind ?? "global"
 }

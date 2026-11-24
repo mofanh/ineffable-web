@@ -18,7 +18,17 @@ export interface ProductFrame {
   selectSession(id: string | null, title?: string): void
 }
 
-interface WorkspaceTabs {
-  open(scope: string, address: string): { source: ReturnType<Resources["source"]>; release(): void }
+export interface WorkspaceTabs {
+  select(scope: string, draft: boolean): void
+  subscribe(listener: () => void): () => void
+  getSnapshot(): import("@deepseek-ai/dsh-client-ui-dockkit").LayoutState | null
+  active(): import("@deepseek-ai/dsh-client-ui-dockkit").TabRecord | undefined
+  activeDock(): string | undefined
+  open(address: string, options?: {paneId?: string; preferNewPane?: boolean; revealIfOpened?: boolean; destination?: "sidebar" | "float"; replaceTab?: string}): void
+  close(tabId: string): void
+  action(name: string, ...args: unknown[]): void
+  measure(rule: (paneId: import("@deepseek-ai/dsh-client-ui-dockkit").PaneId) => boolean): void
+  discard(key: string): void
+  promote(from: string, to: string): void
 }
 export function createClientProfile(): { tabs: WorkspaceTabs | null; frame: ProductFrame | null; resources: Resources; dispose(): Promise<void> }

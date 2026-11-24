@@ -490,8 +490,8 @@ export type SandboxPathGrantListResponse = {
 }
 
 export type SandboxFileOperation =
-  | { operation: "list_dir"; path: string }
-  | { operation: "read_file"; path: string }
+  | { operation: "list_dir"; path: string; cursor?: string; limit?: number }
+  | { operation: "read_file"; path: string; offset?: number; line_byte_offset?: number; limit?: number }
   | { operation: "write_file"; path: string; content: string }
 
 export type SandboxCommandOperation = {
@@ -1883,7 +1883,8 @@ export function createSandboxFileExecutionRequest(
     project_id?: string
     operation: SandboxFileOperation
     metadata_json?: Record<string, unknown>
-  }
+  },
+  signal?: AbortSignal,
 ) {
   return requestApiJson<SandboxExecutionRequestResponse>(
     "/gateway/v1/sandbox/execution-requests/file",
@@ -1891,6 +1892,7 @@ export function createSandboxFileExecutionRequest(
       method: "POST",
       accessToken,
       workspaceId,
+      signal,
       body: payload,
     }
   )
@@ -1920,13 +1922,15 @@ export function createSandboxCommandExecutionRequest(
 export function getSandboxExecutionSession(
   accessToken: string | null,
   workspaceId: string | null,
-  executionSessionId: string
+  executionSessionId: string,
+  signal?: AbortSignal,
 ) {
   return requestApiJson<SandboxExecutionSession>(
     `/gateway/v1/sandbox/execution-sessions/${encodeURIComponent(executionSessionId)}`,
     {
       accessToken,
       workspaceId,
+      signal,
     }
   )
 }

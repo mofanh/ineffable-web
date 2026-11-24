@@ -376,3 +376,5 @@ Dockerfile.workbench 的 web 与 host 两个构建目标分别部署为 Web 和 
 默认生成 31 版后，在翻页时再写一版。设置 `WORKBENCH_SMOKE_HISTORY_SIZE=1000` 可用真实文件写入和浏览器逐页核对千版历史。冒烟同时校验旧版图片的预览像素和原件下载。
 
 若要验收 Sandbox 的聊天交付卡，在测试环境绑定已注册的 daemon，通过会话将同一机器文件发布两次。第二次使用首次提交的 `expected_version_id`，每次按实际调用完成审批。将发生覆盖的会话 ID 设为 `WORKBENCH_SMOKE_PUBLICATION_CONVERSATION`。脚本从左栏打开该会话，用卡片分别访问前版和提交版，再与 Gateway 返回的对应原件逐字节比对。图片另核对实际渲染的预览像素。
+
+DSH 的 Files 入口按已登录用户列出可浏览的线上空间和 Sandbox 环境。机器目录和文本读取复用 Gateway 执行句柄；继续观察使用原句柄。会话内的文件身份区分来源、对象和版本。右栏使用锁定的 DSH DockSurface 和 FloatLayer，正式标签布局按用户及会话保存，新草稿留在内存。运行 `npm run build:workbench` 后用 `npm run check:dsh-resource-dock` 检查浏览器切换和刷新。

@@ -227,6 +227,7 @@ export function AppSessionProvider({
     identity === (readStorage(STORAGE_KEYS.sessionId) || null), [])
 
   const invalidateSession = React.useCallback((identity: string | null) => {
+    if (sessionIdentityRef.current && identity !== sessionIdentityRef.current) window.dispatchEvent(new CustomEvent("ineffable:session-ended", { detail: sessionIdentityRef.current }))
     sessionGenerationRef.current += 1
     sessionIdentityRef.current = identity
     conversationRefreshRequestRef.current += 1
