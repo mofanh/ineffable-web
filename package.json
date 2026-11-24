@@ -66,6 +66,7 @@
     "build:workbench-host": "tsc -p tsconfig.host.json && node scripts/build-workbench-host.mjs",
     "start:workbench-host": "node dist-host/main.mjs",
     "build:workbench": "VITE_WORKBENCH_PROFILE=dsh npm run build && npm run build:workbench-host",
+    "check:dsh-document-live": "node scripts/check-dsh-document-live.mjs",
     "check:dsh-session-live": "node scripts/check-dsh-session-live.mjs",
     "check:dsh-workbench-live": "node scripts/check-dsh-workbench-live.mjs",
     "check:dsh-host": "npm run build:workbench-host && node scripts/check-workbench-host.mjs",

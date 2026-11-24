@@ -31,6 +31,7 @@ window.addEventListener("fixture:conversations", event => {
   publish()
 })
 window.addEventListener("fixture:poll-list", () => { pollingList = true })
+export { useAppSession as useAuthSession, useAppSession as useConversationSession }
 export function useAppSession() {
   return useSyncExternalStore(listener => { listeners.add(listener); return () => { listeners.delete(listener) } }, () => session)
 }

@@ -1,3 +1,4 @@
+import { WorkbenchProfileProvider } from "../src/app/dsh/workbench-profile"
 import { SettingsOverlayProvider } from "../src/app/shell/settings-overlay-context"
 import { WorkspaceFilesNavigator } from "../src/features/workspace/components/workspace-files-navigator"
 import { AppToaster } from "../src/components/app/app-toaster"
@@ -27,6 +28,6 @@ function Harness() {
 }
 await i18n.changeLanguage(new URLSearchParams(location.search).get("lang") || "en")
 const router = createMemoryRouter([{path: "*", element:
-  <AppSessionProvider><AppHeaderProvider><AppConfirmProvider><SettingsOverlayProvider><Harness /><AppToaster /></SettingsOverlayProvider></AppConfirmProvider></AppHeaderProvider></AppSessionProvider>
+  <AppSessionProvider><WorkbenchProfileProvider><AppHeaderProvider><AppConfirmProvider><SettingsOverlayProvider><Harness /><AppToaster /></SettingsOverlayProvider></AppConfirmProvider></AppHeaderProvider></WorkbenchProfileProvider></AppSessionProvider>
 }], { initialEntries: [`/workspace/${workspace}/objects/${imageObjectId}`] })
 createRoot(document.getElementById("root")!).render(<RouterProvider router={router} />)

@@ -1,18 +1,30 @@
-import { useLayoutEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { TrajectoryOverview, type TimelineRange, type TrajectoryCell } from "@/app/dsh/trajectory-overview.js"
 import { chatEntryIdentity, type ChatEntry } from "../gateway-chat-types"
-import type { ToolCallView } from "../chat-pane-state"
+import { ToolCallCard, WebNodeList } from "./agent-pane"
+import { requestApiJson } from "@/lib/api/base-client"
+import { useApiResource } from "@/lib/app/use-api-resource"
+import { createEmptyAgentPane, type ToolCallView } from "../chat-pane-state"
 import { RunObservationContent } from "./run-observation-panel"
 
+const emptyPane = createEmptyAgentPane()
+function FrozenSettings({token, conversation, run}:{token:string; conversation:string; run:string}) {
+  const [open,setOpen] = useState(false)
+  const { t } = useTranslation()
+  const query = useApiResource({enabled:open, cacheKey:["run-child-settings",conversation,run], load:useCallback(() =>
+    requestApiJson<{subagent:{max_concurrency:number; revision:number}|null}>("/gateway/v1/plugins/builtins?"+new URLSearchParams({conversation_id:conversation,run_id:run}),{accessToken:token}), [token,conversation,run]) })
+  return <details onToggle={e=>setOpen(e.currentTarget.open)} className="text-xs"><summary>{t("workbench.runSettings")}</summary>
+    {open && (query.error ? query.error.message : !query.data ? t("common.loading") : query.data.subagent ? t("workbench.frozenLimit",{limit:query.data.subagent.max_concurrency,revision:query.data.subagent.revision}) : t("common.noData"))}</details>
+}
 function ToolStep({ tool }: { tool: ToolCallView }) {
   const { t } = useTranslation()
   const [expanded, setExpanded] = useState(false)
   return <details className="min-w-0 border-l pl-3" onToggle={event => setExpanded(event.currentTarget.open)} data-tool-call-id={tool.protocolId || tool.id}>
     <summary className="cursor-pointer text-sm">{tool.name} <span className="text-xs text-muted-foreground">{tool.settlementStatus || tool.status}</span></summary>
-    {expanded && <div className="space-y-1 py-2 text-xs"><strong>{t("workbench.arguments")}</strong><pre className="max-h-64 overflow-auto whitespace-pre-wrap">{tool.input}</pre>
+    {expanded && <div className="space-y-1 py-2 text-xs"><ToolCallCard tool={tool} canRespondToUserInput={false} /><strong>{t("workbench.arguments")}</strong><pre className="max-h-64 overflow-auto whitespace-pre-wrap">{tool.input}</pre>
       <strong>{t("workbench.result")}</strong><pre className="max-h-64 overflow-auto whitespace-pre-wrap">{tool.output}</pre></div>}
   </details>
 }
@@ -98,6 +110,8 @@ export function ConversationTrajectory({ entries, hasOlder, loadOlder, loading, 
         {steps.map(block => block.type === "tool" && entry.pane.tools[block.toolId] ? <ToolStep key={block.id} tool={entry.pane.tools[block.toolId]} />
           : block.type === "think" ? <details key={block.id}><summary className="cursor-pointer text-sm">{t("workbench.reasoning")}</summary><p className="whitespace-pre-wrap text-sm">{block.content}</p></details>
             : block.type === "text" || block.type === "update" ? <p key={block.id} className="line-clamp-3 whitespace-pre-wrap text-sm text-muted-foreground">{block.content}</p> : null)}</details>
+        {entry.subagentOrder.length>0 && <WebNodeList pane={emptyPane} accessToken={accessToken} subagentOrder={entry.subagentOrder} subagents={entry.subagents} />}
+        {accessToken && conversation && entry.runId && <FrozenSettings token={accessToken} conversation={conversation} run={entry.runId}/>}
         <Button size="sm" variant="ghost" onClick={()=>returnTo(key)}>{t("workbench.dialogue")}</Button>
         {inspect && entry.runId && <Button size="sm" variant="ghost" onClick={() => selectRun(selectedRun===entry.runId ? undefined : entry.runId!)}>{t("workbench.modelObservation")}</Button>}
       </li>

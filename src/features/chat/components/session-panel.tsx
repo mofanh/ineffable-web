@@ -224,7 +224,7 @@ function Contents({
           <Contribution name="conversation.session.panel.section" key={group} id={group}>
             <section className="border-t pt-2">
               <h3 className="mb-1 flex justify-between text-xs text-muted-foreground">
-                {t("sessionPanel." + group)}
+                {t(`sessionPanel.${group}`)}
                 <span>{page.total}</span>
               </h3>
               {page.items.map((row) => (

@@ -510,7 +510,7 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
               className="flex w-full justify-start"
             >
               <div className="w-full min-w-0 space-y-5 pb-1 text-foreground">
-                <ToolTrajectoryLink.Provider value={import.meta.env.VITE_WORKBENCH_PROFILE === "dsh" && entry.runId && onInspectRun ? (id) => onInspectRun(entry.runId!, entryKey(entry), id) : null}>
+                <ToolTrajectoryLink.Provider value={import.meta.env?.VITE_WORKBENCH_PROFILE === "dsh" && entry.runId && onInspectRun ? (id) => onInspectRun(entry.runId!, entryKey(entry), id) : null}>
                 <WebNodeList
                       accessToken={accessToken} onImageReference={onImageReference}
                   pane={entry.pane}

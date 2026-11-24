@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react"
 import { useTranslation } from "react-i18next"
+import { confirm } from "@/lib/app/confirm"
 import { useDocumentBook } from "@/features/workspace/model/document-editors"
-import { useLocation, useNavigate } from "react-router-dom"
+import { useLocation, useNavigate, useNavigationType } from "react-router-dom"
 import { useAuthSession, useConversationSession } from "@/features/auth/app-session"
 import type { WorkspaceTabs } from "./client-profile.js"
 import { fileAddress, filePath, fileTarget, targetOf, type FileTarget } from "./resource-address"
@@ -11,8 +12,9 @@ export function useResourceNavigation(tabs: WorkspaceTabs) {
   const { t } = useTranslation()
   const location = useLocation()
   const navigate = useNavigate()
+  const action = useNavigationType()
   const { currentUser, currentSessionId } = useAuthSession()
-  const { currentConversationId } = useConversationSession()
+  const { currentConversationId, selectConversation, getConversationSelectionIdentity } = useConversationSession()
   const prefix = "ineffable." + encodeURIComponent(currentUser!.id) + "."
   const [draft, setDraft] = useState(() => crypto.randomUUID())
   const scope = prefix + (currentConversationId ? "conversation." + currentConversationId : "draft." + draft)
@@ -33,9 +35,26 @@ export function useResourceNavigation(tabs: WorkspaceTabs) {
     const previous = last.current
     if (previous?.scope === scope && previous.key === location.key) return
     const changedScope = previous && previous.scope !== scope
+    const target = fileTarget(location.pathname, location.search)
+    const privateEntry = target || location.pathname === "/chat"
+    const stored = window.history.state
+    const owner = stored?.usr?.ineffableResourceOwner
+    if (privateEntry && previous?.key !== location.key && action === "POP" && owner?.session === currentSessionId) {
+      if (owner.conversation !== currentConversationId) {
+        selectConversation(owner.conversation ?? null)
+        return
+      }
+      if (!owner.conversation && owner.draft && owner.draft !== draft) {
+        setDraft(owner.draft)
+        return
+      }
+    }
     last.current = { key: location.key, scope }
     tabs.select(scope, !currentConversationId)
-    const target = fileTarget(location.pathname, location.search)
+    if (privateEntry && currentSessionId) {
+      const provenance = { session: currentSessionId, conversation: currentConversationId, draft: currentConversationId ? undefined : draft }
+      window.history.replaceState({...stored, usr: {...stored?.usr, ineffableResourceOwner: provenance}}, "")
+    }
     if (changedScope && previous.key === location.key) {
       if (target || location.pathname === "/chat") syncUrl(true)
       return
@@ -54,7 +73,7 @@ export function useResourceNavigation(tabs: WorkspaceTabs) {
       if (previous && !changedScope) tabs.action("setExpanded", false)
       else if (tabs.getSnapshot()?.expanded) syncUrl(true)
     }
-  }, [tabs, scope, currentConversationId, location, syncUrl])
+  }, [tabs, scope, currentConversationId, currentSessionId, draft, action, selectConversation, location, syncUrl])
 
   useEffect(() => {
     function promote(e: Event) {
@@ -91,9 +110,14 @@ export function useResourceNavigation(tabs: WorkspaceTabs) {
     window.addEventListener("ineffable:draft:capture", capture)
     return () => { window.removeEventListener("ineffable:conversation-denied",denied); window.removeEventListener("ineffable:session-ended", endLogin); window.removeEventListener("ineffable:draft:accepted", promote); window.removeEventListener("ineffable:draft:capture", capture) }
   }, [tabs, draft, currentConversationId, currentSessionId, prefix, scope, book])
-  const newDraft = () => {
+  const newDraft = async () => {
     const abandoned = prefix + "draft." + draft
-    if (book.hasUnsaved(abandoned) && !window.confirm(t("interaction.unsavedHint"))) return false
+    if (book.hasUnsaved(abandoned)) {
+      const before = getConversationSelectionIdentity()
+      if (!(await confirm({ title: t("interaction.unsavedTitle"), description: t("interaction.unsavedHint") }))) return false
+      const now = getConversationSelectionIdentity()
+      if (before.sessionId !== now.sessionId || before.version !== now.version || last.current?.scope !== scope) return false
+    }
     book.dropScope(abandoned)
     tabs.discard(prefix + "draft." + draft)
     setDraft(crypto.randomUUID())

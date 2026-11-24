@@ -1,3 +1,5 @@
+import { AddFileToConversation } from "./add-file-to-conversation"
+import { useDocumentBook } from "../model/document-editors"
 import { useDocumentTitle } from "../model/document-tab-title"
 import * as React from "react"
 import { Link } from "react-router-dom"
@@ -30,17 +32,32 @@ function VersionContent({ file, source }: { file: WorkspaceFileReference; source
   const { t } = useTranslation()
   const { accessToken } = useAuthSession()
   const address = workspaceDocumentAddress(file)
+  const book = useDocumentBook()
   const snapshot = React.useSyncExternalStore(source.subscribe, source.getSnapshot)
+  const [onEntry] = React.useState(() => source.getSnapshot())
+  const { workspaceId, objectId, versionId } = file
+  React.useLayoutEffect(() => { refreshWorkspaceDocument({ workspaceId, objectId, versionId }) }, [workspaceId, objectId, versionId])
+  const awaitingCheck = snapshot === onEntry
   const value = snapshot.value as WorkspaceDocumentValue | undefined
   const [failure, setFailure] = React.useState<{ reason: "unavailable" | "failed"; at: typeof snapshot; retrying: boolean } | null>(null)
   const actionError = failure && (!failure.retrying || failure.at === snapshot) ? failure.reason : null
   const pending = React.useRef<AbortController | null>(null)
   React.useLayoutEffect(() => () => { pending.current?.abort(); pending.current = null }, [address, accessToken])
+  React.useLayoutEffect(() => book.onRestriction((space, id) => {
+    if (space === file.workspaceId && (!id || id === file.objectId)) {
+      pending.current?.abort()
+      setFailure({ reason: "unavailable", at: source.getSnapshot(), retrying: true })
+    }
+  }), [book, file.workspaceId, file.objectId, source])
+  React.useEffect(() => {
+    if (value?.state === "unavailable") book.restrictResource(file.workspaceId, file.objectId)
+  }, [book, file.workspaceId, file.objectId, value?.state])
   const onReadError = React.useCallback((error: unknown) => {
     const status = normalizeAppError(error).status
+    if (status && [401,403,404,410].includes(status)) book.restrictResource(file.workspaceId, file.objectId)
     setFailure({ reason: status && [401, 403, 404, 410].includes(status) ? "unavailable" : "failed", at: source.getSnapshot(), retrying: false })
-  }, [source])
-  const ready = value?.state === "ready" ? value.document : undefined
+  }, [book, file.workspaceId, file.objectId, source])
+  const ready = !awaitingCheck && !actionError && value?.state === "ready" ? value.document : undefined
   useDocumentTitle(ready && ready.object.name + " · v" + ready.version.version_no)
   const download = async () => {
     if (!ready || !accessToken || pending.current) return
@@ -56,7 +73,7 @@ function VersionContent({ file, source }: { file: WorkspaceFileReference; source
     }
   }
   if (!ready || actionError) {
-    const loading = !actionError && (snapshot.status === "loading" || snapshot.status === "none") && !value
+    const loading = !actionError && (awaitingCheck || ((snapshot.status === "loading" || snapshot.status === "none") && !value))
     const unavailable = actionError === "unavailable" || value?.state === "unavailable"
     return <div role="status" className="flex items-center gap-2 p-4 text-sm">
       {t(loading ? "common.loading" : unavailable ? "fileReferences.unavailable" : "common.loadFailed")}
@@ -67,6 +84,7 @@ function VersionContent({ file, source }: { file: WorkspaceFileReference; source
     <header className="flex flex-wrap items-center gap-3 border-b px-4 py-2 text-sm">
       <span className="min-w-0 flex-1 truncate" title={ready.object.path}>{ready.object.name}</span>
       <span className="text-muted-foreground">{t("fileReferences.version", { version: ready.version.version_no })}</span>
+      <AddFileToConversation file={{...file, label: ready.object.name}} />
       <Link className="underline" to={workspaceDocumentPage({ workspaceId: file.workspaceId, objectId: file.objectId })}>{t("fileReferences.openCurrent")}</Link>
       <Button size="sm" variant="ghost" onClick={() => { void download() }}>{t("workspaceLifecycle.download")}</Button>
     </header>

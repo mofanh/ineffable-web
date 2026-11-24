@@ -36,7 +36,7 @@ function Field({ name, children }: { name: string; children: ReactNode }) {
   const { t } = useTranslation()
   return (
     <div className="grid grid-cols-[minmax(8rem,2fr)_3fr] gap-3 border-b py-2">
-      <dt className="text-muted-foreground">{t("builtin." + name)}</dt>
+      <dt className="text-muted-foreground">{t(`builtin.${name}`)}</dt>
       <dd className="break-words">{children}</dd>
     </div>
   )
@@ -58,7 +58,7 @@ function Card({
           <span className="inline-flex size-10 items-center justify-center rounded-lg border text-primary">
             {icon}
           </span>
-          <span className="font-medium">{t("builtin." + id)}</span>
+          <span className="font-medium">{t(`builtin.${id}`)}</span>
         </summary>
         <div className="ml-2 max-w-2xl space-y-3 p-3 text-sm sm:ml-14">{children}</div>
       </details>

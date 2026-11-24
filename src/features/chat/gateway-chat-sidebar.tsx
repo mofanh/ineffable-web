@@ -298,7 +298,7 @@ type GatewayChatSidebarProps = {
   navigationActionsTarget?: HTMLElement | null
   navigationTarget?: HTMLElement | null
   onReveal?: () => void
-  onNewChat?: () => boolean | void
+  onNewChat?: () => boolean | void | Promise<false | void>
   isFullScreen: boolean
   onFullScreenChange: (isFullScreen: boolean) => void
 }
@@ -3299,8 +3299,11 @@ export function GatewayChatSidebar({
     setCapabilityExposureDraftRevision((revision) => revision + 1)
   }
 
-  function startNewChat() {
-    if (onNewChat?.() === false) return
+  async function startNewChat() {
+    const identity = getConversationSelectionIdentity()
+    if (await onNewChat?.() === false) return
+    const current = getConversationSelectionIdentity()
+    if (identity.sessionId !== current.sessionId || identity.version !== current.version) return
     if (currentConversationIdRef.current === null) imageDraft.detach()
     capabilityExposureDraftDirtyRef.current = false
     capabilityExposureConfirmedRef.current = null

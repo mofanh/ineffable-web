@@ -29,12 +29,20 @@ export function installWorkspaceTabs(ctx) {
   const listeners = new Set()
   let held, snapshot = null
   const draftStores = new Map()
+  const verifiedTitles = new Map()
   function publish() {
-    snapshot = held?.store.getSnapshot().bySession[held.key]?.layout ?? null
+    const layout = held?.store.getSnapshot().bySession[held.key]?.layout
+    snapshot = layout ? { ...layout, tabs: Object.fromEntries(Object.entries(layout.tabs).map(([id, tab]) => {
+      const checked = verifiedTitles.get(id)
+      if (checked && checked.address === tab.contentId) return [id, { ...tab, title: checked.title }]
+      if (tab.kind === "workspace-file") return [id, { ...tab, title: files() }]
+      return [id, tab]
+    })) } : null
     for (const listener of listeners) listener()
   }
   function detach() {
     if (!held) return
+    verifiedTitles.clear()
     held.unsubscribe()
     held.unadopt()
     right.forget(held.key)
@@ -48,6 +56,14 @@ export function installWorkspaceTabs(ctx) {
     const store = draft ? draftStores.get(key) ?? handle.create() : handle.create(key)
     if (draft) draftStores.set(key, store)
     store.actions.open(key)
+    const saved = store.getSnapshot().bySession[key]
+    if (!draft && saved && Object.values(saved.layout.tabs).some(tab => tab.kind === "workspace-file" && tab.title !== files())) {
+      const tabs = Object.fromEntries(Object.entries(saved.layout.tabs).map(([id, tab]) =>
+        [id, tab.kind === "workspace-file" ? { ...tab, title: files() } : tab]))
+      const sanitized = { ...saved, layout: { ...saved.layout, tabs } }
+      store.store.set({ bySession: { [key]: sanitized } })
+      writeSidebarLayout(key, sanitized)
+    }
     const unadopt = right.adopt(key, store)
     right.show(key)
     held = { key, store, unadopt, unsubscribe: store.subscribe(publish) }
@@ -69,12 +85,14 @@ export function installWorkspaceTabs(ctx) {
     close(tabId) { if (held) right.controller.closeIn(held.key, tabId) },
     title(scope, id, title) {
       if (scope !== held?.key) return
-      const value = held.store.getSnapshot()
-      const surface = value.bySession[scope]
-      const tab = surface.layout.tabs[id]
-      if (!tab || tab.title === title) return
-      const layout = { ...surface.layout, tabs: { ...surface.layout.tabs, [id]: { ...tab, title } } }
-      held.store.store.set({ bySession: { [scope]: { ...surface, layout } } })
+      const tab = held.store.getSnapshot().bySession[scope]?.layout.tabs[id]
+      if (!tab) return
+      const old = verifiedTitles.get(id)
+      if (title) {
+        if (old?.address === tab.contentId && old.title === title) return
+        verifiedTitles.set(id, { address: tab.contentId, title })
+      } else if (!verifiedTitles.delete(id)) return
+      publish()
     },
     measure(rule) { if (held) right.measure(held.key, rule) },
     activeDock() { return snapshot && activeDockPaneId(snapshot) },

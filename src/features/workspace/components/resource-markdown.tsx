@@ -4,7 +4,8 @@ import { useTranslation } from "react-i18next"
 import { documentClass, MarkdownDelegateProvider, parseDocument, renderDocument } from "@/app/dsh/markdown-renderer.js"
 import { useAuthSession } from "@/features/auth/app-session"
 import { getImageReference, loadImageBlob } from "@/lib/api/images"
-import { parseReferenceUri, workspaceDocumentPage } from "@/lib/workspace-file-reference"
+import { fileTarget } from "@/app/dsh/resource-address"
+import { isWorkspaceResourceId, parseReferenceUri, workspaceDocumentPage } from "@/lib/workspace-file-reference"
 import { normalizeAppError } from "@/lib/app/api-errors"
 import { statWorkspaceObject, statWorkspacePath, type WorkspaceObject } from "../api/workspace-api"
 
@@ -23,16 +24,33 @@ function sourcePath(base: string, value: string) {
   return segments.join("/")
 }
 async function describe(token: string, object: WorkspaceObject, value: string, signal: AbortSignal) {
-  const pinned = parseReferenceUri(value)
-  if (pinned) {
-    const found = await statWorkspaceObject(token, pinned.workspaceId, pinned.objectId, pinned.versionId, signal)
-    return found.object.workspace_id === pinned.workspaceId && found.object.id === pinned.objectId && found.version?.id === pinned.versionId ? { object: found.object, version: pinned.versionId, pinned: true } : undefined
+  const [destination] = value.split("#")
+  const pinned = parseReferenceUri(destination)
+  const queryIndex = destination.indexOf("?")
+  const pathname = queryIndex < 0 ? destination : destination.slice(0, queryIndex)
+  const query = new URLSearchParams(queryIndex < 0 ? "" : destination.slice(queryIndex+1))
+  const explicit = pathname.startsWith("/") ? fileTarget(pathname, query.toString()) : null
+  if (explicit?.kind === "invalid") return
+  const direct = pinned || (explicit?.kind === "document" ? {workspaceId:explicit.workspace, objectId:explicit.object, versionId:explicit.version} : null)
+  if (direct) {
+    const found = await statWorkspaceObject(token, direct.workspaceId, direct.objectId, direct.versionId, signal)
+    if (found.object.workspace_id === direct.workspaceId && found.object.id === direct.objectId && (!direct.versionId || found.version?.id === direct.versionId))
+      return { object: found.object, version: direct.versionId || found.object.current_version_id, pinned: !!direct.versionId }
+    return
   }
-  const path = sourcePath(object.path, value.split("#")[0])
+  const path = sourcePath(object.path, pathname)
   if (!path) return
+  const versions = query.getAll("version")
+  if (versions.length > 1 || (versions.length === 1 && !isWorkspaceResourceId(versions[0]))) return
   const found = await statWorkspacePath(token, object.workspace_id, path, signal)
   const entry = found.object
-  if (entry && entry.workspace_id === object.workspace_id && entry.path === path) return { object: entry, version: entry.current_version_id, pinned: false }
+  if (!entry || entry.workspace_id !== object.workspace_id || entry.path !== path) return
+  if (versions.length) {
+    const exact = await statWorkspaceObject(token, object.workspace_id, entry.id, versions[0], signal)
+    if (exact.object.id !== entry.id || exact.object.workspace_id !== entry.workspace_id || exact.version?.id !== versions[0]) return
+    return { object: entry, version: versions[0], pinned: true }
+  }
+  return { object: entry, version: entry.current_version_id, pinned: false }
 }
 
 export function ResourceMarkdown({ object, content }: { object: WorkspaceObject; content: string }) {
@@ -42,7 +60,7 @@ export function ResourceMarkdown({ object, content }: { object: WorkspaceObject;
   const article = useRef<HTMLElement>(null)
   const lifetime = useRef<AbortController | null>(null)
   const [error, setError] = useState("")
-  const parsed = useMemo(() => parseDocument(content), [content])
+  const parsed = useMemo(() => parseDocument(content, object.workspace_id), [content, object.workspace_id])
   const blocks = useMemo(() => renderDocument(parsed, {
     code: { copyLabel: t("common.copy"), copiedLabel: t("fileReferences.copied"), toolbarLabels: { codeLabel: t("workbench.code"), wrapLabel: t("workbench.wrap"), unwrapLabel: t("workbench.unwrap") } },
     footnotes: t("workbench.footnotes"),
@@ -72,8 +90,8 @@ export function ResourceMarkdown({ object, content }: { object: WorkspaceObject;
       const src = img.getAttribute("src")
       if (src?.startsWith(pixel)) {
         const value = parsed.links.get("./" + src.slice(pixel.length))
-        if (value) nodes.set(img, value)
-      }
+        if (value) { img.dataset.resourceImageKey = value; nodes.set(img, value) }
+      } else if (img.dataset.resourceImageKey) nodes.set(img, img.dataset.resourceImageKey)
     }
     const visible = new Set<HTMLImageElement>()
     const urls = new Map<string, string>()
@@ -93,7 +111,7 @@ export function ResourceMarkdown({ object, content }: { object: WorkspaceObject;
         queue.delete(value); inFlight.add(value)
         void (async () => {
           const found = await describe(accessToken, object, value, controller.signal)
-          if (!found?.version || found.object.kind !== "file") throw Error("unavailable")
+          if (!found?.version || found.object.workspace_id !== object.workspace_id || found.object.kind !== "file") throw Error("unavailable")
           const image = await getImageReference(accessToken, found.version, controller.signal)
           if (image.workspace_id !== found.object.workspace_id || image.object_id !== found.object.id || image.version_id !== found.version) throw Error("unavailable")
           if (controller.signal.aborted) return
@@ -102,10 +120,15 @@ export function ResourceMarkdown({ object, content }: { object: WorkspaceObject;
         })().catch(() => { if (!controller.signal.aborted) update(value) }).finally(() => { inFlight.delete(value); pump() })
       }
     }
+    let nextImage = 0
     const refresh = () => {
       if (document.visibilityState !== "visible") return
-      const values = new Set([...visible].map(img => nodes.get(img)!))
-      for (const value of [...values].slice(0, 16)) if (!inFlight.has(value)) queue.add(value)
+      const values = [...new Set([...visible].map(img => nodes.get(img)!))]
+      for (let index = 0; index < Math.min(16, values.length); index++) {
+        const value = values[(nextImage + index) % values.length]
+        if (!inFlight.has(value)) queue.add(value)
+      }
+      nextImage = values.length ? (nextImage + 16) % values.length : 0
       pump()
     }
     const observer = new IntersectionObserver(entries => {
@@ -119,6 +142,7 @@ export function ResourceMarkdown({ object, content }: { object: WorkspaceObject;
     return () => {
       controller.abort(); observer.disconnect(); clearInterval(interval)
       window.removeEventListener("online", refresh); window.removeEventListener("focus", refresh); document.removeEventListener("visibilitychange", refresh)
+      for (const img of nodes.keys()) img.removeAttribute("src")
       for (const url of urls.values()) URL.revokeObjectURL(url)
     }
   }, [parsed, accessToken, object.workspace_id, object.path, object.id, object])

@@ -1,3 +1,4 @@
+import { ADD_WORKSPACE_REFERENCE, type AddFileRequest } from "@/features/workspace/components/add-file-to-conversation"
 import { pendingHoldReasonKey } from "@/features/chat/model/pending-queue-presentation"
 import type { ImageReference } from "@/lib/image-reference"
 import { useConversationSession } from "@/features/auth/app-session"
@@ -184,7 +185,7 @@ export function ChatComposer({
   const composing = React.useRef(false)
   const draft = React.useMemo(() => splitFileReferences(composer), [composer])
   const visibleFileReferences = draft.references.filter(ref => !attachedImages.some(image => referenceMatchesImage(ref, image)))
-  const { conversations } = useConversationSession()
+  const { conversations, getConversationSelectionIdentity } = useConversationSession()
   const [referenceSource, setReferenceSource] = React.useState<"files" | "conversations">("files")
   const trigger = fileMentionAt(draft.text, cursor)
   const showFileMenu = menuScope === scope && Boolean(trigger) && Boolean(accessToken)
@@ -268,6 +269,16 @@ export function ChatComposer({
     // The element is scoped by conversation; a late frame cannot focus another draft.
     window.requestAnimationFrame(() => { if (textarea?.isConnected) { textarea.focus(); textarea.setSelectionRange(position, position) } })
   }
+  React.useLayoutEffect(() => {
+    function receive(event: Event) {
+      const data = (event as CustomEvent<AddFileRequest>).detail
+      const current = getConversationSelectionIdentity()
+      if (data.sessionId === current.sessionId && data.version === current.version)
+        addReferences([data.file], draft.text, draft.text.length)
+    }
+    window.addEventListener(ADD_WORKSPACE_REFERENCE, receive)
+    return () => window.removeEventListener(ADD_WORKSPACE_REFERENCE, receive)
+  })
   function selectReference(reference: WorkspaceFileReference) {
     if (!trigger) return
     addReferences([reference], draft.text.slice(0, trigger.start) + draft.text.slice(trigger.end), trigger.start)

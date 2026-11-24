@@ -878,7 +878,7 @@ const ThinkBlockView = React.memo(function ThinkBlockView({
   )
 })
 
-const ToolCallCard = React.memo(function ToolCallCard({
+export const ToolCallCard = React.memo(function ToolCallCard({
   tool,
   canRespondToUserInput,
   onSubmitUserInput,

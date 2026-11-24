@@ -1,3 +1,4 @@
+import { WorkbenchProfileProvider } from "../src/app/dsh/workbench-profile"
 import { createRoot } from "react-dom/client"
 import { createMemoryRouter, RouterProvider, Routes, Route, useNavigate, useLocation } from "react-router-dom"
 import { AppHeaderProvider, useAppHeader } from "../src/app/shell/app-header-context"
@@ -19,6 +20,6 @@ function Harness() {
 }
 await i18n.changeLanguage("en")
 const router = createMemoryRouter([{path: "*", element:
-    <AppSessionProvider><AppHeaderProvider><AppConfirmProvider><Harness /></AppConfirmProvider></AppHeaderProvider></AppSessionProvider>
+    <AppSessionProvider><WorkbenchProfileProvider><AppHeaderProvider><AppConfirmProvider><Harness /></AppConfirmProvider></AppHeaderProvider></WorkbenchProfileProvider></AppSessionProvider>
 }], { initialEntries: ["/workspace/w/objects/b", "/workspace/w/objects/a"] })
 createRoot(document.getElementById("root")!).render(<RouterProvider router={router} />)

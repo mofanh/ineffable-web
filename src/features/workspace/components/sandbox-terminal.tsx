@@ -24,7 +24,7 @@ export function SandboxTerminal({ environment, session }: { environment: string;
         useTabInfo={() => ({
           tab: { id: session, visible: true, actions: { openTab: () => model.refresh() } },
         })}
-        t={(key, options) => t("terminalView." + key, options)}
+        t={(key, options) => t(`terminalView.${key}`, options)}
       />
       {state.info?.state === "running" && (
         <div className="flex gap-2 p-2">

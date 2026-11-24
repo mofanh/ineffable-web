@@ -21,7 +21,11 @@ export class DocumentEditor {
   private write?: Promise<boolean>
   private authority = 0
   private alive = true
-  cursor = { anchor:0,head:0 }
+  private readonly onDenied?: () => void
+  constructor(onDenied?: () => void) { this.onDenied = onDenied }
+  ownsAccess = () => { const generation = this.authority; return () => this.alive && this.authority === generation }
+  cursor = { anchor: 0, head: 0 }
+  setCursor = (anchor: number, head: number) => { this.cursor = { anchor, head } }
   revision = 0
   get snapshot() { return this.state }
   get dirty() { return this.state.baseline === null || this.state.content !== this.state.baseline }
@@ -45,7 +49,7 @@ export class DocumentEditor {
   save(token: string): Promise<boolean> {
     if (this.write) return this.write
     const { object, version, content } = this.state
-    if (!this.alive || !object || !version || !this.dirty || this.state.result === "uncertain") return Promise.resolve(false)
+    if (!this.alive || this.state.saving || !object || !version || !this.dirty || this.state.result === "uncertain") return Promise.resolve(false)
     const owner = this.authority
     this.set("saving", true)
     this.set("error", null)
@@ -61,7 +65,7 @@ export class DocumentEditor {
     }, cause => {
       if (this.alive && owner === this.authority) {
         const error = normalizeAppError(cause)
-        if (error.status === 401 || error.status === 403 || error.status === 404) this.restrict()
+        if (error.status === 401 || error.status === 403 || error.status === 404) { if (this.onDenied) this.onDenied(); else this.restrict() }
         this.set("result", error.status === 409 ? "conflict" : !error.status || error.status >= 500 ? "uncertain" : "idle")
         this.set("error", error.message)
       }
@@ -78,8 +82,24 @@ export class DocumentEditors {
   private entries = new Map<string, DocumentEditor>()
   editor(key: string) {
     let editor = this.entries.get(key)
-    if (!editor) { editor = new DocumentEditor(); this.entries.set(key, editor) }
+    if (!editor) {
+      const [, workspace, object] = key.split("/")
+      editor = new DocumentEditor(() => this.restrictResource(workspace, object))
+      this.entries.set(key, editor)
+    }
     return editor
+  }
+  private restrictions = new Set<(workspace: string, object?: string) => void>()
+  onRestriction(callback: (workspace: string, object?: string) => void) {
+    this.restrictions.add(callback)
+    return () => { this.restrictions.delete(callback) }
+  }
+  restrictResource(workspace: string, object?: string) {
+    for (const [key, editor] of this.entries) {
+      const [, space, id] = key.split("/")
+      if (space === workspace && (!object || object === id)) editor.restrict()
+    }
+    for (const notify of this.restrictions) notify(workspace, object)
   }
   peek(key: string) { return this.entries.get(key) }
   close(key: string) { this.entries.get(key)?.dispose(); this.entries.delete(key) }

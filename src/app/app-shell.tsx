@@ -141,8 +141,8 @@ function WorkbenchContent({ layout, frame, dock, geometry, view, setView }: {
     return () => window.removeEventListener("ineffable:right-sidebar:open", revealChat)
   }, [revealChat])
 
-  const revealNewChat = useCallback(() => {
-    if (dock && !dock.newDraft()) return false
+  const revealNewChat = useCallback(async () => {
+    if (dock && !(await dock.newDraft())) return false
     revealChat()
     // Starting a draft is an explicit chat-only view, not a navigation away
     // from the mounted resource (which may still contain an unsaved editor).
@@ -215,7 +215,7 @@ function WorkbenchContent({ layout, frame, dock, geometry, view, setView }: {
             </div>
           </section>)
   if (frame) {
-    return <DockActions.Provider value={dock ?? null}><FrameSeats.Provider value={{ sidebar, main: <>{chat}{global && resource}</>, rightbar: !hasResource ? null : resource, fullscreen: resourceFocused, visible: showResource && !global }}>
+    return <DockActions.Provider value={dock ?? null}><FrameSeats.Provider value={{ sidebar, main: <>{chat}{global && resource}</>, rightbar: global || !hasResource ? null : resource, fullscreen: resourceFocused, visible: showResource && !global }}>
       <div data-slot="dsh-workbench" className="h-full min-h-0 w-full min-w-0">{frame.root}</div>
     </FrameSeats.Provider></DockActions.Provider>
   }

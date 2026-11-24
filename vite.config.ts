@@ -11,7 +11,16 @@ const clientSources = Object.entries(sources).filter(([name]) => name.startsWith
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [react(), tailwindcss()],
-  optimizeDeps: { include: ["use-sync-external-store/shim/with-selector", "picomatch/posix"] },
+  // The dock and Markdown renderer share React with the application on the first lazy navigation.
+  optimizeDeps: {
+    include: [
+      "use-sync-external-store/shim/with-selector", "picomatch/posix",
+      "@deepseek-ai/dsh-client-ui-slots", "@deepseek-ai/dsh-util-code-language",
+      "@deepseek-ai/dsh-client-ui-primitives/src/keyboard-composition.ts",
+      "@deepseek-ai/dsh-client-ui-primitives/src/focus.ts",
+      "@deepseek-ai/dsh-client-ui-primitives/src/useModalLayer.ts",
+    ],
+  },
   define: { "process.env.DSH_CLIENT_TITLE": JSON.stringify("Ineffable") },
   build: {
     rollupOptions: {
@@ -25,6 +34,7 @@ export default defineConfig({
     },
   },
   resolve: {
+    dedupe: ["react", "react-dom"],
     alias: [
       { find: /^@deepseek-ai\/dsh-client-ui-dockkit$/, replacement: path.join(sources["@deepseek-ai/dsh-client-ui-dockkit"], "index.ts") },
       { find: /^@deepseek-ai\/dsh-client-ui-primitives$/, replacement: path.resolve(__dirname, "src/app/dsh/document-primitives.js") },

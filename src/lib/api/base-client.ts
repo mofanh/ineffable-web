@@ -7,8 +7,8 @@ import {
 } from "@/lib/api/auth-session-runtime"
 
 const API_BASE_URL =
-  (import.meta.env.VITE_GATEWAY_API_BASE_URL as string | undefined)?.trim() ||
-  (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim() ||
+  (import.meta.env?.VITE_GATEWAY_API_BASE_URL as string | undefined)?.trim() ||
+  (import.meta.env?.VITE_API_BASE_URL as string | undefined)?.trim() ||
   ""
 
 export function getApiBaseUrl() {
@@ -16,7 +16,7 @@ export function getApiBaseUrl() {
 }
 
 export function toApiUrl(path: string) {
-  if (import.meta.env.VITE_WORKBENCH_PROFILE === "dsh") {
+  if (import.meta.env?.VITE_WORKBENCH_PROFILE === "dsh") {
     const remote = workbenchRemotePath(path)
     if (remote) return remote
   }

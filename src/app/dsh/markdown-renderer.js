@@ -9,16 +9,35 @@ import "katex/dist/katex.min.css"
 export { MarkdownDelegateProvider }
 export const documentClass = documentStyles.document + " " + markdown.markdown
 
-export function parseDocument(text) {
+export function parseDocument(text, workspace) {
   const tree = parseGfmWithMath(text)
   const links = new Map()
+  const definitions = createReferenceTargets()
+  collectReferenceTargets(tree.children, definitions)
   const nodes = [tree]
   for (let index = 0; index < nodes.length; index++) {
     const node = nodes[index]
+    if (node.type === "image" || node.type === "imageReference") {
+      const url = node.url ?? definitions.definitions.get(node.identifier?.toUpperCase())?.url
+      const absolute = typeof url === "string" && /^(?:https?:)?\/\//i.test(url)
+      const scope = typeof url === "string" && (/^workspace:\/\/([^/]+)/i.exec(url) || /^\/workspace\/([^/]+)\/objects\//i.exec(url))
+      if (absolute || (scope && scope[1].toLowerCase() !== workspace?.toLowerCase())) {
+        node.type = "link"
+        node.url = url.startsWith("//") ? "https:" + url : url
+        node.children = [{ type: "text", value: node.alt || node.url }]
+      }
+    }
     if (node.children) nodes.push(...node.children)
     if (typeof node.url !== "string") continue
     // External links remain standard links. Local destinations require an authorized lookup.
-    if (/^(?:https?:\/\/|mailto:)/i.test(node.url)) continue
+    if (/^mailto:/i.test(node.url)) continue
+    if (/^https?:\/\//i.test(node.url)) {
+      try {
+        const absolute = new URL(node.url)
+        if (absolute.origin !== window.location.origin) continue
+        node.url = absolute.pathname + absolute.search + absolute.hash
+      } catch { continue }
+    }
     const key = "./document-resource-" + links.size
     links.set(key, node.url)
     node.url = key

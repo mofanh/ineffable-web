@@ -59,10 +59,11 @@ export function FileLocations() {
       }
     }
   }
+  const [machineWorkspace, setMachineWorkspace] = useState("")
   const machines = useApiResource({
     enabled: !!accessToken,
-    cacheKey: ["sandbox-environments", currentSessionId, null],
-    load: useCallback(() => listSandboxWorkspaceEnvironments(accessToken, null), [accessToken]),
+    cacheKey: ["sandbox-environments", currentSessionId, machineWorkspace || null],
+    load: useCallback(() => listSandboxWorkspaceEnvironments(accessToken, machineWorkspace || null), [accessToken, machineWorkspace]),
   })
   return (
     <div className="space-y-2 p-3">
@@ -77,6 +78,9 @@ export function FileLocations() {
           <span>{space.name}</span>
         </Link>
       ))}
+      <select aria-label={t("builtin.location")} className="max-w-full rounded border p-1 text-sm" value={machineWorkspace} onChange={e=>setMachineWorkspace(e.target.value)}>
+        <option value="">{t("builtin.personalMachines")}</option>{workspaces.map(space=><option key={space.id} value={space.id}>{space.name}</option>)}
+      </select>
       <DataState state={machines.state} error={machines.error} onRetry={machines.reload}>
         {machines.data?.environments.map((env) => {
           const provider = machines.data?.providers.find((p) => p.provider_id === env.provider_id)

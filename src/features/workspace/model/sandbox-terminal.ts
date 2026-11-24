@@ -109,8 +109,11 @@ export class TerminalController {
           throw Error(i18n.t("sessionPanel.unavailable"))
         return data
       }
-      if (["failed", "interrupted", "recoverable_disconnected"].includes(view.status))
+      if (["failed", "interrupted", "recoverable_disconnected"].includes(view.status)) {
+        // This observation has settled. A later read may resume at the same PTY cursor.
+        if (this.readReceipt === id) this.readReceipt = undefined
         throw Error(view.failure_reason || view.status)
+      }
       await sleep(Math.min(750, 80 * (i + 1)), signal)
     }
     throw Error(i18n.t("sessionPanel.pending"))

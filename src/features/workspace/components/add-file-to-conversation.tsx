@@ -1,0 +1,20 @@
+import { useContext } from "react"
+import { useTranslation } from "react-i18next"
+import { Button } from "@/components/ui/button"
+import { useConversationSession } from "@/features/auth/app-session"
+import type { WorkspaceFileReference } from "@/lib/workspace-file-reference"
+import { DocumentScope } from "../model/document-editors"
+
+export const ADD_WORKSPACE_REFERENCE = "ineffable:add-workspace-reference"
+export type AddFileRequest = ReturnType<ReturnType<typeof useConversationSession>["getConversationSelectionIdentity"]> & { file: WorkspaceFileReference }
+
+export function AddFileToConversation({ file }: { file: WorkspaceFileReference }) {
+  const { t } = useTranslation()
+  const scope = useContext(DocumentScope)
+  const { getConversationSelectionIdentity } = useConversationSession()
+  if (!scope) return null
+  return <Button size="sm" variant="ghost" onClick={() => {
+    window.dispatchEvent(new CustomEvent<AddFileRequest>(ADD_WORKSPACE_REFERENCE, { detail: { ...getConversationSelectionIdentity(), file } }))
+  }}>{t("workbench.addReference")}</Button>
+}
+

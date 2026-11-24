@@ -7,6 +7,11 @@ import { createClientProfile } from "./client-profile.js"
 const WorkbenchProfile = createContext<ReturnType<typeof createClientProfile> | null>(null)
 
 export function WorkbenchProfileProvider({ children }: { children: ReactNode }) {
+  const { currentSessionId } = useAuthSession()
+  return <LoginWorkbench key={currentSessionId}>{children}</LoginWorkbench>
+}
+
+function LoginWorkbench({ children }: { children: ReactNode }) {
   const { accessToken, currentSessionId } = useAuthSession()
   const [book] = useState(() => new DocumentEditors())
   useLayoutEffect(() => {

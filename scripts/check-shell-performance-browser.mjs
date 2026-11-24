@@ -10,7 +10,7 @@ const production = process.argv.includes("--production")
 const executablePath = [process.env.CHROME_PATH, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/google-chrome", "/usr/bin/chromium"].find(p => p && existsSync(p))
 assert.ok(executablePath, "Chrome is required")
 const instrumented = new Map([
-  ["src/app/app-shell.tsx", [/function WorkbenchContent\([^\n]*\) \{/, "shell"]],
+  ["src/app/app-shell.tsx", [/function WorkbenchContent\([\s\S]*?\) \{/, "shell"]],
   ["src/features/workspace/app-sidebar.tsx", [/export function AppSidebar\([^\n]*\) \{/, "navigation"]],
   ["src/features/chat/gateway-chat-sidebar.tsx", ["}: GatewayChatSidebarProps) {", "chat"]],
 ])

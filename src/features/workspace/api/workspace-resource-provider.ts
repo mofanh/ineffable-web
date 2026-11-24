@@ -15,11 +15,13 @@ declare module "@deepseek-ai/dsh-client-ui-slots" {
 const prefix = "dsh-resource://workspace-file/"
 const refreshEvent = "ineffable:workspace-document:refresh"
 
-export function workspaceDocumentAddress(file: WorkspaceFileReference) {
+type DocumentIdentity = Pick<WorkspaceFileReference, "workspaceId" | "objectId" | "versionId">
+
+export function workspaceDocumentAddress(file: DocumentIdentity) {
   return prefix + [file.workspaceId, file.objectId, file.versionId].join("/")
 }
 
-export function refreshWorkspaceDocument(file: WorkspaceFileReference) {
+export function refreshWorkspaceDocument(file: DocumentIdentity) {
   window.dispatchEvent(new CustomEvent(refreshEvent, { detail: workspaceDocumentAddress(file) }))
 }
 
