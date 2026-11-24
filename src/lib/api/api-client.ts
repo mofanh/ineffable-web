@@ -965,14 +965,20 @@ export function updateWorkspaceObjectContent(
 export function listWorkspaceObjectVersions(
   accessToken: string,
   workspaceId: string,
-  objectId: string
+  objectId: string,
+  pagination?: { limit?: number; cursor?: string },
 ) {
+  const params = new URLSearchParams()
+  if (pagination) {
+    params.set("limit", String(pagination.limit ?? 30))
+    if (pagination.cursor) params.set("cursor", pagination.cursor)
+  }
   return requestApiJson<{
     object: WorkspaceObject
     versions: WorkspaceObjectVersion[]
-  }>(`/gateway/v1/workspace-objects/${objectId}/versions`, {
-    accessToken,
-    workspaceId,
+    next_cursor?: string | null
+  }>(`/gateway/v1/workspace-objects/${encodeURIComponent(objectId)}/versions${pagination ? "?" + params : ""}`, {
+    accessToken, workspaceId,
   })
 }
 

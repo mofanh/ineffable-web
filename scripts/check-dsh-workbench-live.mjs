@@ -1,4 +1,4 @@
-// Uses two disposable accounts, creates two file versions and sends one ordinary model request.
+// Uses two disposable accounts, creates version history and sends one ordinary model request.
 import assert from "node:assert/strict"
 import { existsSync } from "node:fs"
 import { randomUUID } from "node:crypto"
@@ -56,6 +56,47 @@ async function readNextEvent(base, headers, conversationId, runId, afterSeq) {
   } finally { clearTimeout(timer); close.abort() }
 }
 
+async function checkVersionHistory(owner, other, workspaceId, objectId, initialVersion, originalText) {
+  const { page, headers } = owner
+  const objectPath = base + "/gateway/v1/workspace-objects/" + objectId
+  let current = initialVersion
+  const append = async (n) => {
+    const response = await page.request.patch(objectPath + "/content", { headers, data: {
+      expected_version_id: current.id, mime_type: "text/markdown", content: "Revision " + n,
+    } })
+    assert.ok(response.ok(), "Updating history fixture returned " + response.status())
+    current = (await response.json()).version
+    assert.equal(current.version_no, n)
+  }
+  for (let n = 3; n <= 31; n++) await append(n)
+
+  const historyUrl = objectPath + "/versions"
+  const historyRequests = []
+  page.on("request", request => {
+    const url = new URL(request.url())
+    if (url.origin + url.pathname === historyUrl) historyRequests.push(url.searchParams)
+  })
+  await page.goto(base + "/workspace/" + workspaceId + "/objects/" + objectId)
+  await page.getByRole("button", { name: "File actions", exact: true }).click()
+  assert.ok(historyRequests.every(params => params.get("limit") === "1"), "Cold open read an unbounded history")
+  await page.getByRole("menuitem", { name: "Version history", exact: true }).click()
+  const history = page.getByRole("dialog")
+  await history.getByText("v31", { exact: true }).waitFor()
+  assert.equal(await history.getByText("v1", { exact: true }).count(), 0)
+  await append(32)
+  await history.getByRole("button", { name: "Load more" }).click()
+  await history.getByText("v1", { exact: true }).click()
+  await history.getByText("# " + originalText, { exact: true }).waitFor()
+  assert.equal(await history.getByText("v2", { exact: true }).count(), 1)
+  assert.equal(await history.getByRole("button", { name: "Load more" }).count(), 0)
+  assert.ok(historyRequests.some(params => params.get("limit") === "30" && params.has("cursor")))
+  const legacy = await (await page.request.get(historyUrl, { headers })).json()
+  assert.equal(legacy.versions.length, 32)
+  assert.equal(Object.hasOwn(legacy, "next_cursor"), false)
+  const denied = await other.page.request.get(historyUrl + "?limit=1", { headers: other.headers })
+  assert.equal(denied.status(), 404)
+}
+
 try {
   const owner = await login("OWNER")
   const other = await login("OTHER")
@@ -102,6 +143,7 @@ try {
   assert.equal((await denied).status(), 404)
   await other.page.getByText("File reference is unavailable or access was denied").waitFor()
 
+  await checkVersionHistory(owner, other, w, object.id, v2, text1)
   await page.goto(base + "/chat")
   await page.getByRole("button", { name: "New conversation", exact: true }).first().click()
   const prompt = "Reply briefly to this integration check. " + mark
@@ -128,11 +170,19 @@ try {
   assert.equal(canonical.messages.filter(m => m.role === "user" && m.content === prompt).length, 1)
   assert.ok(canonical.messages.some(m => m.id === answer.id && m.canonical_seq === answer.canonical_seq && m.content === answer.content))
   await page.getByText(answer.content.trim(), { exact: true }).first().waitFor()
+  const composer = page.locator('[data-slot="chat-workbench"] textarea').first()
+  await composer.fill("unsent " + mark)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await composer.waitFor({ state: "visible" })
+  assert.equal(await composer.inputValue(), "unsent " + mark)
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "Mobile chat overflows horizontally")
+  await page.setViewportSize({ width: 1440, height: 900 })
+  assert.equal(await composer.inputValue(), "unsent " + mark)
   const first = await readNextEvent(base, headers, cid, answer.run_id, 0)
   const resumed = await readNextEvent(base, headers, cid, answer.run_id, first.seq)
   assert.ok(resumed.seq > first.seq)
   assert.equal(resumed.run_id, answer.run_id)
   assert.equal((await other.page.request.get(base + historyPath, { headers: other.headers })).status(), 404)
   assert.deepEqual(errors, [])
-  console.log("DSH live smoke passed: two authenticated browser sessions, fixed text/download, tenant isolation, normal send, canonical recovery and SSE reconnect from its durable cursor.")
+  console.log("DSH live smoke passed: two browser accounts, fixed text/download, bounded version history during a write, tenant isolation, normal send, canonical recovery, mobile draft and SSE reconnect.")
 } finally { await browser.close() }

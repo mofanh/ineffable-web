@@ -150,6 +150,9 @@ function HistoryModal({
   object,
   version,
   versions,
+  nextCursor,
+  loadingVersions,
+  onMore,
   previewVersion,
   previewContent,
   isPreviewLoading,
@@ -162,6 +165,9 @@ function HistoryModal({
   object: WorkspaceObject | null
   version: WorkspaceObjectVersion | null
   versions: WorkspaceObjectVersion[]
+  nextCursor: string | null
+  loadingVersions: boolean
+  onMore: () => void
   previewVersion: WorkspaceObjectVersion | null
   previewContent: string | null
   isPreviewLoading: boolean
@@ -217,6 +223,11 @@ function HistoryModal({
                   </button>
                 )
               })}
+              {nextCursor && (
+                <Button variant="ghost" disabled={loadingVersions} onClick={onMore}>
+                  {t(loadingVersions ? "common.loading" : "common.loadMore")}
+                </Button>
+              )}
             </div>
           ) : (
             <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
@@ -285,6 +296,9 @@ function LiveWorkspaceObjectEditor() {
   const [error, setError] = React.useState<string | null>(null)
   const [saveState, setSaveState] = React.useState<"idle" | "saved" | "conflict">("idle")
   const [versions, setVersions] = React.useState<WorkspaceObjectVersion[]>([])
+  const [nextVersionCursor, setNextVersionCursor] = React.useState<string | null>(null)
+  const [loadingVersions, setLoadingVersions] = React.useState(false)
+  const versionRequest = React.useRef(0)
   const [previewVersion, setPreviewVersion] = React.useState<WorkspaceObjectVersion | null>(null)
   const [previewContent, setPreviewContent] = React.useState<string | null>(null)
   const [isPreviewLoading, setIsPreviewLoading] = React.useState(false)
@@ -310,6 +324,9 @@ function LiveWorkspaceObjectEditor() {
   const clearRestrictedContent = React.useCallback(() => {
     contentLoadRequestRef.current += 1
     previewRequestRef.current += 1
+    versionRequest.current++
+    setLoadingVersions(false)
+    setNextVersionCursor(null)
     setObject(null); setVersion(null); setVersions([]); setPreviewVersion(null); setPreviewContent(null)
     setIsHistoryOpen(false); setIsEditing(false)
     setIsLoading(false); setIsSaving(false); setIsPreviewLoading(false)
@@ -383,19 +400,27 @@ function LiveWorkspaceObjectEditor() {
     return message
   }, [clearRestrictedContent, currentSessionId, refreshAppData, t, workspaceId])
 
-  const loadVersions = React.useCallback(async () => {
-    if (!accessToken || !workspaceId || !objectId) {
-      return
-    }
-
+  const loadVersions = React.useCallback(async (cursor?: string) => {
+    if (!accessToken || !workspaceId || !objectId) return
     const isCurrent = captureScope()
+    const request = ++versionRequest.current
+    const ownsRead = () => isCurrent() && request === versionRequest.current
+    setLoadingVersions(true)
     try {
-      const response = await listWorkspaceObjectVersions(accessToken, workspaceId, objectId)
-      if (isCurrent()) setVersions(response.versions)
+      const page = await listWorkspaceObjectVersions(accessToken, workspaceId, objectId, { cursor })
+      if (!ownsRead()) return
+      if (page.object.id !== objectId || page.object.workspace_id !== workspaceId) {
+        showUnavailableFile(true)
+        return
+      }
+      setVersions(previous => cursor ? [...previous, ...page.versions] : page.versions)
+      setNextVersionCursor(page.next_cursor ?? null)
     } catch (caught) {
-      if (isCurrent()) reportActionError(caught, t("workspace.feedback.loadFailed"), t("workspaceLifecycle.refreshFailed"), "read")
+      if (ownsRead()) reportActionError(caught, t("workspace.feedback.loadFailed"), t("workspaceLifecycle.refreshFailed"), "read")
+    } finally {
+      if (ownsRead()) setLoadingVersions(false)
     }
-  }, [accessToken, captureScope, objectId, reportActionError, t, workspaceId])
+  }, [accessToken, captureScope, objectId, reportActionError, showUnavailableFile, t, workspaceId])
 
   const openRemainingFile = React.useCallback(async () => {
     if (!accessToken || !workspaceId || !objectId) return
@@ -450,6 +475,10 @@ function LiveWorkspaceObjectEditor() {
     try {
       const { object: entry, versions: fileVersions } = await getWorkspaceDocumentMetadata(accessToken, workspaceId, objectId)
       if (!ownsRead()) return
+      if (entry.workspace_id !== workspaceId || entry.id !== objectId) {
+        showUnavailableFile(true)
+        return
+      }
       verifiedPathRef.current = { scope: route, path: entry.path }
       if (deletionCovers(entry.path)) {
         await openRemainingFile()
@@ -459,6 +488,10 @@ function LiveWorkspaceObjectEditor() {
         ? { object: entry, version: fileVersions.find(item => item.id === entry.current_version_id) ?? null, content: "" }
         : await getWorkspaceObjectContentDeduped(accessToken, workspaceId, objectId)
       if (!ownsRead()) {
+        return
+      }
+      if (contentResponse.object.workspace_id !== workspaceId || contentResponse.object.id !== objectId) {
+        showUnavailableFile(true)
         return
       }
       verifiedPathRef.current = { scope: route, path: contentResponse.object.path }
@@ -480,7 +513,12 @@ function LiveWorkspaceObjectEditor() {
       setVersion(contentResponse.version)
       setContent(contentResponse.content)
       setSavedContent(contentResponse.content)
-      setVersions(fileVersions)
+      if (!revalidate) {
+        versionRequest.current++
+        setVersions(fileVersions)
+        setNextVersionCursor(null)
+        setLoadingVersions(false)
+      }
       setPreviewVersion(null)
       setPreviewContent(null)
     } catch (loadError) {
@@ -514,6 +552,9 @@ function LiveWorkspaceObjectEditor() {
       loadedScopeRef.current = contentScope
       deletedObjectRouteRef.current = null
       verifiedPathRef.current = null
+      versionRequest.current++
+      setLoadingVersions(false)
+      setNextVersionCursor(null)
       setObject(null); setVersion(null); setContent(""); setSavedContent(""); setVersions([])
       setCreateUncertain(false)
       setIsEditing(false); setIsHistoryOpen(false); setIsSaving(false); setIsPreviewLoading(false)
@@ -603,7 +644,7 @@ function LiveWorkspaceObjectEditor() {
       setSavedContent(content)
       setSaveState("saved")
       setNow(Date.now())
-      void loadVersions().catch(() => { if (isCurrent()) notify.error({ title: t("workspaceLifecycle.refreshFailed") }) })
+      if (isHistoryOpen) void loadVersions()
       ignoredWorkspaceEventKeysRef.current.add(`write_file:${objectId}:${response.version.id}`)
       dispatchWorkspaceObjectsChanged({
         workspaceId,
@@ -628,7 +669,7 @@ function LiveWorkspaceObjectEditor() {
     } finally {
       if (isCurrent()) setIsSaving(false)
     }
-  }, [accessToken, canWrite, isSaving, captureScope, content, isDirty, loadVersions, object, objectId, reportActionError, t, version, workspaceId])
+  }, [accessToken, canWrite, isSaving, captureScope, content, isDirty, isHistoryOpen, loadVersions, object, objectId, reportActionError, t, version, workspaceId])
 
   const previewHistoricalVersion = React.useCallback(
     async (targetVersion: WorkspaceObjectVersion) => {
@@ -708,7 +749,7 @@ function LiveWorkspaceObjectEditor() {
         setPreviewVersion(null)
         setPreviewContent(null)
         setSaveState("saved")
-        void loadVersions().catch(() => { if (isCurrent()) notify.error({ title: t("workspaceLifecycle.refreshFailed") }) })
+        void loadVersions()
         notify.success({
           title: t("workspace.feedback.restored"),
           description: t("workspace.feedback.restoredDescription", {
@@ -1095,7 +1136,7 @@ function LiveWorkspaceObjectEditor() {
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-64 rounded-lg p-1">
-              {!isWorkspaceImage(object.mime_type) ? <DropdownMenuItem className="gap-2 rounded-md" onClick={() => setIsHistoryOpen(true)}>
+              {!isWorkspaceImage(object.mime_type) ? <DropdownMenuItem className="gap-2 rounded-md" onClick={() => { setIsHistoryOpen(true); void loadVersions() }}>
                 <HistoryIcon />
                 <span>{t("workspace.actions.history")}</span>
               </DropdownMenuItem> : null}
@@ -1170,6 +1211,7 @@ function LiveWorkspaceObjectEditor() {
     isFullWidth,
     isLoading,
     isSaving,
+    loadVersions,
     moveObject,
     object,
     objectId,
@@ -1299,6 +1341,9 @@ function LiveWorkspaceObjectEditor() {
         object={object}
         version={version}
         versions={versions}
+        nextCursor={nextVersionCursor}
+        loadingVersions={loadingVersions}
+        onMore={() => { if (nextVersionCursor && !loadingVersions) void loadVersions(nextVersionCursor) }}
         previewVersion={previewVersion}
         previewContent={previewContent}
         isPreviewLoading={isPreviewLoading}

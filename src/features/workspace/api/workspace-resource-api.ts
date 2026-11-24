@@ -74,5 +74,5 @@ export function isWorkspaceImage(mimeType?: string | null) {
 const versionRequests = new Map<string, InFlightRequest<Awaited<ReturnType<typeof listWorkspaceObjectVersions>>>>()
 export function getWorkspaceDocumentMetadata(accessToken: string, workspaceId: string, objectId: string) {
   return reuseInFlightRequest({ requests: versionRequests, key: `${workspaceId}:${objectId}`, accessToken,
-    load: () => listWorkspaceObjectVersions(accessToken, workspaceId, objectId) })
+    load: () => listWorkspaceObjectVersions(accessToken, workspaceId, objectId, { limit: 1 }) })
 }

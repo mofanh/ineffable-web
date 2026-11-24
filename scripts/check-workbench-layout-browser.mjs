@@ -47,7 +47,7 @@ try {
     const nav = page.getByRole("navigation", { name: zh ? "会话" : "Conversations", exact: true })
     const composer = chat.locator("textarea").first()
     const textObject = { id: `${workspace}-99`, workspace_id: workspace, kind: "file", name: "File 99.md", path: "notes/File 99.md", mime_type: "text/markdown", current_version_id: "text-version" }
-    await page.route("**/gateway/v1/**/versions", route => route.fulfill({ json: { object: textObject, versions: [{ id: "text-version", version_no: 1 }] } }))
+    await page.route(url => /^\/gateway\/v1\/workspace-objects\/[^/]+\/versions$/.test(url.pathname), route => route.fulfill({ json: { object: textObject, versions: [{ id: "text-version", version_no: 1 }] } }))
     await page.route("**/gateway/v1/**/content*", route => route.fulfill({ json: { object: textObject, version: { id: "text-version", version_no: 1 }, content: "WORKSPACE_DRAFT" } }))
     await page.goto(`${url}/chat`)
     await composer.waitFor()

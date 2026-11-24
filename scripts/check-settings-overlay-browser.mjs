@@ -33,7 +33,7 @@ try {
       localStorage.setItem("theme", theme)
     }, { language, theme })
     const object = { id: `${workspace}-99`, workspace_id: workspace, kind: "file", name: "File 99.md", path: "File 99.md", mime_type: "text/markdown", current_version_id: "version" }
-    await page.route("**/gateway/v1/**/versions", route => route.fulfill({ json: { object, versions: [{ id: "version", version_no: 1 }] } }))
+    await page.route(url => /^\/gateway\/v1\/workspace-objects\/[^/]+\/versions$/.test(url.pathname), route => route.fulfill({ json: { object, versions: [{ id: "version", version_no: 1 }] } }))
     await page.route("**/gateway/v1/**/content*", route => route.fulfill({ json: { object, version: { id: "version", version_no: 1 }, content: "ORIGINAL" } }))
     await page.goto(`${origin}/chat`)
     await page.locator(`[data-slot="workspace-navigation"] a[href="/workspace/${workspace}/objects"]`).click()
