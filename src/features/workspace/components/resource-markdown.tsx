@@ -1,0 +1,144 @@
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { useNavigate } from "react-router-dom"
+import { useTranslation } from "react-i18next"
+import { documentClass, MarkdownDelegateProvider, parseDocument, renderDocument } from "@/app/dsh/markdown-renderer.js"
+import { useAuthSession } from "@/features/auth/app-session"
+import { getImageReference, loadImageBlob } from "@/lib/api/images"
+import { parseReferenceUri, workspaceDocumentPage } from "@/lib/workspace-file-reference"
+import { normalizeAppError } from "@/lib/app/api-errors"
+import { statWorkspaceObject, statWorkspacePath, type WorkspaceObject } from "../api/workspace-api"
+
+const pixel = "data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=#"
+function sourcePath(base: string, value: string) {
+  if (/^[a-z][\w+.-]*:|^[\\/]{2}/i.test(value)) return
+  const segments = value.startsWith("/") ? [] : base.split("/").slice(0, -1)
+  let decoded: string
+  try { decoded = decodeURIComponent(value) } catch { return }
+  if (decoded.includes("\\") || Array.from(decoded).some(ch => ch.charCodeAt(0) < 32)) return
+  for (const part of decoded.split("/")) {
+    if (!part || part === ".") continue
+    if (part === "..") { if (!segments.length) return; segments.pop() }
+    else segments.push(part)
+  }
+  return segments.join("/")
+}
+async function describe(token: string, object: WorkspaceObject, value: string, signal: AbortSignal) {
+  const pinned = parseReferenceUri(value)
+  if (pinned) {
+    const found = await statWorkspaceObject(token, pinned.workspaceId, pinned.objectId, pinned.versionId, signal)
+    return found.object.workspace_id === pinned.workspaceId && found.object.id === pinned.objectId && found.version?.id === pinned.versionId ? { object: found.object, version: pinned.versionId, pinned: true } : undefined
+  }
+  const path = sourcePath(object.path, value.split("#")[0])
+  if (!path) return
+  const found = await statWorkspacePath(token, object.workspace_id, path, signal)
+  const entry = found.object
+  if (entry && entry.workspace_id === object.workspace_id && entry.path === path) return { object: entry, version: entry.current_version_id, pinned: false }
+}
+
+export function ResourceMarkdown({ object, content }: { object: WorkspaceObject; content: string }) {
+  const { accessToken } = useAuthSession()
+  const { t } = useTranslation()
+  const navigate = useNavigate()
+  const article = useRef<HTMLElement>(null)
+  const lifetime = useRef<AbortController | null>(null)
+  const [error, setError] = useState("")
+  const parsed = useMemo(() => parseDocument(content), [content])
+  const blocks = useMemo(() => renderDocument(parsed, {
+    code: { copyLabel: t("common.copy"), copiedLabel: t("fileReferences.copied"), toolbarLabels: { codeLabel: t("workbench.code"), wrapLabel: t("workbench.wrap"), unwrapLabel: t("workbench.unwrap") } },
+    footnotes: t("workbench.footnotes"),
+  }, path => parsed.links.has(path) ? pixel + path.slice(2) : undefined), [parsed, t])
+  const jump = useCallback((hash: string) => {
+    let id: string
+    try { id = decodeURIComponent(hash.replace(/^#/, "")) } catch { return }
+    const node = [...(article.current?.querySelectorAll<HTMLElement>("[data-anchor]") ?? [])].find(el => el.dataset.anchor === id)
+    node?.scrollIntoView({ block: "start" })
+  }, [])
+  useLayoutEffect(() => {
+    const used = new Map<string, number>()
+    for (const heading of article.current?.querySelectorAll<HTMLElement>("h1,h2,h3,h4,h5,h6") ?? []) {
+      const name = (heading.textContent ?? "").trim().toLowerCase().replace(/[^\p{L}\p{N}_\s-]/gu, "").replace(/\s+/g, "-")
+      const count = used.get(name) ?? 0
+      heading.dataset.anchor = count ? name + "-" + count : name
+      used.set(name, count + 1)
+    }
+    if (window.location.hash) jump(window.location.hash)
+  }, [blocks, jump])
+  useEffect(() => {
+    const controller = new AbortController()
+    lifetime.current = controller
+    if (!accessToken || !article.current) return () => controller.abort()
+    const nodes = new Map<HTMLImageElement, string>()
+    for (const img of article.current.querySelectorAll<HTMLImageElement>("img")) {
+      const src = img.getAttribute("src")
+      if (src?.startsWith(pixel)) {
+        const value = parsed.links.get("./" + src.slice(pixel.length))
+        if (value) nodes.set(img, value)
+      }
+    }
+    const visible = new Set<HTMLImageElement>()
+    const urls = new Map<string, string>()
+    const queue = new Set<string>(), inFlight = new Set<string>()
+    const update = (value: string, url?: string) => {
+      for (const [img, source] of nodes) if (source === value) {
+        if (url) img.src = url
+        else img.removeAttribute("src")
+      }
+      const old = urls.get(value)
+      if (old) URL.revokeObjectURL(old)
+      if (url) urls.set(value, url); else urls.delete(value)
+    }
+    const pump = () => {
+      for (const value of queue) {
+        if (controller.signal.aborted || inFlight.size >= 4) break
+        queue.delete(value); inFlight.add(value)
+        void (async () => {
+          const found = await describe(accessToken, object, value, controller.signal)
+          if (!found?.version || found.object.kind !== "file") throw Error("unavailable")
+          const image = await getImageReference(accessToken, found.version, controller.signal)
+          if (image.workspace_id !== found.object.workspace_id || image.object_id !== found.object.id || image.version_id !== found.version) throw Error("unavailable")
+          if (controller.signal.aborted) return
+          const bytes = await loadImageBlob(accessToken, image, controller.signal, true)
+          if (!controller.signal.aborted) update(value, URL.createObjectURL(bytes))
+        })().catch(() => { if (!controller.signal.aborted) update(value) }).finally(() => { inFlight.delete(value); pump() })
+      }
+    }
+    const refresh = () => {
+      if (document.visibilityState !== "visible") return
+      const values = new Set([...visible].map(img => nodes.get(img)!))
+      for (const value of [...values].slice(0, 16)) if (!inFlight.has(value)) queue.add(value)
+      pump()
+    }
+    const observer = new IntersectionObserver(entries => {
+      for (const e of entries) { if (e.isIntersecting) visible.add(e.target as HTMLImageElement); else visible.delete(e.target as HTMLImageElement) }
+      refresh()
+    })
+    for (const img of nodes.keys()) observer.observe(img)
+    const interval = window.setInterval(refresh, 60_000)
+    window.addEventListener("online", refresh); window.addEventListener("focus", refresh)
+    document.addEventListener("visibilitychange", refresh)
+    return () => {
+      controller.abort(); observer.disconnect(); clearInterval(interval)
+      window.removeEventListener("online", refresh); window.removeEventListener("focus", refresh); document.removeEventListener("visibilitychange", refresh)
+      for (const url of urls.values()) URL.revokeObjectURL(url)
+    }
+  }, [parsed, accessToken, object.workspace_id, object.path, object.id, object])
+  const open = async (key: string) => {
+    const value = parsed.links.get(key) ?? parsed.links.get("./" + key)
+    const signal = lifetime.current?.signal
+    if (!value || !accessToken || !signal || signal.aborted) return
+    if (value.startsWith("#")) { jump(value); return }
+    try {
+      const found = await describe(accessToken, object, value, signal)
+      if (signal.aborted) return
+      if (!found) { setError(t("fileReferences.unavailable")); return }
+      setError("")
+      const hash = value.includes("#") ? "#" + value.split("#").slice(1).join("#") : ""
+      void navigate(found.object.kind === "folder"
+        ? "/workspace/" + found.object.workspace_id + "/objects?" + new URLSearchParams({ path: found.object.path })
+        : workspaceDocumentPage({ workspaceId: found.object.workspace_id, objectId: found.object.id, versionId: found.pinned ? found.version : undefined }) + hash)
+    } catch (cause) { if (!signal.aborted) setError(normalizeAppError(cause).message) }
+  }
+  return <article ref={article} data-document-markdown className={documentClass + " min-w-0 px-4 py-4 text-sm leading-6 [overflow-wrap:anywhere] [&_h1]:text-[1.5em] [&_pre]:overflow-x-auto [&_table]:block [&_table]:overflow-x-auto"}>
+    {error && <p role="alert">{error}</p>}<MarkdownDelegateProvider openFile={open}>{blocks}</MarkdownDelegateProvider>
+  </article>
+}

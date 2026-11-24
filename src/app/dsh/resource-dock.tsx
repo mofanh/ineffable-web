@@ -1,7 +1,12 @@
-import { lazy, Suspense, useCallback, useLayoutEffect, useMemo, useRef } from "react"
+import { lazy, Suspense, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { Link } from "react-router-dom"
 import { DockSurface, FloatLayer, dockPaneIds, type DockIntents, type DockLabels, type TabRecord } from "@deepseek-ai/dsh-client-ui-dockkit"
+import { AppDialog } from "@/components/app"
+import { Button } from "@/components/ui/button"
+import { DocumentTitle } from "@/features/workspace/model/document-tab-title"
+import { DocumentScope, editorKey, useDocumentBook } from "@/features/workspace/model/document-editors"
+import { useAuthSession } from "@/features/auth/app-session"
 import { AppHeaderProvider, useAppHeader } from "@/app/shell/app-header-context"
 import { RouteLoading } from "@/components/app/route-loading"
 import { FileLocations, MachineFiles } from "@/features/workspace/components/workbench-files"
@@ -63,33 +68,66 @@ function DocumentPane({ tab, scope }: {tab: TabRecord; scope: string}) {
 export function ResourceDock({ navigation }: { navigation: ResourceNavigation }) {
   const { t } = useTranslation()
   const { tabs, layout, scope, syncUrl } = navigation
+  const book = useDocumentBook()
+  const { accessToken } = useAuthSession()
+  const [closing, setClosing] = useState<{scope: string; id: string; editor: string} | null>(null)
+  const liveScope = useRef(scope)
+  useLayoutEffect(() => { liveScope.current = scope; return () => { liveScope.current = "" } }, [scope])
+  const documentKey = useCallback((address: string) => {
+    const target = targetOf(address)
+    return target.kind === "document" && !target.version ? editorKey(scope, target.workspace, target.object) : undefined
+  }, [scope])
+  const closeOne = useCallback((id: string, key?: string) => {
+    if (liveScope.current !== scope) return
+    tabs.close(id)
+    if (key) book.close(key)
+    setClosing(null); syncUrl(true)
+  }, [scope, tabs, book, syncUrl])
   const intents = useMemo<DockIntents>(() => {
     const commit = (name: string, ...args: unknown[]) => { tabs.action(name, ...args); syncUrl(true) }
     return {
       focusTab: id => commit("focusTab", id), focusPane: id => commit("focusPane", id),
       splitPane: id => commit("splitPane", id),
       addTab: paneId => { tabs.open("sidebar://files", { paneId }); syncUrl(false) },
-      closeTab: id => { tabs.close(id); syncUrl(true) },
+      closeTab: id => {
+        const items = tabs.getSnapshot()?.tabs
+        const tab = items?.[id]
+        if (!tab) return
+        const last = Object.values(items!).filter(item => item.contentId === tab.contentId).length === 1
+        const key = last ? documentKey(tab.contentId) : undefined
+        if (key && book.peek(key)?.dirty) setClosing({ scope, id, editor: key })
+        else closeOne(id, key)
+      },
       duplicateTab: id => commit("duplicateTab", id), floatTab: (id, rect) => commit("floatTab", id, rect),
       unfloatPane: id => commit("unfloatPane", id), placeTab: (id, pane, at) => commit("placeTab", id, pane, at),
       dropTab: (id, pane, zone) => commit("dropTab", id, pane, zone), moveFloat: (id, x, y) => tabs.action("moveFloat", id, x, y),
       resizeFloat: (id, rect) => tabs.action("resizeFloat", id, rect), resizeSplit: (id, sizes) => tabs.action("resizeSplit", id, sizes),
     }
-  }, [tabs, syncUrl])
+  }, [tabs, syncUrl, book, scope, closeOne, documentKey])
   const labels: DockLabels = {
     emptyPane: t("workbench.files"), addTab: t("workbench.addTab"), closeTab: t("workbench.closeTab"),
     splitPane: t("workbench.compare"), splitPaneNarrow: t("workbench.tooNarrow"), splitPaneDisabled: t("workbench.twoPanes"),
     dockFloat: t("workbench.dock"), closeFloat: t("workbench.closeTab"),
     dropZone: { left: t("workbench.left"), right: t("workbench.right"), center: t("workbench.dock"), top: t("workbench.top"), bottom: t("workbench.bottom") },
   }
-  const renderTab = useCallback((tab: TabRecord) => <AppHeaderProvider key={scope + tab.id + tab.contentId}><DocumentPane scope={scope} tab={tab} /></AppHeaderProvider>, [scope])
+  const renderTab = useCallback((tab: TabRecord) => <AppHeaderProvider key={scope + tab.id + tab.contentId}><DocumentScope.Provider value={scope}><DocumentTitle.Provider value={name => tabs.title(scope, tab.id, name)}><DocumentPane scope={scope} tab={tab} /></DocumentTitle.Provider></DocumentScope.Provider></AppHeaderProvider>, [scope, tabs])
   const renderTabTitle = (tab: TabRecord) => {
     const target = targetOf(tab.contentId)
-    if (target.kind === "document") return <span title={tab.contentId}>{target.object.slice(0, 8)}{target.version && " · " + target.version.slice(0, 6)}</span>
+    if (target.kind === "document" && tab.title === t("workbench.files")) return <span title={tab.contentId}>{target.object.slice(0, 8)}{target.version && " · " + target.version.slice(0, 6)}</span>
     return tab.title
   }
   if (!layout) return null
   return <div className="relative h-full min-h-0" data-slot="resource-dock">
+    <AppDialog open={!!closing && closing.scope === scope} title={t("interaction.unsavedTitle")} description={t("interaction.unsavedHint")} onOpenChange={open => { if (!open) setClosing(null) }}>
+      <div className="flex justify-end gap-2"><Button variant="ghost" onClick={() => setClosing(null)}>{t("common.cancel")}</Button>
+        <Button variant="outline" onClick={() => { if (closing) closeOne(closing.id, closing.editor) }}>{t("workspace.actions.discard")}</Button>
+        <Button onClick={async () => {
+          if (!closing || !accessToken) return
+          const doc = book.peek(closing.editor)
+          const revision = doc?.revision
+          if (doc && await doc.save(accessToken) && !doc.dirty && doc.revision === revision && liveScope.current === closing.scope) closeOne(closing.id, closing.editor)
+        }}>{t("workspace.actions.save")}</Button></div>
+    </AppDialog>
     <DockSurface state={layout} intents={intents} labels={labels} canSplit={dockPaneIds(layout).length < 2} dropZones="horizontal"
       renderTab={renderTab} renderTabTitle={renderTabTitle} onRoom={fits => tabs.measure(pane => fits.get(pane)?.row ?? true)} />
     <FloatLayer state={layout} intents={intents} labels={labels} renderTab={renderTab} renderTabTitle={renderTabTitle} />

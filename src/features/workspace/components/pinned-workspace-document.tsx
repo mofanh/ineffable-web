@@ -1,3 +1,4 @@
+import { useDocumentTitle } from "../model/document-tab-title"
 import * as React from "react"
 import { Link } from "react-router-dom"
 import { useTranslation } from "react-i18next"
@@ -40,6 +41,7 @@ function VersionContent({ file, source }: { file: WorkspaceFileReference; source
     setFailure({ reason: status && [401, 403, 404, 410].includes(status) ? "unavailable" : "failed", at: source.getSnapshot(), retrying: false })
   }, [source])
   const ready = value?.state === "ready" ? value.document : undefined
+  useDocumentTitle(ready && ready.object.name + " · v" + ready.version.version_no)
   const download = async () => {
     if (!ready || !accessToken || pending.current) return
     const controller = new AbortController()

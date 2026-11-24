@@ -1,0 +1,107 @@
+import { createContext, useCallback, useContext, useSyncExternalStore, type SetStateAction } from "react"
+import { updateWorkspaceObjectContent, type WorkspaceObject, type WorkspaceObjectVersion } from "../api/workspace-api"
+import { dispatchWorkspaceObjectsChanged } from "@/lib/workspace-events"
+import { normalizeAppError } from "@/lib/app/api-errors"
+
+type EditorState = {
+  object: WorkspaceObject | null
+  version: WorkspaceObjectVersion | null
+  content: string
+  baseline: string | null
+  editing: boolean
+  saving: boolean
+  result: "idle" | "saved" | "conflict" | "uncertain"
+  error: string | null
+}
+const fresh = (): EditorState => ({ object: null, version: null, content: "", baseline: "", editing: false, saving: false, result: "idle", error: null })
+
+export class DocumentEditor {
+  private state = fresh()
+  private listeners = new Set<() => void>()
+  private write?: Promise<boolean>
+  private authority = 0
+  private alive = true
+  revision = 0
+  get snapshot() { return this.state }
+  get dirty() { return this.state.baseline === null || this.state.content !== this.state.baseline }
+  subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener) } }
+  set<K extends keyof EditorState>(key: K, value: SetStateAction<EditorState[K]>) {
+    const current = this.state[key]
+    const next = typeof value === "function" ? value(current) : value
+    if (next === current || !this.alive) return
+    if (key === "content") this.revision++
+    this.state = { ...this.state, [key]: next }
+    for (const listener of this.listeners) listener()
+  }
+  restrict() {
+    this.authority++
+    const draft = this.dirty ? this.state.content : undefined
+    this.state = { ...fresh(), content: draft ?? "", baseline: draft !== undefined ? null : "" }
+    for (const listener of this.listeners) listener()
+  }
+  dispose() { this.alive = false; this.authority++; this.state = fresh(); this.listeners.clear() }
+
+  save(token: string): Promise<boolean> {
+    if (this.write) return this.write
+    const { object, version, content } = this.state
+    if (!this.alive || !object || !version || !this.dirty || this.state.result === "uncertain") return Promise.resolve(false)
+    const owner = this.authority
+    this.set("saving", true)
+    this.set("error", null)
+    const work = updateWorkspaceObjectContent(token, object.workspace_id, object.id, {
+      content, mime_type: object.mime_type, expected_version_id: version.id,
+    }).then(receipt => {
+      if (this.alive && owner === this.authority) {
+        this.set("object", receipt.object); this.set("version", receipt.version)
+        this.set("baseline", content); this.set("result", "saved")
+      }
+      dispatchWorkspaceObjectsChanged({ workspaceId: object.workspace_id, objectId: object.id, path: receipt.object.path, versionId: receipt.version.id, action: "write_file", source: "user" })
+      return true
+    }, cause => {
+      if (this.alive && owner === this.authority) {
+        const error = normalizeAppError(cause)
+        if (error.status === 401 || error.status === 403 || error.status === 404) this.restrict()
+        this.set("result", error.status === 409 ? "conflict" : !error.status || error.status >= 500 ? "uncertain" : "idle")
+        this.set("error", error.message)
+      }
+      return false
+    }).finally(() => {
+      if (this.write === work) { this.write = undefined; this.set("saving", false) }
+    })
+    this.write = work
+    return work
+  }
+}
+
+export class DocumentEditors {
+  private entries = new Map<string, DocumentEditor>()
+  editor(key: string) {
+    let editor = this.entries.get(key)
+    if (!editor) { editor = new DocumentEditor(); this.entries.set(key, editor) }
+    return editor
+  }
+  peek(key: string) { return this.entries.get(key) }
+  close(key: string) { this.entries.get(key)?.dispose(); this.entries.delete(key) }
+  promote(from: string, to: string) {
+    for (const [key, doc] of this.entries) if (key.startsWith(from + "/")) {
+      const next = to + key.slice(from.length)
+      if (!this.entries.has(next)) { this.entries.delete(key); this.entries.set(next, doc) }
+    }
+  }
+  dropScope(scope: string) { for (const key of this.entries.keys()) if (key.startsWith(scope + "/")) this.close(key) }
+  dispose() { for (const value of this.entries.values()) value.dispose(); this.entries.clear() }
+  get dirty() { return [...this.entries.values()].some(entry => entry.dirty) }
+}
+export const DocumentBook = createContext<DocumentEditors | null>(null)
+export const DocumentScope = createContext<string | null>(null)
+export const editorKey = (scope: string, workspace?: string, object?: string) => [scope, workspace, object].join("/")
+export function useDocumentBook() {
+  const book = useContext(DocumentBook)
+  if (!book) throw Error("Document editor owner missing")
+  return book
+}
+export function useEditorField<K extends keyof EditorState>(editor: DocumentEditor, key: K) {
+  const value = useSyncExternalStore(editor.subscribe, () => editor.snapshot[key])
+  const set = useCallback((next: SetStateAction<EditorState[K]>) => editor.set(key, next), [editor, key])
+  return [value, set] as const
+}

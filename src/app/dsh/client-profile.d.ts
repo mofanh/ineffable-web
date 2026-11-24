@@ -27,6 +27,7 @@ export interface WorkspaceTabs {
   open(address: string, options?: {paneId?: string; preferNewPane?: boolean; revealIfOpened?: boolean; destination?: "sidebar" | "float"; replaceTab?: string}): void
   close(tabId: string): void
   action(name: string, ...args: unknown[]): void
+  title(scope: string, id: string, title: string): void
   measure(rule: (paneId: import("@deepseek-ai/dsh-client-ui-dockkit").PaneId) => boolean): void
   discard(key: string): void
   promote(from: string, to: string): void

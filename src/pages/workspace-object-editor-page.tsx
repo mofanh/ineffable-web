@@ -1,3 +1,5 @@
+import { useDocumentTitle } from "@/features/workspace/model/document-tab-title"
+import { DocumentScope, editorKey, useDocumentBook, useEditorField } from "@/features/workspace/model/document-editors"
 import { WorkspaceImagePreview } from "@/features/workspace/components/workspace-image-preview"
 import { statWorkspacePath } from "@/features/workspace/api/workspace-api"
 import * as React from "react"
@@ -52,7 +54,6 @@ import {
   listWorkspaceObjectVersions,
   renameMoveWorkspaceObject,
   restoreWorkspaceObjectVersion,
-  updateWorkspaceObjectContent,
   type Workspace,
   type WorkspaceObject,
   type WorkspaceObjectVersion,
@@ -63,7 +64,8 @@ import {
   isWorkspaceImage,
   listWorkspaceDirectoryDeduped,
 } from "@/features/workspace/api/workspace-resource-api"
-import { downloadTextFile } from "@/features/workspace/model/download"
+import { downloadWorkspaceFile } from "@/features/workspace/api/workspace-download"
+import { downloadBlob, downloadTextFile } from "@/features/workspace/model/download"
 import { getCopyName, getUniqueName, getWorkspaceType } from "@/features/workspace/model/workspace-tree"
 import {
   dispatchWorkspaceObjectsChanged,
@@ -277,6 +279,18 @@ export function WorkspaceObjectEditorPage() {
   return <PinnedWorkspaceDocumentView key={JSON.stringify([currentSessionId, workspaceId, objectId, versions])} file={ref} />
 }
 
+function RouteDraftGuard({ dirty, saving: isSaving, canWrite, save: saveContent }: {dirty: boolean; saving: boolean; canWrite: boolean; save(): Promise<boolean>}) {
+  const { t } = useTranslation()
+  const blocker = useBlocker(({currentLocation, nextLocation}) => dirty && (currentLocation.pathname !== nextLocation.pathname || new URLSearchParams(nextLocation.search).has("version")))
+  return (<AppDialog open={blocker.state === "blocked"} title={t("interaction.unsavedTitle")} description={t("interaction.unsavedHint")} onOpenChange={open => { if (!open && blocker.state === "blocked" && !isSaving) blocker.reset() }}>
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button variant="ghost" disabled={isSaving} onClick={() => blocker.state === "blocked" && blocker.reset()}>{t("common.cancel")}</Button>
+          <Button variant="outline" disabled={isSaving} onClick={() => blocker.state === "blocked" && blocker.proceed()}>{t("workspace.actions.discard")}</Button>
+          <Button disabled={isSaving || !canWrite} onClick={async () => { if (await saveContent() && blocker.state === "blocked") blocker.proceed() }}>{t("workspace.actions.save")}</Button>
+        </div>
+      </AppDialog>)
+}
+
 export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryParams }: { workspaceId?: string; objectId?: string; directoryParams: URLSearchParams }) {
   const { t } = useTranslation()
   const directoryPath = directoryParams.get("path") ?? ""
@@ -290,15 +304,18 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
   const { run: runLifecycle, pending: lifecyclePending } = useWorkspaceLifecycle()
   const access = accessResource.access
   const canWrite = access?.can_write === true
-  const [object, setObject] = React.useState<WorkspaceObject | null>(null)
-  const [version, setVersion] = React.useState<WorkspaceObjectVersion | null>(null)
-  const [content, setContent] = React.useState("")
-  const [savedBaseline, setSavedContent] = React.useState<string | null>("")
+  const group = React.useContext(DocumentScope)
+  const book = useDocumentBook()
+  const editor = book.editor(editorKey(group ?? "route", workspaceId, objectId))
+  const [object, setObject] = useEditorField(editor, "object")
+  const [version, setVersion] = useEditorField(editor, "version")
+  const [content, setContent] = useEditorField(editor, "content")
+  const [savedBaseline, setSavedContent] = useEditorField(editor, "baseline")
   const savedContent = savedBaseline ?? ""
   const [isLoading, setIsLoading] = React.useState(false)
-  const [isSaving, setIsSaving] = React.useState(false)
-  const [error, setError] = React.useState<string | null>(null)
-  const [saveState, setSaveState] = React.useState<"idle" | "saved" | "conflict">("idle")
+  const [isSaving, setIsSaving] = useEditorField(editor, "saving")
+  const [error, setError] = useEditorField(editor, "error")
+  const [saveState, setSaveState] = useEditorField(editor, "result")
   const [versions, setVersions] = React.useState<WorkspaceObjectVersion[]>([])
   const [nextVersionCursor, setNextVersionCursor] = React.useState<string | null>(null)
   const [loadingVersions, setLoadingVersions] = React.useState(false)
@@ -306,7 +323,7 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
   const [previewVersion, setPreviewVersion] = React.useState<WorkspaceObjectVersion | null>(null)
   const [previewContent, setPreviewContent] = React.useState<string | null>(null)
   const [isPreviewLoading, setIsPreviewLoading] = React.useState(false)
-  const [isEditing, setIsEditing] = React.useState(false)
+  const [isEditing, setIsEditing] = useEditorField(editor, "editing")
   const [isHistoryOpen, setIsHistoryOpen] = React.useState(false)
   const [isFullWidth, setIsFullWidth] = React.useState(false)
   const [isCompact, setIsCompact] = React.useState(false)
@@ -322,6 +339,8 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
   currentObjectRouteRef.current = contentScope
 
   const workspace = access?.workspace
+  useDocumentTitle(object?.name || (!objectId && workspace?.name) || undefined)
+  const inlineText = !!object && workspaceFileCapabilities(object).text && !!version && version.size_bytes <= 1024 * 1024
   const isDirty = savedBaseline === null || content !== savedBaseline
   const dirtyRef = React.useRef(isDirty); dirtyRef.current = isDirty
   const currentVersionIdRef = React.useRef(version?.id); currentVersionIdRef.current = version?.id
@@ -331,13 +350,10 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
     versionRequest.current++
     setLoadingVersions(false)
     setNextVersionCursor(null)
-    setObject(null); setVersion(null); setVersions([]); setPreviewVersion(null); setPreviewContent(null)
-    setIsHistoryOpen(false); setIsEditing(false)
-    setIsLoading(false); setIsSaving(false); setIsPreviewLoading(false)
-    if (!dirtyRef.current) setContent("")
-    // A withdrawn baseline must retain even a deliberately empty local draft.
-    setSavedContent(dirtyRef.current ? null : "")
-  }, [])
+    editor.restrict()
+    setVersions([]); setPreviewVersion(null); setPreviewContent(null)
+    setIsHistoryOpen(false); setIsLoading(false); setIsPreviewLoading(false)
+  }, [editor])
   const accessStatus = accessResource.error?.status
   React.useLayoutEffect(() => {
     if (accessStatus === 401 || accessStatus === 403 || accessStatus === 404) {
@@ -347,7 +363,7 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
     }
   }, [accessStatus, clearRestrictedContent, refreshAppData])
   const loadedScopeRef = React.useRef("")
-  const blocker = useBlocker(({currentLocation, nextLocation}) => isDirty && (currentLocation.pathname !== nextLocation.pathname || new URLSearchParams(nextLocation.search).has("version")))
+
   React.useEffect(() => {
     if (!isDirty) return
     const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = "" }
@@ -376,7 +392,7 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
     setSaveState("idle")
     setError(t("error.notFound"))
     if (recheckAccess) void reloadAccess()
-  }, [clearRestrictedContent, reloadAccess, t])
+  }, [clearRestrictedContent, reloadAccess, setError, setSaveState, t])
 
   const handleImageReadError = React.useCallback((cause: unknown) => {
     const { status } = normalizeAppError(cause)
@@ -402,7 +418,7 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
       description: message,
     })
     return message
-  }, [clearRestrictedContent, currentSessionId, refreshAppData, t, workspaceId])
+  }, [clearRestrictedContent, currentSessionId, refreshAppData, setError, t, workspaceId])
 
   const loadVersions = React.useCallback(async (cursor?: string) => {
     if (!accessToken || !workspaceId || !objectId) return
@@ -448,9 +464,9 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
     } finally {
       if (isCurrent()) setIsLoading(false)
     }
-  }, [accessToken, currentSessionId, navigate, objectId, reportActionError, t, workspaceId])
+  }, [accessToken, currentSessionId, navigate, objectId, reportActionError, setError, setIsEditing, setIsSaving, setObject, setVersion, t, workspaceId])
 
-  const loadContent = React.useCallback(async (revalidate = false) => {
+  const loadContent = React.useCallback(async (revalidate = false, discard = false) => {
     if (!accessToken || !workspaceId || !objectId) {
       return
     }
@@ -488,9 +504,11 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
         await openRemainingFile()
         return
       }
-      const contentResponse = isWorkspaceImage(entry.mime_type)
-        ? { object: entry, version: fileVersions.find(item => item.id === entry.current_version_id) ?? null, content: "" }
-        : await getWorkspaceObjectContentDeduped(accessToken, workspaceId, objectId)
+      const head = fileVersions.find(item => item.id === entry.current_version_id)
+      const contentResponse = !head || head.size_bytes > 1024 * 1024 || !workspaceFileCapabilities(entry).text
+        ? { object: entry, version: head ?? null, content: "" }
+        : group ? await getWorkspaceObjectVersionContent(accessToken, workspaceId, head.id)
+          : await getWorkspaceObjectContentDeduped(accessToken, workspaceId, objectId)
       if (!ownsRead()) {
         return
       }
@@ -504,7 +522,7 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
         return
       }
       // Recheck after the read: the user may have started typing while it was in flight.
-      if (revalidate && dirtyRef.current) {
+      if (editor.dirty && !discard) {
         if (contentResponse.version?.id !== currentVersionIdRef.current) {
           setSaveState("conflict")
           setError(t("workspace.feedback.conflict"))
@@ -548,7 +566,7 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
         setIsLoading(false)
       }
     }
-  }, [accessToken, currentSessionId, objectId, openRemainingFile, reportActionError, showUnavailableFile, t, workspaceId])
+  }, [accessToken, currentSessionId, editor, group, objectId, openRemainingFile, reportActionError, setContent, setError, setObject, setSavedContent, setSaveState, setVersion, showUnavailableFile, t, workspaceId])
 
   React.useEffect(() => {
     if (loadedScopeRef.current === contentScope && dirtyRef.current) return
@@ -559,21 +577,25 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
       versionRequest.current++
       setLoadingVersions(false)
       setNextVersionCursor(null)
-      setObject(null); setVersion(null); setContent(""); setSavedContent(""); setVersions([])
+      setVersions([])
       setCreateUncertain(false)
-      setIsEditing(false); setIsHistoryOpen(false); setIsSaving(false); setIsPreviewLoading(false)
+      setIsHistoryOpen(false); setIsPreviewLoading(false)
     }
-    void loadContent()
+    void loadContent(!!editor.snapshot.version || editor.dirty)
     return () => { contentLoadRequestRef.current += 1 }
-  }, [contentScope, loadContent])
+  }, [contentScope, editor, loadContent])
 
   React.useEffect(() => {
     const interval = window.setInterval(() => {
       setNow(Date.now())
+      if (document.visibilityState === "visible") void loadContent(true)
     }, 60_000)
 
-    return () => window.clearInterval(interval)
-  }, [])
+    const verify = () => { if (document.visibilityState === "visible") { void reloadAccess(); void loadContent(true) } }
+    window.addEventListener("focus", verify); window.addEventListener("online", verify)
+    document.addEventListener("visibilitychange", verify)
+    return () => { window.clearInterval(interval); window.removeEventListener("focus", verify); window.removeEventListener("online", verify); document.removeEventListener("visibilitychange", verify) }
+  }, [loadContent, reloadAccess])
 
   React.useEffect(() => {
     const handleWorkspaceObjectsChanged = (event: Event) => {
@@ -621,59 +643,19 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
     return () => {
       window.removeEventListener(WORKSPACE_OBJECTS_CHANGED_EVENT, handleWorkspaceObjectsChanged)
     }
-  }, [contentScope, isDirty, loadContent, object?.id, object?.path, objectId, openRemainingFile, t, version?.id, workspaceId])
+  }, [contentScope, isDirty, loadContent, object?.id, object?.path, objectId, openRemainingFile, setError, setSaveState, t, version?.id, workspaceId])
 
   const saveContent = React.useCallback(async () => {
-    if (!accessToken || !workspaceId || !objectId || !object || !version || !isDirty || !canWrite || isSaving) {
-      return
-    }
-
-    const isCurrent = captureScope()
-    setIsSaving(true)
-    setError(null)
-    setSaveState("idle")
-
-    try {
-      const response = await updateWorkspaceObjectContent(accessToken, workspaceId, objectId, {
-        content,
-        mime_type: object.mime_type || "text/plain",
-        expected_version_id: version.id,
-      })
-      if (!isCurrent()) {
-        dispatchWorkspaceObjectsChanged({ workspaceId, objectId, path: response.object.path, action: "write_file", versionId: response.version.id, source: "user" })
-        return false
-      }
-      setObject(response.object)
-      setVersion(response.version)
-      setSavedContent(content)
-      setSaveState("saved")
+    if (!accessToken || !canWrite) return false
+    const ownsView = captureScope()
+    const revision = editor.revision
+    const saved = await editor.save(accessToken)
+    if (ownsView() && saved) {
       setNow(Date.now())
       if (isHistoryOpen) void loadVersions()
-      ignoredWorkspaceEventKeysRef.current.add(`write_file:${objectId}:${response.version.id}`)
-      dispatchWorkspaceObjectsChanged({
-        workspaceId,
-        objectId,
-        path: response.object.path,
-        action: "write_file",
-        versionId: response.version.id,
-        source: "user",
-      })
-      return true
-    } catch (saveError) {
-      if (!isCurrent()) return false
-      const message = reportActionError(
-        saveError,
-        t("workspace.feedback.saveFailed"),
-        t("workspace.feedback.saveFailedTitle"),
-      )
-      if (normalizeAppError(saveError).status === 409 || message.toLowerCase().includes("conflict")) {
-        setSaveState("conflict")
-      }
-      return false
-    } finally {
-      if (isCurrent()) setIsSaving(false)
     }
-  }, [accessToken, canWrite, isSaving, captureScope, content, isDirty, isHistoryOpen, loadVersions, object, objectId, reportActionError, t, version, workspaceId])
+    return saved && revision === editor.revision && !editor.dirty
+  }, [accessToken, canWrite, captureScope, editor, isHistoryOpen, loadVersions])
 
   const previewHistoricalVersion = React.useCallback(
     async (targetVersion: WorkspaceObjectVersion) => {
@@ -714,7 +696,7 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
         if (isCurrent() && request === previewRequestRef.current) setIsPreviewLoading(false)
       }
     },
-    [accessToken, captureScope, objectId, reportActionError, showUnavailableFile, t, workspaceId]
+    [accessToken, captureScope, objectId, reportActionError, setError, showUnavailableFile, t, workspaceId]
   )
 
   const restoreHistoricalVersion = React.useCallback(
@@ -790,7 +772,7 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
         if (isCurrent()) setIsSaving(false)
       }
     },
-    [accessToken, canWrite, isSaving, captureScope, loadVersions, objectId, reportActionError, t, version, workspaceId]
+    [accessToken, workspaceId, objectId, version, canWrite, isSaving, captureScope, t, setIsSaving, setError, setSaveState, setObject, setVersion, setContent, setSavedContent, loadVersions, reportActionError]
   )
 
   const saveAsFile = React.useCallback(async () => {
@@ -847,7 +829,7 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
     } finally {
       if (isCurrent()) setIsSaving(false)
     }
-  }, [accessToken, canWrite, createUncertain, isSaving, captureScope, content, navigate, object, reportActionError, t, workspaceId])
+  }, [accessToken, workspaceId, object, canWrite, isSaving, createUncertain, captureScope, t, setIsSaving, setError, content, navigate, reportActionError])
 
   const duplicateObject = React.useCallback(async () => {
     if (!accessToken || !workspaceId || !object) {
@@ -934,7 +916,7 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
         t("workspace.feedback.renameFailedTitle"),
       )
     }
-  }, [accessToken, currentSessionId, object, objectId, reportActionError, t, workspaceId])
+  }, [accessToken, currentSessionId, object, objectId, reportActionError, setObject, t, workspaceId])
 
   const moveObject = React.useCallback(async () => {
     if (!accessToken || !workspaceId || !object) {
@@ -987,7 +969,7 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
         t("workspace.feedback.moveFailedTitle"),
       )
     }
-  }, [accessToken, captureScope, object, reportActionError, t, workspaceId])
+  }, [accessToken, captureScope, object, reportActionError, setError, setObject, t, workspaceId])
 
   const deleteObject = React.useCallback(async () => {
     if (!accessToken || !workspaceId || !object) {
@@ -1043,13 +1025,14 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
     window.open(url, "_blank", "noopener,noreferrer")
   }, [object, workspaceId])
 
-  const exportObject = React.useCallback(() => {
-    if (!object) {
-      return
-    }
-
-    downloadTextFile(object.name, savedContent, object.mime_type || "text/plain")
-  }, [object, savedContent])
+  const exportObject = React.useCallback(async () => {
+    if (!object || !accessToken) return
+    const owns = captureScope()
+    try {
+      const blob = await downloadWorkspaceFile(accessToken, object.workspace_id, object.id)
+      if (owns()) downloadBlob(object.name, blob)
+    } catch (cause) { if (owns()) reportActionError(cause, t("common.loadFailed"), t("common.loadFailed"), "read") }
+  }, [object, accessToken, captureScope, reportActionError, t])
 
   React.useEffect(() => {
     if (!workspaceId || !access) {
@@ -1081,7 +1064,7 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
           >
             {getActorInitial(object?.updated_by_actor_id, currentUser?.display_name?.[0] ?? "U")}
           </div>
-          {canWrite && !isWorkspaceImage(object.mime_type) ? <Button
+          {canWrite && inlineText ? <Button
             type="button"
             variant={isEditing ? "secondary" : "ghost"}
             size="icon-sm"
@@ -1176,7 +1159,7 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
                 <Switch checked={isCompact} onCheckedChange={setIsCompact} className="ml-auto" />
               </DropdownMenuItem>
               <DropdownMenuSeparator />
-              {canWrite && !isWorkspaceImage(object.mime_type) ? <DropdownMenuItem className="gap-2 rounded-md" onClick={duplicateObject}>
+              {canWrite && inlineText ? <DropdownMenuItem className="gap-2 rounded-md" onClick={duplicateObject}>
                 <CopyPlusIcon />
                 <span>{t("workspace.actions.duplicate")}</span>
               </DropdownMenuItem> : null}
@@ -1210,46 +1193,10 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
     return () => {
       setHeaderContent(null)
     }
-  }, [
-    access,
-    runLifecycle,
-    lifecyclePending,
-    canWrite,
-    breadcrumbParts,
-    copyLink,
-    currentUser?.display_name,
-    deleteObject,
-    duplicateObject,
-    exportObject,
-    isCompact,
-    isDirty,
-    isEditing,
-    isFullWidth,
-    isLoading,
-    isSaving,
-    loadVersions,
-    moveObject,
-    object,
-    objectId,
-    openNewTab,
-    renameObject,
-    saveContent,
-    saveState,
-    savedContent,
-    setHeaderContent,
-    statusLabel,
-    t,
-    version,
-    workspaceId,
-  ])
+  }, [access, runLifecycle, lifecyclePending, canWrite, inlineText, breadcrumbParts, copyLink, currentUser?.display_name, deleteObject, duplicateObject, exportObject, isCompact, isDirty, isEditing, isFullWidth, isLoading, isSaving, loadVersions, moveObject, object, objectId, openNewTab, renameObject, saveContent, saveState, savedContent, setHeaderContent, statusLabel, t, version, workspaceId, setIsEditing, setContent])
 
-  const navigationGuard = (<AppDialog open={blocker.state === "blocked"} title={t("interaction.unsavedTitle")} description={t("interaction.unsavedHint")} onOpenChange={open => { if (!open && blocker.state === "blocked" && !isSaving) blocker.reset() }}>
-        <div className="flex flex-wrap justify-end gap-2">
-          <Button variant="ghost" disabled={isSaving} onClick={() => blocker.state === "blocked" && blocker.reset()}>{t("common.cancel")}</Button>
-          <Button variant="outline" disabled={isSaving} onClick={() => blocker.state === "blocked" && blocker.proceed()}>{t("workspace.actions.discard")}</Button>
-          <Button disabled={isSaving || !canWrite} onClick={async () => { if (await saveContent() && blocker.state === "blocked") blocker.proceed() }}>{t("workspace.actions.save")}</Button>
-        </div>
-      </AppDialog>)
+  const navigationGuard = !group && <RouteDraftGuard dirty={isDirty} saving={isSaving} canWrite={canWrite} save={saveContent} />
+
 
   if (accessStatus === 403 || accessStatus === 404) {
     return <div className="p-6">{navigationGuard}<EmptyState title={t("error.notFound")} />{isDirty && <Button variant="outline" onClick={() => downloadTextFile("draft.txt", content, "text/plain")}>{t("interaction.exportDraft")}</Button>}</div>
@@ -1279,6 +1226,17 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
       </div>}
       {navigationGuard}
       {!object && isDirty && <Notice>{t("interaction.draftRetained")} <Button variant="outline" onClick={() => downloadTextFile("draft.txt", content, "text/plain")}>{t("interaction.exportDraft")}</Button></Notice>}
+      {saveState === "uncertain" && <Notice tone="warning">{t("workbench.uncertainSave")} <Button variant="link" onClick={async () => {
+        if (!accessToken || !workspaceId || !objectId) return
+        const owns = captureScope()
+        try {
+          const server = await getWorkspaceObjectContentDeduped(accessToken, workspaceId, objectId)
+          if (!owns()) return
+          if (server.content === editor.snapshot.content) {
+            setObject(server.object); setVersion(server.version); setSavedContent(server.content); setSaveState("idle"); setError(null)
+          } else { setSaveState("conflict"); setError(t("workspace.feedback.conflict")) }
+        } catch (cause) { if (owns()) reportActionError(cause, t("common.loadFailed"), t("common.loadFailed"), "read") }
+      }}>{t("workbench.verifySave")}</Button></Notice>}
       {createUncertain && <Notice tone="warning">{t("interaction.uncertainCreate")}</Notice>}
       {accessResource.error && <Notice tone="warning">{t("interaction.refreshUnavailable")} <Button variant="link" onClick={() => void accessResource.reload()}>{t("common.retry")}</Button></Notice>}
       {error && object ? (
@@ -1322,12 +1280,12 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
             action={<Button variant="outline" onClick={async () => {
               if (isDirty && !(await confirm({ title: t("interaction.unsavedTitle"), description: t("interaction.reloadDiscard"), confirmLabel: t("workspace.actions.reload") }))) return
               if (deletedObjectRouteRef.current === contentScope) void openRemainingFile()
-              else void loadContent()
+              else void loadContent(false, true)
             }}>{t("workspace.actions.reload")}</Button>}
           />
         ) : isWorkspaceImage(object.mime_type) ? (
           <WorkspaceImagePreview key={`${accessToken}:${object.id}:${object.current_version_id}`} object={object} onReadError={handleImageReadError} />
-        ) : isEditing && canWrite ? (
+        ) : object && !inlineText ? <p className="p-4">{t("fileReferences.previewUnavailable")} <Button variant="link" onClick={exportObject}>{t("workspaceLifecycle.download")}</Button></p> : isEditing && canWrite ? (
           <React.Suspense
             fallback={
               <div

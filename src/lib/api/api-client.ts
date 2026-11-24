@@ -853,9 +853,9 @@ export function acceptWorkspaceInvitationById(
   )
 }
 
-export function statWorkspacePath(accessToken: string, workspaceId: string, path: string) {
+export function statWorkspacePath(accessToken: string, workspaceId: string, path: string, signal?: AbortSignal) {
   return requestApiJson<{ object: WorkspaceObject | null }>(
-    `/gateway/v1/workspaces/${workspaceId}/stat?${new URLSearchParams({ path })}`, { accessToken, workspaceId })
+    `/gateway/v1/workspaces/${workspaceId}/stat?${new URLSearchParams({ path })}`, { accessToken, workspaceId, signal })
 }
 
 /** Resolve exactly one authorized live or pinned version before reading any bytes. */

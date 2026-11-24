@@ -1,3 +1,4 @@
+import { DocumentBook, DocumentEditors } from "@/features/workspace/model/document-editors"
 import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { useAuthSession } from "@/features/auth/app-session"
 import { registerWorkspaceDocuments } from "@/features/workspace/api/workspace-resource-provider"
@@ -7,6 +8,12 @@ const WorkbenchProfile = createContext<ReturnType<typeof createClientProfile> | 
 
 export function WorkbenchProfileProvider({ children }: { children: ReactNode }) {
   const { accessToken, currentSessionId } = useAuthSession()
+  const [book] = useState(() => new DocumentEditors())
+  useLayoutEffect(() => {
+    const warn = (e: BeforeUnloadEvent) => { if (book.dirty) { e.preventDefault(); e.returnValue = "" } }
+    window.addEventListener("beforeunload", warn)
+    return () => { window.removeEventListener("beforeunload", warn); book.dispose() }
+  }, [book])
   const credentials = useRef({ accessToken, currentSessionId })
   const [profile, setProfile] = useState<ReturnType<typeof createClientProfile> | null>(null)
   useLayoutEffect(() => {
@@ -20,7 +27,7 @@ export function WorkbenchProfileProvider({ children }: { children: ReactNode }) 
     setProfile(next)
     return () => { void next.dispose() }
   }, [currentSessionId])
-  return profile && <WorkbenchProfile.Provider value={profile}>{children}</WorkbenchProfile.Provider>
+  return profile && <DocumentBook.Provider value={book}><WorkbenchProfile.Provider value={profile}>{children}</WorkbenchProfile.Provider></DocumentBook.Provider>
 }
 
 export function useWorkbenchProfile() {

@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react"
+import { useDocumentBook } from "@/features/workspace/model/document-editors"
 import { useLocation, useNavigate } from "react-router-dom"
 import { useAuthSession, useConversationSession } from "@/features/auth/app-session"
 import type { WorkspaceTabs } from "./client-profile.js"
 import { fileAddress, filePath, fileTarget, targetOf } from "./resource-address"
 
 export function useResourceNavigation(tabs: WorkspaceTabs) {
+  const book = useDocumentBook()
   const location = useLocation()
   const navigate = useNavigate()
   const { currentUser, currentSessionId } = useAuthSession()
@@ -52,7 +54,11 @@ export function useResourceNavigation(tabs: WorkspaceTabs) {
   useEffect(() => {
     function promote(e: Event) {
       const data = (e as CustomEvent<{ sessionId: string; draft: string; conversationId: string }>).detail
-      if (data.sessionId === currentSessionId && data.draft === draft) tabs.promote(prefix + "draft." + draft, prefix + "conversation." + data.conversationId)
+      if (data.sessionId === currentSessionId && data.draft === draft) {
+        const from = prefix + "draft." + draft, to = prefix + "conversation." + data.conversationId
+        book.promote(from, to)
+        tabs.promote(from, to)
+      }
     }
     function capture(e: Event) {
       if (!currentConversationId) (e as CustomEvent<{ draft?: string }>).detail.draft = draft
@@ -70,8 +76,9 @@ export function useResourceNavigation(tabs: WorkspaceTabs) {
     window.addEventListener("ineffable:draft:accepted", promote)
     window.addEventListener("ineffable:draft:capture", capture)
     return () => { window.removeEventListener("ineffable:session-ended", endLogin); window.removeEventListener("ineffable:draft:accepted", promote); window.removeEventListener("ineffable:draft:capture", capture) }
-  }, [tabs, draft, currentConversationId, currentSessionId, prefix, scope])
+  }, [tabs, draft, currentConversationId, currentSessionId, prefix, scope, book])
   const newDraft = () => {
+    book.dropScope(prefix + "draft." + draft)
     tabs.discard(prefix + "draft." + draft)
     setDraft(crypto.randomUUID())
   }

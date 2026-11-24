@@ -1,6 +1,7 @@
 import * as React from "react"
 import MarkdownIt from "markdown-it"
 import { useTranslation } from "react-i18next"
+import { ResourceMarkdown } from "./resource-markdown"
 import type { WorkspaceObject } from "../api/workspace-api"
 import { cn } from "@/lib/utils"
 
@@ -41,7 +42,9 @@ export function WorkspaceDocumentPreview({
 }) {
   const { t } = useTranslation()
   const fileKind = getFileKind(object)
-  const renderedMarkdown = React.useMemo(() => markdownIt.render(content), [content])
+  const useDockReader = import.meta.env.VITE_WORKBENCH_PROFILE === "dsh" && fileKind === "markdown" && !!object
+  const renderedMarkdown = React.useMemo(() => useDockReader ? "" : markdownIt.render(content), [content, useDockReader])
+  if (useDockReader && object) return <ResourceMarkdown content={content} object={object} />
 
   if (fileKind === "markdown") {
     return (

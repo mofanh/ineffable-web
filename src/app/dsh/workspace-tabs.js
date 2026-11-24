@@ -66,6 +66,15 @@ export function installWorkspaceTabs(ctx) {
     },
     action(name, ...args) { if (held) held.store.actions[name](held.key, ...args) },
     close(tabId) { if (held) right.controller.closeIn(held.key, tabId) },
+    title(scope, id, title) {
+      if (scope !== held?.key) return
+      const value = held.store.getSnapshot()
+      const surface = value.bySession[scope]
+      const tab = surface.layout.tabs[id]
+      if (!tab || tab.title === title) return
+      const layout = { ...surface.layout, tabs: { ...surface.layout.tabs, [id]: { ...tab, title } } }
+      held.store.store.set({ bySession: { [scope]: { ...surface, layout } } })
+    },
     measure(rule) { if (held) right.measure(held.key, rule) },
     activeDock() { return snapshot && activeDockPaneId(snapshot) },
     discard(key) {
