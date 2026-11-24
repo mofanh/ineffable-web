@@ -49,6 +49,9 @@ for (const [outcome, expected] of Object.entries({ failed: "error", cancelled: "
   assert.equal(preceding.at(-1).kind, "context")
   assert.deepEqual(preceding.find(cell => cell.kind === "message").status, record.status, "a later mailbox receipt cannot hide the authoritative run state")
 }
+const timedRows = page([question, { ...prefix, run_duration_ms: 4000 }, input(2, false), { ...mid, run_duration_ms: 4000 }])
+const timed = trace(timedRows)[0].groups.flatMap(group => group.cells).filter(cell => cell.kind === "message")
+assert.deepEqual(timed.map(cell => cell.timeSeconds), [4, null], "a run duration belongs to a single record across human input anchors")
 const cache = new WebNodeProjectionCache()
 const nodes = cache.project(turn.pane,{streaming:false,canRespondToUserInput:false},undefined,turn.reportTurn)
 assert.deepEqual(nodes.map(n=>n.payload.content),["answer 4","report 2","answer 5","report 3","answer 6"])

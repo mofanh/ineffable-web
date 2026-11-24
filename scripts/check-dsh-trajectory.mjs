@@ -1,11 +1,18 @@
 import assert from "node:assert/strict"
-import { existsSync } from "node:fs"
+import { existsSync, mkdtempSync, rmSync } from "node:fs"
 import { chromium } from "playwright-core"
-import { preview } from "vite"
+import { createServer, preview } from "vite"
 import { installShellFixture, image } from "./shell-performance-fixture.mjs"
 
 const executablePath = [process.env.CHROME_PATH, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/chromium"].find(path => path && existsSync(path))
-const server = await preview({ preview: { host: "127.0.0.1", port: 0 } })
+const development = process.argv.includes("--development")
+const listen = { host: "127.0.0.1", port: 0 }
+const cacheDir = development ? mkdtempSync("node_modules/.vite-dsh-qa-") : undefined
+if (development) process.env.VITE_WORKBENCH_PROFILE = "dsh"
+const server = development
+  ? await createServer({ cacheDir, server: { ...listen, watch: null, hmr: false } })
+  : await preview({ preview: listen })
+if (development) await server.listen()
 const browser = await chromium.launch({ executablePath, headless: true })
 const origin = "http://127.0.0.1:" + server.httpServer.address().port
 try {
@@ -146,5 +153,7 @@ try {
   console.log("DSH sidebar, repeated calls, draft return, exact-version image denial and restored run status passed.")
 } finally {
   await browser.close()
-  await server.httpServer.close()
+  if (development) await server.close()
+  else await server.httpServer.close()
+  if (cacheDir) rmSync(cacheDir, { recursive: true, force: true })
 }

@@ -58,6 +58,7 @@ function assistantBlocks(entry: AssistantEntry, recordId: string, section: Assis
 export function trajectoryTurns(entries: ChatEntry[], stepLabel: (step: number) => string, statusLabel: (status: string) => string): TraceTurn[] {
   const turns: TraceTurn[] = []
   let exchange: TraceTurn | undefined
+  const timedRuns = new Set<string>()
   let number = 0
   let index = 0
   const textCell = (row: string, id: string, kind: "user" | "context", content: string, refs?: ImageReference[]): TraceRecord => ({
@@ -102,7 +103,8 @@ export function trajectoryTurns(entries: ChatEntry[], stepLabel: (step: number) 
         const runStatus = last ? section.runStatus ?? (section.status === "error" ? "failed" : section.status === "streaming" ? "streaming" : undefined) : undefined
         const state = runStatus && runStates[runStatus]
         const status = runStatus && state ? { state, label: statusLabel(runStatus) } : undefined
-        const timed = sections.length === 1 && segments.length === 1
+        const timed = !!section.runId && sections.length === 1 && segments.length === 1 && !timedRuns.has(section.runId)
+        if (timed) timedRuns.add(section.runId!)
         const start = timed ? recorded(section.runStartedAt) : undefined
         const end = timed ? recorded(section.runCompletedAt) : undefined
         const cells: TraceRecord[] = [{ index: ++index, recordId, row, kind: "message", text: message || thought ? "" : status?.label ?? "",

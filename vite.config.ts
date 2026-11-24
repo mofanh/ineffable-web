@@ -17,7 +17,7 @@ export default defineConfig({
       "use-sync-external-store/shim/with-selector", "picomatch/posix",
       "@deepseek-ai/dsh-client-ui-slots", "@deepseek-ai/dsh-util-code-language",
       "@deepseek-ai/dsh-client-ui-primitives/src/keyboard-composition.ts",
-      "diff", "@deepseek-ai/dsh-client-store", "@deepseek-ai/dsh-util-values", "@deepseek-ai/dsh-util-workspace-path",
+      "debug", "diff", "@deepseek-ai/dsh-client-store", "@deepseek-ai/dsh-util-values", "@deepseek-ai/dsh-util-workspace-path",
       ...["clipboard", "darwin-desktop", "file-size", "icons/artwork", "markdown/plain-text", "relative-time", "useRowDragPreview"].map(
         name => "@deepseek-ai/dsh-client-ui-primitives/src/" + name + ".ts"
       ),
