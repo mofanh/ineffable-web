@@ -1,4 +1,4 @@
-import { Fragment, Suspense, memo, useCallback, useEffect, useMemo, useState } from "react"
+import { Fragment, Suspense, memo, useCallback, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react"
 import type { CSSProperties, Dispatch, SetStateAction } from "react"
 import type { TFunction } from "i18next"
 import type { Workspace } from "@/features/workspace/api/workspace-api"
@@ -14,7 +14,7 @@ import { RouteLoading } from "@/components/app/route-loading"
 import { Button } from "@/components/ui/button"
 import { SidebarInset, SidebarProvider, SidebarTrigger, useSidebar } from "@/components/ui/sidebar"
 import { AppHeaderProvider, useAppHeader } from "@/app/shell/app-header-context"
-import { useWorkspaceSession } from "@/features/auth/app-session"
+import { useConversationSession, useWorkspaceSession } from "@/features/auth/app-session"
 import { useIsCompactLayout } from "@/hooks/use-compact-layout"
 import { useVisualViewport } from "@/hooks/use-visual-viewport"
 import { cn } from "@/lib/utils"
@@ -25,13 +25,23 @@ import { useWorkbenchLayout } from "@/app/shell/use-workbench-layout"
 import { WorkbenchResizeHandle } from "@/app/shell/workbench-resize-handle"
 import { SettingsOverlayProvider } from "@/app/shell/settings-overlay-context"
 
+import { useWorkbenchProfile } from "@/app/dsh/workbench-profile"
+import { FrameSeats } from "@/app/dsh/frame-seats"
+import type { ProductFrame } from "@/app/dsh/client-profile.js"
+
+type Geometry = { width: number; drawer: boolean; columns: { sidebar: number; right: number }; navigationExpanded: boolean }
 type WorkbenchView = { navigationKey: string; open: boolean; focused: boolean }
 
 const NavigationSidebar = memo(AppSidebar)
 
 export function AppShell() {
-  const compact = useIsCompactLayout()
-  const viewport = useVisualViewport(compact)
+  const { frame } = useWorkbenchProfile()
+  return <AppHeaderProvider><SettingsOverlayProvider>
+    {frame ? <DshShell frame={frame} /> : <RoutedShell />}
+  </SettingsOverlayProvider></AppHeaderProvider>
+}
+
+function useWorkbenchView() {
   const { pathname, key: navigationKey } = useLocation()
   const [view, setView] = useState<WorkbenchView>({ navigationKey, open: true, focused: false })
   // Only committed navigation reveals a target, including same-URL selection and
@@ -40,28 +50,48 @@ export function AppShell() {
     setView({ navigationKey, open: true, focused: false })
   }
   const resourceOpen = getRouteKind(pathname) === "resource" && (view.navigationKey !== navigationKey || view.open)
+  return { view, setView, resourceOpen, pathname }
+}
+
+function RoutedShell() {
+  const compact = useIsCompactLayout()
+  const viewport = useVisualViewport(compact)
+  const { view, setView, resourceOpen, pathname } = useWorkbenchView()
   const layout = useWorkbenchLayout(resourceOpen ? pathname : null)
   const drawer = layout.width < DRAWER_BREAKPOINT
   const expanded = layout.open
   const columns = computeWorkbenchColumns(layout.width, expanded, layout.sidebar, layout.right, resourceOpen)
   return (
-    <AppHeaderProvider>
-      <SettingsOverlayProvider>
       <SidebarProvider compact={drawer} independentCompact open={expanded} onOpenChange={layout.setOpen} persistCookie={false} className="relative h-svh min-h-0 overflow-hidden" style={{ "--sidebar-width": `${drawer ? layout.sidebar : columns.sidebar}px`, "--sidebar-width-icon": "56px", "--sidebar-duration": "0ms", ...(compact && viewport ? { height: viewport.height, transform: `translateY(${viewport.offsetTop}px)` } : {}) } as CSSProperties}>
-        <WorkbenchContent layout={layout} columns={columns} view={view} setView={setView} />
+        <WorkbenchContent layout={layout} geometry={{ width: layout.width, drawer, navigationExpanded: expanded, columns }} view={view} setView={setView} />
       </SidebarProvider>
-      </SettingsOverlayProvider>
-    </AppHeaderProvider>
+
   )
 }
 
-function WorkbenchContent({ layout, columns, view, setView }: { layout: ReturnType<typeof useWorkbenchLayout>; columns: ReturnType<typeof computeWorkbenchColumns>; view: WorkbenchView; setView: Dispatch<SetStateAction<WorkbenchView>> }) {
+function DshShell({ frame }: { frame: ProductFrame }) {
+  const state = useSyncExternalStore(frame.subscribe, frame.getSnapshot)
+  const { width, open, drawer, columns } = frame.geometry(state)
+  const { view, setView } = useWorkbenchView()
+  const { conversations, currentConversationId } = useConversationSession()
+  const title = useMemo(() => conversations.find(item => item.id === currentConversationId)?.title, [conversations, currentConversationId])
+  useLayoutEffect(() => frame.selectSession(currentConversationId, title), [frame, currentConversationId, title])
+  const setOpen = (next: boolean) => { if (next !== open) frame.toggleSidebar() }
+  return <SidebarProvider compact={false} open={open} onOpenChange={setOpen} persistCookie={false} className="relative h-svh min-h-0 overflow-hidden">
+    <WorkbenchContent frame={frame} geometry={{ width, drawer, navigationExpanded: open, columns: { sidebar: columns.sidebar, right: columns.rightbar } }} view={view} setView={setView} />
+  </SidebarProvider>
+}
+
+function WorkbenchContent({ layout, frame, geometry, view, setView }: {
+  layout?: ReturnType<typeof useWorkbenchLayout>; frame?: ProductFrame; geometry: Geometry
+  view: WorkbenchView; setView: Dispatch<SetStateAction<WorkbenchView>>
+}) {
   const { t } = useTranslation()
   const { pathname, key: navigationKey } = useLocation()
   const navigate = useNavigate()
   const kind = getRouteKind(pathname)
-  const { setOpenCompact, open: navigationExpanded } = useSidebar()
-  const drawer = layout.width < DRAWER_BREAKPOINT
+  const { setOpenCompact } = useSidebar()
+  const { drawer, columns, navigationExpanded } = geometry
   const { currentWorkspace, workspaces } = useWorkspaceSession()
   const { headerContent } = useAppHeader()
   const breadcrumbs = headerContent?.breadcrumbs
@@ -96,8 +126,9 @@ function WorkbenchContent({ layout, columns, view, setView }: { layout: ReturnTy
       setView({ navigationKey, open: true, focused: false })
       setCompactChat(navigationKey)
     }
-    if (drawer) setOpenCompact(false)
-  }, [navigationKey, global, navigate, drawer, setOpenCompact, setView])
+    if (drawer && frame && navigationExpanded) frame.toggleSidebar()
+    else if (drawer) setOpenCompact(false)
+  }, [navigationKey, global, navigate, drawer, frame, navigationExpanded, setOpenCompact, setView])
 
   useEffect(() => {
     window.addEventListener("ineffable:right-sidebar:open", revealChat)
@@ -116,14 +147,11 @@ function WorkbenchContent({ layout, columns, view, setView }: { layout: ReturnTy
     setView({ navigationKey, open: true, focused: false })
   }
 
-  return (
-    <>
-      <NavigationSidebar collapsible="icon" actions={conversationActionsSlot}>{conversationSlot}</NavigationSidebar>
-      {!drawer && navigationExpanded ? <WorkbenchResizeHandle label={t("workbench.resizeNavigation")} value={columns.sidebar} min={SIDEBAR_MIN} max={Math.min(SIDEBAR_MAX, layout.width - CENTER_MIN)} onPreview={sidebar => layout.updatePreview({ sidebar })} onChange={sidebar => layout.update({ sidebar })} className="left-(--sidebar-width) -translate-x-1/2" /> : null}
-      <SidebarInset className="min-h-0 min-w-0 overflow-hidden">
-        <div className="relative flex min-h-0 min-w-0 flex-1">
-          {/* This position never changes across routes or panel/viewport changes. */}
-          <section aria-label={t("workbench.conversations")} data-slot="chat-workbench" onPointerDownCapture={() => setCompactChat(navigationKey)} onFocusCapture={() => setCompactChat(navigationKey)} className={cn("min-h-0 min-w-0 flex-1 flex-col", showChat ? "flex" : "hidden")}>
+  useLayoutEffect(() => {
+    frame?.showRightbar(showResource && !global, resourceFocused)
+  }, [frame, showResource, global, resourceFocused])
+  const sidebar = <NavigationSidebar collapsible={frame ? "none" : "icon"} actions={conversationActionsSlot}>{conversationSlot}</NavigationSidebar>
+  const chat = (<section aria-label={t("workbench.conversations")} data-slot="chat-workbench" onPointerDownCapture={() => setCompactChat(navigationKey)} onFocusCapture={() => setCompactChat(navigationKey)} className={cn("min-h-0 min-w-0 flex-1 flex-col", showChat ? "flex" : "hidden")}>
             <header data-slot="workbench-conversation-header" className="flex h-12 shrink-0 items-center gap-1 border-b pr-3 pl-5">
               {drawer ? <SidebarTrigger aria-label={t("shell.sidebar.toggle")} title={t("shell.sidebar.toggle")} /> : null}
               <div ref={setHeaderTarget} data-slot="conversation-header-content" className="flex min-w-0 flex-1 items-center" />
@@ -138,13 +166,14 @@ function WorkbenchContent({ layout, columns, view, setView }: { layout: ReturnTy
               ) : null}
             </header>
             <ChatWorkbench headerTarget={headerTarget} navigationActionsTarget={navigationActionsTarget} navigationTarget={navigationTarget} onReveal={revealChat} onNewChat={revealNewChat} />
-          </section>
-          <section aria-label={t("workbench.resources")} data-slot="resource-workbench" onPointerDownCapture={() => setCompactChat(null)} onFocusCapture={() => setCompactChat(null)} className={cn(
+          </section>)
+  const resource = (<section aria-label={t("workbench.resources")} data-slot="resource-workbench" onPointerDownCapture={() => setCompactChat(null)} onFocusCapture={() => setCompactChat(null)} className={cn(
             "relative min-h-0 min-w-0 flex-col overflow-hidden bg-background",
             showResource ? "flex" : "hidden",
+            frame && "h-full",
             showChat ? "shrink-0 border-l" : "flex-1",
-          )} style={showChat && showResource ? { width: columns.right } : undefined}>
-            {showChat && showResource ? <WorkbenchResizeHandle label={t("workbench.resizeResource")} value={columns.right} min={RIGHT_MIN} max={Math.min(layout.width * RIGHT_MAX_RATIO, layout.width - columns.sidebar - CENTER_MIN)} direction={-1} onPreview={right => layout.updatePreview({ right })} onChange={right => layout.update({ right })} className="left-0" /> : null}
+          )} style={!frame && showChat && showResource ? { width: columns.right } : undefined}>
+            {layout && showChat && showResource ? <WorkbenchResizeHandle label={t("workbench.resizeResource")} value={columns.right} min={RIGHT_MIN} max={Math.min(layout.width * RIGHT_MAX_RATIO, layout.width - columns.sidebar - CENTER_MIN)} direction={-1} onPreview={right => layout.updatePreview({ right })} onChange={right => layout.update({ right })} className="left-0" /> : null}
             <header data-slot="workbench-resource-header" className="flex min-h-12 shrink-0 flex-wrap items-center gap-1 border-b px-3 py-1">
               {!showChat && drawer ? <SidebarTrigger aria-label={t("shell.sidebar.toggle")} title={t("shell.sidebar.toggle")} /> : null}
               {!showChat ? <Button variant="ghost" size="icon-sm" onClick={revealChat} aria-label={t("workbench.conversations")} title={t("workbench.conversations")}><MessageSquareTextIcon /></Button> : null}
@@ -175,11 +204,20 @@ function WorkbenchContent({ layout, columns, view, setView }: { layout: ReturnTy
             <div className="min-h-0 min-w-0 flex-1 overflow-auto">
               <Suspense fallback={<RouteLoading />}><Outlet /></Suspense>
             </div>
-          </section>
-        </div>
-      </SidebarInset>
-    </>
-  )
+          </section>)
+  if (frame) {
+    return <FrameSeats.Provider value={{ sidebar, main: <>{chat}{global && resource}</>, rightbar: !hasResource ? null : resource, fullscreen: resourceFocused, visible: showResource && !global }}>
+      <div data-slot="dsh-workbench" className="h-full min-h-0 w-full min-w-0">{frame.root}</div>
+    </FrameSeats.Provider>
+  }
+  return <>
+    {sidebar}
+    {layout && !drawer && navigationExpanded && <WorkbenchResizeHandle label={t("workbench.resizeNavigation")} value={columns.sidebar} min={SIDEBAR_MIN} max={Math.min(SIDEBAR_MAX, layout.width - CENTER_MIN)} onPreview={sidebar => layout.updatePreview({ sidebar })} onChange={sidebar => layout.update({ sidebar })} className="left-(--sidebar-width) -translate-x-1/2" />}
+    <SidebarInset className="min-h-0 min-w-0 overflow-hidden">
+      <div className="relative flex min-h-0 min-w-0 flex-1">{chat}{resource}</div>
+    </SidebarInset>
+  </>
+
 }
 
 // Retain workspace-specific context when a page does not supply its own crumbs.

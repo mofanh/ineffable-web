@@ -15,8 +15,8 @@ export async function uploadImage(accessToken: string, workspaceId: string, file
   return image
 }
 
-export async function getImageReference(accessToken: string, versionId: string) {
-  const result = await requestApiJson<{ image: unknown }>(`/gateway/v1/workspace-object-versions/${encodeURIComponent(versionId)}/image`, { accessToken })
+export async function getImageReference(accessToken: string, versionId: string, signal?: AbortSignal) {
+  const result = await requestApiJson<{ image: unknown }>(`/gateway/v1/workspace-object-versions/${encodeURIComponent(versionId)}/image`, { accessToken, signal })
   const image = imageReferences([result.image])[0]
   if (!image) throw createApiError("image_invalid_reference")
   return image

@@ -127,7 +127,7 @@ App Shell
 1. 视口高度使用 svh；紧凑布局跟随 visualViewport 高度与偏移，保证软键盘下输入区可见。
 2. 左栏默认 280px、拖拽 264–420px、折叠 56px rail；右列初始 45% 视口、最小 300px、最大 70%。保护中央 400px，右列先让步；不足并排时同一资源进入专注面。宽度偏好仅当前登录 session，刷新重置；计算夹取不污染拖拽偏好。
 3. 小于 1024px 导航自动 rail，可手动展开；小于 768px 才使用 modal drawer。自动收起只在进入断点/打开新资源时决定默认值，不能在 Shell 或列求解器中以 resourceOpen 永久覆盖显式展开；临时中屏选择不写桌面偏好，关闭资源保留明确导航选择。导航 presentation 与内容几何分开求解；资源因不足并排而专注时可切回同一聊天实例；选择会话时关闭 drawer。跨断点保留最近交互的会话/资源面，确保设置等 portal 不悬在已隐藏的所属面板之外；新资源路由仍先展示目标资源。
-4. 视觉参照 DSH 的低噪音会话界面：柔和导航底色、平整主画布、共轴居中的消息/输入卡片、轻边框与有限阴影；保持 Ineffable 品牌和现有组件，不引入 DSH 插件或运行时依赖。Workspace 根与会话共享浏览区；向下先移出全局入口再滚列表，向上先列表回顶再露出全局入口，列表保留原生滚动条及键盘滚动。完整文件树在资源根页面内滚动，不与会话竞争左栏空间。
+4. 视觉参照 DSH 的低噪音会话界面：柔和导航底色、平整主画布、共轴居中的消息/输入卡片、轻边框与有限阴影；保留 Ineffable 品牌和现有组件。第一轮布局作为对照入口，DSH 构建的装配与验证见下节。Workspace 根与会话共享浏览区；向下先移出全局入口再滚列表，向上先列表回顶再露出全局入口，列表保留原生滚动条及键盘滚动。完整文件树在资源根页面内滚动，不与会话竞争左栏空间。
 5. 不读取旧右栏 open/width 偏好决定会话可用性，不保留另一套 Agent mode。
 6. 消息与输入卡共用扣除同一 gutter 的可用宽 A，B=clamp(680,columnWidth*.64,880)，M=min(B,A−64)，C=M+32≤912；窄屏也保持实际 32px 宽差与同轴。sticky composer 在原会话滚动 owner 内，不另造跟随状态机。阅读锚点采集与恢复必须对齐同一 key 的语义 entry/node；虚拟测量包装层可包含过程行留白，不能拿包装层顶部替代内容节点顶部或硬减固定像素。
 7. 设置桌面最大 800×800、导航 188、圆角 28、四周至少 24；小于 768 全屏/横导航。普通打开不变地址/历史，直链 /settings 协调同一层并以 replace /chat 显式关闭；实际业务导航仍受 dirty guard 约束，只有 location 真正提交才卸掉设置，取消不得丢失 modal 或 exact editor。通用页唯一复用原外观/语言 providers，不复制账户整页到 modal；抽屉先关闭再打开设置，关闭回稳定 Shell 按钮，内层 Select 先消费 Escape。check:settings-overlay 覆盖 EN/ZH、明暗、双断点/短视口、焦点、权限、脏导航与历史；旧 /settings 子路由重定向继续保留原目标。
@@ -154,7 +154,7 @@ App Shell
 - 浏览器门禁通过稳定语义属性定位真实交互 owner，不把消息容器的直接父节点当成滚动区；历史定位使用 `data-chat-scroll-region`，保留真实滚轮输入、reading/following 与可滚动几何断言。稳定挂载的隐藏导航可以保留品牌 trigger，操作入口应严格选择唯一可见 trigger，不能用 first/force、放宽超时或删除断言掩盖重复匹配。独立输入用例须设置并核验自己的滚动前置条件；hook 忽略的按键仍可能触发浏览器默认滚动动画，不能假定固定 50ms 后 scrollTop 尚未变化。集成 fixture 同步实际组件所有权：联合验证树与 editor 的恢复时显式挂载单一经 useWorkspaceAccess 授权的资源树，不能假设统一导航仍内嵌整树；真实 Shell 的 HTTP mock 必须返回合法 DTO（如 invitations 数组），不能用 {} 冒充成功列表。
 - 跨时间段验证后台轮询停止时，计数器必须属于同一 document 与 fixture module 实例；正向轮询与终态静默区间均校验 owner，保留原 +2、零新增和时间预算。页面刷新或模块重初始化不能冒充观察停止；失败记录 mock run 版本、文档导航、模块身份和 Vite 消息。单次诊断未复现不等于已修复，不以重跑覆盖原失败证据。
 - 源码架构门禁约束函数/分支所有权时优先解析语法，不以两段代码相隔的字符数作为业务合同；仍保留 target/scope、异步身份与 ACK 边界断言，并用删除真实调用的负对照证明门禁有效。例如首发迭代交接在 accepted、cursor prime failure、admission failure 各自 body 内对账；已 ACK 后的观察错误不能撤销接纳。这类源码检查不替代浏览器或运行时行为验证。
-- DSH 参考固定在 0.2.2-rc.5 / 2e39e70496aa02986ca6a820c5d497e816b69d7e；发行时保留 [第三方 notice](<public/third-party-notices.txt>) 的来源清单与完整 MIT。保留 Ineffable 品牌、Inter/Lucide、模型/环境/管理页和 Workspace 对象版本语义，不引入 Host 插件/本地终端/工作目录会话分组，不添加 DSH 的 accelerated delivery 或未经 modal/IME/identity fencing 验证的双 Escape Stop。显式停止仍走原命令。
+- DSH 参考固定在 0.2.2-rc.5 / 2e39e70496aa02986ca6a820c5d497e816b69d7e；发行时保留 [第三方 notice](<public/third-party-notices.txt>) 的来源清单与完整 MIT。保留 Ineffable 品牌、Inter/Lucide、模型/环境/管理页和 Workspace 对象版本语义，DSH profile 经有身份的 Host 调用产品服务。执行环境由 Sandbox 提供，普通会话沿用 Gateway 的归属。显式停止仍走原命令。
 - 本地 HTTP fixture 不代替真实 Gateway/PostgreSQL/provider、生产部署、真实移动设备触控/软键盘、Safari/Firefox 及后台长任务的端到端人工验收。本地截图也不是 DSH 已连接 GUI 的同尺寸像素对照；没有独立实机证据时，只能声称源码支撑的结构适配，不声称完整产品或逐像素等价。
 
 ## 4. 网关接口规范（前端必读）
@@ -348,3 +348,25 @@ FrontendMessage 字段：
 - crates/gateway/gateway-traits/src/lib.rs
 - crates/gateway/gateway/src/methods.rs
 - crates/gateway/gateway/src/event.rs
+
+## DSH 工作台构建与验证
+
+两种构建共用登录、会话发送、时间线 reducer 和 Workspace HTTP 合同。普通构建承接第一轮工作台。DSH 构建将这组业务组件挂到上游 AppFrame 的三个槽位，固定版本文件由 rightbar.openResource 选定标签、资源提供方读取。文件版本 v1 在 v2 发布后仍只读 v1。无版本的文件地址进入当前编辑器。
+
+在 Node 22、npm 和 tar 环境执行以下命令。首次构建校验仓库内源码包的 SHA-256 并解包至 node_modules 的构建缓存。Web 与 Host 均从同一份源码目录装配，来源与依赖分别以 vendor/dsh-source.json 和 package-lock.json 为准。
+
+```sh
+npm ci
+npm run build:workbench
+INEFFABLE_GATEWAY_ORIGIN=http://127.0.0.1:8787 npm run start:workbench-host
+```
+
+在另一个终端运行以下命令。两个地址均是受部署方控制的上游。浏览器沿用同源登录，Host 的每个调用和事件订阅都通过 Gateway 验证当前访问令牌。
+
+```sh
+VITE_WORKBENCH_PROFILE=dsh INEFFABLE_GATEWAY_ORIGIN=http://127.0.0.1:8787 WORKBENCH_HOST_ORIGIN=http://127.0.0.1:8790 npm run dev
+```
+
+Dockerfile.workbench 的 web 与 host 两个构建目标分别部署为 Web 和 workbench-host 服务。与 backend 加入同一应用网络，浏览器从 Web 入口登录。Host 只转发获准的会话与文件方法，Gateway 维护消息序号、事件游标和 run 终态。Host 重启后可用同一会话和原事件游标重连。
+
+`npm run check:dsh-workbench-live` 从两个隔离测试账号登录，会创建测试文件及新版本，并向配置的模型发送一条消息。设置 WORKBENCH_SMOKE_URL、WORKBENCH_SMOKE_OWNER_EMAIL、WORKBENCH_SMOKE_OWNER_PASSWORD、WORKBENCH_SMOKE_OTHER_EMAIL 与 WORKBENCH_SMOKE_OTHER_PASSWORD。第一个账号需要可用的个人空间和默认模型，第二个账号对该空间和会话应没有权限。

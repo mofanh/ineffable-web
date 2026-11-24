@@ -1,3 +1,4 @@
+import { workbenchRemotePath } from "./workbench-remote"
 import { ApiRequestError } from "@/lib/app/api-errors"
 import {
   captureAuthSession,
@@ -15,6 +16,10 @@ export function getApiBaseUrl() {
 }
 
 export function toApiUrl(path: string) {
+  if (import.meta.env.VITE_WORKBENCH_PROFILE === "dsh") {
+    const remote = workbenchRemotePath(path)
+    if (remote) return remote
+  }
   if (!API_BASE_URL) {
     return path
   }
@@ -138,6 +143,7 @@ export async function requestApiJson<T>(
     workspaceId?: string | null
     body?: unknown
     expectedSessionId?: string
+    signal?: AbortSignal
   },
 ) {
   const isCurrentSession = captureAuthSession(options?.accessToken, options?.expectedSessionId)
@@ -150,6 +156,7 @@ export async function requestApiJson<T>(
     accessToken: options?.accessToken,
     workspaceId: options?.workspaceId,
     expectedSessionId: options?.expectedSessionId,
+    signal: options?.signal,
     headers: options?.body ? { "Content-Type": "application/json" } : undefined,
     body: options?.body ? JSON.stringify(options.body) : undefined,
   })

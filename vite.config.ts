@@ -2,10 +2,17 @@ import path from "path"
 import tailwindcss from "@tailwindcss/vite"
 import react from "@vitejs/plugin-react"
 import { defineConfig } from "vite"
+import { dshSources } from "./scripts/dsh-sources.mjs"
+
+const sources = dshSources(__dirname)
+const clientSources = Object.entries(sources).filter(([name]) => name.startsWith("@deepseek-ai/dsh-client-") || name.endsWith("util-crypto") || ["@deepseek-ai/cordis", "@deepseek-ai/cosmokit"].includes(name))
+
 
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  optimizeDeps: { include: ["use-sync-external-store/shim/with-selector", "picomatch/posix"] },
+  define: { "process.env.DSH_CLIENT_TITLE": JSON.stringify("Ineffable") },
   build: {
     rollupOptions: {
       output: {
@@ -18,9 +25,14 @@ export default defineConfig({
     },
   },
   resolve: {
-    alias: {
-      "@": path.resolve(__dirname, "./src"),
-    },
+    alias: [
+      { find: /^@deepseek-ai\/dsh-client-ui-dockkit$/, replacement: path.resolve(__dirname, "src/app/dsh/dock-engine.js") },
+      ...clientSources.flatMap(([name, dir]) => [
+        { find: new RegExp("^" + name + "/src/(.*)$"), replacement: dir + "/$1" },
+        { find: new RegExp("^" + name + "$"), replacement: path.join(dir, "index.ts") },
+      ]),
+      { find: "@", replacement: path.resolve(__dirname, "./src") },
+    ],
   },
   server: {
     proxy: {
@@ -28,13 +40,16 @@ export default defineConfig({
         target: "http://127.0.0.1:8080",
         changeOrigin: true,
       },
+      "/workbench": {
+        target: process.env.WORKBENCH_HOST_ORIGIN ?? "http://127.0.0.1:8790",
+      },
       "/gateway": {
-        target: "http://127.0.0.1:8787",
+        target: process.env.INEFFABLE_GATEWAY_ORIGIN ?? "http://127.0.0.1:8787",
         changeOrigin: true,
         ws: true,
       },
       "/events": {
-        target: "http://127.0.0.1:8787",
+        target: process.env.INEFFABLE_GATEWAY_ORIGIN ?? "http://127.0.0.1:8787",
         changeOrigin: true,
       },
     },

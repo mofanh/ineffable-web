@@ -8,7 +8,11 @@ Reference checkout remote: https://github.com/mofanh/deepseek-harness
 The workbench redesign derives presentation geometry and interaction structure
 from the following upstream source families. Actual adaptation locations are
 recorded with the implementation stages in source comments and this notice.
-No Cordis runtime, Host services, DSH branding, or DSH font assets are included.
+The DSH workbench build includes the pinned AppFrame, slot renderer, resource
+and right-sidebar controllers, dock model, and Typert Host dispatcher. The
+source archive and its SHA-256 and per-package inventory are tracked in
+vendor/dsh-source.json. Cordis, Cosmokit and Schemastery in that archive
+are Copyright (c) 2021-present Shigma and licensed under the MIT terms below.
 
 Implemented adaptation inventory:
 - P1: packages/client/ui-layout/src/client/columns.ts

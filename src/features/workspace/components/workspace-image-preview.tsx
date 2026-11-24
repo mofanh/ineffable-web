@@ -9,7 +9,7 @@ import { normalizeAppError } from "@/lib/app/api-errors"
 import { notify } from "@/lib/app/notifications"
 import { prepareImageReferenceTarget, requestImageReference } from "@/lib/image-reference-events"
 
-export function WorkspaceImagePreview({ object, onReadError }: { object: WorkspaceObject; onReadError: (cause: unknown) => void }) {
+export function WorkspaceImagePreview({ object, versionId = object.current_version_id, onReadError }: { object: WorkspaceObject; versionId?: string | null; onReadError: (cause: unknown) => void }) {
   const { t } = useTranslation()
   const { accessToken, currentSessionId } = useAuthSession()
   const { getConversationSelectionIdentity } = useConversationSession()
@@ -21,26 +21,28 @@ export function WorkspaceImagePreview({ object, onReadError }: { object: Workspa
       pendingReference.current?.abort()
       pendingReference.current = null
     }
-  }, [currentSessionId, object.id, object.workspace_id])
+  }, [currentSessionId, object.id, object.workspace_id, versionId])
   const [image, setImage] = React.useState<ImageReference | null>(null)
   const [error, setError] = React.useState<string | null>(null)
   const [retry, setRetry] = React.useState(0)
   React.useEffect(() => {
-    if (!accessToken || !object.current_version_id) return
-    let cancelled = false
-    void getImageReference(accessToken, object.current_version_id).then(reference => {
-      if (cancelled) return
-      if (reference.object_id !== object.id || reference.workspace_id !== object.workspace_id) {
+    setImage(null)
+    setError(null)
+    if (!accessToken || !versionId) return
+    const controller = new AbortController()
+    void getImageReference(accessToken, versionId, controller.signal).then(reference => {
+      if (controller.signal.aborted) return
+      if (reference.version_id !== versionId || reference.object_id !== object.id || reference.workspace_id !== object.workspace_id) {
         setError(t("images.loadFailed")); return
       }
       setImage(reference)
     }).catch(cause => {
-      if (cancelled) return
+      if (controller.signal.aborted) return
       onReadError(cause)
       setError(normalizeAppError(cause, { fallbackMessage: t("images.loadFailed") }).message)
     })
-    return () => { cancelled = true }
-  }, [accessToken, object.current_version_id, object.id, object.workspace_id, onReadError, retry, t])
+    return () => controller.abort()
+  }, [accessToken, versionId, object.id, object.workspace_id, onReadError, retry, t])
   const addReference = async (reference: ImageReference) => {
     if (pendingReference.current) return
     const owner = getConversationSelectionIdentity()
@@ -68,7 +70,7 @@ export function WorkspaceImagePreview({ object, onReadError }: { object: Workspa
       <span className="text-xs text-muted-foreground">{image.width} × {image.height}</span>
       <Button variant="outline" size="sm" disabled={isPreparingReference} onClick={() => void addReference(image)}>{t("images.useReference")}</Button>
     </> : <div role="status" className="text-sm text-muted-foreground">
-      {error || !object.current_version_id ? <Button variant="ghost" onClick={() => { setError(null); setRetry(value => value + 1) }}>{error ?? t("images.unavailableRetry")}</Button> : t("common.loading")}
+      {error || !versionId ? <Button variant="ghost" onClick={() => { setError(null); setRetry(value => value + 1) }}>{error ?? t("images.unavailableRetry")}</Button> : t("common.loading")}
     </div>}
   </div>
 }

@@ -1,0 +1,19 @@
+import { createContext, useContext, type CSSProperties, type ReactNode } from "react"
+
+type FrameContent = { sidebar: ReactNode; main: ReactNode; rightbar: ReactNode; fullscreen: boolean; visible: boolean }
+export const FrameSeats = createContext<FrameContent | null>(null)
+
+export function SidebarSeat({ width, drawer, collapsed }: { width: number; drawer: boolean; collapsed: boolean }) {
+  const seats = useContext(FrameSeats)
+  return <div className="group h-full min-w-0" data-collapsible={collapsed && !drawer ? "icon" : undefined} style={{ "--sidebar-width": width + "px" } as CSSProperties}>{seats?.sidebar}</div>
+}
+
+export function MainSeat() {
+  return useContext(FrameSeats)?.main
+}
+
+export function RightbarSeat({ width, viewportWidth, canShow }: { width: number; viewportWidth: number; canShow: boolean }) {
+  const seats = useContext(FrameSeats)
+  if (!seats?.rightbar) return null
+  return <div hidden={!seats.visible} className="absolute inset-y-0 right-0 z-10 flex flex-col bg-background" style={{ width: seats.fullscreen || !canShow ? viewportWidth : width }}>{seats.rightbar}</div>
+}

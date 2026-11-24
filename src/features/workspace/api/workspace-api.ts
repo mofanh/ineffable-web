@@ -17,6 +17,7 @@ export {
   listWorkspaces,
   listWorkspaceDirectory,
   statWorkspacePath,
+  statWorkspaceObject,
   searchWorkspacePaths,
   renameMoveWorkspaceObject,
   removeWorkspaceMember,

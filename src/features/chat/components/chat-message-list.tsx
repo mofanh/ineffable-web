@@ -392,7 +392,7 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
                         </summary>
                         <p className="mt-3 whitespace-pre-wrap wrap-break-word">{fileDraft.text}</p>
                       </details> : <p className="whitespace-pre-wrap wrap-break-word">{fileDraft.text}</p>}
-                      <WorkspaceFileTags accessToken={accessToken} references={fileDraft.references.filter(ref => !entry.images?.some(image => image.version_id === ref.versionId))} />
+                      <WorkspaceFileTags references={fileDraft.references.filter(ref => !entry.images?.some(image => image.version_id === ref.versionId))} />
                     </div> : null}
                   </div>
                   {progressLabel ? <InputStatusIcon label={progressLabel} phase={entry.inputProgress?.phase ?? entry.deliveryStatus} /> : null}

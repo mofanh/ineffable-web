@@ -24,8 +24,12 @@ export function parseReferenceUri(uri: string, label = ""): WorkspaceFileReferen
   const match = uri.match(uriPattern)
   return match ? { workspaceId: match[1].toLowerCase(), objectId: match[2].toLowerCase(), versionId: match[3].toLowerCase(), label: label || match[2] } : null
 }
+export function workspaceDocumentPage(target: { workspaceId: string; objectId: string; versionId?: string | null }) {
+  const path = `/workspace/${encodeURIComponent(target.workspaceId)}/objects/${encodeURIComponent(target.objectId)}`
+  return target.versionId ? `${path}?version=${encodeURIComponent(target.versionId)}` : path
+}
 export function referencePage(ref: WorkspaceFileReference) {
-  return `/workspace/${ref.workspaceId}/objects/${ref.objectId}?version=${ref.versionId}`
+  return workspaceDocumentPage(ref)
 }
 function escapeLabel(label: string) { return label.replace(/\\/g, "\\\\").replace(/\[/g, "\\[").replace(/\]/g, "\\]").replace(/[\r\n]/g, " ") }
 export function referenceMarkdown(ref: WorkspaceFileReference, origin?: string) {

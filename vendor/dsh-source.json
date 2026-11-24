@@ -1,0 +1,33 @@
+{
+  "revision": "2e39e70496aa02986ca6a820c5d497e816b69d7e",
+  "archive": "dsh-workbench-2e39e704.tar.gz",
+  "sha256": "7c65bd8030b9cf464bd0011e4dd31491622f28fdefb91e2721d6486ca2d880b6",
+  "licenses": [
+    "LICENSE",
+    "vendor/cordis/LICENSE",
+    "vendor/cosmokit/LICENSE",
+    "vendor/schemastery/LICENSE"
+  ],
+  "sources": {
+    "@deepseek-ai/dsh-client-ui-layout": "packages/client/ui-layout/src",
+    "@deepseek-ai/dsh-client-ui-slots": "packages/client/ui-slots/src",
+    "@deepseek-ai/dsh-client-ui-renderer": "packages/client/ui-renderer/src",
+    "@deepseek-ai/dsh-client-store": "packages/client/store/src",
+    "@deepseek-ai/dsh-client-resources": "packages/client/resources/src",
+    "@deepseek-ai/dsh-client-ui-dockkit": "packages/client/ui-dockkit/src",
+    "@deepseek-ai/dsh-client-ui-sidebar-right": "packages/client/ui-sidebar-right/src",
+    "@deepseek-ai/dsh-client-connection": "packages/client/connection/src",
+    "@deepseek-ai/dsh-util-crypto": "packages/util/crypto/src",
+    "@deepseek-ai/dsh-api-gateway": "packages/api/gateway/src",
+    "@deepseek-ai/dsh-api-remote-access": "packages/api/remote-access/src",
+    "@deepseek-ai/dsh-typert-registry": "packages/typert/registry/src",
+    "@deepseek-ai/dsh-typert-protocol": "packages/typert/protocol/src",
+    "@deepseek-ai/dsh-deque": "packages/util/deque/src",
+    "@deepseek-ai/dsh-error": "packages/util/error/src",
+    "@deepseek-ai/dsh-scope": "packages/core/scope/src",
+    "@deepseek-ai/dsh-timeout": "packages/util/timeout/src",
+    "@deepseek-ai/cordis": "vendor/cordis/src",
+    "@deepseek-ai/cosmokit": "vendor/cosmokit/src",
+    "@deepseek-ai/schemastery": "vendor/schemastery/src"
+  }
+}

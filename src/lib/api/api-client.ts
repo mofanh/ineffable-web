@@ -120,6 +120,7 @@ export type WorkspaceObjectVersion = {
   id: string
   object_id: string
   version_no: number
+  mime_type?: string
   size_bytes: number
   created_by_actor_type: "user" | "agent" | string
   created_by_actor_id: string
@@ -857,6 +858,16 @@ export function statWorkspacePath(accessToken: string, workspaceId: string, path
     `/gateway/v1/workspaces/${workspaceId}/stat?${new URLSearchParams({ path })}`, { accessToken, workspaceId })
 }
 
+/** Resolve exactly one authorized live or pinned version before reading any bytes. */
+export function statWorkspaceObject(accessToken: string, workspaceId: string, objectId: string, versionId?: string, signal?: AbortSignal) {
+  const query = new URLSearchParams({ object_id: objectId })
+  if (versionId !== undefined) query.set("version_id", versionId)
+  return requestApiJson<{ object: WorkspaceObject; version: (WorkspaceObjectVersion & { mime_type: string }) | null }>(
+    `/gateway/v1/workspaces/${encodeURIComponent(workspaceId)}/stat?${query}`,
+    { accessToken, workspaceId, signal },
+  )
+}
+
 export function searchWorkspacePaths(accessToken: string, workspaceId: string, path: string, query: string, cursor?: string) {
   const params = new URLSearchParams({ path, query, limit: "100" })
   if (cursor) params.set("cursor", cursor)
@@ -968,13 +979,15 @@ export function listWorkspaceObjectVersions(
 export function getWorkspaceObjectVersionContent(
   accessToken: string,
   workspaceId: string,
-  versionId: string
+  versionId: string,
+  signal?: AbortSignal
 ) {
   return requestApiJson<WorkspaceObjectContentResponse>(
     `/gateway/v1/workspace-object-versions/${versionId}/content`,
     {
       accessToken,
       workspaceId,
+      signal,
     }
   )
 }

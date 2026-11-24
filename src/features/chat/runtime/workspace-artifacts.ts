@@ -1,5 +1,6 @@
 import type { ToolCallView } from "@/features/chat/chat-pane-state"
 import { parseLeadingJsonObject } from "../model/leading-json-object.ts"
+import { workspaceDocumentPage } from "../../../lib/workspace-file-reference.ts"
 
 export const WORKSPACE_WEB_PLUGIN_ID = "ineffable.web.workspace"
 
@@ -81,5 +82,5 @@ export function extractWorkspaceArtifact(
 }
 
 export function workspaceArtifactHref(reference: WorkspaceArtifactReference) {
-  return `/workspace/${encodeURIComponent(reference.workspaceId)}/objects/${encodeURIComponent(reference.objectId)}`
+  return workspaceDocumentPage(reference)
 }

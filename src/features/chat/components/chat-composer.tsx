@@ -424,7 +424,7 @@ export function ChatComposer({
           className="h-auto overflow-hidden rounded-2xl border border-border/60 bg-muted/35 shadow-sm transition-[border-color,box-shadow] focus-within:border-foreground/25 focus-within:shadow-md dark:bg-muted/50"
         >
           {imageCount > 0 ? <InputGroupAddon align="block-start" className="min-w-0 px-3 pt-3 pb-0">{imageAttachments}</InputGroupAddon> : null}
-          {visibleFileReferences.length > 0 && <InputGroupAddon align="block-start" className="min-w-0 px-3 pt-3 pb-0"><WorkspaceFileTags accessToken={accessToken} references={visibleFileReferences} onRemove={editable ? uri => onComposerChange(joinFileReferences(draft.text, draft.references.filter(ref => referenceUri(ref) !== uri))) : undefined} /></InputGroupAddon>}
+          {visibleFileReferences.length > 0 && <InputGroupAddon align="block-start" className="min-w-0 px-3 pt-3 pb-0"><WorkspaceFileTags references={visibleFileReferences} onRemove={editable ? uri => onComposerChange(joinFileReferences(draft.text, draft.references.filter(ref => referenceUri(ref) !== uri))) : undefined} /></InputGroupAddon>}
           <InputGroupTextarea
             key={`${accessToken}:${inputIdentity ?? fileReferenceScope}:${currentWorkspaceId}`}
             ref={textareaRef}

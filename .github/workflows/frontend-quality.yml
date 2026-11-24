@@ -97,6 +97,9 @@ jobs:
           VITE_GATEWAY_API_BASE_URL: ""
         run: npm run build
 
+      - name: DSH Host identity and stream contracts
+        run: npm run check:dsh-host
+
       - name: Production shell behavior
         run: npm run check:shell-performance -- --production
 
@@ -105,3 +108,6 @@ jobs:
 
       - name: Production chunk recovery
         run: npm run check:chunk-recovery -- --production
+
+      - name: Build the DSH workbench profile
+        run: npm run build:workbench
