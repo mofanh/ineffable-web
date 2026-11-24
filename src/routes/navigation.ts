@@ -34,6 +34,7 @@ const routeMetaDefinitions: RouteMetaDefinition[] = [
   { path: "/chat", kind: "conversation", titleKey: "workbench.conversations", breadcrumbs: [{ labelKey: "workbench.conversations" }] },
   { path: "/settings", kind: "settings", titleKey: "interaction.settings", breadcrumbs: [{ labelKey: "interaction.settings" }] },
   { path: "/team-spaces", kind: "global", titleKey: "shell.breadcrumbs.teamSpaces", breadcrumbs: [{ labelKey: "shell.breadcrumbs.teamSpaces" }] },
+  { path: "/plugins",kind:"global",titleKey:"builtin.title",breadcrumbs:[{labelKey:"builtin.title"}]},
   { path: "/channels", kind: "global", titleKey: "channels.title", breadcrumbs: [{ labelKey: "channels.title" }] },
   {
     path: "/models", kind: "global",

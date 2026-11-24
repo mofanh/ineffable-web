@@ -54,6 +54,7 @@ const AccountPage = lazy(async () => ({
   default: (await import("@/pages/account-pages")).AccountPage,
 }))
 const ChannelsPage = lazy(async () => ({ default: (await import("@/pages/agent-products/channels-page")).ChannelsPage }))
+const PluginsPage = lazy(async () => ({default:(await import("@/pages/builtin-plugins-page")).BuiltinPluginsPage}))
 const AutomationPage = lazy(async () => ({
   default: (await import("@/pages/agent-products/automation-page")).AutomationPage,
 }))
@@ -142,6 +143,7 @@ const routeElements: Record<string, React.ReactElement> = {
   ),
   "/chat": <></>,
   "/automation": <AutomationPage />,
+  "/plugins": <PluginsPage />,
   "/agent-nodes": <AgentNodeManagementPage />,
   "/models": <ModelCenterPage />,
   "/models/genesis": <Navigate to="/models" replace />,

@@ -1,7 +1,7 @@
 import * as React from "react"
 import { Link, useLocation } from "react-router-dom"
 import { useTranslation } from "react-i18next"
-import { BellIcon, ChevronDownIcon, FolderOpenIcon, LogOutIcon, MoreHorizontalIcon, PlusIcon, UsersIcon, ZapIcon } from "lucide-react"
+import { BellIcon, ChevronDownIcon, FolderOpenIcon, LogOutIcon, MoreHorizontalIcon, PlusIcon, UsersIcon, PuzzleIcon, ZapIcon } from "lucide-react"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Sidebar, SidebarContent, SidebarFooter, SidebarHeader, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarTrigger, useSidebar } from "@/components/ui/sidebar"
@@ -142,11 +142,11 @@ function SidebarWorkspaceRoots() {
   </section>
 }
 
-function SidebarGlobalNavigation() {
+function SidebarGlobalNavigation({plugins}:{plugins?: boolean}) {
   const { t } = useTranslation()
   const { pathname } = useLocation()
   const { isCompact, setOpenCompact } = useSidebar()
-  return <SidebarMenu className="px-2 py-1"><SidebarMenuItem>
+  return <SidebarMenu className="px-2 py-1">{plugins && <SidebarMenuItem><SidebarMenuButton asChild isActive={pathname === "/plugins"} tooltip={t("builtin.title")}><Link to="/plugins" onClick={()=>{if(isCompact)setOpenCompact(false)}}><PuzzleIcon /><span>{t("builtin.title")}</span></Link></SidebarMenuButton></SidebarMenuItem>}<SidebarMenuItem>
     <SidebarMenuButton asChild isActive={pathname.startsWith("/automation")} tooltip={t("sidebar.navigation.automation")}>
       <Link to="/automation" aria-current={pathname.startsWith("/automation") ? "page" : undefined} onClick={() => { if (isCompact) setOpenCompact(false) }}><ZapIcon /><span>{t("sidebar.navigation.automation")}</span></Link>
     </SidebarMenuButton>
@@ -160,7 +160,7 @@ export function AppSidebar({ children, actions, locationsInFiles, ...props }: Re
   return <Sidebar variant="sidebar" {...props}>
     <SidebarHeader className="gap-0 px-2 py-0"><SidebarBrand />{actions}</SidebarHeader>
     <SidebarContent className="gap-0 overflow-hidden px-0 [container-type:size]">
-      <SidebarNavigationScroll global={<SidebarGlobalNavigation />}>
+      <SidebarNavigationScroll global={<SidebarGlobalNavigation plugins={locationsInFiles} />}>
         {!locationsInFiles && <SidebarWorkspaceRoots />}{children}
       </SidebarNavigationScroll>
     </SidebarContent>

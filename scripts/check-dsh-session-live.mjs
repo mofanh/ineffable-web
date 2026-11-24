@@ -1,0 +1,173 @@
+// Exercise the built DSH client against a disposable Gateway and a caller-authorized test environment.
+import assert from "node:assert/strict"
+import { existsSync } from "node:fs"
+import { randomUUID } from "node:crypto"
+import { chromium } from "playwright-core"
+
+const origin = new URL(process.env.WORKBENCH_SMOKE_URL).origin
+const chrome = [
+  process.env.CHROME_PATH,
+  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+  "/usr/bin/chromium",
+].find((p) => p && existsSync(p))
+const browser = await chromium.launch({ executablePath: chrome, headless: true })
+try {
+  async function login(account) {
+    const page = await browser.newPage({ viewport: { width: 1540, height: 980 } })
+    await page.addInitScript(() => localStorage.setItem("ineffable.ui.language", "en-US"))
+    await page.goto(origin + "/login")
+    await page.locator("input[type=email]").fill(process.env["WORKBENCH_SMOKE_" + account + "_EMAIL"])
+    await page.locator("input[type=password]").fill(process.env["WORKBENCH_SMOKE_" + account + "_PASSWORD"])
+    const pending = page.waitForResponse((r) => r.url().endsWith("/gateway/v1/auth/login"))
+    await page.locator("button[type=submit]").click()
+    const { tokens } = await (await pending).json()
+    await page.locator("[data-slot=dsh-workbench] [data-shell-bottom]").waitFor({ state: "attached" })
+    return { page, headers: { authorization: "Bearer " + tokens.access_token } }
+  }
+  const a = await login("OWNER"),
+    other = await login("OTHER")
+  const page = a.page,
+    endpoint = (path) => origin + "/gateway/v1/" + path
+  const request = (account, path, method = "GET", data) =>
+    account.page.request.fetch(endpoint(path), {
+      method,
+      data,
+      headers: {
+        ...account.headers,
+        ...(path === "conversations/send" ? { "Idempotency-Key": randomUUID() } : {}),
+      },
+    })
+  await page.getByRole("link", { name: "Plugins", exact: true }).click()
+  await page.locator('[data-builtin-plugin="sandbox"]').waitFor()
+  assert.equal(await page.locator("[data-builtin-plugin]").count(), 4)
+  const sub = page.locator('[data-builtin-plugin="subagents"]')
+  await sub.locator("summary").click()
+  const prior = await (await request(a, "plugins/builtins")).json()
+  const otherPrior = await (await request(other, "plugins/builtins")).json()
+  const limit = prior.deployment.subagent_concurrency === 1 ? 1 : prior.subagent.max_concurrency === 1 ? 2 : 1
+  const write = page.waitForResponse(
+    (r) => r.url().endsWith("/plugins/builtins/subagents") && r.request().method() === "PUT",
+  )
+  await sub.getByRole("spinbutton").fill(String(limit))
+  await sub.getByRole("button", { name: "Save", exact: true }).click()
+  const saved = await (await write).json()
+  assert.equal(saved.max_concurrency, limit)
+  assert.equal(saved.revision, prior.subagent.revision + 1)
+  assert.equal(
+    (
+      await request(a, "plugins/builtins/subagents", "PUT", {
+        expected_revision: prior.subagent.revision,
+        max_concurrency: null,
+      })
+    ).status(),
+    409,
+  )
+  assert.deepEqual((await (await request(other, "plugins/builtins")).json()).subagent, otherPrior.subagent)
+  assert.ok(Array.isArray((await (await request(a, "plugins/list")).json()).plugins))
+  const title = "Activity browser " + randomUUID().slice(0, 7)
+  const conv = await (await request(a, "conversations/create", "POST", { title })).json()
+  const foreign = await (
+    await request(other, "conversations/create", "POST", { title: "Referenced " + randomUUID().slice(0, 5) })
+  ).json()
+  assert.equal(
+    (
+      await request(a, "conversations/send", "POST", {
+        conversation_id: conv.id,
+        content: "[private](conversation://" + foreign.id + ")",
+        stream: false,
+      })
+    ).status(),
+    404,
+  )
+  const env = process.env.WORKBENCH_SMOKE_ENVIRONMENT
+  if (!env) throw Error("WORKBENCH_SMOKE_ENVIRONMENT must name an authorized disposable environment")
+  const terminal = await (
+    await request(a, "conversations/terminal", "POST", { conversation_id: conv.id, environment_id: env })
+  ).json()
+  assert.ok(terminal.execution_session_id)
+  await page.goto(origin + "/chat")
+  await page.getByText(title, { exact: true }).first().click()
+  const button = page.getByRole("button", { name: "Session panel", exact: true })
+  await button.click()
+  const panel = page.locator("[data-session-panel]")
+  await panel.getByRole("heading", { name: /Background tasks/ }).waitFor()
+  await panel.getByRole("button", { name: "Open in sidebar", exact: true }).first().click()
+  const tty = page.locator("[data-sidebar-terminal]")
+  await tty.locator(".xterm").waitFor({ timeout: 45000 })
+  await tty.getByRole("button", { name: "Take control", exact: true }).click()
+  const input = tty.locator("textarea.xterm-helper-textarea")
+  await page.waitForFunction(() => {
+    const el = document.querySelector("[data-sidebar-terminal] textarea.xterm-helper-textarea")
+    return el && !el.readOnly
+  })
+  await page.waitForFunction(
+    () =>
+      !document.querySelector("[data-sidebar-terminal] [role=status]")?.textContent?.includes("Read only"),
+  )
+  await input.pressSequentially("echo Workbench$((70+2))", { delay: 35 })
+  await input.press("Enter")
+  let typedOutput = false
+  for (let attempt = 0; attempt < 12 && !typedOutput; attempt++) {
+    const read = await (
+      await request(a, "sandbox/execution-requests/file", "POST", {
+        environment_id: env,
+        operation: {
+          operation: "terminal_read",
+          session_id: terminal.execution_session_id,
+          cursor: 0,
+          max_bytes: 8192,
+          yield_time_ms: 200,
+        },
+      })
+    ).json()
+    assert.ok(read.execution_session_id)
+    for (let poll = 0; poll < 30; poll++) {
+      const receipt = await (
+        await request(a, "sandbox/execution-sessions/" + read.execution_session_id)
+      ).json()
+      if (receipt.status === "completed") {
+        typedOutput = receipt.metadata_json?.result?.output_tail?.includes("Workbench72") === true
+        break
+      }
+      assert.ok(!["failed", "interrupted"].includes(receipt.status))
+      await page.waitForTimeout(200)
+    }
+  }
+  assert.equal(typedOutput, true, "normal xterm keyboard input reached the original shell")
+  await page.getByRole("tab", { name: "Trajectory", exact: true }).click()
+  await page.locator("[data-slot=conversation-trajectory]").waitFor()
+  assert.equal(await page.locator("[data-session-panel]").count(), 0)
+  assert.equal(
+    (await request(other, "conversations/activity?conversation_id=" + conv.id + "&group=commands")).status(),
+    404,
+  )
+  await page.reload()
+  await page.locator("[data-sidebar-terminal] .xterm").waitFor({ timeout: 45000 })
+  await page.getByRole("button", { name: "Stop process", exact: true }).click()
+  await page.getByRole("button", { name: "Confirm stop", exact: true }).click()
+  const end = Date.now() + 60000
+  let status
+  while (Date.now() < end) {
+    const rows = await (
+      await request(a, "conversations/activity?conversation_id=" + conv.id + "&group=commands")
+    ).json()
+    status = rows.items?.find((r) => r.id === terminal.execution_session_id)?.status
+    if (["interrupted", "exited", "failed"].includes(status)) break
+    await page.waitForTimeout(500)
+  }
+  assert.ok(["interrupted", "exited", "failed"].includes(status), status)
+  assert.equal(
+    (
+      await request(a, "plugins/builtins/subagents", "PUT", {
+        expected_revision: saved.revision,
+        max_concurrency: prior.subagent.max_concurrency,
+      })
+    ).status(),
+    200,
+  )
+  console.log(
+    "DSH built-ins, settings CAS and account isolation, reference denial, session activity, real terminal, refresh and explicit stop passed.",
+  )
+} finally {
+  await browser.close()
+}
