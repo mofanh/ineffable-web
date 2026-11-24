@@ -348,6 +348,7 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
   const inlineText = !!object && workspaceFileCapabilities(object).text && !!version && version.size_bytes <= 1024 * 1024
   const isDirty = savedBaseline === null || content !== savedBaseline
   const dirtyRef = React.useRef(isDirty); dirtyRef.current = isDirty
+  const displayedVersion = React.useRef(version?.id); displayedVersion.current = version?.id
   const previewVersionIdRef = React.useRef<string | undefined>(undefined)
   const deniedRead = React.useRef<AbortController | null>(null)
   React.useLayoutEffect(() => {
@@ -370,6 +371,11 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
   React.useLayoutEffect(() => book.onRestriction((space, id, version) => {
     if (space !== workspaceId || (id && id !== objectId)) return
     if (version) {
+      if (displayedVersion.current === version) {
+        setVerified(null)
+        setIsLoading(false)
+        setError(t("fileReferences.unavailable"))
+      }
       if (liveBodyRead.current?.version === version && liveBodyRead.current.request === contentLoadRequestRef.current) {
         contentLoadRequestRef.current++
         liveBodyRead.current = null
@@ -432,10 +438,11 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
 
   const handleImageReadError = React.useCallback((cause: unknown) => {
     const { status } = normalizeAppError(cause)
-    if (currentObjectRouteRef.current === contentScope && (status === 403 || status === 404)) {
-      showUnavailableFile(true)
+    const signal = deniedRead.current?.signal
+    if (currentObjectRouteRef.current === contentScope && signal && accessToken && workspaceId && objectId && status && deniedWorkspaceRead(cause)) {
+      void confirmWorkspaceRestriction(book, accessToken, workspaceId, objectId, displayedVersion.current, status, signal)
     }
-  }, [contentScope, showUnavailableFile])
+  }, [accessToken, book, contentScope, objectId, workspaceId])
 
   const reportActionError = React.useCallback((caught: unknown, fallbackMessage: string, title: string, operation: "read" | "write" = "write") => {
     const appError = normalizeAppError(caught, { fallbackMessage })

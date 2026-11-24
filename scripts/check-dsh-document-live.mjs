@@ -170,7 +170,7 @@ try {
   await page.waitForFunction(() => !document.querySelector(".cm-content"))
   assert.equal(await dock.getByText("Concurrent revision", { exact: false }).count(), 0)
   assert.equal(await tabs.filter({ hasText: name }).count(), 0, "object denial clears both active and background tab labels")
-  await checkDocumentAccess({ page, gateway, headers, space, conversation: b, file, id, dock })
+  await checkDocumentAccess({ page, gateway, headers, space, conversation: a, file, id, dock })
   assert.deepEqual(crossSpaceReads, [])
   assert.deepEqual(remoteImages, [])
   assert.deepEqual(sends, [])

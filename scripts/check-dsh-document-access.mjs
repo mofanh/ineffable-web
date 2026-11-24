@@ -13,7 +13,6 @@ export async function checkDocumentAccess({ page, gateway, headers, space, conve
   const img = { object: image.object_id, version: image.version_id }
   const pageUrl = ({object, version}) => new URL("/workspace/" + space + "/objects/" + object + "?version=" + version, gateway).href
   const resource = ({object, version}) => "dsh-resource://workspace-file/" + space + "/" + object + "/" + version
-  await page.getByText(conversation.title, { exact: true }).first().click()
   await page.waitForFunction(cid => history.state?.usr?.ineffableResourceOwner?.conversation === cid, conversation.id)
   await page.goto(pageUrl(md))
   await dock.getByRole("heading", { name: "Embedded picture" }).waitFor()
@@ -40,10 +39,14 @@ export async function checkDocumentAccess({ page, gateway, headers, space, conve
   const cached = await inline.getAttribute("src")
   assert.match(cached, /^blob:/)
   const checked = page.waitForResponse(r => new URL(r.url()).pathname.endsWith("/stat") && new URL(r.url()).searchParams.get("version_id") === markdown.version.id)
-  const imageCheck = page.waitForResponse(r => new URL(r.url()).pathname.endsWith("/" + img.version + "/image"))
+  const imageRequest = (read, raw) => {
+    const url = new URL(raw)
+    return url.pathname === "/workbench/v1/workspace/" + read && url.searchParams.get("version_id") === img.version
+  }
+  const imageCheck = page.waitForResponse(r => imageRequest("image", r.url()))
   const downloads = []
   const countPreview = request => {
-    if (new URL(request.url()).pathname.endsWith("/" + img.version + "/image-preview")) downloads.push(request.url())
+    if (imageRequest("preview", request.url())) downloads.push(request.url())
   }
   page.on("request", countPreview)
   await page.evaluate(() => window.dispatchEvent(new Event("focus")))

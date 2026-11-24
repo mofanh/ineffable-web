@@ -37,7 +37,9 @@ export class DocumentEditor {
     const current = this.state[key]
     const next = typeof value === "function" ? value(current) : value
     if (!this.alive) return
-    if (key === "baseline" && next === this.state.content) this.retainedVersion = undefined
+    if ((key === "baseline" && next === this.state.content) || (key === "content" && next === this.state.baseline)) {
+      this.retainedVersion = undefined
+    }
     if (next === current) return
     if (key === "content") this.revision++
     this.state = { ...this.state, [key]: next }
@@ -47,7 +49,8 @@ export class DocumentEditor {
     this.authority++
     const draft = this.dirty ? this.state.content : undefined
     this.retainedVersion = draft === undefined ? undefined : this.retainedVersion ?? this.state.version?.id
-    this.state = { ...fresh(), content: draft ?? "", baseline: draft !== undefined ? null : "" }
+    this.state = { ...fresh(), content: draft ?? "", baseline: draft !== undefined ? null : "",
+      editing: draft !== undefined && this.state.editing }
     for (const listener of this.listeners) listener()
   }
   dispose() { this.alive = false; this.authority++; this.state = fresh(); this.listeners.clear() }
@@ -114,9 +117,11 @@ export class DocumentEditors {
     return () => { this.restrictions.delete(callback) }
   }
   restrictResource(workspace: string, object?: string, version?: string) {
-    if (!version) for (const [key, editor] of this.entries) {
+    for (const [key, editor] of this.entries) {
       const [, space, id] = key.split("/")
-      if (space === workspace && (!object || object === id)) editor.restrict()
+      if (space === workspace && (!object || object === id) && (!version || editor.snapshot.version?.id === version)) {
+        editor.restrict()
+      }
     }
     for (const notify of this.restrictions) notify(workspace, object, version)
   }

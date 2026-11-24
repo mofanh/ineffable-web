@@ -127,8 +127,9 @@ export function ResourceMarkdown({ object, content }: { object: WorkspaceObject;
       for (const value of new Set(nodes.values())) {
         if (sourcePath(origin.path, value.split(/[?#]/, 1)[0]) !== path) continue
         const request = inFlight.get(value)
-        const known = urls.get(value) ?? request?.target
-        if (known) observed.push(known)
+        const displayed = urls.get(value)
+        if (displayed) observed.push(displayed)
+        if (request?.target) observed.push(request.target)
         request?.controller.abort()
         queue.delete(value)
         update(value)
