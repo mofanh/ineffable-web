@@ -3,7 +3,8 @@ import { statWorkspacePath } from "@/features/workspace/api/workspace-api"
 import * as React from "react"
 import { WorkspaceDocumentPreview } from "@/features/workspace/components/workspace-document-preview"
 import { PinnedWorkspaceDocumentView } from "@/features/workspace/components/pinned-workspace-document"
-import { parseReferenceUri } from "@/lib/workspace-file-reference"
+import { parseReferenceUri, workspaceDocumentPage } from "@/lib/workspace-file-reference"
+import { workspaceFileCapabilities } from "@/features/workspace/model/file-capabilities"
 import {
   CopyIcon,
   CopyPlusIcon,
@@ -20,7 +21,7 @@ import {
   SaveIcon,
   Trash2Icon,
 } from "lucide-react"
-import { useBlocker, useNavigate, useParams, useSearchParams } from "react-router-dom"
+import { Link, useBlocker, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import { useTranslation } from "react-i18next"
 
 import { useAppHeader } from "@/app/shell/app-header-context"
@@ -245,6 +246,11 @@ function HistoryModal({
                   })
                 : t("workspace.history.select")}
             </div>
+            {object && previewVersion && <Button size="sm" variant="ghost" asChild>
+              <Link to={workspaceDocumentPage({ workspaceId: object.workspace_id, objectId: object.id, versionId: previewVersion.id })}>
+                {t("chat.agent.openReferencedVersion")}
+              </Link>
+            </Button>}
             {canRestore && previewVersion && previewVersion.id !== version?.id ? (
               <Button type="button" variant="outline" size="sm" onClick={() => onRestore(previewVersion)}>
                 <RotateCcwIcon />
@@ -673,18 +679,30 @@ function LiveWorkspaceObjectEditor() {
 
   const previewHistoricalVersion = React.useCallback(
     async (targetVersion: WorkspaceObjectVersion) => {
-      if (!accessToken || !workspaceId) {
+      if (!accessToken || !workspaceId || !objectId) {
         return
       }
 
       const isCurrent = captureScope()
       const request = ++previewRequestRef.current
+      setPreviewContent(null)
+      setPreviewVersion(targetVersion)
+      if (!workspaceFileCapabilities({ kind: "file", mime_type: targetVersion.mime_type }).text ||
+          targetVersion.size_bytes > 1024 * 1024) {
+        setIsPreviewLoading(false)
+        setPreviewContent(t("fileReferences.previewUnavailable"))
+        return
+      }
       setIsPreviewLoading(true)
       setError(null)
       try {
         const response = await getWorkspaceObjectVersionContent(accessToken, workspaceId, targetVersion.id)
         if (!isCurrent() || request !== previewRequestRef.current) return
-        setPreviewVersion(targetVersion)
+        if (response.object.id !== objectId || response.object.workspace_id !== workspaceId ||
+            response.version.id !== targetVersion.id || response.version.object_id !== objectId) {
+          showUnavailableFile(true)
+          return
+        }
         setPreviewContent(response.content)
       } catch (previewError) {
         if (!isCurrent() || request !== previewRequestRef.current) return
@@ -698,7 +716,7 @@ function LiveWorkspaceObjectEditor() {
         if (isCurrent() && request === previewRequestRef.current) setIsPreviewLoading(false)
       }
     },
-    [accessToken, captureScope, reportActionError, t, workspaceId]
+    [accessToken, captureScope, objectId, reportActionError, showUnavailableFile, t, workspaceId]
   )
 
   const restoreHistoricalVersion = React.useCallback(

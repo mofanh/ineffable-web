@@ -56,7 +56,7 @@ try {
       return route.fulfill({ status: 403, json: { error: "A membership removed" } })
     } else if (path.includes("/workspace-object-versions/")) {
       if (left) return route.fulfill({ status: 403, json: { error: "membership removed" } })
-      body = { object: file("a"), version: { id: "v-old", version_no: 0 }, content: "Private historical text" }
+      body = { object: file("a"), version: { id: "v-old", object_id: "a", version_no: 0 }, content: "Private historical text" }
     } else if (path.endsWith("/restore-version")) {
       left = revokeAfterRestore; body = { object: file("a"), version: { id: "v-restored", version_no: 3 } }
     } else if (path.includes("/workspace-objects/")) {
