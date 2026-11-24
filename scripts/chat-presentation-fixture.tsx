@@ -21,7 +21,7 @@ Object.assign(assistant, {
 })
 assistant.pane.blocks.artifact = { id: "artifact", type: "tool", toolId: "artifact" }
 assistant.pane.blockOrder.push("artifact")
-assistant.pane.tools.artifact = { id: "artifact", name: "workspace_write_file", input: "{}", status: "succeeded", output: JSON.stringify({workspace_id:"workspace",object_id:"object",path:"notes/整理.md",mime_type:"text/markdown",version_id:"version-secret-hash",size_bytes:2048}) }
+assistant.pane.tools.artifact = { id: "artifact", name: "workspace_write_file", input: "{}", status: "succeeded", workspaceChanges: [{ workspaceId: "10000000-0000-4000-8000-000000000001", objectId: "20000000-0000-4000-8000-000000000002", versionId: "30000000-0000-4000-8000-000000000003", path: "notes/整理.md", action: "write_file", writeBase: { kind: "created" } }], output: JSON.stringify({ workspace_id: "10000000-0000-4000-8000-000000000001", object_id: "20000000-0000-4000-8000-000000000002", version_id: "30000000-0000-4000-8000-000000000003", mime_type: "text/markdown", size_bytes: 2048 }) }
 const entries: ChatEntry[] = [
   { id: "message:automated", role: "user", content: instructions, inputProgress: parseInputProgress({ message_id:"automated", conversation_id:"fixture", kind:"pre_input", phase:"accepted", run_state:"completed", automation_source:{automation_id:"automation",occurrence_id:"occurrence",name:"每日整理",summary:"整理昨天的会话"} }) },
   assistant,

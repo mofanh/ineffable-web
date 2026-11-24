@@ -9,6 +9,7 @@ import { IMAGE_REFERENCE_REQUEST, IMAGE_REFERENCE_TARGET_PROBE, IMAGE_REFERENCE_
 import { ImageAttachmentActions } from "@/features/chat/components/image-attachment-actions"
 import { canAnalyzeImageInput } from "./model/capability-catalog-selection";
 import { WorkspaceImagePicker } from "@/features/chat/components/workspace-image-picker"
+import { useComposerDraft } from "./model/use-composer-draft"
 import { useImageAttachments } from "@/features/chat/model/use-image-attachments"
 import { ImageAttachments } from "@/features/chat/components/image-attachments"
 import type { ImageReference } from "@/lib/api/images"
@@ -410,7 +411,8 @@ export function GatewayChatSidebar({
       window.removeEventListener(IMAGE_REFERENCE_TARGET_PROBE, probe)
     }
   }, [currentSessionId, getConversationSelectionIdentity, imageReferenceSelectionVersion, imageDraft, setOpen, onReveal])
-  const [composer, setComposer] = React.useState("")
+  const composerDraft = useComposerDraft(currentSessionId, currentConversationId ?? `new:${newDraftGeneration}`)
+  const { text: composer, setText: setComposer } = composerDraft
   const [entries, setEntries] = React.useState<ChatEntry[]>([])
   const [streamStatus, setStreamStatus] = React.useState<StreamStatus>("idle")
   const [isLoadingMessages, setIsLoadingMessages] = React.useState(false)
@@ -3301,10 +3303,14 @@ export function GatewayChatSidebar({
 
   async function startNewChat() {
     const identity = getConversationSelectionIdentity()
-    if (await onNewChat?.() === false) return
+    const result = onNewChat?.()
+    if (result instanceof Promise ? await result === false : result === false) return
     const current = getConversationSelectionIdentity()
     if (identity.sessionId !== current.sessionId || identity.version !== current.version) return
-    if (currentConversationIdRef.current === null) imageDraft.detach()
+    if (currentConversationIdRef.current === null) {
+      imageDraft.detach()
+      setComposer("")
+    }
     capabilityExposureDraftDirtyRef.current = false
     capabilityExposureConfirmedRef.current = null
     capabilityExposureSelectionRef.current = null
@@ -3658,6 +3664,7 @@ export function GatewayChatSidebar({
         if (!ownsSession()) { releaseSubmission(); return false }
         targetConversationId = createdConversation.id
         // The hook captures the submitted draft object, never the newer draft.
+        composerDraft.moveTo(targetConversationId)
         imageDraft.moveTo(`${submissionOwner.session}:${targetConversationId}:${submissionOwner.workspace}`)
         if (isCurrentSubmission()) {
           // Preserve only this still-owned draft's DOM during canonical creation.
@@ -3837,9 +3844,9 @@ export function GatewayChatSidebar({
     const submittedImages = imageDraft.images
     const submittedImageIds = imageDraft.items.map((item) => item.id)
     if (submittedImages.length && !modelProfiles.find((model) => model.id === selectedModelProfileId)?.supports_vision && !auxiliaryVisionAvailable) { notify.error({ title: i18n.t("chat.gateway.sendFailedTitle"), description: i18n.t("images.visionRequired") }); return }
-    const submittedComposer = composer
-    await sendContentToApi(content, undefined, (acceptedConversationId, isCurrentView) => {
-      if (isCurrentView && currentConversationIdRef.current === acceptedConversationId) setComposer((current) => (current === submittedComposer ? "" : current))
+    const submittedRevision = composerDraft.revision
+    await sendContentToApi(content, undefined, () => {
+      composerDraft.clearSubmitted(submittedRevision)
       imageDraft.clear(submittedImageIds)
     }, submittedImages)
   }
@@ -4263,6 +4270,8 @@ export function GatewayChatSidebar({
               <AgentPlanPanel tool={currentPlanTool} isFullScreen={isFullScreen} />
 
               <ChatComposer
+                conversations={conversations}
+                getConversationSelectionIdentity={getConversationSelectionIdentity}
                 attachedImages={imageDraft.images}
                 imageCount={imageDraft.items.length}
                 imagesReady={imageDraft.ready}

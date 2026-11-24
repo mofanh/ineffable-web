@@ -141,12 +141,15 @@ function WorkbenchContent({ layout, frame, dock, geometry, view, setView }: {
     return () => window.removeEventListener("ineffable:right-sidebar:open", revealChat)
   }, [revealChat])
 
-  const revealNewChat = useCallback(async () => {
-    if (dock && !(await dock.newDraft())) return false
-    revealChat()
-    // Starting a draft is an explicit chat-only view, not a navigation away
-    // from the mounted resource (which may still contain an unsaved editor).
-    setView({ navigationKey, open: false, focused: false })
+  const revealNewChat = useCallback(() => {
+    const reveal = () => {
+      revealChat()
+      setView({ navigationKey, open: false, focused: false })
+    }
+    const outcome = dock?.newDraft()
+    if (outcome instanceof Promise) return outcome.then(accepted => accepted ? reveal() : false as const)
+    if (outcome === false) return false
+    reveal()
   }, [navigationKey, revealChat, setView, dock])
 
   function openResource() {

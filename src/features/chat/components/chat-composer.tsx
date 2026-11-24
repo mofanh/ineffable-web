@@ -1,7 +1,7 @@
 import { ADD_WORKSPACE_REFERENCE, type AddFileRequest } from "@/features/workspace/components/add-file-to-conversation"
 import { pendingHoldReasonKey } from "@/features/chat/model/pending-queue-presentation"
 import type { ImageReference } from "@/lib/image-reference"
-import { useConversationSession } from "@/features/auth/app-session"
+import type { useConversationSession } from "@/features/auth/app-session"
 import { ConversationReferenceMenu } from "./conversation-references"
 import { WorkspaceFileMenu, type FileMenuHandle } from "./workspace-file-menu"
 import { WorkspaceFileTags } from "./workspace-file-tags"
@@ -65,6 +65,8 @@ export type ModelProfileOption = {
 }
 
 type ChatComposerProps = {
+  conversations?: { id: string; title?: string | null }[]
+  getConversationSelectionIdentity?: ReturnType<typeof useConversationSession>["getConversationSelectionIdentity"]
   inputDisabledReason?: string
   imageActions?: React.ReactNode
   imageAttachments?: React.ReactNode
@@ -138,7 +140,7 @@ export function ChatComposer({
   blockedPreInputErrorCode,
   pendingQueueAction,
   preInputQueue,
-  accessToken, workspaces = [], currentWorkspaceId, fileReferenceScope, inputIdentity,
+  conversations = [], getConversationSelectionIdentity, accessToken, workspaces = [], currentWorkspaceId, fileReferenceScope, inputIdentity,
   modelOptions,
   isModelCatalogLoaded,
   isModelCatalogLoading,
@@ -185,7 +187,6 @@ export function ChatComposer({
   const composing = React.useRef(false)
   const draft = React.useMemo(() => splitFileReferences(composer), [composer])
   const visibleFileReferences = draft.references.filter(ref => !attachedImages.some(image => referenceMatchesImage(ref, image)))
-  const { conversations, getConversationSelectionIdentity } = useConversationSession()
   const [referenceSource, setReferenceSource] = React.useState<"files" | "conversations">("files")
   const trigger = fileMentionAt(draft.text, cursor)
   const showFileMenu = menuScope === scope && Boolean(trigger) && Boolean(accessToken)
@@ -272,8 +273,8 @@ export function ChatComposer({
   React.useLayoutEffect(() => {
     function receive(event: Event) {
       const data = (event as CustomEvent<AddFileRequest>).detail
-      const current = getConversationSelectionIdentity()
-      if (data.sessionId === current.sessionId && data.version === current.version)
+      const current = getConversationSelectionIdentity?.()
+      if (current && data.sessionId === current.sessionId && data.version === current.version)
         addReferences([data.file], draft.text, draft.text.length)
     }
     window.addEventListener(ADD_WORKSPACE_REFERENCE, receive)

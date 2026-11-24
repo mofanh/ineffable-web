@@ -27,11 +27,11 @@ function LoginWorkbench({ children }: { children: ReactNode }) {
   useLayoutEffect(() => {
     const next = createClientProfile()
     registerWorkspaceDocuments(next.resources, () =>
-      credentials.current.currentSessionId === currentSessionId ? credentials.current.accessToken : null
+      credentials.current.currentSessionId === currentSessionId ? credentials.current.accessToken : null, book
     )
     setProfile(next)
     return () => { void next.dispose() }
-  }, [currentSessionId])
+  }, [currentSessionId, book])
   return profile && <DocumentBook.Provider value={book}><WorkbenchProfile.Provider value={profile}>{children}</WorkbenchProfile.Provider></DocumentBook.Provider>
 }
 

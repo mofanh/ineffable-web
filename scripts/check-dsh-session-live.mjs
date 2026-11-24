@@ -104,6 +104,33 @@ try {
     () =>
       !document.querySelector("[data-sidebar-terminal] [role=status]")?.textContent?.includes("Read only"),
   )
+  // Interrupt one observer read at the transport boundary, leaving the original PTY and writer alive.
+  const observer = (await login("OWNER")).page
+  let interrupted, resumed
+  const observerControls = []
+  await observer.route("**/gateway/v1/sandbox/execution-requests/file", async route => {
+    const op = route.request().postDataJSON()?.operation
+    if (op?.operation === "terminal_control") observerControls.push(op.action)
+    if (op?.operation === "terminal_read" && op.session_id === terminal.execution_session_id) {
+      if (!interrupted) {
+        interrupted = op
+        return route.fulfill({ status: 503, json: { error: "Test observer interrupted" } })
+      }
+      resumed ??= op
+    }
+    return route.continue()
+  })
+  await observer.goto(origin + "/chat")
+  await observer.getByText(title, { exact: true }).first().click()
+  await observer.getByRole("button", { name: "Session panel", exact: true }).click()
+  await observer.locator("[data-session-panel]").getByRole("button", { name: "Open in sidebar", exact: true }).first().click()
+  const observedTerminal = observer.locator("[data-sidebar-terminal]")
+  await observedTerminal.getByRole("button", { name: "Reconnect", exact: true }).click()
+  await observedTerminal.getByRole("button", { name: "Take control", exact: true }).waitFor()
+  assert.equal(resumed?.cursor, interrupted.cursor)
+  assert.equal(resumed?.cursor_generation, interrupted.cursor_generation)
+  assert.deepEqual(observerControls, [], "recovering output must preserve the other window's writer")
+  await observer.close()
   await input.pressSequentially("echo Workbench$((70+2))", { delay: 35 })
   await input.press("Enter")
   let typedOutput = false

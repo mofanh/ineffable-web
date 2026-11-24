@@ -10,6 +10,7 @@ import { fileAddress, filePath, fileTarget, targetOf, type FileTarget } from "./
 export function useResourceNavigation(tabs: WorkspaceTabs) {
   const book = useDocumentBook()
   const { t } = useTranslation()
+  useLayoutEffect(() => book.onRestriction(tabs.restrict), [book, tabs])
   const location = useLocation()
   const navigate = useNavigate()
   const action = useNavigationType()
@@ -110,18 +111,21 @@ export function useResourceNavigation(tabs: WorkspaceTabs) {
     window.addEventListener("ineffable:draft:capture", capture)
     return () => { window.removeEventListener("ineffable:conversation-denied",denied); window.removeEventListener("ineffable:session-ended", endLogin); window.removeEventListener("ineffable:draft:accepted", promote); window.removeEventListener("ineffable:draft:capture", capture) }
   }, [tabs, draft, currentConversationId, currentSessionId, prefix, scope, book])
-  const newDraft = async () => {
+  const newDraft = () => {
     const abandoned = prefix + "draft." + draft
-    if (book.hasUnsaved(abandoned)) {
-      const before = getConversationSelectionIdentity()
-      if (!(await confirm({ title: t("interaction.unsavedTitle"), description: t("interaction.unsavedHint") }))) return false
-      const now = getConversationSelectionIdentity()
-      if (before.sessionId !== now.sessionId || before.version !== now.version || last.current?.scope !== scope) return false
+    const reset = () => {
+      book.dropScope(abandoned)
+      tabs.discard(abandoned)
+      setDraft(crypto.randomUUID())
+      return true
     }
-    book.dropScope(abandoned)
-    tabs.discard(prefix + "draft." + draft)
-    setDraft(crypto.randomUUID())
-    return true
+    if (!book.hasUnsaved(abandoned)) return reset()
+    const before = getConversationSelectionIdentity()
+    return confirm({ title: t("interaction.unsavedTitle"), description: t("interaction.unsavedHint") }).then(approved => {
+      const now = getConversationSelectionIdentity()
+      if (!approved || before.sessionId !== now.sessionId || before.version !== now.version || last.current?.scope !== scope) return false
+      return reset()
+    })
   }
   const reveal = () => {
     if (!tabs.active()) void navigate("/files")

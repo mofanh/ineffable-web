@@ -1,3 +1,4 @@
+import type { DocumentEditors } from "../model/document-editors"
 import type { Resources } from "@deepseek-ai/dsh-client-resources/client"
 import { normalizeAppError } from "@/lib/app/api-errors"
 import { parseReferenceUri, type WorkspaceFileReference } from "@/lib/workspace-file-reference"
@@ -6,7 +7,7 @@ import { readPinnedWorkspaceDocument, type PinnedWorkspaceDocument } from "./wor
 
 export type WorkspaceDocumentValue =
   | { state: "ready"; document: PinnedWorkspaceDocument }
-  | { state: "unavailable" | "failed" }
+  | { state: "unavailable" | "failed"; status?: number }
 
 declare module "@deepseek-ai/dsh-client-ui-slots" {
   interface ResourceProtocolMap { "workspace-file": WorkspaceDocumentValue }
@@ -25,7 +26,7 @@ export function refreshWorkspaceDocument(file: DocumentIdentity) {
   window.dispatchEvent(new CustomEvent(refreshEvent, { detail: workspaceDocumentAddress(file) }))
 }
 
-export function registerWorkspaceDocuments(resources: Resources, getToken: () => string | null) {
+export function registerWorkspaceDocuments(resources: Resources, getToken: () => string | null, book: DocumentEditors) {
   return resources.register({
     protocol: "workspace-file",
     async *open(address, { signal }) {
@@ -34,9 +35,13 @@ export function registerWorkspaceDocuments(resources: Resources, getToken: () =>
         yield { ok: true, value: { state: "unavailable" } }
         return
       }
+      let generation = 0
       let pending = true
       let wake: (() => void) | undefined
-      const invalidate = () => { pending = true; wake?.() }
+      const invalidate = () => { generation++; pending = true; wake?.() }
+      const unsubscribe = book.onRestriction((workspace, object, version) => {
+        if (workspace === file.workspaceId && (!object || object === file.objectId) && (!version || version === file.versionId)) invalidate()
+      })
       const onVisible = () => { if (document.visibilityState === "visible") invalidate() }
       const onRefresh = (event: Event) => { if ((event as CustomEvent).detail === address) invalidate() }
       const onMutation = (event: Event) => {
@@ -58,6 +63,7 @@ export function registerWorkspaceDocuments(resources: Resources, getToken: () =>
             wake = undefined
           }
           if (signal.aborted) break
+          const observed = generation
           pending = false
           const token = getToken()
           let value: WorkspaceDocumentValue
@@ -68,16 +74,18 @@ export function registerWorkspaceDocuments(resources: Resources, getToken: () =>
             } catch (error) {
               previous = undefined
               const status = normalizeAppError(error).status
-              value = { state: status && [401, 403, 404, 410].includes(status) ? "unavailable" : "failed" }
+              value = { state: status && [401, 403, 404, 410].includes(status) ? "unavailable" : "failed", status }
             }
           } else {
             previous = undefined
             value = { state: "unavailable" }
           }
           // A permission failure replaces the entire snapshot, including any previous value.
+          if (observed !== generation) { previous = undefined; continue }
           if (!signal.aborted) yield { ok: true, value }
         }
       } finally {
+        unsubscribe()
         window.clearInterval(timer)
         signal.removeEventListener("abort", invalidate)
       }

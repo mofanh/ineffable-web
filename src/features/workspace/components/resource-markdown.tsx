@@ -94,39 +94,52 @@ export function ResourceMarkdown({ object, content }: { object: WorkspaceObject;
       } else if (img.dataset.resourceImageKey) nodes.set(img, img.dataset.resourceImageKey)
     }
     const visible = new Set<HTMLImageElement>()
-    const urls = new Map<string, string>()
-    const queue = new Set<string>(), inFlight = new Set<string>()
-    const update = (value: string, url?: string) => {
+    const urls = new Map<string, { url: string; version: string }>()
+    const queue = new Set<string>()
+    const inFlight = new Map<string, AbortController>()
+    const update = (value: string, next?: { url: string; version: string }) => {
       for (const [img, source] of nodes) if (source === value) {
-        if (url) img.src = url
+        if (next) img.src = next.url
         else img.removeAttribute("src")
       }
       const old = urls.get(value)
-      if (old) URL.revokeObjectURL(old)
-      if (url) urls.set(value, url); else urls.delete(value)
+      if (old) URL.revokeObjectURL(old.url)
+      if (next) urls.set(value, next)
+      else urls.delete(value)
     }
     const pump = () => {
       for (const value of queue) {
         if (controller.signal.aborted || inFlight.size >= 4) break
-        queue.delete(value); inFlight.add(value)
+        if (inFlight.has(value)) continue
+        const request = new AbortController()
+        const signal = request.signal
+        queue.delete(value)
+        inFlight.set(value, request)
         void (async () => {
-          const found = await describe(accessToken, object, value, controller.signal)
+          const found = await describe(accessToken, object, value, signal)
           if (!found?.version || found.object.workspace_id !== object.workspace_id || found.object.kind !== "file") throw Error("unavailable")
-          const image = await getImageReference(accessToken, found.version, controller.signal)
+          const image = await getImageReference(accessToken, found.version, signal)
           if (image.workspace_id !== found.object.workspace_id || image.object_id !== found.object.id || image.version_id !== found.version) throw Error("unavailable")
-          if (controller.signal.aborted) return
-          const bytes = await loadImageBlob(accessToken, image, controller.signal, true)
-          if (!controller.signal.aborted) update(value, URL.createObjectURL(bytes))
-        })().catch(() => { if (!controller.signal.aborted) update(value) }).finally(() => { inFlight.delete(value); pump() })
+          if (signal.aborted || urls.get(value)?.version === found.version) return
+          const bytes = await loadImageBlob(accessToken, image, signal, true)
+          if (!signal.aborted) update(value, { url: URL.createObjectURL(bytes), version: found.version })
+        })().catch(() => { if (!signal.aborted) update(value) }).finally(() => {
+          inFlight.delete(value)
+          pump()
+        })
       }
     }
     let nextImage = 0
     const refresh = () => {
-      if (document.visibilityState !== "visible") return
-      const values = [...new Set([...visible].map(img => nodes.get(img)!))]
+      const wanted = new Set(document.visibilityState === "visible" ? [...visible].map(img => nodes.get(img)!) : [])
+      for (const value of queue) if (!wanted.has(value)) queue.delete(value)
+      for (const [value, request] of inFlight) if (!wanted.has(value)) request.abort()
+      for (const value of urls.keys()) if (!wanted.has(value)) update(value)
+      const values = [...wanted]
       for (let index = 0; index < Math.min(16, values.length); index++) {
         const value = values[(nextImage + index) % values.length]
-        if (!inFlight.has(value)) queue.add(value)
+        const current = inFlight.get(value)
+        if (!current || current.signal.aborted) queue.add(value)
       }
       nextImage = values.length ? (nextImage + 16) % values.length : 0
       pump()
@@ -143,7 +156,9 @@ export function ResourceMarkdown({ object, content }: { object: WorkspaceObject;
       controller.abort(); observer.disconnect(); clearInterval(interval)
       window.removeEventListener("online", refresh); window.removeEventListener("focus", refresh); document.removeEventListener("visibilitychange", refresh)
       for (const img of nodes.keys()) img.removeAttribute("src")
-      for (const url of urls.values()) URL.revokeObjectURL(url)
+      for (const request of inFlight.values()) request.abort()
+      queue.clear()
+      for (const { url } of urls.values()) URL.revokeObjectURL(url)
     }
   }, [parsed, accessToken, object.workspace_id, object.path, object.id, object])
   const open = async (key: string) => {

@@ -11,6 +11,7 @@ import { useAuthSession } from "@/features/auth/app-session"
 import { normalizeAppError } from "@/lib/app/api-errors"
 import { workspaceDocumentPage, type WorkspaceFileReference } from "@/lib/workspace-file-reference"
 import { refreshWorkspaceDocument, workspaceDocumentAddress, type WorkspaceDocumentValue } from "../api/workspace-resource-provider"
+import { statWorkspaceObject } from "../api/workspace-api"
 import { readPinnedWorkspaceBytes } from "../api/workspace-version-document"
 import { downloadBlob } from "../model/download"
 import { WorkspaceDocumentPreview } from "./workspace-document-preview"
@@ -43,20 +44,36 @@ function VersionContent({ file, source }: { file: WorkspaceFileReference; source
   const actionError = failure && (!failure.retrying || failure.at === snapshot) ? failure.reason : null
   const pending = React.useRef<AbortController | null>(null)
   React.useLayoutEffect(() => () => { pending.current?.abort(); pending.current = null }, [address, accessToken])
-  React.useLayoutEffect(() => book.onRestriction((space, id) => {
-    if (space === file.workspaceId && (!id || id === file.objectId)) {
+  const verification = React.useRef<AbortController | null>(null)
+  React.useLayoutEffect(() => () => verification.current?.abort(), [address, accessToken])
+  React.useLayoutEffect(() => book.onRestriction((space, id, version) => {
+    if (space === workspaceId && (!id || id === objectId) && (!version || version === versionId)) {
       pending.current?.abort()
       setFailure({ reason: "unavailable", at: source.getSnapshot(), retrying: true })
     }
-  }), [book, file.workspaceId, file.objectId, source])
+  }), [book, workspaceId, objectId, versionId, source])
+  const restrictVersion = React.useCallback((status?: number) => {
+    book.restrictResource(workspaceId, objectId, versionId)
+    verification.current?.abort()
+    if (!accessToken || status === 410) return
+    // A missing or unreadable historical version alone says nothing about the current file.
+    const check = new AbortController()
+    verification.current = check
+    void statWorkspaceObject(accessToken, workspaceId, objectId, undefined, check.signal).catch(error => {
+      const code = normalizeAppError(error).status
+      if (!check.signal.aborted && code && [401, 403, 404].includes(code)) book.restrictResource(workspaceId, objectId)
+    })
+  }, [accessToken, book, objectId, versionId, workspaceId])
+  const deniedStatus = value?.state === "unavailable" ? value.status ?? 401 : undefined
   React.useEffect(() => {
-    if (value?.state === "unavailable") book.restrictResource(file.workspaceId, file.objectId)
-  }, [book, file.workspaceId, file.objectId, value?.state])
+    if (deniedStatus !== undefined) restrictVersion(deniedStatus)
+  }, [restrictVersion, deniedStatus])
   const onReadError = React.useCallback((error: unknown) => {
     const status = normalizeAppError(error).status
-    if (status && [401,403,404,410].includes(status)) book.restrictResource(file.workspaceId, file.objectId)
-    setFailure({ reason: status && [401, 403, 404, 410].includes(status) ? "unavailable" : "failed", at: source.getSnapshot(), retrying: false })
-  }, [book, file.workspaceId, file.objectId, source])
+    const denied = status && [401, 403, 404, 410].includes(status)
+    if (denied) restrictVersion(status)
+    setFailure({ reason: denied ? "unavailable" : "failed", at: source.getSnapshot(), retrying: false })
+  }, [restrictVersion, source])
   const ready = !awaitingCheck && !actionError && value?.state === "ready" ? value.document : undefined
   useDocumentTitle(ready && ready.object.name + " · v" + ready.version.version_no)
   const download = async () => {

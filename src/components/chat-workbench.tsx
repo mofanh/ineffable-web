@@ -10,7 +10,7 @@ type ChatWorkbenchProps = {
   navigationActionsTarget: HTMLElement | null
   navigationTarget: HTMLElement | null
   onReveal: () => void
-  onNewChat: () => Promise<false | void>
+  onNewChat: () => false | void | Promise<false | void>
 }
 
 const ignoreFullScreenChange = () => {}

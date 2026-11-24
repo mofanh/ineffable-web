@@ -19,6 +19,7 @@ results.environment.fixtureLayout = "100dvh wrapper / SidebarProvider height 100
 const sessionSource = `import { useSyncExternalStore } from 'react';
 let session={accessToken:'fixture',currentWorkspace:null,workspaces:[],conversations:[{id:'a',title:'Baseline A',current_run:null},{id:'b',title:'Baseline B',current_run:null}],currentConversationId:'a',refreshConversations:async()=>{},getConversationSelectionIdentity:()=>({sessionId:undefined,version:0}),createConversation:async()=>({id:'a'}),selectConversation:()=>{},renameConversation:async()=>{}};
 const listeners=new Set(); window.addEventListener('fixture:select',event=>{session={...session,currentConversationId:event.detail};listeners.forEach(l=>l())});
+export { useAppSession as useAuthSession, useAppSession as useConversationSession };
 export function useAppSession(){return useSyncExternalStore(l=>{listeners.add(l);return()=>listeners.delete(l)},()=>session)};`;
 const server = await createServer({ root, logLevel: "error", plugins: [{ name: "h08-session", enforce: "pre", resolveId(id) {
   if (id === "@/features/auth/app-session" || id.endsWith("/src/features/auth/app-session")) return "\0h08-session";

@@ -330,7 +330,7 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
   const [isHistoryOpen, setIsHistoryOpen] = React.useState(false)
   const [isFullWidth, setIsFullWidth] = React.useState(false)
   const [isCompact, setIsCompact] = React.useState(false)
-  const [createUncertain, setCreateUncertain] = React.useState(false)
+  const [createUncertain, setCreateUncertain] = useEditorField(editor, "createUncertain")
   const [now, setNow] = React.useState(() => Date.now())
   const ignoredWorkspaceEventKeysRef = React.useRef(new Set<string>())
   const contentLoadRequestRef = React.useRef(0)
@@ -359,8 +359,8 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
     setVersions([]); setPreviewVersion(null); setPreviewContent(null)
     setIsHistoryOpen(false); setIsLoading(false); setIsPreviewLoading(false)
   }, [book, editor, workspaceId, objectId])
-  React.useLayoutEffect(() => book.onRestriction((space, id) => {
-    if (space !== workspaceId || (id && id !== objectId)) return
+  React.useLayoutEffect(() => book.onRestriction((space, id, version) => {
+    if (version || space !== workspaceId || (id && id !== objectId)) return
     contentLoadRequestRef.current++
     previewRequestRef.current++
     versionRequest.current++
@@ -486,6 +486,7 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
     }
 
     const route = `${currentSessionId}:${workspaceId}:${objectId}`
+    const startingRevision = editor.revision
     const baselineVersionId = currentVersionIdRef.current
     if (!revalidate) {
       setIsLoading(true)
@@ -536,9 +537,17 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
         await openRemainingFile()
         return
       }
+      const loadedVersion = contentResponse.version && contentResponse.version.size_bytes == null
+        ? { ...contentResponse.version, size_bytes: new TextEncoder().encode(contentResponse.content).byteLength }
+        : contentResponse.version
       setVerified(route)
       // Recheck after the read: the user may have started typing while it was in flight.
-      if (editor.dirty && !discard) {
+      if (editor.dirty && (!discard || editor.revision !== startingRevision)) {
+        // If permission was regained, attach the retained local draft to the newly verified object.
+        if (!editor.snapshot.object) {
+          setObject(contentResponse.object)
+          setVersion(loadedVersion)
+        }
         if (contentResponse.version?.id !== currentVersionIdRef.current) {
           setSaveState("conflict")
           setError(t("workspace.feedback.conflict"))
@@ -548,7 +557,7 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
       setError(null)
       setSaveState("idle")
       setObject(contentResponse.object)
-      setVersion(contentResponse.version)
+      setVersion(loadedVersion)
       setContent(contentResponse.content)
       setSavedContent(contentResponse.content)
       if (!revalidate) {
@@ -594,7 +603,6 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
       setLoadingVersions(false)
       setNextVersionCursor(null)
       setVersions([])
-      setCreateUncertain(false)
       setIsHistoryOpen(false); setIsPreviewLoading(false)
     }
     void loadContent(!!editor.snapshot.version || editor.dirty)
@@ -771,19 +779,21 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
           }),
         })
       } catch (restoreError) {
+        if (!ownsDocument()) return
+        const failure = normalizeAppError(restoreError)
+        if (failure.status === 409) setSaveState("conflict")
+        else if (committed || !failure.status || failure.status >= 500) setSaveState("uncertain")
+        setError(failure.message)
         if (!isCurrent()) return
         if (committed) {
           reportActionError(restoreError, t("workspaceLifecycle.refreshFailed"), t("workspaceLifecycle.refreshFailed"), "read")
           return
         }
-        const message = reportActionError(
+        reportActionError(
           restoreError,
           t("workspace.feedback.restoreFailed"),
           t("workspace.feedback.restoreFailedTitle"),
         )
-        if (message.toLowerCase().includes("conflict")) {
-          setSaveState("conflict")
-        }
       } finally {
         if (ownsDocument()) setIsSaving(false)
       }
@@ -836,9 +846,11 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
       })
       navigate(`/workspace/${workspaceId}/objects/${response.object.id}`)
     } catch (saveAsError) {
-      if (!isCurrent()) return
+      if (!ownsDocument()) return
       const failure = normalizeAppError(saveAsError)
       if (!failure.status || failure.status >= 500) setCreateUncertain(true)
+      setError(failure.message)
+      if (!isCurrent()) return
       reportActionError(
         saveAsError,
         t("workspace.feedback.saveAsFailed"),
@@ -847,7 +859,7 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
     } finally {
       if (ownsDocument()) setIsSaving(false)
     }
-  }, [editor, accessToken, workspaceId, object, canWrite, isSaving, createUncertain, captureScope, t, setIsSaving, setError, content, navigate, reportActionError])
+  }, [editor, accessToken, workspaceId, object, canWrite, isSaving, createUncertain, setCreateUncertain, captureScope, t, setIsSaving, setError, content, navigate, reportActionError])
 
   const duplicateObject = React.useCallback(async () => {
     if (!accessToken || !workspaceId || !object) {

@@ -14,11 +14,13 @@ export function parseDocument(text, workspace) {
   const links = new Map()
   const definitions = createReferenceTargets()
   collectReferenceTargets(tree.children, definitions)
+  // Definitions are AST nodes. Keep the authored destination before rewriting any definition.
+  const authored = new Map([...definitions.definitions].map(([key, node]) => [key, node.url]))
   const nodes = [tree]
   for (let index = 0; index < nodes.length; index++) {
     const node = nodes[index]
     if (node.type === "image" || node.type === "imageReference") {
-      const url = node.url ?? definitions.definitions.get(node.identifier?.toUpperCase())?.url
+      const url = node.url ?? authored.get(node.identifier?.toUpperCase())
       const absolute = typeof url === "string" && /^(?:https?:)?\/\//i.test(url)
       const scope = typeof url === "string" && (/^workspace:\/\/([^/]+)/i.exec(url) || /^\/workspace\/([^/]+)\/objects\//i.exec(url))
       if (absolute || (scope && scope[1].toLowerCase() !== workspace?.toLowerCase())) {

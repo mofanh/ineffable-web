@@ -83,6 +83,17 @@ export function installWorkspaceTabs(ctx) {
     },
     action(name, ...args) { if (held) held.store.actions[name](held.key, ...args) },
     close(tabId) { if (held) right.controller.closeIn(held.key, tabId) },
+    restrict(workspace, object, version) {
+      let changed = false
+      for (const [id, { address }] of verifiedTitles) {
+        const target = targetOf(address)
+        if (target.kind === "document" && target.workspace === workspace && (!object || target.object === object) && (!version || target.version === version)) {
+          verifiedTitles.delete(id)
+          changed = true
+        }
+      }
+      if (changed) publish()
+    },
     title(scope, id, title) {
       if (scope !== held?.key) return
       const tab = held.store.getSnapshot().bySession[scope]?.layout.tabs[id]

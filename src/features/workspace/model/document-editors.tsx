@@ -10,10 +10,11 @@ type EditorState = {
   baseline: string | null
   editing: boolean
   saving: boolean
+  createUncertain: boolean
   result: "idle" | "saved" | "conflict" | "uncertain"
   error: string | null
 }
-const fresh = (): EditorState => ({ object: null, version: null, content: "", baseline: "", editing: false, saving: false, result: "idle", error: null })
+const fresh = (): EditorState => ({ object: null, version: null, content: "", baseline: "", editing: false, saving: false, createUncertain: false, result: "idle", error: null })
 
 export class DocumentEditor {
   private state = fresh()
@@ -78,6 +79,8 @@ export class DocumentEditor {
   }
 }
 
+type RestrictionListener = (workspace: string, object?: string, version?: string) => void
+
 export class DocumentEditors {
   private entries = new Map<string, DocumentEditor>()
   editor(key: string) {
@@ -89,17 +92,17 @@ export class DocumentEditors {
     }
     return editor
   }
-  private restrictions = new Set<(workspace: string, object?: string) => void>()
-  onRestriction(callback: (workspace: string, object?: string) => void) {
+  private restrictions = new Set<RestrictionListener>()
+  onRestriction(callback: RestrictionListener) {
     this.restrictions.add(callback)
     return () => { this.restrictions.delete(callback) }
   }
-  restrictResource(workspace: string, object?: string) {
-    for (const [key, editor] of this.entries) {
+  restrictResource(workspace: string, object?: string, version?: string) {
+    if (!version) for (const [key, editor] of this.entries) {
       const [, space, id] = key.split("/")
       if (space === workspace && (!object || object === id)) editor.restrict()
     }
-    for (const notify of this.restrictions) notify(workspace, object)
+    for (const notify of this.restrictions) notify(workspace, object, version)
   }
   peek(key: string) { return this.entries.get(key) }
   close(key: string) { this.entries.get(key)?.dispose(); this.entries.delete(key) }

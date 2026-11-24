@@ -211,8 +211,12 @@ export class TerminalController {
     if (signal && !signal.aborted) void this.observe(signal)
   }
   connect = () => {
-    if (this.state.phase === "disconnected") this.refresh()
-    void this.control({ kind: "acquire", take_over: true })
+    if (this.state.phase === "disconnected" || this.state.phase === "failed") {
+      this.refresh()
+      return
+    }
+    if (this.state.phase === "connected" && this.state.info?.state === "running" && !this.state.writable)
+      void this.control({ kind: "acquire", take_over: true })
   }
   private control(action: TerminalControlAction) {
     const signal = this.lifetime?.signal
