@@ -47,6 +47,7 @@ import { IncrementalMarkdownProjector } from "@/features/chat/runtime/incrementa
 import {
   WORKSPACE_WEB_PLUGIN_ID,
   workspaceArtifactHref,
+  workspaceResultReference,
   type WorkspaceArtifactReference,
 } from "@/features/chat/runtime/workspace-artifacts"
 import {
@@ -151,6 +152,7 @@ const WorkspaceArtifactCard = React.memo(function WorkspaceArtifactCard({
           <span className="block truncate text-[10px] text-foreground/45">
             {artifact.mimeType === "text/markdown" ? i18n.t("presentation.markdown") : artifact.mimeType?.startsWith("text/") ? i18n.t("presentation.text") : title.includes(".") ? title.split(".").at(-1)?.toUpperCase() : i18n.t("presentation.file")}
             {size ? ` · ${size}` : ""}
+            {!artifact.versionId && ` · ${i18n.t("chat.agent.openCurrentVersion")}`}
           </span>
         </span>
         <ExternalLinkIcon className="size-3.5 flex-none text-foreground/35 group-hover:text-foreground/60" />
@@ -159,6 +161,12 @@ const WorkspaceArtifactCard = React.memo(function WorkspaceArtifactCard({
         <PopoverContent align="end" className="w-72 max-w-[calc(100vw-2rem)] space-y-2 p-3 text-xs wrap-anywhere">
           <p>{i18n.t("presentation.fileType")}: {artifact.mimeType}</p>
           <p>{i18n.t("presentation.fileVersion")}: {artifact.versionId ?? i18n.t("chat.agent.currentVersion")}</p>
+          {artifact.writeBase?.kind === "created" && <p>{i18n.t("chat.agent.fileCreated")}</p>}
+          {artifact.writeBase?.kind === "version" && (
+            <Link className="underline" to={workspaceArtifactHref({ ...artifact, versionId: artifact.writeBase.versionId })}>
+              {i18n.t("chat.agent.openPreviousVersion")}
+            </Link>
+          )}
         </PopoverContent>
       </Popover>
     </div>
@@ -887,6 +895,7 @@ const ToolCallCard = React.memo(function ToolCallCard({
 
   const previewResult = sandboxPreviewResult(tool)
   const presentation = getToolCallPresentation(tool)
+  const fileReference = workspaceResultReference(tool)
   const terminalResult = presentation.terminalResult
     ? renderTerminalToolResult(presentation.terminalResult) : null
 
@@ -933,6 +942,9 @@ const ToolCallCard = React.memo(function ToolCallCard({
           ) : null}
         </div>
       ) : null}
+      {fileReference && <Link className="text-xs underline" to={fileReference.href}>
+        {i18n.t(fileReference.pinned ? "chat.agent.openReferencedVersion" : "chat.agent.openCurrentVersion")}
+      </Link>}
     </ToolCallShell>
   )
 })

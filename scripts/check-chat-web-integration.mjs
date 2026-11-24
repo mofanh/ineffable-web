@@ -49,7 +49,8 @@ import {
 } from "../src/features/chat/model/tool-call-presentation.ts"
 import { i18n } from "../src/lib/i18n/i18n.ts"
 import { parseLeadingJsonObject } from "../src/features/chat/model/leading-json-object.ts"
-import { extractWorkspaceArtifact } from "../src/features/chat/runtime/workspace-artifacts.ts"
+import { buildToolView, createEmptyAgentPane } from "../src/features/chat/chat-pane-state.ts"
+import { extractWorkspaceArtifacts, workspaceResultReference } from "../src/features/chat/runtime/workspace-artifacts.ts"
 import { WebNodeList } from "../src/features/chat/components/agent-pane.tsx"
 import {
   canonicalMessagesToGatewayEvents,
@@ -706,16 +707,33 @@ assert.deepEqual(
   parseLeadingJsonObject(repeatedArtifactOutput),
   JSON.parse(repeatedArtifactOutput.slice(0, repeatedArtifactOutput.length / 2))
 )
-assert.equal(
-  extractWorkspaceArtifact({
-    id: "tool-artifact",
-    name: "publish_sandbox_file",
-    input: "",
-    output: repeatedArtifactOutput,
-    status: "succeeded",
-  })?.artifactId,
-  "workspace-1:object-1:version-1"
-)
+const rawPublication = { id: "tool-artifact", name: "publish_sandbox_file", input: "", output: repeatedArtifactOutput, status: "succeeded" }
+assert.deepEqual(extractWorkspaceArtifacts(rawPublication), [], "output text alone cannot establish a published artifact")
+const oldWorkspace = "df775cd2-f9db-4bae-ae93-df5620612b76"
+const oldObject = "eb02628c-3059-4700-869b-bd0aede33e84"
+const oldVersion = "ff20b8bf-37ac-4b45-a10c-2a1614b08a8c"
+function legacyReference(version) {
+  return workspaceResultReference({ ...rawPublication, output: JSON.stringify({ workspace_id: oldWorkspace, object_id: oldObject, path: "notes.md", version_id: version }) })
+}
+assert.deepEqual(legacyReference(null), { href: `/workspace/${oldWorkspace}/objects/${oldObject}`, pinned: false })
+assert.deepEqual(legacyReference(oldVersion), { href: `/workspace/${oldWorkspace}/objects/${oldObject}?version=${oldVersion}`, pinned: true })
+assert.equal(legacyReference("invalid"), null)
+const recordedChanges = [
+  { action: "write_file", workspace_id: "workspace-1", object_id: "object-1", version_id: "version-1",
+    path: "reports/result.md", write_base: { kind: "version", version_id: "before" } },
+  { action: "write_file", workspace_id: "workspace-1", object_id: "old", path: "historical.md" },
+]
+for (const status of ["succeeded", "failed", "outcome_unknown", "cancelled"]) {
+  const projected = buildToolView(createEmptyAgentPane(), { event: "tool.result", metadata: { settlement_status: status, workspace_changes: recordedChanges } }, () => "tool-artifact", () => "arbitrary-provider.write")
+  const artifacts = extractWorkspaceArtifacts(projected.tool)
+  assert.equal(artifacts.length, status === "succeeded" ? 2 : 0)
+  if (artifacts.length) {
+    assert.equal(artifacts[0].artifactId, "workspace-1:object-1:version-1")
+    assert.deepEqual(artifacts[0].writeBase, { kind: "version", versionId: "before" })
+    assert.equal(artifacts[1].versionId, null)
+    assert.equal(artifacts[1].writeBase, null)
+  }
+}
 
 function event(seq, kind, content = null, metadata = {}, scope = "main") {
   return {

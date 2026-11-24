@@ -1023,6 +1023,10 @@ export const resources = {
           unsupportedPluginView: "无法显示插件内容",
           workspaceArtifacts: "Workspace 产物",
           currentVersion: "当前版本",
+          openCurrentVersion: "打开当前版",
+          openReferencedVersion: "打开引用的版本",
+          openPreviousVersion: "打开此次写入前的版本",
+          fileCreated: "本次新建",
           moreArtifacts: "另外 {{count}} 个产物",
           input: "输入",
           web: {
@@ -2984,6 +2988,10 @@ export const resources = {
           unsupportedPluginView: "Unable to display plugin content",
           workspaceArtifacts: "Workspace artifacts",
           currentVersion: "current",
+          openCurrentVersion: "Open current version",
+          openReferencedVersion: "Open referenced version",
+          openPreviousVersion: "Open the version before this write",
+          fileCreated: "Created by this write",
           moreArtifacts: "{{count}} more artifacts",
           input: "Input",
           web: {

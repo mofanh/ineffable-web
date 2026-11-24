@@ -58,17 +58,28 @@ async function readNextEvent(base, headers, conversationId, runId, afterSeq) {
 
 async function checkVersionHistory(owner, other, workspaceId, objectId, initialVersion, originalText) {
   const { page, headers } = owner
+  const historySize = Number(process.env.WORKBENCH_SMOKE_HISTORY_SIZE ?? "31")
+  assert.ok(Number.isInteger(historySize) && historySize >= 31 && historySize <= 1000)
   const objectPath = base + "/gateway/v1/workspace-objects/" + objectId
   let current = initialVersion
-  const append = async (n) => {
-    const response = await page.request.patch(objectPath + "/content", { headers, data: {
-      expected_version_id: current.id, mime_type: "text/markdown", content: "Revision " + n,
-    } })
-    assert.ok(response.ok(), "Updating history fixture returned " + response.status())
-    current = (await response.json()).version
-    assert.equal(current.version_no, n)
+  const append = async n => {
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const response = await page.request.patch(objectPath + "/content", { headers, data: {
+        expected_version_id: current.id, mime_type: "text/markdown", content: "Revision " + n,
+      } })
+      if (response.status() === 429 && attempt < 4) {
+        const retrySeconds = Number(response.headers()["retry-after"] ?? 1)
+        assert.ok(Number.isFinite(retrySeconds) && retrySeconds <= 60, "Gateway requested a longer rate-limit pause")
+        await new Promise(resolve => setTimeout(resolve, Math.max(1, retrySeconds) * 1000))
+        continue
+      }
+      assert.ok(response.ok(), "Updating history fixture returned " + response.status())
+      current = (await response.json()).version
+      assert.equal(current.version_no, n)
+      return
+    }
   }
-  for (let n = 3; n <= 31; n++) await append(n)
+  for (let n = 3; n <= historySize; n++) await append(n)
 
   const historyUrl = objectPath + "/versions"
   const historyRequests = []
@@ -81,20 +92,71 @@ async function checkVersionHistory(owner, other, workspaceId, objectId, initialV
   assert.ok(historyRequests.every(params => params.get("limit") === "1"), "Cold open read an unbounded history")
   await page.getByRole("menuitem", { name: "Version history", exact: true }).click()
   const history = page.getByRole("dialog")
-  await history.getByText("v31", { exact: true }).waitFor()
+  await history.getByText("v" + historySize, { exact: true }).waitFor()
   assert.equal(await history.getByText("v1", { exact: true }).count(), 0)
-  await append(32)
-  await history.getByRole("button", { name: "Load more" }).click()
+  await append(historySize + 1)
+  for (let remaining = historySize - 30; remaining > 0; remaining -= 30) {
+    await history.getByRole("button", { name: "Load more" }).click()
+    await history.getByText("v" + Math.max(1, remaining - 29), { exact: true }).waitFor()
+  }
+  assert.deepEqual(await history.getByText(/^v[1-9]\d*$/).allTextContents(),
+    Array.from({ length: historySize }, (_, n) => "v" + (historySize - n)))
   await history.getByText("v1", { exact: true }).click()
   await history.getByText("# " + originalText, { exact: true }).waitFor()
   assert.equal(await history.getByText("v2", { exact: true }).count(), 1)
   assert.equal(await history.getByRole("button", { name: "Load more" }).count(), 0)
   assert.ok(historyRequests.some(params => params.get("limit") === "30" && params.has("cursor")))
   const legacy = await (await page.request.get(historyUrl, { headers })).json()
-  assert.equal(legacy.versions.length, 32)
+  assert.equal(legacy.versions.length, historySize + 1)
   assert.equal(Object.hasOwn(legacy, "next_cursor"), false)
   const denied = await other.page.request.get(historyUrl + "?limit=1", { headers: other.headers })
   assert.equal(denied.status(), 404)
+}
+
+async function checkHistoricalImage(owner, other, workspaceId) {
+  const { page, headers } = owner
+  const pixels = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAADUlEQVR4nGP4zwAE/wEHAAH/4iOeWQAAAABJRU5ErkJggg==", "base64")
+  const uploaded = await page.request.post(base + "/gateway/v1/workspaces/" + workspaceId + "/images", {
+    headers: { ...headers, "content-type": "application/octet-stream" }, data: pixels,
+  })
+  assert.ok(uploaded.ok(), "Image upload returned " + uploaded.status())
+  const { image } = await uploaded.json()
+  const rawUrl = base + "/gateway/v1/workspace-object-versions/" + image.version_id + "/raw"
+  const original = await page.request.get(rawUrl, { headers })
+  assert.ok(original.ok())
+  const thumbnail = await page.request.get(base + "/gateway/v1/workspace-object-versions/" + image.version_id + "/image-preview", { headers })
+  assert.ok(thumbnail.ok())
+  const replace = await page.request.patch(base + "/gateway/v1/workspace-objects/" + image.object_id + "/content", {
+    headers, data: { expected_version_id: image.version_id, mime_type: "text/markdown", content: "# Replaced image" },
+  })
+  assert.ok(replace.ok(), "Replacing the image with text returned " + replace.status())
+  await page.goto(base + "/workspace/" + workspaceId + "/objects/" + image.object_id + "?version=" + image.version_id)
+  const picture = page.getByRole("img", { name: "Image preview", exact: true })
+  await picture.waitFor()
+  const samples = await picture.evaluate(async (img, reference) => {
+    await img.decode()
+    const bytes = Uint8Array.from(atob(reference), c => c.charCodeAt(0))
+    const expected = await createImageBitmap(new Blob([bytes]))
+    const canvas = document.createElement("canvas")
+    canvas.width = 2
+    canvas.height = 1
+    const context = canvas.getContext("2d")
+    const sample = image => {
+      context.drawImage(image, 0, 0, 2, 1)
+      return [...context.getImageData(0, 0, 2, 1).data]
+    }
+    const result = { actual: sample(img), before: sample(expected) }
+    expected.close()
+    return result
+  }, (await thumbnail.body()).toString("base64"))
+  assert.notDeepEqual(samples.before.slice(0, 4), samples.before.slice(4))
+  assert.deepEqual(samples.actual, samples.before, "Pinned picture must render the original thumbnail")
+  const download = page.waitForEvent("download")
+  await page.getByRole("button", { name: "Download file" }).click()
+  const chunks = []
+  for await (const chunk of await (await download).createReadStream()) chunks.push(chunk)
+  assert.deepEqual(Buffer.concat(chunks), await original.body())
+  assert.equal((await other.page.request.get(rawUrl, { headers: other.headers })).status(), 404)
 }
 
 try {
@@ -144,6 +206,7 @@ try {
   await other.page.getByText("File reference is unavailable or access was denied").waitFor()
 
   await checkVersionHistory(owner, other, w, object.id, v2, text1)
+  await checkHistoricalImage(owner, other, w)
   await page.goto(base + "/chat")
   await page.getByRole("button", { name: "New conversation", exact: true }).first().click()
   const prompt = "Reply briefly to this integration check. " + mark
@@ -184,5 +247,5 @@ try {
   assert.equal(resumed.run_id, answer.run_id)
   assert.equal((await other.page.request.get(base + historyPath, { headers: other.headers })).status(), 404)
   assert.deepEqual(errors, [])
-  console.log("DSH live smoke passed: two browser accounts, fixed text/download, bounded version history during a write, tenant isolation, normal send, canonical recovery, mobile draft and SSE reconnect.")
+  console.log("DSH live smoke passed: two browser accounts, pinned text and image pixels/downloads, bounded version history during a write, tenant isolation, normal send, canonical recovery, mobile draft and SSE reconnect.")
 } finally { await browser.close() }

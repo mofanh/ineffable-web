@@ -14,7 +14,7 @@ import {
   type WebNodeView,
 } from "../web-node.ts"
 import {
-  extractWorkspaceArtifact,
+  extractWorkspaceArtifacts,
   WORKSPACE_WEB_PLUGIN_ID,
   type WorkspaceArtifactReference,
 } from "./workspace-artifacts.ts"
@@ -124,13 +124,14 @@ export class WebNodeProjectionCache {
     for (const nodeId of this.cache.keys()) {
       if (!liveNodeIds.has(nodeId)) this.cache.delete(nodeId)
     }
-    const artifacts = pane.blockOrder.flatMap((blockId) => {
+    const artifactsById = new Map<string, WorkspaceArtifactReference>()
+    for (const blockId of pane.blockOrder) {
       const block = pane.blocks[blockId]
-      if (block?.type !== "tool") return []
+      if (block?.type !== "tool") continue
       const tool = pane.tools[block.toolId]
-      const artifact = tool ? extractWorkspaceArtifact(tool) : null
-      return artifact ? [artifact] : []
-    })
+      if (tool) for (const artifact of extractWorkspaceArtifacts(tool)) artifactsById.set(artifact.artifactId, artifact)
+    }
+    const artifacts = [...artifactsById.values()]
     const artifactSignature = JSON.stringify(artifacts)
     if (artifactSignature !== this.artifactSignature) {
       this.artifactSignature = artifactSignature

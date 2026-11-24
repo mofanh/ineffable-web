@@ -1,3 +1,4 @@
+import { committedWorkspaceChanges, type CommittedWorkspaceChange } from "./model/workspace-mutations.ts"
 import { imageReferences, type ImageReference } from "@/lib/image-reference"
 import type { GatewayChatStreamEvent } from "@/lib/api/chat/gateway-events"
 import type { WebNodeView } from "@/features/chat/web-node"
@@ -18,6 +19,7 @@ export type ToolCallStatus =
   | "cancelled"
 
 export type ToolCallView = {
+  workspaceChanges?: CommittedWorkspaceChange[]
   settlementStatus?: string
   operation?: { model?: { profileId: string; displayName: string }; executionIdentity?: string; status: string; replayable: boolean }
   images?: ImageReference[]
@@ -701,6 +703,7 @@ export function buildToolView(
     nextTool.input =
       getMetadataValue(event.metadata, "full_arguments") || nextTool.input || event.content || ""
   } else if (event.event === "tool.result") {
+    nextTool.workspaceChanges = committedWorkspaceChanges(event.metadata)
     const settlementStatus = toolSettlementStatus(event.metadata)
     nextTool.status = toolCallStatus(settlementStatus, getMetadataBoolean(event.metadata, "success"))
     nextTool.settlementStatus = settlementStatus || existing.settlementStatus

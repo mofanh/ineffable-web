@@ -353,6 +353,8 @@ FrontendMessage 字段：
 
 两种构建共用登录、会话发送、时间线 reducer 和 Workspace HTTP 合同。普通构建承接第一轮工作台。DSH 构建将这组业务组件挂到上游 AppFrame 的三个槽位，固定版本文件由 rightbar.openResource 选定标签、资源提供方读取。文件版本 v1 在 v2 发布后仍只读 v1。无版本的文件地址进入当前编辑器。
 
+文件历史按需展开，每页 30 个版本。翻页使用 Gateway 返回的对象游标，期间的新写入不改变已展开的分页位置。聊天交付卡读取成功工具结算中的 `workspace_changes`。它用本次提交的版本打开文件，有写入前版时也能从详情打开前版。旧工具结果如果只有空间、对象和路径，详情提供「打开当前版」。
+
 在 Node 22、npm 和 tar 环境执行以下命令。首次构建校验仓库内源码包的 SHA-256 并解包至 node_modules 的构建缓存。Web 与 Host 均从同一份源码目录装配，来源与依赖分别以 vendor/dsh-source.json 和 package-lock.json 为准。
 
 ```sh
@@ -370,3 +372,5 @@ VITE_WORKBENCH_PROFILE=dsh INEFFABLE_GATEWAY_ORIGIN=http://127.0.0.1:8787 WORKBE
 Dockerfile.workbench 的 web 与 host 两个构建目标分别部署为 Web 和 workbench-host 服务。与 backend 加入同一应用网络，浏览器从 Web 入口登录。Host 只转发获准的会话与文件方法，Gateway 维护消息序号、事件游标和 run 终态。Host 重启后可用同一会话和原事件游标重连。
 
 `npm run check:dsh-workbench-live` 从两个隔离测试账号登录，会创建测试文件及新版本，并向配置的模型发送一条消息。设置 WORKBENCH_SMOKE_URL、WORKBENCH_SMOKE_OWNER_EMAIL、WORKBENCH_SMOKE_OWNER_PASSWORD、WORKBENCH_SMOKE_OTHER_EMAIL 与 WORKBENCH_SMOKE_OTHER_PASSWORD。第一个账号需要可用的个人空间和默认模型，第二个账号对该空间和会话应没有权限。
+
+默认生成 31 版后，在翻页时再写一版。设置 `WORKBENCH_SMOKE_HISTORY_SIZE=1000` 可用真实文件写入和浏览器逐页核对千版历史。冒烟同时校验旧版图片的预览像素和原件下载。

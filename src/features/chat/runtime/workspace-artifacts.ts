@@ -1,6 +1,6 @@
 import type { ToolCallView } from "@/features/chat/chat-pane-state"
 import { parseLeadingJsonObject } from "../model/leading-json-object.ts"
-import { workspaceDocumentPage } from "../../../lib/workspace-file-reference.ts"
+import { isWorkspaceResourceId, workspaceDocumentPage } from "../../../lib/workspace-file-reference.ts"
 
 export const WORKSPACE_WEB_PLUGIN_ID = "ineffable.web.workspace"
 
@@ -12,6 +12,7 @@ export type WorkspaceArtifactReference = {
   path: string
   mimeType: string
   sizeBytes: number | null
+  writeBase: NonNullable<ToolCallView["workspaceChanges"]>[number]["writeBase"]
   source: string
 }
 
@@ -46,41 +47,41 @@ function inferredMimeType(path: string) {
   return "application/octet-stream"
 }
 
-export function extractWorkspaceArtifact(
-  tool: ToolCallView
-): WorkspaceArtifactReference | null {
-  if (
-    tool.status !== "succeeded" ||
-    !["workspace", "sandbox", "publish_sandbox_file", "workspace_write_file"].includes(tool.name)
-  ) {
-    return null
-  }
+export function extractWorkspaceArtifacts(tool: ToolCallView): WorkspaceArtifactReference[] {
+  if (tool.status !== "succeeded" || !tool.workspaceChanges?.length) return []
+  // Older tool output can supply presentation details for an independently confirmed write.
   const parsed = parseLeadingJsonObject(tool.output)
   const result = objectValue(parsed?.result) ?? parsed
-  if (!result) return null
   const object = objectValue(result?.object) ?? result
-  const workspaceId = stringValue(object?.workspace_id ?? result?.workspace_id)
-  const objectId = stringValue(
-    result?.object_id ?? object?.id ?? result?.id
-  )
-  const path = stringValue(object?.path ?? result?.path)
-  if (!workspaceId || !objectId || !path) return null
-  const versionId =
-    stringValue(result?.version_id ?? object?.current_version_id) || null
-  const mimeType =
-    stringValue(result?.mime_type ?? object?.mime_type) || inferredMimeType(path)
-  return {
-    artifactId: `${workspaceId}:${objectId}:${versionId ?? "current"}`,
-    workspaceId,
-    objectId,
-    versionId,
-    path,
-    mimeType,
-    sizeBytes: numberValue(result?.size_bytes ?? object?.size_bytes),
-    source: tool.name,
-  }
+  return tool.workspaceChanges.flatMap(change => {
+    if (change.action !== "write_file" || !change.path) return []
+    const { workspaceId, objectId, versionId, path, writeBase } = change
+    const matches = versionId && stringValue(object?.workspace_id ?? result?.workspace_id) === workspaceId &&
+      stringValue(result?.object_id ?? object?.id) === objectId &&
+      stringValue(result?.version_id ?? object?.current_version_id) === versionId
+    return [{
+      artifactId: `${workspaceId}:${objectId}:${versionId ?? "current"}`, workspaceId, objectId,
+      versionId, path, writeBase, source: tool.name,
+      mimeType: (matches && stringValue(result?.mime_type ?? object?.mime_type)) || inferredMimeType(path),
+      sizeBytes: matches ? numberValue(result?.size_bytes ?? object?.size_bytes) : null,
+    }]
+  })
 }
 
 export function workspaceArtifactHref(reference: WorkspaceArtifactReference) {
   return workspaceDocumentPage(reference)
+}
+
+/** An older structured result may identify a file without proving who wrote it. */
+export function workspaceResultReference(tool: ToolCallView) {
+  if (tool.status !== "succeeded" || tool.workspaceChanges?.length || !tool.output || tool.output.length > 64 * 1024) return null
+  const parsed = parseLeadingJsonObject(tool.output)
+  const result = objectValue(parsed?.result) ?? parsed
+  const object = objectValue(result?.object) ?? result
+  const workspaceId = object?.workspace_id ?? result?.workspace_id
+  const objectId = result?.object_id ?? object?.id
+  if (!isWorkspaceResourceId(workspaceId) || !isWorkspaceResourceId(objectId) || !stringValue(object?.path ?? result?.path)) return null
+  const versionId = result?.version_id ?? object?.current_version_id
+  if (versionId != null && !isWorkspaceResourceId(versionId)) return null
+  return { href: workspaceDocumentPage({ workspaceId, objectId, versionId }), pinned: Boolean(versionId) }
 }

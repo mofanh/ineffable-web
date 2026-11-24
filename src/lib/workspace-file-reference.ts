@@ -8,6 +8,10 @@ export type WorkspaceFileReference = {
 }
 const uuid = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
 const uriPattern = new RegExp(`^workspace://(${uuid})/(${uuid})/(${uuid})$`)
+const resourceIdPattern = new RegExp(`^${uuid}$`)
+export function isWorkspaceResourceId(value: unknown): value is string {
+  return typeof value === "string" && resourceIdPattern.test(value)
+}
 export const MAX_FILE_REFERENCES = 32
 
 export function referenceUri(ref: WorkspaceFileReference) {
