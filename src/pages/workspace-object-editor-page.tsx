@@ -375,13 +375,13 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
       if (displayedVersion.current === version) {
         setVerified(null)
         setIsLoading(false)
-        setError(t("fileReferences.unavailable"))
+        setError(t("error.notFound"))
       }
       if (liveBodyRead.current?.version === version && liveBodyRead.current.request === contentLoadRequestRef.current) {
         contentLoadRequestRef.current++
         liveBodyRead.current = null
         setIsLoading(false)
-        if (!editor.snapshot.object) setError(t("fileReferences.unavailable"))
+        if (!editor.snapshot.object) setError(t("error.notFound"))
       }
       if (version === previewVersionIdRef.current) {
         previewRequestRef.current++
