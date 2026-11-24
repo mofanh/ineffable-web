@@ -374,3 +374,5 @@ Dockerfile.workbench 的 web 与 host 两个构建目标分别部署为 Web 和 
 `npm run check:dsh-workbench-live` 从两个隔离测试账号登录，会创建测试文件及新版本，并向配置的模型发送一条消息。设置 WORKBENCH_SMOKE_URL、WORKBENCH_SMOKE_OWNER_EMAIL、WORKBENCH_SMOKE_OWNER_PASSWORD、WORKBENCH_SMOKE_OTHER_EMAIL 与 WORKBENCH_SMOKE_OTHER_PASSWORD。第一个账号需要可用的个人空间和默认模型，第二个账号对该空间和会话应没有权限。
 
 默认生成 31 版后，在翻页时再写一版。设置 `WORKBENCH_SMOKE_HISTORY_SIZE=1000` 可用真实文件写入和浏览器逐页核对千版历史。冒烟同时校验旧版图片的预览像素和原件下载。
+
+若要验收 Sandbox 的聊天交付卡，在测试环境绑定已注册的 daemon，通过会话将同一机器文件发布两次。第二次使用首次提交的 `expected_version_id`，每次按实际调用完成审批。将发生覆盖的会话 ID 设为 `WORKBENCH_SMOKE_PUBLICATION_CONVERSATION`。脚本从左栏打开该会话，用卡片分别访问前版和提交版，再与 Gateway 返回的对应原件逐字节比对。图片另核对实际渲染的预览像素。

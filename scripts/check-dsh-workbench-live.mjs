@@ -121,6 +121,29 @@ async function checkVersionHistory(owner, other, workspaceId, objectId, initialV
   assert.equal(denied.status(), 404)
 }
 
+async function checkDisplayedImage(page, thumbnail) {
+  const picture = page.getByRole("img", { name: "Image preview", exact: true })
+  await picture.waitFor()
+  const samples = await picture.evaluate(async (img, reference) => {
+    await img.decode()
+    const bytes = Uint8Array.from(atob(reference), c => c.charCodeAt(0))
+    const expected = await createImageBitmap(new Blob([bytes]))
+    const canvas = document.createElement("canvas")
+    canvas.width = 2
+    canvas.height = 1
+    const context = canvas.getContext("2d")
+    const sample = image => {
+      context.drawImage(image, 0, 0, 2, 1)
+      return [...context.getImageData(0, 0, 2, 1).data]
+    }
+    const result = { actual: sample(img), before: sample(expected) }
+    expected.close()
+    return result
+  }, thumbnail.toString("base64"))
+  assert.deepEqual(samples.actual, samples.before, "Pinned picture must render the original thumbnail")
+  return samples.actual
+}
+
 async function checkHistoricalImage(owner, other, workspaceId) {
   const { page, headers } = owner
   const pixels = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAADUlEQVR4nGP4zwAE/wEHAAH/4iOeWQAAAABJRU5ErkJggg==", "base64")
@@ -139,32 +162,56 @@ async function checkHistoricalImage(owner, other, workspaceId) {
   })
   assert.ok(replace.ok(), "Replacing the image with text returned " + replace.status())
   await page.goto(base + "/workspace/" + workspaceId + "/objects/" + image.object_id + "?version=" + image.version_id)
-  const picture = page.getByRole("img", { name: "Image preview", exact: true })
-  await picture.waitFor()
-  const samples = await picture.evaluate(async (img, reference) => {
-    await img.decode()
-    const bytes = Uint8Array.from(atob(reference), c => c.charCodeAt(0))
-    const expected = await createImageBitmap(new Blob([bytes]))
-    const canvas = document.createElement("canvas")
-    canvas.width = 2
-    canvas.height = 1
-    const context = canvas.getContext("2d")
-    const sample = image => {
-      context.drawImage(image, 0, 0, 2, 1)
-      return [...context.getImageData(0, 0, 2, 1).data]
-    }
-    const result = { actual: sample(img), before: sample(expected) }
-    expected.close()
-    return result
-  }, (await thumbnail.body()).toString("base64"))
-  assert.notDeepEqual(samples.before.slice(0, 4), samples.before.slice(4))
-  assert.deepEqual(samples.actual, samples.before, "Pinned picture must render the original thumbnail")
+  const sampled = await checkDisplayedImage(page, await thumbnail.body())
+  assert.notDeepEqual(sampled.slice(0, 4), sampled.slice(4))
   const download = page.waitForEvent("download")
   await page.getByRole("button", { name: "Download file" }).click()
   const chunks = []
   for await (const chunk of await (await download).createReadStream()) chunks.push(chunk)
   assert.deepEqual(Buffer.concat(chunks), await original.body())
   assert.equal((await other.page.request.get(rawUrl, { headers: other.headers })).status(), 404)
+}
+
+async function checkPublishedFile({ page, headers }, conversationId) {
+  const get = async path => {
+    const response = await page.request.get(base + path, { headers })
+    assert.ok(response.ok(), "Reading the publication fixture returned " + response.status())
+    return response
+  }
+  const query = new URLSearchParams({ conversation_id: conversationId })
+  const { title } = await (await get("/gateway/v1/conversations/get?" + query)).json()
+  const { messages } = await (await get("/workbench/v1/session/history?" + query)).json()
+  const change = messages.filter(m => m.role === "tool" && m.metadata_json?.settlement_status === "succeeded")
+    .flatMap(m => m.metadata_json.workspace_changes ?? []).findLast(row => row.action === "write_file" && row.write_base?.kind === "version")
+  assert.ok(change, "The specified conversation must contain a committed replacement")
+  const pagePath = "/workspace/" + change.workspace_id + "/objects/" + change.object_id
+  await page.goto(base + "/chat")
+  await page.getByRole("navigation", { name: "Conversations", exact: true }).getByText(title, { exact: true }).click()
+  const written = page.locator(`a[href="${pagePath}?version=${change.version_id}"]`).first()
+  await written.waitFor()
+  const name = change.path.split("/").at(-1)
+  for (const previous of [true, false]) {
+    const versionId = previous ? change.write_base.version_id : change.version_id
+    if (previous) {
+      await written.locator("..").getByRole("button", { name: "File details: " + name }).click()
+      await page.getByRole("link", { name: "Open the version before this write" }).click()
+    } else {
+      await written.click()
+    }
+    const downloading = page.waitForEvent("download")
+    await page.getByRole("button", { name: "Download file", exact: true }).click()
+    const chunks = []
+    for await (const chunk of await (await downloading).createReadStream()) chunks.push(chunk)
+    const raw = await get("/gateway/v1/workspace-object-versions/" + versionId + "/raw")
+    assert.deepEqual(Buffer.concat(chunks), await raw.body())
+    if (raw.headers()["content-type"]?.startsWith("image/")) {
+      const thumbnail = await get("/gateway/v1/workspace-object-versions/" + versionId + "/image-preview")
+      await checkDisplayedImage(page, await thumbnail.body())
+    }
+    assert.equal(new URL(page.url()).searchParams.get("version"), versionId)
+    await page.goBack()
+  }
+  console.log("Publication history passed: the chat card opens both the committed file and its actual predecessor.")
 }
 
 try {
@@ -254,6 +301,9 @@ try {
   assert.ok(resumed.seq > first.seq)
   assert.equal(resumed.run_id, answer.run_id)
   assert.equal((await other.page.request.get(base + historyPath, { headers: other.headers })).status(), 404)
+  if (process.env.WORKBENCH_SMOKE_PUBLICATION_CONVERSATION) {
+    await checkPublishedFile(owner, process.env.WORKBENCH_SMOKE_PUBLICATION_CONVERSATION)
+  }
   assert.deepEqual(errors, [])
   console.log("DSH live smoke passed: two browser accounts, pinned text and image pixels/downloads, bounded version history during a write, tenant isolation, normal send, canonical recovery, mobile draft and SSE reconnect.")
 } finally { await browser.close() }
