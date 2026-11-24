@@ -1,4 +1,4 @@
-import { Fragment, Suspense, memo, useCallback, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react"
+import { Fragment, Suspense, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import type { CSSProperties, Dispatch, SetStateAction } from "react"
 import type { TFunction } from "i18next"
 import type { Workspace } from "@/features/workspace/api/workspace-api"
@@ -26,7 +26,8 @@ import { WorkbenchResizeHandle } from "@/app/shell/workbench-resize-handle"
 import { SettingsOverlayProvider } from "@/app/shell/settings-overlay-context"
 
 import { useWorkbenchProfile } from "@/app/dsh/workbench-profile"
-import { FrameSeats } from "@/app/dsh/frame-seats"
+import { FrameSeats, NewSessionAction, type SidebarGeometry } from "@/app/dsh/frame-seats"
+import { DshSidebar } from "@/app/dsh/sidebar"
 import { DockActions } from "@/app/dsh/resource-actions"
 import { SessionPanel } from "@/features/chat/components/session-panel"
 import { ResourceDock } from "@/app/dsh/resource-dock"
@@ -107,6 +108,7 @@ function WorkbenchContent({ layout, frame, dock, geometry, view, setView }: {
   const [headerTarget, setHeaderTarget] = useState<HTMLDivElement | null>(null)
   const [navigationTarget, setNavigationTarget] = useState<HTMLDivElement | null>(null)
   const [navigationActionsTarget, setNavigationActionsTarget] = useState<HTMLDivElement | null>(null)
+  const newSessionAction = useRef<(() => void) | null>(null)
   const conversationSlot = useMemo(() => <div ref={setNavigationTarget} data-slot="conversation-navigation" />, [])
   const conversationActionsSlot = useMemo(() => <div ref={setNavigationActionsTarget} data-slot="conversation-navigation-actions" className="shrink-0 pb-2 group-data-[collapsible=icon]:flex group-data-[collapsible=icon]:justify-center" />, [])
   // Panel preferences are local view state, never conversation/run ownership.
@@ -218,9 +220,10 @@ function WorkbenchContent({ layout, frame, dock, geometry, view, setView }: {
             </div>
           </section>)
   if (frame) {
-    return <DockActions.Provider value={dock ?? null}><FrameSeats.Provider value={{ sidebar, main: <>{chat}{global && resource}</>, rightbar: global || !hasResource ? null : resource, fullscreen: resourceFocused, visible: showResource && !global }}>
+    return <DockActions.Provider value={dock ?? null}><NewSessionAction.Provider value={newSessionAction}><FrameSeats.Provider value={{ sidebar: (geometry: SidebarGeometry) =>
+      <DshSidebar {...geometry} toggleSidebar={frame.toggleSidebar} startSession={() => newSessionAction.current?.()}>{conversationSlot}</DshSidebar>, main: <>{chat}{global && resource}</>, rightbar: global || !hasResource ? null : resource, fullscreen: resourceFocused, visible: showResource && !global }}>
       <div data-slot="dsh-workbench" className="h-full min-h-0 w-full min-w-0">{frame.root}</div>
-    </FrameSeats.Provider></DockActions.Provider>
+    </FrameSeats.Provider></NewSessionAction.Provider></DockActions.Provider>
   }
   return <>
     {sidebar}

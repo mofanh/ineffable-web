@@ -1,4 +1,4 @@
-// The product profile imports only the primitives consumed by its upstream dock and document body.
+// Primitives used by the pinned DSH workbench components.
 export { MenuSurface } from "@deepseek-ai/dsh-client-ui-primitives/src/MenuSurface.tsx"
 export { Tooltip } from "@deepseek-ai/dsh-client-ui-primitives/src/Tooltip.tsx"
 export { observeComposition } from "@deepseek-ai/dsh-client-ui-primitives/src/keyboard-composition.ts"
@@ -6,3 +6,33 @@ export { focusWithoutRing } from "@deepseek-ai/dsh-client-ui-primitives/src/focu
 export { modalSelector } from "@deepseek-ai/dsh-client-ui-primitives/src/useModalLayer.ts"
 export { IconCloseFillRegular, IconCloseOutlineRegular, IconPanelLeftOutlineRegular, IconPlusOutlineRegular } from "@deepseek-ai/dsh-client-ui-primitives/src/icons/index.tsx"
 export { Button } from "@deepseek-ai/dsh-client-ui-primitives/src/Button.tsx"
+export { CodeBlock } from "@deepseek-ai/dsh-client-ui-primitives/src/markdown/CodeBlock.tsx"
+export { MarkdownText } from "@deepseek-ai/dsh-client-ui-primitives/src/markdown/MarkdownText.tsx"
+export { extractMarkdownPlainText } from "@deepseek-ai/dsh-client-ui-primitives/src/markdown/plain-text.ts"
+export { FileTypeIcon, fileExtension } from "@deepseek-ai/dsh-client-ui-primitives/src/FileTypeIcon.tsx"
+export { fileSizeText } from "@deepseek-ai/dsh-client-ui-primitives/src/file-size.ts"
+export { JsonTree } from "@deepseek-ai/dsh-client-ui-primitives/src/JsonTree.tsx"
+export { StateDot } from "@deepseek-ai/dsh-client-ui-primitives/src/StateDot.tsx"
+export { writeClipboard } from "@deepseek-ai/dsh-client-ui-primitives/src/clipboard.ts"
+export { Menu } from "@deepseek-ai/dsh-client-ui-primitives/src/Menu.tsx"
+export { FishLogo } from "@deepseek-ai/dsh-client-ui-primitives/src/FishLogo.tsx"
+export { ShortcutKeys } from "@deepseek-ai/dsh-client-ui-primitives/src/ShortcutKeys.tsx"
+export { Toast } from "@deepseek-ai/dsh-client-ui-primitives/src/Toast.tsx"
+export { isBehindModal, useModalLayer } from "@deepseek-ai/dsh-client-ui-primitives/src/useModalLayer.ts"
+export { isDarwinDesktop } from "@deepseek-ai/dsh-client-ui-primitives/src/darwin-desktop.ts"
+export {
+  IconAppsAddOutlineRegular, IconCheckOutlineRegular, IconChevronRightOutlineRegular,
+  IconCodeOutlineRegular, IconCopyOutlineRegular, IconNewChatOutlineMedium, IconNewChatOutlineRegular,
+  IconPinFillRegular, IconSearchOutlineRegular, IconSettingsOutlineRegular, IconSparkleRegular,
+  IconUserOutlineRegular, IconWrapLinesOutlineRegular,
+} from "@deepseek-ai/dsh-client-ui-primitives/src/icons/index.tsx"
+export { HoverCard } from "@deepseek-ai/dsh-client-ui-primitives/src/HoverCard.tsx"
+export { MarqueeText, useHoverMarquee } from "@deepseek-ai/dsh-client-ui-primitives/src/Marquee.tsx"
+export { relativeTime } from "@deepseek-ai/dsh-client-ui-primitives/src/relative-time.ts"
+export { useRowDragPreview } from "@deepseek-ai/dsh-client-ui-primitives/src/useRowDragPreview.ts"
+export { MenuItemButton } from "@deepseek-ai/dsh-client-ui-primitives/src/Menu.tsx"
+export {
+  IconArchiveOutlineRegular, IconFolderCloseRegular, IconFolderOpenRegular,
+  IconTriangleRightFillRegular, IconUnarchiveOutlineRegular,
+} from "@deepseek-ai/dsh-client-ui-primitives/src/icons/index.tsx"
+export { ICON_SYMBOLS } from "@deepseek-ai/dsh-client-ui-primitives/src/icons/artwork.ts"

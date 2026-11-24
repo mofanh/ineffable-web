@@ -127,19 +127,24 @@ async function checkDisplayedImage(page, thumbnail) {
   const samples = await picture.evaluate(async (img, reference) => {
     await img.decode()
     const bytes = Uint8Array.from(atob(reference), c => c.charCodeAt(0))
-    const expected = await createImageBitmap(new Blob([bytes]))
-    const canvas = document.createElement("canvas")
-    canvas.width = 2
-    canvas.height = 1
-    const context = canvas.getContext("2d")
-    const sample = image => {
-      context.drawImage(image, 0, 0, 2, 1)
-      return [...context.getImageData(0, 0, 2, 1).data]
-    }
-    const result = { actual: sample(img), before: sample(expected) }
-    expected.close()
-    return result
+    const expected = new Image()
+    const url = URL.createObjectURL(new Blob([bytes]))
+    try {
+      expected.src = url
+      await expected.decode()
+      const canvas = document.createElement("canvas")
+      canvas.width = expected.naturalWidth
+      canvas.height = expected.naturalHeight
+      const context = canvas.getContext("2d")
+      const sample = image => {
+        context.clearRect(0, 0, canvas.width, canvas.height)
+        context.drawImage(image, 0, 0)
+        return [0, canvas.width - 1].flatMap(x => [...context.getImageData(x, 0, 1, 1).data])
+      }
+      return { size: [img.naturalWidth, img.naturalHeight], expectedSize: [canvas.width, canvas.height], actual: sample(img), before: sample(expected) }
+    } finally { URL.revokeObjectURL(url) }
   }, thumbnail.toString("base64"))
+  assert.deepEqual(samples.size, samples.expectedSize)
   assert.deepEqual(samples.actual, samples.before, "Pinned picture must render the original thumbnail")
   return samples.actual
 }
@@ -263,7 +268,7 @@ try {
   await checkVersionHistory(owner, other, w, object.id, v2, text1)
   await checkHistoricalImage(owner, other, w)
   await page.goto(base + "/chat")
-  await page.getByRole("button", { name: "New conversation", exact: true }).first().click()
+  await page.getByRole("button", { name: "New session", exact: true }).last().click()
   const prompt = "Reply briefly to this integration check. " + mark
   await page.locator('[data-slot="chat-workbench"] textarea').first().fill(prompt)
   const submitted = page.waitForRequest(r => new URL(r.url()).pathname === "/workbench/v1/session/prompt")

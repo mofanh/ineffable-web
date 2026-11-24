@@ -1,7 +1,7 @@
 {
   "revision": "2e39e70496aa02986ca6a820c5d497e816b69d7e",
   "archive": "dsh-workbench-2e39e704.tar.gz",
-  "sha256": "61454a7583a12b9462f364c0db014d3737ab342eb4a0dbd7f42f0053388ecf7d",
+  "sha256": "ab004d3dd549956b3c42c3856b058f5ffc90758a62a909a52f8e2e828bb60970",
   "licenses": [
     "LICENSE",
     "vendor/cordis/LICENSE",
@@ -34,6 +34,11 @@
     "@deepseek-ai/dsh-util-code-language": "packages/util/code-language/src",
     "@deepseek-ai/dsh-util-workspace-path": "packages/util/workspace-path/src",
     "@deepseek-ai/dsh-client-ui-sidebar-terminal": "packages/client/ui-sidebar-terminal/src",
-    "@deepseek-ai/dsh-client-ui-trajectory": "packages/client/ui-trajectory/src"
+    "@deepseek-ai/dsh-client-ui-trajectory": "packages/client/ui-trajectory/src",
+    "@deepseek-ai/dsh-util-values": "packages/util/values/src",
+    "@deepseek-ai/dsh-client-ui-sidebar": "packages/client/ui-sidebar/src",
+    "@deepseek-ai/dsh-client-ui-theme": "packages/client/ui-theme/src",
+    "@deepseek-ai/dsh-client-ui-workspace": "packages/client/ui-workspace/src",
+    "@deepseek-ai/dsh-client-ui-settings-account": "packages/client/ui-settings-account/src"
   }
 }

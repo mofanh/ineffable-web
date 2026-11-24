@@ -351,6 +351,10 @@ FrontendMessage 字段：
 
 ## DSH 工作台构建与验证
 
+DSH profile 的左栏直接挂载固定版本的 `SidebarRoot` 和 `SessionNodeItem`。新建、选择与键盘操作共用聊天入口。插件、自动化和账户菜单进入现有产品页面，线上空间和机器目录由右侧 Files 提供。品牌、账号、运行状态取自 Ineffable。图标通过上游的 document sprite 随工作台挂载和卸载。
+
+中央轨迹直接使用同版本的 `TrajectoryToolbar`、`TrajectoryTimeline` 和 `TrajectoryTable`。轮次、步骤、工具卡和图片均从现有时间线投影。相同调用的输入和结果进入同一条记录，历史翻页按稳定身份保留选中与折叠。模型观察仍由 Gateway 单独授权。从聊天定位一次调用，以及从记录回到原对话，均保留输入草稿。 `npm run check:dsh-resource-dock` 在 DSH production build 上验证右栏、左栏与轨迹交互。
+
 两种构建共用登录、会话发送、时间线 reducer 和 Workspace HTTP 合同。普通构建承接第一轮工作台。DSH 构建将这组业务组件挂到上游 AppFrame 的三个槽位，固定版本文件由 rightbar.openResource 选定标签、资源提供方读取。文件版本 v1 在 v2 发布后仍只读 v1。无版本的文件地址进入当前编辑器。
 
 文件历史按需展开，每页 30 个版本。翻页使用 Gateway 返回的对象游标，期间的新写入不改变已展开的分页位置。聊天交付卡读取成功工具结算中的 `workspace_changes`。它用本次提交的版本打开文件，有写入前版时也能从详情打开前版。旧工具结果如果只有空间、对象和路径，详情提供「打开当前版」。

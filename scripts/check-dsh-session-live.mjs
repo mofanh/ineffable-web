@@ -37,7 +37,7 @@ try {
         ...(path === "conversations/send" ? { "Idempotency-Key": randomUUID() } : {}),
       },
     })
-  await page.getByRole("link", { name: "Plugins", exact: true }).click()
+  await page.getByRole("button", { name: "Plugins", exact: true }).click()
   await page.locator('[data-builtin-plugin="sandbox"]').waitFor()
   assert.equal(await page.locator("[data-builtin-plugin]").count(), 4)
   const sub = page.locator('[data-builtin-plugin="subagents"]')

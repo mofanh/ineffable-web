@@ -43,6 +43,12 @@ function joinPanes(panes: AgentPaneState[]): AgentPaneState {
   return joined
 }
 
+export function orderedAssistantSegments(segments: Record<string, AssistantEntry>) {
+  return Object.values(segments).sort((a, b) =>
+    (a.segmentIdentity?.turn ?? -1) - (b.segmentIdentity?.turn ?? -1) ||
+    (a.segmentIdentity?.execution_epoch ?? -1) - (b.segmentIdentity?.execution_epoch ?? -1))
+}
+
 export function mergeAssistantSegments(
   base: AssistantEntry,
   incoming: AssistantEntry,
@@ -57,9 +63,7 @@ export function mergeAssistantSegments(
     }
   }
   for (const key of Object.keys(segments)) segments[key] = preserveAssistantReceipts(segments[key], baseSegments[key] ?? base)
-  const ordered = Object.values(segments).sort((a, b) =>
-    (a.segmentIdentity?.turn ?? -1) - (b.segmentIdentity?.turn ?? -1) ||
-    (a.segmentIdentity?.execution_epoch ?? -1) - (b.segmentIdentity?.execution_epoch ?? -1))
+  const ordered = orderedAssistantSegments(segments)
   const subagentOrder = [...new Set(ordered.flatMap(segment => segment.subagentOrder))]
   const subagents = Object.fromEntries(subagentOrder.map(id => {
     const occurrences = ordered.flatMap(segment => segment.subagents[id] ? [segment.subagents[id]] : [])

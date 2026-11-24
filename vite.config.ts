@@ -21,7 +21,7 @@ export default defineConfig({
       "@deepseek-ai/dsh-client-ui-primitives/src/useModalLayer.ts",
     ],
   },
-  define: { "process.env.DSH_CLIENT_TITLE": JSON.stringify("Ineffable") },
+  define: { "process.env.DSH_CLIENT_TITLE": JSON.stringify("Ineffable"), "process.env.DSH_CLIENT_VERSION": "undefined", "process.env.DSH_CLIENT_COMMIT_HASH": "undefined", "process.env.DSH_CLIENT_GIT_DIRTY": "undefined" },
   build: {
     rollupOptions: {
       output: {

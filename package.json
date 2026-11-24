@@ -70,7 +70,7 @@
     "check:dsh-session-live": "node scripts/check-dsh-session-live.mjs",
     "check:dsh-workbench-live": "node scripts/check-dsh-workbench-live.mjs",
     "check:dsh-host": "npm run build:workbench-host && node scripts/check-workbench-host.mjs",
-    "check:dsh-resource-dock": "node scripts/check-dsh-resource-dock.mjs"
+    "check:dsh-resource-dock": "node scripts/check-dsh-resource-dock.mjs && node scripts/check-dsh-trajectory.mjs"
   },
   "dependencies": {
     "@base-ui/react": "^1.2.0",
@@ -100,6 +100,7 @@
     "@xterm/xterm": "6.0.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
+    "diff": "^8.0.3",
     "i18next": "^26.3.6",
     "immer": "10.1.1",
     "katex": "0.18.7",

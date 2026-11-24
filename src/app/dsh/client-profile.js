@@ -1,3 +1,4 @@
+import { installIconSprite } from "@deepseek-ai/dsh-client-ui-theme/src/client/icon-sprite.ts"
 import { Context } from "@deepseek-ai/cordis"
 import { SlotRegistry } from "@deepseek-ai/dsh-client-ui-renderer/src/client/registry.ts"
 import { createSlotRenderer } from "@deepseek-ai/dsh-client-ui-renderer/src/client/scoped-slots.tsx"
@@ -10,6 +11,7 @@ import { installWorkspaceTabs } from "./workspace-tabs"
 import { i18n } from "@/lib/i18n/i18n"
 
 function installFrame(ctx, slots) {
+  installIconSprite(ctx, undefined)
   const handle = createLayoutStore()
   const instance = handle.create()
   const store = { ...handle, create: () => instance }

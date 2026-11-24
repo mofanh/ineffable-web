@@ -1,11 +1,12 @@
-import { createContext, useContext, type CSSProperties, type ReactNode } from "react"
+import { createContext, useContext, type RefObject, type ReactNode } from "react"
 
-type FrameContent = { sidebar: ReactNode; main: ReactNode; rightbar: ReactNode; fullscreen: boolean; visible: boolean }
+export const NewSessionAction = createContext<RefObject<(() => void) | null> | null>(null)
+export type SidebarGeometry = { width: number; drawer: boolean; collapsed: boolean }
+type FrameContent = { sidebar: (geometry: SidebarGeometry) => ReactNode; main: ReactNode; rightbar: ReactNode; fullscreen: boolean; visible: boolean }
 export const FrameSeats = createContext<FrameContent | null>(null)
 
 export function SidebarSeat({ width, drawer, collapsed }: { width: number; drawer: boolean; collapsed: boolean }) {
-  const seats = useContext(FrameSeats)
-  return <div className="group h-full min-w-0" data-collapsible={collapsed && !drawer ? "icon" : undefined} style={{ "--sidebar-width": width + "px" } as CSSProperties}>{seats?.sidebar}</div>
+  return useContext(FrameSeats)?.sidebar({ width, drawer, collapsed }) ?? null
 }
 
 export function MainSeat({ renderSlot }: { renderSlot: (name: string, props: {content: ReactNode}, options: {only: string}) => ReactNode }) {

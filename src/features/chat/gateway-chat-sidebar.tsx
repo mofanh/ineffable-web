@@ -1,3 +1,4 @@
+import { NewSessionAction } from "@/app/dsh/frame-seats"
 import { ConversationView } from "@/app/dsh/frame-seats"
 import { ChildDocument } from "./components/session-panel"
 import { ConversationTrajectory } from "./components/conversation-trajectory"
@@ -1562,6 +1563,7 @@ export function GatewayChatSidebar({
     : null
   const pendingTimelineReadRef = React.useRef<string | null>(null)
   const displayTurns = useAgentReportTurns(visibleEntries, scrollViewportRef)
+  const trajectoryEntries = React.useMemo(() => visibleEntries.slice(-renderedEntryLimit), [visibleEntries, renderedEntryLimit])
   const renderedEntries = React.useMemo(
     () => displayTurns.slice(Math.max(0, displayTurns.length - renderedEntryLimit)),
     [renderedEntryLimit, displayTurns]
@@ -1751,7 +1753,7 @@ export function GatewayChatSidebar({
       pendingOlderLoadMetricsRef.current ||
       olderMessagesInFlightCursorRef.current
     ) {
-      return
+      return false
     }
 
     const view = {conversationId:currentConversationId,generation:sendViewRef.current.generation,session:sendViewRef.current.session}
@@ -1782,17 +1784,17 @@ export function GatewayChatSidebar({
         setIsLoadingOlderEntries(false)
         olderLoadResetTimerRef.current = null
       }, 250)
-      return
+      return true
     }
 
     if (!accessToken || !currentConversationId || !olderMessagesCursor) {
       pendingOlderLoadMetricsRef.current = null
       setIsLoadingOlderEntries(false)
-      return
+      return false
     }
 
     olderMessagesInFlightCursorRef.current = olderMessagesCursor
-    void getConversationMessages(accessToken, currentConversationId, {
+    return getConversationMessages(accessToken, currentConversationId, {
       limit: CONVERSATION_MESSAGES_PAGE_LIMIT,
       before: olderMessagesCursor,
     })
@@ -1801,7 +1803,7 @@ export function GatewayChatSidebar({
           !ownsView() || olderMessagesInFlightCursorRef.current !== olderMessagesCursor ||
           currentConversationIdRef.current !== currentConversationId
         ) {
-          return
+          return false
         }
 
         notifyWorkspaceOutputMessages(response.messages, observedWorkspaceChanges)
@@ -1816,9 +1818,10 @@ export function GatewayChatSidebar({
         setOlderMessagesCursor(response.page?.before ?? null)
         setHasOlderMessages(Boolean(response.page?.has_older && response.page.before))
         setOlderMessagesError(null)
+        return true
       })
       .catch((loadError) => {
-        if (!ownsView()) return
+        if (!ownsView()) return false
         pendingOlderLoadMetricsRef.current = null
         setOlderMessagesError(
           reportChatError(
@@ -1832,6 +1835,7 @@ export function GatewayChatSidebar({
             }
           )
         )
+        return false
       })
       .finally(() => {
         if (!ownsView()) return
@@ -3307,6 +3311,13 @@ export function GatewayChatSidebar({
     setCapabilityExposureDraftRevision((revision) => revision + 1)
   }
 
+  const newSessionAction = React.useContext(NewSessionAction)
+  React.useLayoutEffect(() => {
+    if (!newSessionAction) return
+    newSessionAction.current = startNewChat
+    return () => { newSessionAction.current = null }
+  })
+
   async function startNewChat() {
     const identity = getConversationSelectionIdentity()
     const result = onNewChat?.()
@@ -4253,7 +4264,11 @@ export function GatewayChatSidebar({
         <button role="tab" aria-selected={!trajectoryOpen} className="h-full aria-selected:border-b-2 aria-selected:border-primary" onClick={() => setTrajectoryFor(null)}>{i18n.t("workbench.dialogue")}</button>
         <button role="tab" disabled={!currentConversationId} aria-selected={trajectoryOpen} className="h-full aria-selected:border-b-2 aria-selected:border-primary" onClick={() => { setTrajectoryFor(currentConversationId); window.dispatchEvent(new Event("ineffable:trajectory-open")) }}>{i18n.t("workbench.trajectory")}</button>
       </div>}
-      {trajectoryOpen && <ConversationView id="trajectory">{childView && childView.conversation===currentConversationId && <div className="max-h-[40%] overflow-auto border-b"><button type="button" className="float-right m-2" aria-label={i18n.t("common.close")} onClick={()=>setChildView(null)}>×</button><ChildDocument conversation={childView.conversation} agent={childView.agent} /></div>}<ConversationTrajectory entries={visibleEntries.slice(-renderedEntryLimit)} focus={trajectoryFocus?.conversation === currentConversationId ? trajectoryFocus ?? undefined : undefined} hasOlder={visibleEntries.length > renderedEntryLimit || hasOlderMessages} loading={isLoadingOlderEntries} loadOlder={() => visibleEntries.length > renderedEntryLimit ? setRenderedEntryLimit(n => n + RENDERED_ENTRY_INCREMENT) : loadOlderConversationMessagesPage()}
+      {trajectoryOpen && <ConversationView id="trajectory">{childView && childView.conversation===currentConversationId && <div className="max-h-[40%] overflow-auto border-b"><button type="button" className="float-right m-2" aria-label={i18n.t("common.close")} onClick={()=>setChildView(null)}>×</button><ChildDocument conversation={childView.conversation} agent={childView.agent} /></div>}<ConversationTrajectory key={currentConversationId ?? "draft"} initialLoading={isLoadingMessages && !trajectoryEntries.length} entries={trajectoryEntries} focus={trajectoryFocus?.conversation === currentConversationId ? trajectoryFocus ?? undefined : undefined} hasOlder={visibleEntries.length > renderedEntryLimit || hasOlderMessages} loading={isLoadingOlderEntries} loadOlder={() => {
+          if (visibleEntries.length <= renderedEntryLimit) return loadOlderConversationMessagesPage()
+          setRenderedEntryLimit(n => n + RENDERED_ENTRY_INCREMENT)
+          return true
+        }}
         accessToken={accessToken} conversation={currentConversationId} inspect={canInspectRun} selectedRun={inspectedRun?.runId}
         selectRun={id => setInspectedRun(id && currentConversationId ? { conversationId: currentConversationId, runId: id } : null)}
         returnTo={key => { pendingJump.current = key; setTrajectoryFor(null) }} /></ConversationView>}
