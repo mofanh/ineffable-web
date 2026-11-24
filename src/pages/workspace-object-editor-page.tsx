@@ -78,6 +78,7 @@ import { useActionScope } from "@/lib/app/use-action-scope"
 import { clearApiResourceCache, invalidateApiResourceCache } from "@/lib/app/use-api-resource"
 import { confirm } from "@/lib/app/confirm"
 import { notify } from "@/lib/app/notifications"
+import { confirmWorkspaceRestriction, deniedWorkspaceRead } from "@/features/workspace/api/workspace-access-recheck"
 import { cn } from "@/lib/utils"
 import { i18n, normalizeLanguage } from "@/lib/i18n/i18n"
 
@@ -347,6 +348,8 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
   const isDirty = savedBaseline === null || content !== savedBaseline
   const dirtyRef = React.useRef(isDirty); dirtyRef.current = isDirty
   const currentVersionIdRef = React.useRef(version?.id); currentVersionIdRef.current = version?.id
+  const deniedRead = React.useRef<AbortController | null>(null)
+  React.useLayoutEffect(() => () => deniedRead.current?.abort(), [accessToken, contentScope])
   const clearRestrictedContent = React.useCallback(() => {
     contentLoadRequestRef.current += 1
     previewRequestRef.current += 1
@@ -360,13 +363,14 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
     setIsHistoryOpen(false); setIsLoading(false); setIsPreviewLoading(false)
   }, [book, editor, workspaceId, objectId])
   React.useLayoutEffect(() => book.onRestriction((space, id, version) => {
-    if (version || space !== workspaceId || (id && id !== objectId)) return
+    if (space !== workspaceId || (id && id !== objectId)) return
+    if (version && (editor.snapshot.object || currentVersionIdRef.current !== version)) return
     contentLoadRequestRef.current++
     previewRequestRef.current++
     versionRequest.current++
     setVerified(null); setPreviewContent(null); setPreviewVersion(null); setVersions([])
     setIsHistoryOpen(false); setIsPreviewLoading(false); setLoadingVersions(false)
-  }), [book, workspaceId, objectId])
+  }), [book, editor, workspaceId, objectId])
   const accessStatus = accessResource.error?.status
   React.useLayoutEffect(() => {
     if (accessStatus === 401 || accessStatus === 403 || accessStatus === 404) {
@@ -486,6 +490,7 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
     }
 
     const route = `${currentSessionId}:${workspaceId}:${objectId}`
+    let bodyVersion: string | undefined
     const startingRevision = editor.revision
     const baselineVersionId = editor.snapshot.version?.id
     if (!revalidate) {
@@ -520,9 +525,11 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
         return
       }
       const head = fileVersions.find(item => item.id === entry.current_version_id)
-      const contentResponse = (head && head.size_bytes > 1024 * 1024) || !workspaceFileCapabilities(entry).text
+      const metadataOnly = (head && head.size_bytes > 1024 * 1024) || !workspaceFileCapabilities(entry).text
+      bodyVersion = !metadataOnly && group ? head?.id : undefined
+      const contentResponse = metadataOnly
         ? { object: entry, version: head ?? null, content: "" }
-        : group && head ? await getWorkspaceObjectVersionContent(accessToken, workspaceId, head.id)
+        : bodyVersion ? await getWorkspaceObjectVersionContent(accessToken, workspaceId, bodyVersion)
           : await getWorkspaceObjectContentDeduped(accessToken, workspaceId, objectId)
       if (!ownsRead()) {
         return
@@ -547,8 +554,9 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
         if (!editor.snapshot.object) {
           setObject(contentResponse.object)
           setVersion(loadedVersion)
+          setSavedContent(contentResponse.content)
         }
-        if (contentResponse.version?.id !== editor.snapshot.version?.id) {
+        if (contentResponse.version?.id !== baselineVersionId) {
           setSaveState("conflict")
           setError(t("workspace.feedback.conflict"))
         }
@@ -572,7 +580,18 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
       if (!ownsRead()) {
         return
       }
-      const { kind } = normalizeAppError(loadError)
+      const { kind, status } = normalizeAppError(loadError)
+      if (bodyVersion && status && deniedWorkspaceRead(loadError)) {
+        deniedRead.current?.abort()
+        const check = new AbortController()
+        deniedRead.current = check
+        void confirmWorkspaceRestriction(book, accessToken, workspaceId, objectId, bodyVersion, status, check.signal)
+        if (ownsRead() && editor.snapshot.version?.id === baselineVersionId && editor.revision === startingRevision) {
+          setVerified(null)
+          setError(t("fileReferences.unavailable"))
+        }
+        return
+      }
       if (kind === "not_found" || kind === "forbidden") {
         if (deletionCovers(verifiedPathRef.current?.path)) await openRemainingFile()
         else showUnavailableFile(Boolean(baselineVersionId))
@@ -592,7 +611,7 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
         setIsLoading(false)
       }
     }
-  }, [accessToken, currentSessionId, editor, group, objectId, openRemainingFile, reportActionError, setContent, setError, setObject, setSavedContent, setSaveState, setVersion, showUnavailableFile, t, workspaceId])
+  }, [accessToken, book, currentSessionId, editor, group, objectId, openRemainingFile, reportActionError, setContent, setError, setObject, setSavedContent, setSaveState, setVersion, showUnavailableFile, t, workspaceId])
 
   React.useEffect(() => {
     if (loadedScopeRef.current === contentScope && dirtyRef.current) return
@@ -678,9 +697,11 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
     if (ownsView() && saved) {
       setNow(Date.now())
       if (isHistoryOpen) void loadVersions()
+    } else if (ownsView() && !saved && !editor.snapshot.object) {
+      await Promise.all([reloadAccess(), loadContent(true)])
     }
     return saved && revision === editor.revision && !editor.dirty
-  }, [accessToken, canWrite, captureScope, editor, isHistoryOpen, loadVersions])
+  }, [accessToken, canWrite, captureScope, editor, isHistoryOpen, loadVersions, reloadAccess, loadContent])
 
   const previewHistoricalVersion = React.useCallback(
     async (targetVersion: WorkspaceObjectVersion) => {

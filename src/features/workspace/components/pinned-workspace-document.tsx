@@ -11,8 +11,7 @@ import { useAuthSession } from "@/features/auth/app-session"
 import { normalizeAppError } from "@/lib/app/api-errors"
 import { workspaceDocumentPage, type WorkspaceFileReference } from "@/lib/workspace-file-reference"
 import { refreshWorkspaceDocument, workspaceDocumentAddress, type WorkspaceDocumentValue } from "../api/workspace-resource-provider"
-import { getWorkspaceAccess } from "../api/workspace-lifecycle"
-import { statWorkspaceObject } from "../api/workspace-api"
+import { confirmWorkspaceRestriction } from "../api/workspace-access-recheck"
 import { readPinnedWorkspaceBytes } from "../api/workspace-version-document"
 import { downloadBlob } from "../model/download"
 import { WorkspaceDocumentPreview } from "./workspace-document-preview"
@@ -54,27 +53,20 @@ function VersionContent({ file, source }: { file: WorkspaceFileReference; source
     }
   }), [book, workspaceId, objectId, versionId, source])
   const restrictVersion = React.useCallback((status?: number) => {
-    book.restrictResource(workspaceId, objectId, versionId)
     verification.current?.abort()
-    if (!accessToken || status === 410) return
-    // A missing or unreadable historical version alone says nothing about the current file.
+    if (!accessToken) {
+      book.restrictResource(workspaceId, objectId, versionId)
+      return
+    }
     const check = new AbortController()
     verification.current = check
-    const accessDenied = (error: unknown) => [401, 403, 404].includes(normalizeAppError(error).status ?? 0)
-    void statWorkspaceObject(accessToken, workspaceId, objectId, undefined, check.signal).catch(async error => {
-      if (check.signal.aborted || !accessDenied(error)) return
-      book.restrictResource(workspaceId, objectId)
-      try {
-        await getWorkspaceAccess(accessToken, workspaceId, check.signal)
-      } catch (workspaceError) {
-        if (!check.signal.aborted && accessDenied(workspaceError)) book.restrictResource(workspaceId)
-      }
-    })
+    void confirmWorkspaceRestriction(book, accessToken, workspaceId, objectId, versionId, status ?? 401, check.signal)
   }, [accessToken, book, objectId, versionId, workspaceId])
   const deniedStatus = value?.state === "unavailable" ? value.status ?? 401 : undefined
+  const checkedOn = value?.state === "unavailable" ? value.observation : undefined
   React.useEffect(() => {
     if (deniedStatus !== undefined) restrictVersion(deniedStatus)
-  }, [restrictVersion, deniedStatus])
+  }, [restrictVersion, deniedStatus, checkedOn])
   const onReadError = React.useCallback((error: unknown) => {
     const status = normalizeAppError(error).status
     const denied = status && [401, 403, 404, 410].includes(status)

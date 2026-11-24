@@ -98,9 +98,9 @@ export class DocumentEditors {
     return () => { this.restrictions.delete(callback) }
   }
   restrictResource(workspace: string, object?: string, version?: string) {
-    if (!version) for (const [key, editor] of this.entries) {
+    for (const [key, editor] of this.entries) {
       const [, space, id] = key.split("/")
-      if (space === workspace && (!object || object === id)) editor.restrict()
+      if (space === workspace && (!object || object === id) && (!version || editor.snapshot.version?.id === version)) editor.restrict()
     }
     for (const notify of this.restrictions) notify(workspace, object, version)
   }

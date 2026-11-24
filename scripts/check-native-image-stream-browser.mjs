@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { existsSync } from "node:fs"
 import { chromium } from "playwright-core"
 import { createServer } from "vite"
-const executablePath=["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome","/usr/bin/chromium"].find(existsSync)
+const executablePath=[process.env.CHROME_PATH,"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome","/usr/bin/google-chrome","/usr/bin/chromium"].find(path => path && existsSync(path))
 let response, ended=false
 const server=await createServer({root:process.cwd(),logLevel:"error",plugins:[{name:"stream-fixture",configureServer(server){server.middlewares.use((req,res,next)=>{
  if(new URL(req.url,"http://localhost").pathname.endsWith("/subscribe")){response=res;res.writeHead(200,{"Content-Type":"text/event-stream"});res.flushHeaders();return} next()

@@ -39,19 +39,42 @@ export async function checkDocumentAccess({ page, gateway, headers, space, conve
   await page.waitForFunction(() => document.querySelector("[data-document-markdown] img")?.naturalWidth === 2)
   const cached = await inline.getAttribute("src")
   assert.match(cached, /^blob:/)
-  const checked = page.waitForResponse(r => r.url().includes(markdown.version.id) && r.url().endsWith("/content"))
+  const checked = page.waitForResponse(r => new URL(r.url()).pathname.endsWith("/stat") && new URL(r.url()).searchParams.get("version_id") === markdown.version.id)
   await page.evaluate(() => window.dispatchEvent(new Event("focus")))
   await checked
   assert.equal(await inline.getAttribute("src"), cached, "rechecking the same Markdown keeps the authorized image bytes")
   const point = url => url.pathname.endsWith("/stat") && url.searchParams.get("object_id") === image.object_id && url.searchParams.get("version_id") === image.version_id
   // Only the image document's recheck gets 410. Previously authorized Markdown stays visible.
   const deny = route => route.fulfill({ status: 410, json: { error: "Fixed image unavailable" } })
-  await page.route(point, deny, { times: 1 })
+  await page.route(point, deny)
   await page.evaluate(address => {
     window.dispatchEvent(new CustomEvent("ineffable:workspace-document:refresh", { detail: address }))
   }, resource(img))
   await dock.locator("[data-dockkit-pane=pane2]").getByRole("button", {name: "Retry", exact: true}).waitFor()
   await page.waitForFunction(old => document.querySelector("[data-document-markdown] img")?.getAttribute("src") !== old, cached)
   assert.equal(await dock.getByRole("heading", { name: "Embedded picture" }).isVisible(), true)
+  await page.unroute(point, deny)
+  const spaceAccess = url => url.pathname.endsWith("/workspaces/" + space + "/access")
+  const stat = url => url.pathname.endsWith("/stat")
+  let workspaceChecks = 0
+  const workspaceDenied = route => route.fulfill({ status: ++workspaceChecks === 1 ? 503 : 404, json: { error: "Workspace unavailable" } })
+  const objectDenied = route => {
+    const query = new URL(route.request().url()).searchParams
+    if (query.get("object_id") === img.object || workspaceChecks >= 2)
+      return route.fulfill({ status: 404, json: { error: "Document unavailable" } })
+    return route.continue()
+  }
+  await page.route(spaceAccess, workspaceDenied)
+  await page.route(stat, objectDenied)
+  const retry = dock.locator("[data-dockkit-pane=pane2]").getByRole("button", { name: "Retry", exact: true })
+  for (const status of [503, 404]) {
+    const response = page.waitForResponse(r => spaceAccess(new URL(r.url())) && r.status() === status)
+    await retry.click()
+    await response
+  }
+  await dock.getByRole("heading", { name: "Embedded picture" }).waitFor({ state: "hidden" })
+  assert.equal(await dock.locator("[data-dockkit-tab]").filter({hasText: markdown.object.name}).count(), 0)
+  await page.unroute(stat, objectDenied)
+  await page.unroute(spaceAccess, workspaceDenied)
 }
 

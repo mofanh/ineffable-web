@@ -7,7 +7,7 @@ import { readPinnedWorkspaceDocument, type PinnedWorkspaceDocument } from "./wor
 
 export type WorkspaceDocumentValue =
   | { state: "ready"; document: PinnedWorkspaceDocument }
-  | { state: "unavailable" | "failed"; status?: number }
+  | { state: "unavailable" | "failed"; status?: number; observation?: number }
 
 declare module "@deepseek-ai/dsh-client-ui-slots" {
   interface ResourceProtocolMap { "workspace-file": WorkspaceDocumentValue }
@@ -36,14 +36,16 @@ export function registerWorkspaceDocuments(resources: Resources, getToken: () =>
         return
       }
       let generation = 0
+      let observation = 0
       let pending = true
       let wake: (() => void) | undefined
       const invalidate = () => { generation++; pending = true; wake?.() }
       const unsubscribe = book.onRestriction((workspace, object, version) => {
         if (workspace === file.workspaceId && (!object || object === file.objectId) && (!version || version === file.versionId)) invalidate()
       })
-      const onVisible = () => { if (document.visibilityState === "visible") invalidate() }
-      const onRefresh = (event: Event) => { if ((event as CustomEvent).detail === address) invalidate() }
+      const refresh = () => { observation++; invalidate() }
+      const onVisible = () => { if (document.visibilityState === "visible") refresh() }
+      const onRefresh = (event: Event) => { if ((event as CustomEvent).detail === address) refresh() }
       const onMutation = (event: Event) => {
         const change = (event as WorkspaceObjectsChangedEvent).detail
         if (change?.workspaceId === file.workspaceId) onVisible()
@@ -74,7 +76,7 @@ export function registerWorkspaceDocuments(resources: Resources, getToken: () =>
             } catch (error) {
               previous = undefined
               const status = normalizeAppError(error).status
-              value = { state: status && [401, 403, 404, 410].includes(status) ? "unavailable" : "failed", status }
+              value = { state: status && [401, 403, 404, 410].includes(status) ? "unavailable" : "failed", status, observation }
             }
           } else {
             previous = undefined

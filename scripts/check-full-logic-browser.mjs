@@ -139,7 +139,7 @@ try {
   const saved=await download;assert.deepEqual(readFileSync(await saved.path()),png)
   await page.getByRole("button",{name:"Actions for folder",exact:true}).click()
   await page.getByRole("menuitem",{name:"Duplicate",exact:true}).click()
-  await page.getByText(/cannot be duplicated/).waitFor()
+  await page.locator('[data-slot="toast-description"]').filter({ hasText: /cannot be duplicated/ }).waitFor()
   assert.equal(writes,0,"preflight must fail before creating a partial folder")
   assert.equal(textReads,0,"binary actions must never use the UTF-8 content endpoint")
   await page.close()

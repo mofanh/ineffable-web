@@ -9,9 +9,11 @@ import { isWorkspaceResourceId, parseReferenceUri, workspaceDocumentPage } from 
 import { normalizeAppError } from "@/lib/app/api-errors"
 import { statWorkspaceObject, statWorkspacePath, type WorkspaceObject } from "../api/workspace-api"
 
+import { confirmWorkspaceRestriction, deniedWorkspaceRead } from "../api/workspace-access-recheck"
 import { useDocumentBook } from "../model/document-editors"
 
-type ImageIdentity = { objectId: string; version: string }
+type ImageTarget = { objectId: string; version?: string }
+type ImageIdentity = ImageTarget & { version: string }
 
 const pixel = "data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=#"
 function sourcePath(base: string, value: string) {
@@ -27,7 +29,7 @@ function sourcePath(base: string, value: string) {
   }
   return segments.join("/")
 }
-async function describe(token: string, object: Pick<WorkspaceObject, "workspace_id" | "path">, value: string, signal: AbortSignal) {
+async function describe(token: string, object: Pick<WorkspaceObject, "workspace_id" | "path">, value: string, signal: AbortSignal, identify?: (target: ImageTarget) => void) {
   const [destination] = value.split("#")
   const pinned = parseReferenceUri(destination)
   const queryIndex = destination.indexOf("?")
@@ -37,6 +39,7 @@ async function describe(token: string, object: Pick<WorkspaceObject, "workspace_
   if (explicit?.kind === "invalid") return
   const direct = pinned || (explicit?.kind === "document" ? {workspaceId:explicit.workspace, objectId:explicit.object, versionId:explicit.version} : null)
   if (direct) {
+    if (direct.workspaceId === object.workspace_id) identify?.({ objectId: direct.objectId, version: direct.versionId })
     const found = await statWorkspaceObject(token, direct.workspaceId, direct.objectId, direct.versionId, signal)
     if (found.object.workspace_id === direct.workspaceId && found.object.id === direct.objectId && (!direct.versionId || found.version?.id === direct.versionId))
       return { object: found.object, version: direct.versionId || found.object.current_version_id, pinned: !!direct.versionId }
@@ -50,6 +53,7 @@ async function describe(token: string, object: Pick<WorkspaceObject, "workspace_
   const entry = found.object
   if (!entry || entry.workspace_id !== object.workspace_id || entry.path !== path) return
   if (versions.length) {
+    identify?.({ objectId: entry.id, version: versions[0] })
     const exact = await statWorkspaceObject(token, object.workspace_id, entry.id, versions[0], signal)
     if (exact.object.id !== entry.id || exact.object.workspace_id !== entry.workspace_id || exact.version?.id !== versions[0]) return
     return { object: entry, version: versions[0], pinned: true }
@@ -102,7 +106,7 @@ export function ResourceMarkdown({ object, content }: { object: WorkspaceObject;
     const visible = new Set<HTMLImageElement>()
     const urls = new Map<string, ImageIdentity & { url: string }>()
     const queue = new Set<string>()
-    type ImageRequest = { controller: AbortController; target?: ImageIdentity }
+    type ImageRequest = { controller: AbortController; target?: ImageTarget }
     const inFlight = new Map<string, ImageRequest>()
     const update = (value: string, next?: ImageIdentity & { url: string }) => {
       for (const [img, source] of nodes) if (source === value) {
@@ -116,8 +120,8 @@ export function ResourceMarkdown({ object, content }: { object: WorkspaceObject;
     }
     const unsubscribe = book.onRestriction((workspace, id, version) => {
       if (workspace !== origin.workspace_id) return
-      const matches = (target?: ImageIdentity) =>
-        !target || ((!id || target.objectId === id) && (!version || target.version === version))
+      const matches = (target?: ImageTarget) =>
+        !target || ((!id || target.objectId === id) && (!version || !target.version || target.version === version))
       for (const [value, request] of inFlight) if (matches(request.target)) {
         request.controller.abort()
         queue.delete(value)
@@ -134,21 +138,32 @@ export function ResourceMarkdown({ object, content }: { object: WorkspaceObject;
         queue.delete(value)
         inFlight.set(value, request)
         void (async () => {
-          const found = await describe(accessToken, origin, value, signal)
+          const found = await describe(accessToken, origin, value, signal, target => { request.target = target })
           if (!found?.version || found.object.workspace_id !== origin.workspace_id || found.object.kind !== "file") throw Error("unavailable")
           if (signal.aborted) return
-          request.target = { objectId: found.object.id, version: found.version }
+          const target = { objectId: found.object.id, version: found.version }
+          request.target = target
           const image = await getImageReference(accessToken, found.version, signal)
           if (image.workspace_id !== found.object.workspace_id || image.object_id !== found.object.id || image.version_id !== found.version) throw Error("unavailable")
           if (signal.aborted || urls.get(value)?.version === found.version) return
           const bytes = await loadImageBlob(accessToken, image, signal, true)
-          if (!signal.aborted) update(value, { ...request.target, url: URL.createObjectURL(bytes) })
-        })().catch(cause => {
+          if (!signal.aborted) update(value, { ...target, url: URL.createObjectURL(bytes) })
+        })().catch(async cause => {
           if (signal.aborted) return
+          const previous = urls.get(value)
           update(value)
-          const status = normalizeAppError(cause).status
-          if (request.target && status && [401, 403, 404, 410].includes(status))
-            book.restrictResource(origin.workspace_id, request.target.objectId, request.target.version)
+          if (!deniedWorkspaceRead(cause)) return
+          let target = request.target
+          if (!target && previous) {
+            // A relative path may have moved while its former object is still readable.
+            try { await statWorkspaceObject(accessToken, origin.workspace_id, previous.objectId, previous.version, signal); return }
+            catch (verification) {
+              if (signal.aborted || !deniedWorkspaceRead(verification)) return
+              target = previous
+              cause = verification
+            }
+          }
+          if (target) await confirmWorkspaceRestriction(book, accessToken, origin.workspace_id, target.objectId, target.version, normalizeAppError(cause).status!, controller.signal)
         }).finally(() => {
           inFlight.delete(value)
           pump()
