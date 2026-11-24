@@ -5,7 +5,7 @@ import { apply as installResources } from "@deepseek-ai/dsh-client-resources/src
 import { AppFrame } from "@deepseek-ai/dsh-client-ui-layout/src/client/AppFrame.tsx"
 import { createLayoutStore } from "@deepseek-ai/dsh-client-ui-layout/src/client/stores.ts"
 import { computeColumns, RIGHTBAR_DEFAULT_RATIO, SIDEBAR_AUTO_COLLAPSE, SIDEBAR_DEFAULT, SIDEBAR_DRAWER_BREAKPOINT, SIDEBAR_COLLAPSED } from "@deepseek-ai/dsh-client-ui-layout/src/client/columns.ts"
-import { MainSeat, RightbarSeat, SidebarSeat } from "./frame-seats"
+import { ConversationViewSeat, MainSeat, RightbarSeat, SidebarSeat } from "./frame-seats"
 import { installWorkspaceTabs } from "./workspace-tabs"
 import { i18n } from "@/lib/i18n/i18n"
 
@@ -19,6 +19,7 @@ function installFrame(ctx, slots) {
   let binding = absent
   const subscribe = listener => { listeners.add(listener); return () => listeners.delete(listener) }
   slots.installScope("session", {
+    renderArea: (scope, { children, empty }) => scope.key === undefined ? empty?.() ?? null : children,
     current: { getSnapshot: () => binding, subscribe },
     bindingSource: target => ({ getSnapshot: () => target && (target.id ?? target) === binding.key ? binding : absent, subscribe }),
   })
@@ -49,7 +50,8 @@ function installFrame(ctx, slots) {
     inject: () => ({ hooks: { foldedLandscape } }),
   }, AppFrame)
   slots.register({ name: "sidebar" }, SidebarSeat)
-  slots.register({ name: "main", key: "conversation" }, MainSeat)
+  slots.register({ name: "main", key: "conversation", children: { "conversation.view": { kind: "list", scope: "session" } } }, MainSeat)
+  for (const [order, id] of ["chat", "trajectory"].entries()) slots.register({ name: "conversation.view", id, order }, ConversationViewSeat)
   slots.register({ name: "rightbar" }, RightbarSeat)
   const root = slots.renderSlot("root", {})
   return {

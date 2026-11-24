@@ -78,7 +78,7 @@ function DshShell({ frame, tabs }: { frame: ProductFrame; tabs: WorkspaceTabs })
   const { view, setView } = useWorkbenchView()
   const { conversations, currentConversationId } = useConversationSession()
   const title = useMemo(() => conversations.find(item => item.id === currentConversationId)?.title, [conversations, currentConversationId])
-  useLayoutEffect(() => frame.selectSession(currentConversationId, title), [frame, currentConversationId, title])
+  useLayoutEffect(() => frame.selectSession(currentConversationId ?? dock.scope, title), [frame, currentConversationId, dock.scope, title])
   const setOpen = (next: boolean) => { if (next !== open) frame.toggleSidebar() }
   return <SidebarProvider compact={false} open={open} onOpenChange={setOpen} persistCookie={false} className="relative h-svh min-h-0 overflow-hidden">
     <WorkbenchContent frame={frame} dock={dock} geometry={{ width, drawer, navigationExpanded: open, columns: { sidebar: columns.sidebar, right: columns.rightbar } }} view={view} setView={setView} />

@@ -78,7 +78,7 @@ function RecordDetails({ record, accessToken, conversationId, runId, onAccessDen
   </details>
 }
 
-function RunObservationContent({ accessToken, conversationId, runId }: Props) {
+export function RunObservationContent({ accessToken, conversationId, runId }: Omit<Props, "onClose">) {
   const { t } = useTranslation()
   const [cursors, setCursors] = React.useState<(string | undefined)[]>([undefined])
   const cursor = cursors[cursors.length - 1]

@@ -1,5 +1,7 @@
 import { pendingHoldReasonKey } from "@/features/chat/model/pending-queue-presentation"
 import type { ImageReference } from "@/lib/image-reference"
+import { useConversationSession } from "@/features/auth/app-session"
+import { ConversationReferenceMenu } from "./conversation-references"
 import { WorkspaceFileMenu, type FileMenuHandle } from "./workspace-file-menu"
 import { WorkspaceFileTags } from "./workspace-file-tags"
 import { referenceMatchesImage, fileMentionAt, splitFileReferences, joinFileReferences, mergeReferences, normalizeReferencePaste, referenceUri, MAX_FILE_REFERENCES, type WorkspaceFileReference } from "@/lib/workspace-file-reference"
@@ -182,6 +184,8 @@ export function ChatComposer({
   const composing = React.useRef(false)
   const draft = React.useMemo(() => splitFileReferences(composer), [composer])
   const visibleFileReferences = draft.references.filter(ref => !attachedImages.some(image => referenceMatchesImage(ref, image)))
+  const { conversations } = useConversationSession()
+  const [referenceSource, setReferenceSource] = React.useState<"files" | "conversations">("files")
   const trigger = fileMentionAt(draft.text, cursor)
   const showFileMenu = menuScope === scope && Boolean(trigger) && Boolean(accessToken)
   const editable = !isSubmittingInput && !inputDisabledReason
@@ -273,7 +277,7 @@ export function ChatComposer({
     if (event.key === "Enter" && event.repeat) { event.preventDefault(); return }
     if (showFileMenu) {
       if (event.key === "Escape") { event.preventDefault(); setMenuScope(null); return }
-      if (menuRef.current?.keyDown(event)) { event.preventDefault(); return }
+      if (referenceSource === "files" && menuRef.current?.keyDown(event)) { event.preventDefault(); return }
       // Loading/empty menus must never accidentally submit on selection keys.
       if (event.key === "Enter" || event.key === "Tab") { event.preventDefault(); return }
     }
@@ -418,7 +422,12 @@ export function ChatComposer({
         {imageCount > 0 && !modelOptions.some((model) => model.id === selectedModelProfileId && (model.supportsVision || model.supportsAuxiliaryVision)) ? <Notice tone="warning">{t("images.visionRequired")}</Notice> : null}
         {inputDisabledReason && <Notice>{inputDisabledReason}</Notice>}
 
-        {showFileMenu && <WorkspaceFileMenu key={scope} ref={menuRef} accessToken={accessToken!} workspaces={workspaces} currentWorkspaceId={currentWorkspaceId} query={trigger?.query ?? ""} onSelect={selectReference} />}
+        {showFileMenu && trigger && <div className="flex gap-2 px-2"><Button type="button" variant={referenceSource === "files" ? "secondary" : "ghost"} size="sm" onClick={() => setReferenceSource("files")}>{t("workbench.files")}</Button><Button type="button" size="sm" variant={referenceSource === "conversations" ? "secondary" : "ghost"} onClick={() => setReferenceSource("conversations")}>{t("workbench.conversations")}</Button></div>}
+        {showFileMenu && trigger && referenceSource === "conversations" && <ConversationReferenceMenu conversations={conversations} query={trigger.query} select={(id, label) => {
+          const link = "[" + label.replace(/[\[\]\r\n]/g, " ") + "](conversation://" + id + ") "
+          addReferences([], draft.text.slice(0, trigger.start) + link + draft.text.slice(trigger.end), trigger.start + link.length)
+        }} />}
+        {showFileMenu && referenceSource === "files" && <WorkspaceFileMenu key={scope} ref={menuRef} accessToken={accessToken!} workspaces={workspaces} currentWorkspaceId={currentWorkspaceId} query={trigger?.query ?? ""} onSelect={selectReference} />}
 
         <InputGroup
           className="h-auto overflow-hidden rounded-2xl border border-border/60 bg-muted/35 shadow-sm transition-[border-color,box-shadow] focus-within:border-foreground/25 focus-within:shadow-md dark:bg-muted/50"

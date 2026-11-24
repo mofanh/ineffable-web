@@ -1,3 +1,5 @@
+import { ConversationView } from "@/app/dsh/frame-seats"
+import { ConversationTrajectory } from "./components/conversation-trajectory"
 import { pendingInputErrorKey } from "@/features/chat/model/pending-queue-presentation"
 import { acceptsRunLifecycleEvent } from "./runtime/conversation-run-reducer"
 import { removeImageFileReference } from "@/lib/workspace-file-reference"
@@ -455,6 +457,18 @@ export function GatewayChatSidebar({
     Promise.resolve()
   )
   const canInspectRun = useRunObservationAccess(accessToken,currentConversationId)
+  const dshViews = import.meta.env.VITE_WORKBENCH_PROFILE === "dsh" && workbench
+  const [trajectoryFor, setTrajectoryFor] = React.useState<string | null>(() => new URLSearchParams(window.location.search).get("view") === "trajectory" ? currentConversationId : null)
+  const [trajectoryFocus, setTrajectoryFocus] = React.useState<{ conversation: string | null; row: string } | null>(null)
+  const trajectoryOpen = dshViews && !!currentConversationId && trajectoryFor === currentConversationId
+  const pendingJump = React.useRef<string | null>(null)
+  React.useLayoutEffect(() => {
+    if (trajectoryOpen || !pendingJump.current) return
+    const key = pendingJump.current
+    pendingJump.current = null
+    const raf = requestAnimationFrame(() => rowWindowRef.current?.restoreAnchor(key, 0))
+    return () => cancelAnimationFrame(raf)
+  }, [trajectoryOpen])
   const [inspectedRun, setInspectedRun] = React.useState<{ conversationId: string; runId: string } | null>(null)
   if (inspectedRun && inspectedRun.conversationId !== currentConversationId) setInspectedRun(null)
   const [agentEvolution, setAgentEvolution] = React.useState<AgentEvolutionProjection | null>(null)
@@ -4213,6 +4227,15 @@ export function GatewayChatSidebar({
         onCollapseSidebar={toggleSidebar}
       />
 
+      {dshViews && <div role="tablist" aria-label={i18n.t("workbench.conversations")} className="flex h-9 shrink-0 items-end gap-5 border-b px-5 text-sm">
+        <button role="tab" aria-selected={!trajectoryOpen} className="h-full aria-selected:border-b-2 aria-selected:border-primary" onClick={() => setTrajectoryFor(null)}>{i18n.t("workbench.dialogue")}</button>
+        <button role="tab" disabled={!currentConversationId} aria-selected={trajectoryOpen} className="h-full aria-selected:border-b-2 aria-selected:border-primary" onClick={() => setTrajectoryFor(currentConversationId)}>{i18n.t("workbench.trajectory")}</button>
+      </div>}
+      {trajectoryOpen && <ConversationView id="trajectory"><ConversationTrajectory entries={visibleEntries.slice(-renderedEntryLimit)} focus={trajectoryFocus?.conversation === currentConversationId ? trajectoryFocus?.row : undefined} hasOlder={hasOlderEntries} loading={isLoadingOlderEntries} loadOlder={loadOlderConversationMessagesPage}
+        accessToken={accessToken} conversation={currentConversationId} inspect={canInspectRun} selectedRun={inspectedRun?.runId}
+        selectRun={id => setInspectedRun(id && currentConversationId ? { conversationId: currentConversationId, runId: id } : null)}
+        returnTo={key => { pendingJump.current = key; setTrajectoryFor(null) }} /></ConversationView>}
+      <ConversationView id="chat"><div hidden={trajectoryOpen} className={trajectoryOpen ? "hidden" : "flex min-h-0 flex-1 flex-col"}>
       <SidebarContent className={workbench ? "overflow-hidden bg-background" : "overflow-hidden bg-sidebar/50"}>
         <ChatScrollBody
           empty={renderedEntries.length === 0 && !isAwaitingVisibleResponse && !isLoadingMessages}
@@ -4321,7 +4344,8 @@ export function GatewayChatSidebar({
             compactingRunId={compactingRunId}
             accessToken={accessToken}
             onImageReference={imageDraft.addReference}
-            onInspectRun={canInspectRun ? (runId) => {
+            onInspectRun={dshViews || canInspectRun ? (runId, row) => {
+              if (dshViews) { setTrajectoryFocus({conversation: currentConversationId, row}); setTrajectoryFor(currentConversationId); return }
               if (currentConversationId) setInspectedRun({ conversationId: currentConversationId, runId })
             } : undefined}
             entries={renderedEntries}
@@ -4356,9 +4380,9 @@ export function GatewayChatSidebar({
             }
           />
         </ChatScrollBody>
-      </SidebarContent>
+      </SidebarContent></div></ConversationView>
 
-      {accessToken && inspectedRun && inspectedRun.conversationId === currentConversationId && canInspectRun && (
+      {!dshViews && accessToken && inspectedRun && inspectedRun.conversationId === currentConversationId && canInspectRun && (
         <RunObservationPanel accessToken={accessToken} conversationId={inspectedRun.conversationId} runId={inspectedRun.runId} onClose={() => setInspectedRun(null)} />
       )}
     </div>

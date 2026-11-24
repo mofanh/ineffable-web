@@ -8,12 +8,20 @@ export function SidebarSeat({ width, drawer, collapsed }: { width: number; drawe
   return <div className="group h-full min-w-0" data-collapsible={collapsed && !drawer ? "icon" : undefined} style={{ "--sidebar-width": width + "px" } as CSSProperties}>{seats?.sidebar}</div>
 }
 
-export function MainSeat() {
-  return useContext(FrameSeats)?.main
+export function MainSeat({ renderSlot }: { renderSlot: (name: string, props: {content: ReactNode}, options: {only: string}) => ReactNode }) {
+  return <ViewOutlet.Provider value={(id, content) => renderSlot("conversation.view", { content }, { only: id })}>{useContext(FrameSeats)?.main}</ViewOutlet.Provider>
 }
 
 export function RightbarSeat({ width, viewportWidth, canShow }: { width: number; viewportWidth: number; canShow: boolean }) {
   const seats = useContext(FrameSeats)
   if (!seats?.rightbar) return null
   return <div hidden={!seats.visible} className="absolute inset-y-0 right-0 z-10 flex flex-col bg-background" style={{ width: seats.fullscreen || !canShow ? viewportWidth : width }}>{seats.rightbar}</div>
+}
+
+type RenderConversationView = (id: string, content: ReactNode) => ReactNode
+const ViewOutlet = createContext<RenderConversationView | null>(null)
+export function ConversationViewSeat({ content }: { content: ReactNode }) { return content }
+export function ConversationView({ id, children }: { id: "chat" | "trajectory"; children: ReactNode }) {
+  const render = useContext(ViewOutlet)
+  return render ? render(id, children) : children
 }

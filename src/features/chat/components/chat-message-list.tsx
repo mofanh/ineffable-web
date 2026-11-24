@@ -1,6 +1,7 @@
 import { assistantAnswerText } from "../model/assistant-process"
 import { ChatProcessDisclosureProvider } from "./chat-process"
 import { splitFileReferences } from "@/lib/workspace-file-reference"
+import { ConversationReferenceText } from "./conversation-references"
 import { WorkspaceFileTags } from "./workspace-file-tags"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { copyTextToClipboard } from "@/lib/app/clipboard"
@@ -94,7 +95,7 @@ type ChatMessageListProps = {
   compactingRunId?: string | null
   accessToken?: string | null
   onImageReference?: (image: ImageReference) => void
-  onInspectRun?: (runId: string) => void
+  onInspectRun?: (runId: string, rowKey: string) => void
   entries: ChatEntry[]
   modelDisplayNames?: Record<string, string>
   sandboxDisplayNames?: Record<string, string>
@@ -390,8 +391,8 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
                           {entry.inputProgress.automation_source.summary && <span className="block line-clamp-2 text-sm text-muted-foreground">{entry.inputProgress.automation_source.summary}</span>}
                           <span className="block text-xs text-muted-foreground group-open:hidden">{t("presentation.instruction")}</span>
                         </summary>
-                        <p className="mt-3 whitespace-pre-wrap wrap-break-word">{fileDraft.text}</p>
-                      </details> : <p className="whitespace-pre-wrap wrap-break-word">{fileDraft.text}</p>}
+                        <p className="mt-3 whitespace-pre-wrap wrap-break-word">{<ConversationReferenceText text={fileDraft.text} open={onOpenConversation} />}</p>
+                      </details> : <p className="whitespace-pre-wrap wrap-break-word">{<ConversationReferenceText text={fileDraft.text} open={onOpenConversation} />}</p>}
                       <WorkspaceFileTags references={fileDraft.references.filter(ref => !entry.images?.some(image => image.version_id === ref.versionId))} />
                     </div> : null}
                   </div>
@@ -529,7 +530,7 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
                   </div>
                 ) : null}
 
-                {!showAnswerFooter && entry.runId && onInspectRun && <div className="pt-1"><Button type="button" size="sm" variant="ghost" className="text-muted-foreground" onClick={() => onInspectRun(entry.runId!)}><ListTreeIcon className="size-4" />{t("trajectory.open")}</Button></div>}
+                {!showAnswerFooter && entry.runId && onInspectRun && <div className="pt-1"><Button type="button" size="sm" variant="ghost" className="text-muted-foreground" onClick={() => onInspectRun(entry.runId!, entryKey(entry))}><ListTreeIcon className="size-4" />{t("trajectory.open")}</Button></div>}
                 {showAnswerFooter ? (
                   <div
                     className="flex min-w-0 flex-wrap items-center gap-2 pt-1 text-muted-foreground"
@@ -537,7 +538,7 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
                     data-agent-trial-verdict={showTrialVerdict || undefined}
                   >
                     <div className="flex shrink-0 items-center gap-1">
-                      {entry.runId && onInspectRun && <Button type="button" size="icon-sm" variant="ghost" className="rounded-full" aria-label={t("trajectory.open")} title={t("trajectory.open")} onClick={() => onInspectRun(entry.runId!)}><ListTreeIcon className="size-4" /></Button>}
+                      {entry.runId && onInspectRun && <Button type="button" size="icon-sm" variant="ghost" className="rounded-full" aria-label={t("trajectory.open")} title={t("trajectory.open")} onClick={() => onInspectRun(entry.runId!, entryKey(entry))}><ListTreeIcon className="size-4" /></Button>}
                       <Button
                         type="button"
                         size="icon-sm"
