@@ -1,4 +1,4 @@
-// Run with a disposable Gateway, a reachable Sandbox HTTP fixture, and two HTTPS workbench origins.
+// Use a disposable Gateway, a Sandbox HTTP fixture with a WebSocket echo at /echo, and two HTTPS workbench origins.
 import assert from "node:assert/strict"
 import { chromium } from "playwright-core"
 
@@ -47,12 +47,24 @@ try {
     const cookies = await res.headerValue("set-cookie")
     assert.match(cookies, relation === "SAME_SITE" ? /SameSite=Lax/i : /Partitioned/i)
     await page.frameLocator("iframe").getByTestId("private-preview-asset").getByText("Private asset loaded").waitFor()
-    assert.equal(page.frames().find(f => f.parentFrame())?.url(), clean)
+    const preview = page.frames().find(f => f.parentFrame())
+    assert.equal(preview?.url(), clean)
+    const socketUrl = new URL("/echo", clean)
+    socketUrl.protocol = "wss:"
+    const echo = url => new Promise((resolve, reject) => {
+      const socket = new WebSocket(url)
+      const timeout = setTimeout(() => { socket.close(); reject(new Error("Private preview WebSocket timed out")) }, 10000)
+      socket.onopen = () => socket.send("preview echo")
+      socket.onmessage = event => { clearTimeout(timeout); socket.close(); resolve(event.data) }
+      socket.onerror = () => { clearTimeout(timeout); resolve(null) }
+    })
+    assert.equal(await preview.evaluate(echo, socketUrl.href), "preview echo")
+    assert.equal(await page.evaluate(echo, socketUrl.href), null, "the embedding page is outside the preview's origin")
     const replay = await context.newPage()
     assert.equal((await replay.goto(launch)).status(), 401, "launch tickets are single-use")
     await replay.close()
     await page.close()
   }
   assert.ok((await context.request.post(api + "sandbox/exposures/" + id + "/stop", { headers })).ok())
-  console.log("Private Sandbox preview passed for same-site and cross-site frames, authenticated assets, ticket replay and foreign-account denial.")
+  console.log("Private Sandbox preview passed for same-site and cross-site frames, authenticated assets, WebSocket echo, ticket replay and foreign-account denial.")
 } finally { await browser.close() }
