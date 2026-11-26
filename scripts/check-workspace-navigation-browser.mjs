@@ -66,7 +66,7 @@ try {
         await page.setViewportSize({ width, height: 900 })
         await resource.getByRole("button", { name: "Hide resource", exact: true }).click()
         await resource.waitFor({ state: "hidden" })
-        await page.locator("[data-slot=workbench-conversation-header]").getByRole("button", { name: "Workspace", exact: true }).click()
+        await page.locator("[data-slot=workbench-conversation-header]").getByRole("button", { name: "Resources", exact: true }).click()
         await source.waitFor()
         assert.equal(page.url(), address)
         assert.equal(await page.evaluate(() => history.length), historySize)

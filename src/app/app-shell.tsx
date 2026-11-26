@@ -150,7 +150,7 @@ function WorkbenchContent({ frame, dock, geometry }: {
               {!showChat && drawer ? <SidebarTrigger data-sidebar-opener="" aria-label={t("shell.sidebar.toggle")} title={t("shell.sidebar.toggle")} /> : null}
               {!showChat ? <Button variant="ghost" size="icon-sm" onClick={() => revealChat()} aria-label={t("workbench.conversations")} title={t("workbench.conversations")}><MessageSquareTextIcon /></Button> : null}
               <div className="min-w-0 flex-1 basis-48 truncate text-sm font-medium">
-                {headerContent?.leading ?? (
+                {global ? headerContent?.leading ?? (
                   <Breadcrumb className="min-w-0 overflow-hidden">
                     <BreadcrumbList className="flex-nowrap">
                       {breadcrumbs.map((crumb, index) => (
@@ -165,7 +165,7 @@ function WorkbenchContent({ frame, dock, geometry }: {
                       ))}
                     </BreadcrumbList>
                   </Breadcrumb>
-                )}
+                ) : t("workbench.resources")}
               </div>
               {headerContent?.trailing}
               {!global && hasResource && !compact ? <Button variant="ghost" size="icon-sm" onClick={() => dock.tabs.action("setMode", resourceFocused ? "push" : "fullscreen")} aria-label={t(resourceFocused ? "workbench.split" : "workbench.focus")} title={t(resourceFocused ? "workbench.split" : "workbench.focus")}>
