@@ -425,11 +425,11 @@ const confirmed = await confirm({
 
 ## 工作台布局与页面密度
 
-- 左栏固定品牌/折叠、新对话与底部设置/账号；中部全局入口和 Workspace 根/平铺会话按 DSH 协调滚动。
+- 左栏固定品牌/折叠、新对话与底部设置/账号；中部全局入口和会话列表按 DSH 协调滚动。
   36px 浏览标题按需展开搜索（Escape 清空关闭归还焦点），会话行 32px；不把完整文件树与会话上下分区。
   Conversation 无 workspace_id，不能伪造绑定或过滤；/chat 不加载 directory。
   原文件树唯一 owner WorkspaceFilesNavigator 随权限、CRUD、分页、事件和引用迁到资源根；
-  ?path/?cursor 保留分页目录语义。AppSidebar 不订阅 presentation context，由叶子消费，开合零无关 render。
+  目录所在路径与分页游标属于资源标签。AppSidebar 不订阅 presentation context，由叶子消费，开合零无关 render。
 
 - 默认 /chat 展示中央会话；获准的 DSH 结构迁移采用 280px 左栏（拖拽 264–420px）、
   56px rail；小于 1024px 自动 rail，小于 768px 才是 modal drawer。导航呈现与内容可并排
@@ -438,18 +438,13 @@ const confirmed = await confirm({
   中屏自动 rail 仅是进入断点/新资源时的默认值，不能永久覆盖手动展开；资源不足并排时
   退出右列到同一专注面。临时展开不写桌面偏好，关闭资源不重置已明确的导航选择。
   拖拽偏好仅当前登录 session 存活，刷新重置；resize 计算夹取不回写偏好。
-- 路由显式区分 conversation/global/resource/settings；全局业务页中央显示，文件在右列或
-  专注面，设置由唯一 Shell overlay 拥有。ChatWorkbench 与唯一 RoutedSurface/Outlet 稳定
-  兄弟挂载，不按位置换父树、加 layout key 或复制 Outlet。布局切换保留精确 DOM 与草稿；
-  真正换路由仍经未保存保护，不承诺任意页面 keepalive。跨断点保留最近交互面及 portal owner。
+- 会话网址为 `/chat/:conversationId` 或 `/chat/new`，`/chat` 恢复当前会话。浏览器历史只记录会话和全局页面。右栏按用户与会话保存资源标签，打开目录、文件和固定版本时通过资源标识定位。个人空间和团队空间都是「文件」中的来源。全局业务页由 Outlet 展示，设置由 Shell overlay 拥有。跨断点保留最近交互面及 portal owner。
   资源 header 保留完整祖先 breadcrumb 和 leading/trailing；拥挤时换行，不将链接挤成零宽。
   会话只保留一条 48px 顶栏，与资源标题同轴，不叠跨列工具栏或伪造轨迹页签；标题/操作
   由唯一 runtime portal 到稳定 Shell 槽位，不移动滚动/composer owner。长标题截断保留 title，
   专注资源/全局页提供返回会话，小屏保留抽屉入口；布局切换验证精确 DOM 与操作可达。
-  顶部和侧栏新建会话统一回调到 Shell，默认收起资源并返回会话（即使已是新草稿）；
-  只隐藏同一资源/编辑器，不导航、卸载、清空未保存正文或隐式 Stop，资源入口仍可显式重开。
-  资源显隐/专注与紧凑聊天偏好按已提交 navigation key 归属，每次成功导航重置当前 owner；
-  同根重选、仅 query 变化和历史 POP 均显露目标，不能只比较 pathname 或在 Link onClick 提前显露。
+  顶部和侧栏共用新建会话操作。首条输入被接收后，草稿的资源标签转入该会话，正式地址替换草稿历史项。
+  编辑中的文件由会话内的编辑器保存草稿，关闭最后一个未保存的文件标签时确认。复制引用使用 `workspace://空间/文件/版本`。
 - 消息/输入卡共用扣除相同 scrollbar/gutter 的可用宽 A：B=clamp(680,columnWidth*.64,880)，
   M=min(B,A-64)，C=M+32（最大 912）。窄屏仍保持实际 32px 宽差、同一中心轴，不能分别夹取成等宽。
   聊天 scroll/window owner 唯一；sticky composer 与消息共用原滚动区，阅读历史不因 delta/resize 拉尾。
@@ -693,8 +688,8 @@ message identity 展示用户输入，历史慢返回不能吞掉已接收的气
   视口内；React Profiler 的 actualDuration 是 render 工作，不是 DOM commit 或 paint。
 
 团队空间归档/恢复/退出复用 Workspace 生命周期 API 与统一确认弹窗，菜单角色来自实际成员身份。
-默认侧栏只含活跃空间；团队目录 `/team-spaces?status=archived` 筛选归档，文件始终复用
-`/workspace/:workspaceId/objects/:objectId?`，保留文件下载和精确版本预览。归档仍占存储，
+会话右栏「文件」列出可访问的空间。团队目录可筛选归档空间，打开文件或指定版本进入资源标签。
+打开资源保持会话地址，支持下载与精确版本预览。归档仍占存储，
 恢复不自动重启任务，Automation 用服务端 pause_reason 展示暂停原因。异步操作冻结登录身份与路由，
 权限由后端最终裁决，不通过隐藏按钮替代。运行 npm run check:workspace-lifecycle 覆盖主交互。
 

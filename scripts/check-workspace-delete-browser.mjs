@@ -77,9 +77,13 @@ try {
       await page.goto(origin + "/scripts/workspace-delete-fixture.html")
     }
     if (unavailable) {
-      await deniedState.waitFor()
-      if (loginReturn) assert.equal(page.url(), origin + oldLink)
-      else assert.equal(await page.getByTestId("route").textContent(), "/workspace/w/objects/a")
+      if (loginReturn) {
+        await page.waitForURL(origin + "/chat/new")
+        assert.equal(await page.locator("[data-dockkit-tab]").count(), 0)
+      } else {
+        await deniedState.waitFor()
+        assert.equal(await page.getByTestId("route").textContent(), "a")
+      }
       assert.equal(refreshes, 0)
       assert.equal(await page.evaluate(() => localStorage.getItem("ineffable.auth.access_token")), "test-token")
       assert.equal(latestReads, 0)
@@ -118,9 +122,9 @@ try {
       release()
       await response
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
-      assert.equal(await page.getByTestId("route").textContent(), "/workspace/w/objects/b")
+      assert.equal(await page.getByTestId("route").textContent(), "b")
     }
-    if (scenario === "empty") await page.waitForFunction(() => document.querySelector('[data-testid="route"]').textContent === "/workspace/w/objects")
+    if (scenario === "empty") await page.waitForFunction(() => document.querySelector('[data-testid="route"]').textContent === "files")
     else if (scenario === "failure") {
       await page.getByText("lookup unavailable", { exact: true }).waitFor()
       assert.equal(await page.getByText("Content A", { exact: true }).count(), 0)
@@ -131,7 +135,7 @@ try {
       assert.equal(latestReads, 2)
     } else if (scenario.startsWith("loading-other")) {
       await deniedState.waitFor()
-      assert.equal(await page.getByTestId("route").textContent(), "/workspace/w/objects/a")
+      assert.equal(await page.getByTestId("route").textContent(), "a")
       assert.equal(latestReads, 0)
     } else if (scenario === "unrelated") {
       assert.equal(latestReads, 0)
@@ -139,8 +143,7 @@ try {
     } else await page.getByText("Content B", { exact: true }).waitFor()
     if (scenario.startsWith("loading-folder")) assert.equal(latestReads, 1)
     if (["editor", "event", "folder"].includes(scenario)) {
-      await page.getByRole("button", { name: "Back", exact: true }).click()
-      assert.equal(await page.getByTestId("route").textContent(), "/workspace/w/objects/b", "replace must remove the deleted URL from history")
+      assert.equal(await page.getByTestId("route").textContent(), "b", "deletion replaces the document in its own tab")
     }
     assert.equal(await page.getByText("private object detail", { exact: true }).count(), 0)
     assert.deepEqual(errors, [], scenario)

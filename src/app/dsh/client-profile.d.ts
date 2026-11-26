@@ -33,4 +33,4 @@ export interface WorkspaceTabs {
   discard(key: string): void
   promote(from: string, to: string): void
 }
-export function createClientProfile(): { tabs: WorkspaceTabs | null; frame: ProductFrame | null; resources: Resources; dispose(): Promise<void> }
+export function createClientProfile(): { tabs: WorkspaceTabs; frame: ProductFrame; resources: Resources; dispose(): Promise<void> }

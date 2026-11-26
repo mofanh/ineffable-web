@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
-import { Link } from "react-router-dom"
+import { PreviewDocument } from "@/features/sandbox-preview/preview-document"
+import { DocumentAnchor, OpenResource } from "./resource-actions"
 import { DockSurface, FloatLayer, dockPaneIds, type DockIntents, type DockLabels, type TabRecord } from "@deepseek-ai/dsh-client-ui-dockkit"
 import { AppDialog } from "@/components/app"
 import { Button } from "@/components/ui/button"
@@ -54,24 +55,26 @@ function DocumentPane({ tab, scope }: {tab: TabRecord; scope: string}) {
   }, [anchor, scope])
   let body
   if (target.kind === "terminal") body = <TerminalDocument key={tab.contentId} environment={target.environment} session={target.session} />
+  else if (target.kind === "preview") body = <PreviewDocument key={tab.contentId} exposure={target.exposure} />
   else if (target.kind === "child") body = <ChildDocument key={tab.contentId} conversation={target.conversation} agent={target.agent} />
   else if (target.kind === "locations") body = <FileLocations />
   else if (target.kind === "machine") body = <MachineFiles key={tab.contentId} target={target} />
   else if (target.kind === "invalid") body = <p role="status" className="p-4">{t("fileReferences.unavailable")}</p>
   else if (target.kind === "document" && target.version)
     body = <PinnedWorkspaceDocumentView file={{ workspaceId: target.workspace, objectId: target.object, versionId: target.version, label: "" }} />
-  else body = <LiveDocument workspaceId={target.workspace} objectId={target.kind === "document" ? target.object : undefined} directoryParams={directory} />
+  else body = <LiveDocument tabId={tab.id} workspaceId={target.workspace} objectId={target.kind === "document" ? target.object : undefined} directoryParams={directory} />
   return <div className="flex h-full min-h-0 flex-col">
     {(headerContent || target.kind === "workspace") && <header className="flex min-h-9 items-center gap-2 border-b px-2">
-      <Link className="shrink-0 text-sm underline" to="/files">{t("workbench.files")}</Link><div className="min-w-0 flex-1 truncate">{headerContent?.leading}</div>{headerContent?.trailing}
+      <OpenResource className="shrink-0 text-sm underline" target={{ kind: "locations" }}>{t("workbench.files")}</OpenResource><nav className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden">{headerContent?.leading ?? headerContent?.breadcrumbs?.map((crumb, index, crumbs) =>
+        index + 1 < crumbs.length && crumb.open ? <button key={index} type="button" className="truncate text-sm underline" onClick={crumb.open}>{crumb.label}</button> : <span key={index} className="truncate text-sm">{crumb.label}</span>)}</nav>{headerContent?.trailing}
     </header>}
-    <div ref={scroll} className="min-h-0 flex-1 overflow-auto"><div className="min-h-full"><Suspense fallback={<RouteLoading />}>{body}</Suspense></div></div>
+    <div ref={scroll} className="min-h-0 flex-1 overflow-auto"><div className={target.kind === "preview" ? "h-full" : "min-h-full"}><Suspense fallback={<RouteLoading />}>{body}</Suspense></div></div>
   </div>
 }
 
 export function ResourceDock({ navigation }: { navigation: ResourceNavigation }) {
   const { t } = useTranslation()
-  const { tabs, layout, scope, syncUrl } = navigation
+  const { tabs, layout, scope, anchor } = navigation
   const book = useDocumentBook()
   const { accessToken } = useAuthSession()
   const [closing, setClosing] = useState<{scope: string; id: string; editor: string} | null>(null)
@@ -85,14 +88,14 @@ export function ResourceDock({ navigation }: { navigation: ResourceNavigation })
     if (liveScope.current !== scope) return
     tabs.close(id)
     if (key) book.close(key)
-    setClosing(null); syncUrl(true)
-  }, [scope, tabs, book, syncUrl])
+    setClosing(null)
+  }, [scope, tabs, book])
   const intents = useMemo<DockIntents>(() => {
-    const commit = (name: string, ...args: unknown[]) => { tabs.action(name, ...args); syncUrl(true) }
+    const commit = (name: string, ...args: unknown[]) => tabs.action(name, ...args)
     return {
-      focusTab: id => { tabs.action("focusTab",id);syncUrl(false) }, focusPane: id => commit("focusPane", id),
+      focusTab: id => commit("focusTab", id), focusPane: id => commit("focusPane", id),
       splitPane: id => commit("splitPane", id),
-      addTab: paneId => { tabs.open("sidebar://files", { paneId }); syncUrl(false) },
+      addTab: paneId => tabs.open("sidebar://files", { paneId }),
       closeTab: id => {
         const items = tabs.getSnapshot()?.tabs
         const tab = items?.[id]
@@ -107,14 +110,14 @@ export function ResourceDock({ navigation }: { navigation: ResourceNavigation })
       dropTab: (id, pane, zone) => commit("dropTab", id, pane, zone), moveFloat: (id, x, y) => tabs.action("moveFloat", id, x, y),
       resizeFloat: (id, rect) => tabs.action("resizeFloat", id, rect), resizeSplit: (id, sizes) => tabs.action("resizeSplit", id, sizes),
     }
-  }, [tabs, syncUrl, book, scope, closeOne, documentKey])
+  }, [tabs, book, scope, closeOne, documentKey])
   const labels: DockLabels = {
     emptyPane: t("workbench.files"), addTab: t("workbench.addTab"), closeTab: t("workbench.closeTab"),
     splitPane: t("workbench.compare"), splitPaneNarrow: t("workbench.tooNarrow"), splitPaneDisabled: t("workbench.twoPanes"),
     dockFloat: t("workbench.dock"), closeFloat: t("workbench.closeTab"),
     dropZone: { left: t("workbench.left"), right: t("workbench.right"), center: t("workbench.dock"), top: t("workbench.top"), bottom: t("workbench.bottom") },
   }
-  const renderTab = useCallback((tab: TabRecord) => <AppHeaderProvider key={scope + tab.id + tab.contentId}><DocumentScope.Provider value={scope}><DocumentTitle.Provider value={name => tabs.title(scope, tab.id, name)}><DocumentPane scope={scope} tab={tab} /></DocumentTitle.Provider></DocumentScope.Provider></AppHeaderProvider>, [scope, tabs])
+  const renderTab = useCallback((tab: TabRecord) => <AppHeaderProvider key={scope + tab.id + tab.contentId}><DocumentScope.Provider value={scope}><DocumentTitle.Provider value={name => tabs.title(scope, tab.id, name)}><DocumentAnchor.Provider value={anchor?.scope === scope && anchor.address === tab.contentId ? anchor : null}><DocumentPane scope={scope} tab={tab} /></DocumentAnchor.Provider></DocumentTitle.Provider></DocumentScope.Provider></AppHeaderProvider>, [scope, tabs, anchor])
   const renderTabTitle = (tab: TabRecord) => {
     const target = targetOf(tab.contentId)
     if (target.kind === "document" && tab.title === t("workbench.files")) return <span title={tab.contentId}>{target.object.slice(0, 8)}{target.version && " · " + target.version.slice(0, 6)}</span>

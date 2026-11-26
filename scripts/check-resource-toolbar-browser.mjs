@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { existsSync } from "node:fs"
 import { chromium } from "playwright-core"
 import { createServer } from "vite"
-import { installShellFixture, workspace, apiRequests } from "./shell-performance-fixture.mjs"
+import { openWorkspaceRoot, installShellFixture, workspace, apiRequests } from "./shell-performance-fixture.mjs"
 
 const executablePath = [process.env.CHROME_PATH, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/google-chrome", "/usr/bin/chromium"].find(path => path && existsSync(path))
 assert.ok(executablePath, "Chrome is required")
@@ -18,12 +18,12 @@ try {
       localStorage.setItem("ineffable.ui.language", language)
       localStorage.setItem("theme", theme)
     }, { language, theme })
-    const object = { id: `${workspace}-99`, workspace_id: workspace, kind: "file", name: "File 99.md", path: "notes/File 99.md", mime_type: "text/markdown", current_version_id: "version" }
+    const object = { id: "20000000-0000-4000-8000-000000000101", workspace_id: workspace, kind: "file", name: "File 99.md", path: "notes/File 99.md", mime_type: "text/markdown", current_version_id: "version" }
     const version = { id: object.current_version_id, object_id: object.id, version_no: 1, size_bytes: 8, mime_type: object.mime_type }
     await page.route(url => url.pathname === "/gateway/v1/workspace-objects/" + object.id, route => route.fulfill({ json: { object: object, version } }))
     await page.route(url => url.pathname === "/gateway/v1/workspace-object-versions/" + version.id + "/content", route => route.fulfill({ json: { object: object, version, content: "ORIGINAL" } }))
     await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/chat`)
-    await page.locator(`[data-slot="workspace-navigation"] a[href="/workspace/${workspace}/objects"]`).click()
+    await openWorkspaceRoot(page)
     await page.locator('[data-slot="resource-workbench"]').getByRole("button", { name: "File 99.md", exact: true }).first().click()
     const resource = page.locator('[data-slot="resource-workbench"]')
     const labels = await page.evaluate(async () => {
@@ -34,8 +34,12 @@ try {
     const editor = resource.locator('.cm-content[contenteditable="true"]').first()
     await editor.fill("UNSAVED_RESOURCE_TOOLBAR")
     const identity = await editor.elementHandle()
-    await page.getByRole("separator", { name: labels.resize, exact: true }).focus()
-    await page.keyboard.press("Home")
+    const handle = await page.locator('[data-side="rightbar"]').boundingBox()
+    await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(1400, handle.y + handle.height / 2, { steps: 8 })
+    await page.mouse.up()
+    await page.waitForFunction(() => Math.round(document.querySelector('[data-slot="resource-workbench"]').getBoundingClientRect().width) === 300)
     assert.equal(Math.round((await resource.boundingBox()).width), 300)
     for (const width of [1440, 1024, 390, 320, 1440]) {
       await page.setViewportSize({ width, height: 900 })

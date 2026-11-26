@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Contribution } from "@/app/dsh/frame-seats"
-import { fileAddress, type FileTarget } from "@/app/dsh/resource-address"
+import { type FileTarget } from "@/app/dsh/resource-address"
 import type { ResourceNavigation } from "@/app/dsh/use-resource-navigation"
 import { useAuthSession, useConversationSession } from "@/features/auth/app-session"
 import { requestApiJson } from "@/lib/api/base-client"
@@ -125,8 +125,7 @@ function Contents({
     }
   }, [accessToken, conversation, expanded])
   function open(target: FileTarget) {
-    navigation.tabs.open(fileAddress(target))
-    navigation.syncUrl(true)
+    navigation.openResource(target)
     close()
   }
   async function more(group: Group) {

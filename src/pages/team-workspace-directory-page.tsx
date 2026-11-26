@@ -1,3 +1,4 @@
+import { OpenResource } from "@/app/dsh/resource-actions"
 import * as React from "react"
 import { Link, useSearchParams } from "react-router-dom"
 import { useTranslation } from "react-i18next"
@@ -23,7 +24,7 @@ export default function TeamWorkspaceDirectoryPage() {
     {resource.error && resource.data && <p role="alert" className="text-sm text-destructive">{resource.error.message}</p>}
     <DataState state={resource.state} error={resource.error} onRetry={resource.reload} empty={resource.data?.entries.length === 0} emptyTitle={t(status === "archived" ? "workspaceLifecycle.empty" : "sidebar.sections.emptyTeam")}>
       <div className="divide-y rounded-xl border">{resource.data?.entries.map(({workspace, role}) => <div key={workspace.id} className="flex flex-wrap items-center gap-3 px-4 py-3">
-        <Link to={`/workspace/${workspace.id}/objects`} className="min-w-0 flex-1 break-words font-medium hover:underline">{workspace.name}</Link>
+        <OpenResource target={{ kind: "workspace", workspace: workspace.id, path: "" }} className="min-w-0 flex-1 break-words font-medium hover:underline">{workspace.name}</OpenResource>
         <span className="text-xs text-muted-foreground">{t(`team.role.${role}`)}</span>
         {workspace.status === "suspended" && <span className="text-xs text-muted-foreground">{t("interaction.suspendedSpace")}</span>}
       </div>)}</div>

@@ -1,3 +1,4 @@
+import { openVersion } from "./workbench-resource-browser.mjs"
 // Uses two disposable accounts, creates version history and sends one ordinary model request.
 import assert from "node:assert/strict"
 import { existsSync } from "node:fs"
@@ -35,7 +36,7 @@ async function readNextEvent(base, headers, conversationId, runId, afterSeq) {
   const close = new AbortController()
   const timer = setTimeout(() => close.abort(), 8000)
   try {
-    const response = await fetch(base + "/workbench/v1/session/follow?" + params, { headers: { ...headers, accept: "text/event-stream" }, signal: close.signal })
+    const response = await fetch(base + "/gateway/v1/conversations/subscribe?" + params, { headers: { ...headers, accept: "text/event-stream" }, signal: close.signal })
     assert.equal(response.status, 200)
     const stream = response.body.getReader()
     const decoder = new TextDecoder()
@@ -87,7 +88,8 @@ async function checkVersionHistory(owner, other, workspaceId, objectId, initialV
     const url = new URL(request.url())
     if (url.origin + url.pathname === historyUrl) historyRequests.push(url.searchParams)
   })
-  await page.goto(base + "/workspace/" + workspaceId + "/objects/" + objectId)
+  await openVersion(page, workspaceId, objectId, current.id)
+  await page.getByRole("button", { name: /open current/i }).click()
   await page.getByRole("button", { name: "File actions", exact: true }).click()
   assert.ok(historyRequests.every(params => params.get("limit") === "1"), "Cold open read an unbounded history")
   await page.getByRole("menuitem", { name: "Version history", exact: true }).click()
@@ -106,17 +108,19 @@ async function checkVersionHistory(owner, other, workspaceId, objectId, initialV
   assert.equal(await history.getByText("v2", { exact: true }).count(), 1)
   assert.equal(await history.getByRole("button", { name: "Load more" }).count(), 0)
   assert.ok(historyRequests.some(params => params.get("limit") === "30" && params.has("cursor")))
-  const legacy = await (await page.request.get(historyUrl, { headers })).json()
-  assert.equal(legacy.versions.length, historySize + 1)
-  assert.equal(Object.hasOwn(legacy, "next_cursor"), false)
+  const defaultPage = await (await page.request.get(historyUrl, { headers })).json()
+  assert.equal(defaultPage.versions.length, 30)
+  assert.equal(defaultPage.versions[0].version_no, historySize + 1)
+  assert.ok(defaultPage.next_cursor)
+  const conversationUrl = page.url()
   await page.evaluate(() => { window.workbenchHistoryVisit = true })
-  await history.getByRole("link", { name: "Open referenced version" }).click()
+  await history.getByRole("button", { name: "Open referenced version" }).click()
   await page.getByRole("heading", { name: originalText, exact: true }).waitFor()
-  assert.equal(new URL(page.url()).searchParams.get("version"), legacy.versions.at(-1).id)
+  assert.equal(page.url(), conversationUrl)
   assert.ok(await page.evaluate(() => window.workbenchHistoryVisit), "History opened a second browser document")
-  await page.goBack()
+  await page.getByRole("button", { name: /open current/i }).click()
   await page.getByText("Revision " + (historySize + 1), { exact: true }).first().waitFor()
-  assert.equal(new URL(page.url()).searchParams.get("version"), null)
+  assert.equal(page.url(), conversationUrl)
   const denied = await other.page.request.get(historyUrl + "?limit=1", { headers: other.headers })
   assert.equal(denied.status(), 404)
 }
@@ -166,7 +170,7 @@ async function checkHistoricalImage(owner, other, workspaceId) {
     headers, data: { expected_version_id: image.version_id, mime_type: "text/markdown", content: "# Replaced image" },
   })
   assert.ok(replace.ok(), "Replacing the image with text returned " + replace.status())
-  await page.goto(base + "/workspace/" + workspaceId + "/objects/" + image.object_id + "?version=" + image.version_id)
+  await openVersion(page, workspaceId, image.object_id, image.version_id)
   const sampled = await checkDisplayedImage(page, await thumbnail.body())
   assert.notDeepEqual(sampled.slice(0, 4), sampled.slice(4))
   const download = page.waitForEvent("download")
@@ -185,21 +189,20 @@ async function checkPublishedFile({ page, headers }, conversationId) {
   }
   const query = new URLSearchParams({ conversation_id: conversationId })
   const { title } = await (await get("/gateway/v1/conversations/get?" + query)).json()
-  const { messages } = await (await get("/workbench/v1/session/history?" + query)).json()
+  const { messages } = await (await get("/gateway/v1/conversations/messages?" + query)).json()
   const change = messages.filter(m => m.role === "tool" && m.metadata_json?.settlement_status === "succeeded")
     .flatMap(m => m.metadata_json.workspace_changes ?? []).findLast(row => row.action === "write_file" && row.write_base?.kind === "version")
   assert.ok(change, "The specified conversation must contain a committed replacement")
-  const pagePath = "/workspace/" + change.workspace_id + "/objects/" + change.object_id
   await page.goto(base + "/chat")
   await page.getByRole("navigation", { name: "Conversations", exact: true }).getByText(title, { exact: true }).click()
-  const written = page.locator(`a[href="${pagePath}?version=${change.version_id}"]`).first()
-  await written.waitFor()
   const name = change.path.split("/").at(-1)
+  const written = page.locator("[data-slot=chat-workbench]").getByRole("button").filter({ hasText: name }).first()
+  await written.waitFor()
   for (const previous of [true, false]) {
     const versionId = previous ? change.write_base.version_id : change.version_id
     if (previous) {
       await written.locator("..").getByRole("button", { name: "File details: " + name }).click()
-      await page.getByRole("link", { name: "Open the version before this write" }).click()
+      await page.getByRole("button", { name: "Open the version before this write" }).click()
     } else {
       await written.click()
     }
@@ -213,8 +216,7 @@ async function checkPublishedFile({ page, headers }, conversationId) {
       const thumbnail = await get("/gateway/v1/workspace-object-versions/" + versionId + "/image-preview")
       await checkDisplayedImage(page, await thumbnail.body())
     }
-    assert.equal(new URL(page.url()).searchParams.get("version"), versionId)
-    await page.goBack()
+    assert.equal(new URL(page.url()).pathname, "/chat/" + conversationId)
   }
   console.log("Publication history passed: the chat card opens both the committed file and its actual predecessor.")
 }
@@ -243,10 +245,9 @@ try {
   } })
   assert.ok(save.ok(), "File update failed: " + save.status())
   const { version: v2 } = await save.json()
-  const url = base + "/workspace/" + w + "/objects/" + object.id + "?version="
   const reads = []
-  page.on("response", r => { if (r.url().includes("/workbench/v1/workspace/")) reads.push(new URL(r.url())) })
-  await page.goto(url + v1.id)
+  page.on("response", r => { if (r.request().method() === "GET" && /\/(workbench\/v1\/workspace\/|gateway\/v1\/workspace-object(?:s|-versions)\/)/.test(r.url())) reads.push(new URL(r.url())) })
+  await openVersion(page, w, object.id, v1.id)
   await page.getByRole("heading", { name: text1, exact: true }).waitFor()
   const downloading = page.waitForEvent("download")
   await page.getByRole("button", { name: "Download file" }).click()
@@ -257,25 +258,25 @@ try {
   await page.reload()
   await page.getByRole("heading", { name: text1, exact: true }).waitFor()
   assert.ok(reads.some(u => u.pathname.endsWith("/content")))
-  assert.ok(reads.every(u => u.searchParams.get("version_id") === v1.id), "A read escaped the selected version")
-  await page.goto(url + v2.id)
+  assert.ok(reads.every(u => (u.searchParams.get("version_id") ?? u.pathname.split("/workspace-object-versions/")[1]?.split("/")[0]) === v1.id), "A read escaped the selected version")
+  await openVersion(page, w, object.id, v2.id)
   await page.getByRole("heading", { name: text2, exact: true }).waitFor()
-  const denied = other.page.waitForResponse(r => new URL(r.url()).pathname === "/workbench/v1/workspace/stat")
-  await other.page.goto(url + v1.id)
+  const denied = other.page.waitForResponse(r => ["/workbench/v1/workspace/stat", "/gateway/v1/workspace-objects/" + object.id].includes(new URL(r.url()).pathname))
+  await openVersion(other.page, w, object.id, v1.id)
   assert.equal((await denied).status(), 404)
   await other.page.getByText("File reference is unavailable or access was denied").waitFor()
 
   await checkVersionHistory(owner, other, w, object.id, v2, text1)
   await checkHistoricalImage(owner, other, w)
   await page.goto(base + "/chat")
-  await page.getByRole("button", { name: "New session", exact: true }).last().click()
+  await page.locator('button:has([data-icon="dsw-icon-new-chat-outline-medium"])').first().click()
   const prompt = "Reply briefly to this integration check. " + mark
   await page.locator('[data-slot="chat-workbench"] textarea').first().fill(prompt)
-  const submitted = page.waitForRequest(r => new URL(r.url()).pathname === "/workbench/v1/session/prompt")
+  const submitted = page.waitForRequest(r => ["/gateway/v1/conversations/send", "/workbench/v1/session/prompt"].includes(new URL(r.url()).pathname))
   await page.getByRole("button", { name: "Send", exact: true }).click()
   const payload = (await submitted).postDataJSON()
   const cid = payload.conversation_id
-  const historyPath = "/workbench/v1/session/history?conversation_id=" + encodeURIComponent(cid)
+  const historyPath = "/gateway/v1/conversations/messages?conversation_id=" + encodeURIComponent(cid)
   let answer
   const deadline = Date.now() + 90000
   while (Date.now() < deadline) {

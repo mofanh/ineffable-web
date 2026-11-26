@@ -715,8 +715,8 @@ const oldVersion = "ff20b8bf-37ac-4b45-a10c-2a1614b08a8c"
 function legacyReference(version) {
   return workspaceResultReference({ ...rawPublication, output: JSON.stringify({ workspace_id: oldWorkspace, object_id: oldObject, path: "notes.md", version_id: version }) })
 }
-assert.deepEqual(legacyReference(null), { href: `/workspace/${oldWorkspace}/objects/${oldObject}`, pinned: false })
-assert.deepEqual(legacyReference(oldVersion), { href: `/workspace/${oldWorkspace}/objects/${oldObject}?version=${oldVersion}`, pinned: true })
+assert.deepEqual(legacyReference(null), { workspaceId: oldWorkspace, objectId: oldObject, versionId: undefined, pinned: false })
+assert.deepEqual(legacyReference(oldVersion), { workspaceId: oldWorkspace, objectId: oldObject, versionId: oldVersion, pinned: true })
 assert.equal(legacyReference("invalid"), null)
 const recordedChanges = [
   { action: "write_file", workspace_id: "workspace-1", object_id: "object-1", version_id: "version-1",

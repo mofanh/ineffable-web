@@ -1,5 +1,6 @@
 import { InspectToolCall } from "./tool-trajectory-link"
-import { DockActions } from "@/app/dsh/resource-actions"
+import { documentTarget } from "@/app/dsh/resource-address"
+import { OpenResource, DockActions } from "@/app/dsh/resource-actions"
 import { ChatProcessNodes } from "./chat-process-nodes"
 import { AgentReportStep } from "./agent-report-step"
 import type { AgentReport } from "../model/input-progress"
@@ -12,7 +13,6 @@ import type { ImageReference } from "@/lib/image-reference"
 import * as React from "react"
 import { useTranslation } from "react-i18next"
 import MarkdownIt from "markdown-it"
-import { Link } from "react-router-dom"
 
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -48,7 +48,6 @@ import { parseLeadingJsonObject } from "@/features/chat/model/leading-json-objec
 import { IncrementalMarkdownProjector } from "@/features/chat/runtime/incremental-markdown"
 import {
   WORKSPACE_WEB_PLUGIN_ID,
-  workspaceArtifactHref,
   workspaceResultReference,
   type WorkspaceArtifactReference,
 } from "@/features/chat/runtime/workspace-artifacts"
@@ -145,8 +144,8 @@ const WorkspaceArtifactCard = React.memo(function WorkspaceArtifactCard({
   const size = formatArtifactSize(artifact.sizeBytes)
   return (
     <div className="flex min-w-0 items-center gap-1">
-      <Link
-        to={workspaceArtifactHref(artifact)}
+      <OpenResource
+        target={documentTarget(artifact)}
         className="group flex flex-1 min-w-0 items-center gap-2.5 rounded-lg border border-border/65 bg-muted/20 px-2.5 py-2 transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         <FileIcon className="size-4 flex-none text-foreground/45" />
@@ -159,7 +158,7 @@ const WorkspaceArtifactCard = React.memo(function WorkspaceArtifactCard({
           </span>
         </span>
         <ExternalLinkIcon className="size-3.5 flex-none text-foreground/35 group-hover:text-foreground/60" />
-      </Link>
+      </OpenResource>
       <Popover><PopoverTrigger asChild><Button variant="ghost" size="icon-sm" aria-label={`${i18n.t("presentation.fileDetails")}: ${title}`}><InfoIcon className="size-3.5" /></Button></PopoverTrigger>
         <PopoverContent align="end" className="w-72 max-w-[calc(100vw-2rem)] space-y-2 p-3 text-xs wrap-anywhere">
           <p>{i18n.t("presentation.fileType")}: {artifact.mimeType}</p>
@@ -171,9 +170,9 @@ const WorkspaceArtifactCard = React.memo(function WorkspaceArtifactCard({
             actions.compare({...doc,version:artifact.writeBase.versionId},{...doc,version:artifact.versionId})
           }}>{i18n.t("workbench.compare")}</Button>}
           {artifact.writeBase?.kind === "version" && (
-            <Link className="underline" to={workspaceArtifactHref({ ...artifact, versionId: artifact.writeBase.versionId })}>
+            <OpenResource className="underline" target={documentTarget({ ...artifact, versionId: artifact.writeBase.versionId })}>
               {i18n.t("chat.agent.openPreviousVersion")}
-            </Link>
+            </OpenResource>
           )}
         </PopoverContent>
       </Popover>
@@ -235,6 +234,7 @@ markdownIt.renderer.rules.link_open = (tokens, index, options, _env, self) => {
   const href = tokens[index].attrGet("href")
   const exposureId = href ? sandboxPreviewExposureIdFromUrl(href) : null
   if (exposureId) {
+    tokens[index].attrSet("data-preview-exposure", exposureId)
     tokens[index].attrSet("href", sandboxPreviewLaunchPath(exposureId))
     tokens[index].attrSet("target", "_blank")
     tokens[index].attrSet("rel", "noopener noreferrer")
@@ -345,24 +345,31 @@ function ProjectedMarkdownContent({
     () => projector.project(content, !streaming),
     [content, projector, streaming]
   )
-  const handleCodeCopy = React.useCallback(
+  const actions = React.useContext(DockActions)
+  const handleMarkdownClick = React.useCallback(
     (event: React.MouseEvent<HTMLDivElement>) => {
       const target = event.target
       if (!(target instanceof Element)) return
+      const preview = target.closest<HTMLElement>("[data-preview-exposure]")?.dataset.previewExposure
+      if (actions && preview && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+        event.preventDefault()
+        actions.openResource({ kind: "preview", exposure: preview })
+        return
+      }
       const button = target.closest<HTMLButtonElement>("[data-copy-code]")
       if (!button) return
       const code = button.closest(".chat-code-block")?.querySelector("code")
       if (!code?.textContent) return
       void copyTextToClipboard(code.textContent)
     },
-    []
+    [actions]
   )
 
   return (
     <div
       className={cn("chat-markdown", className)}
       data-streaming={streaming || undefined}
-      onClick={handleCodeCopy}
+      onClick={handleMarkdownClick}
     >
       {segments.map((segment) => (
         <MarkdownFragment
@@ -771,6 +778,7 @@ function formatSandboxPreviewExpiry(value: string) {
 }
 
 function SandboxPreviewResultCard({ result }: { result: SandboxPreviewResult }) {
+  const actions = React.useContext(DockActions)
   const expiresAt = formatSandboxPreviewExpiry(result.expiresAt)
   const isActive = result.status.toLowerCase() === "active"
 
@@ -810,6 +818,12 @@ function SandboxPreviewResultCard({ result }: { result: SandboxPreviewResult }) 
         {isActive ? (
           <Button asChild size="sm">
             <a
+              onClick={event => {
+                if (actions && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+                  event.preventDefault()
+                  actions.openResource({ kind: "preview", exposure: result.exposureId })
+                }
+              }}
               href={sandboxPreviewLaunchPath(result.exposureId)}
               target="_blank"
               rel="noopener noreferrer"
@@ -950,9 +964,9 @@ export const ToolCallCard = React.memo(function ToolCallCard({
           ) : null}
         </div>
       ) : null}
-      {fileReference && <Link className="text-xs underline" to={fileReference.href}>
+      {fileReference && <OpenResource className="text-xs underline" target={documentTarget(fileReference)}>
         {i18n.t(fileReference.pinned ? "chat.agent.openReferencedVersion" : "chat.agent.openCurrentVersion")}
-      </Link>}
+      </OpenResource>}
     </ToolCallShell>
   )
 })

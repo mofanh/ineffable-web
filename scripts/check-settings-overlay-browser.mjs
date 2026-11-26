@@ -5,7 +5,8 @@ import { join } from "node:path"
 import { chromium } from "playwright-core"
 import { createServer, preview } from "vite"
 import { resources } from "../src/lib/i18n/resources.ts"
-import { installShellFixture, workspace, apiRequests } from "./shell-performance-fixture.mjs"
+import { openSettings } from "./workbench-resource-browser.mjs"
+import { openWorkspaceRoot, installShellFixture, workspace, apiRequests } from "./shell-performance-fixture.mjs"
 
 const executablePath = [process.env.CHROME_PATH, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/google-chrome", "/usr/bin/chromium"].find(path => path && existsSync(path))
 assert.ok(executablePath, "Chrome is required")
@@ -32,12 +33,12 @@ try {
       localStorage.setItem("ineffable.ui.language", language)
       localStorage.setItem("theme", theme)
     }, { language, theme })
-    const object = { id: `${workspace}-99`, workspace_id: workspace, kind: "file", name: "File 99.md", path: "File 99.md", mime_type: "text/markdown", current_version_id: "version" }
+    const object = { id: "20000000-0000-4000-8000-000000000101", workspace_id: workspace, kind: "file", name: "File 99.md", path: "File 99.md", mime_type: "text/markdown", current_version_id: "version" }
     const version = { id: object.current_version_id, object_id: object.id, version_no: 1, size_bytes: 8, mime_type: object.mime_type }
     await page.route(url => url.pathname === "/gateway/v1/workspace-objects/" + object.id, route => route.fulfill({ json: { object: object, version } }))
     await page.route(url => url.pathname === "/gateway/v1/workspace-object-versions/" + version.id + "/content", route => route.fulfill({ json: { object: object, version, content: "ORIGINAL" } }))
     await page.goto(`${origin}/chat`)
-    await page.locator(`[data-slot="workspace-navigation"] a[href="/workspace/${workspace}/objects"]`).click()
+    await openWorkspaceRoot(page)
     await page.locator('[data-slot="resource-workbench"]').getByRole("button", { name: "File 99.md", exact: true }).first().click()
     const labels = Object.fromEntries(Object.entries({ settings: "interaction.settings", general: "interaction.general", edit: "workspace.actions.edit", cancel: "common.cancel", close: "common.close", unsaved: "interaction.unsavedTitle", discard: "workspace.actions.discard", appearance: "theme.appearance", dark: "theme.dark", light: "theme.light", system: "theme.system" }).map(([key, path]) => [key, path.split(".").reduce((value, segment) => value[segment], resources[language].translation)]))
     const resource = page.locator('[data-slot="resource-workbench"]')
@@ -49,8 +50,8 @@ try {
     await editor.fill("KEEP_SETTINGS_DIRTY_EDITOR")
     const editorIdentity = await editor.elementHandle()
     const path = page.url(), historyLength = await page.evaluate(() => history.length)
-    const trigger = page.locator('[data-slot="sidebar-footer"]').getByRole("button", { name: labels.settings, exact: true })
-    await trigger.click()
+    const trigger = page.getByRole("button", { name: "Fixture owner", exact: true })
+    await openSettings(page, "Fixture owner", labels.settings)
     const overlay = page.locator('[data-slot="settings-overlay"]')
     await overlay.waitFor()
     assert.equal(page.url(), path)
@@ -112,7 +113,7 @@ try {
     await overlay.waitFor({ state: "hidden" })
     await page.waitForFunction(node => node === document.activeElement, await trigger.elementHandle())
     assert.equal(page.url(), path)
-    await trigger.click()
+    await openSettings(page, "Fixture owner", labels.settings)
     await overlay.waitFor()
     // Use an actionable backdrop click, not a raw input before Radix's new
     // dismissable-layer effect has installed its document pointer listener.
@@ -120,37 +121,23 @@ try {
     await overlay.waitFor({ state: "hidden" })
     await page.waitForFunction(node => node === document.activeElement, await trigger.elementHandle())
     assert.equal(page.url(), path)
-    await trigger.click()
+    await openSettings(page, "Fixture owner", labels.settings)
     await overlay.waitFor()
     await overlay.locator('a[href="/channels"]').click()
-    const guard = page.getByRole("dialog", { name: labels.unsaved, exact: true })
-    await guard.waitFor()
-    await guard.getByRole("button", { name: labels.cancel, exact: true }).click()
-    await guard.waitFor({ state: "hidden" })
-    await overlay.waitFor()
-    assert.equal(page.url(), path)
-    assert.ok(await editorIdentity.evaluate(node => node.isConnected && node.textContent.includes("KEEP_SETTINGS_DIRTY_EDITOR")))
-    // The dirty guard must paint above, not underneath, the already-open modal.
-    await overlay.locator('a[href="/channels"]').click()
-    await guard.waitFor()
-    await guard.getByRole("button", { name: labels.discard, exact: true }).click()
-    await page.waitForURL(`${origin}/channels`)
+    await page.waitForURL(origin + "/channels")
     await overlay.waitFor({ state: "hidden" })
     await page.getByRole("button", { name: language === "zh-CN" ? "会话" : "Conversations", exact: true }).click()
-    await page.waitForURL(`${origin}/chat`)
-    assert.ok(await composerIdentity.evaluate(node => node.isConnected && node.value === "KEEP_SETTINGS_COMPOSER"), "global page return keeps the exact composer")
-    // A mobile drawer is dismissed before mounting settings; close goes to Shell.
-    await page.locator('[data-slot="chat-workbench"]').waitFor({ state: "visible" })
+    await page.waitForURL(path)
+    await editor.waitFor()
+    assert.equal(await editor.textContent(), "KEEP_SETTINGS_DIRTY_EDITOR", "opening a global page retains the file draft")
+    assert.ok(await composerIdentity.evaluate(node => node.isConnected && node.value === "KEEP_SETTINGS_COMPOSER"))
     await page.setViewportSize({ width: 390, height: 900 })
-    // The retained closed navigation also owns a hidden brand trigger. Resolve
-    // the unique visible Shell control, never an arbitrary DOM-order match.
-    await page.locator('[data-slot="sidebar-trigger"]:visible').click()
-    await page.locator('[data-compact="true"]').getByRole("button", { name: labels.settings, exact: true }).click()
+    await page.locator('[data-sidebar-opener]:visible').first().click()
+    await openSettings(page, "Fixture owner", labels.settings)
     await overlay.waitFor()
-    await page.locator('[data-compact="true"]').waitFor({ state: "hidden" })
     await page.keyboard.press("Escape")
     await overlay.waitFor({ state: "hidden" })
-    await page.waitForFunction(() => document.activeElement?.matches('[data-slot="sidebar-trigger"]'))
+    await page.waitForFunction(() => document.activeElement?.matches('[data-sidebar-opener]'))
     // Deep link refresh and Back/Forward use exactly the same modal and fallback.
     await page.goto(`${origin}/settings`)
     await overlay.waitFor()
@@ -158,12 +145,12 @@ try {
     await overlay.waitFor()
     assert.equal(await page.locator('[data-slot="settings-overlay"]').count(), 1)
     await overlay.getByRole("button", { name: labels.close, exact: true }).click()
-    await page.waitForURL(`${origin}/chat`)
-    await page.waitForFunction(() => document.activeElement?.matches('[data-slot="sidebar-trigger"]'))
+    await page.waitForURL(origin + "/chat/new")
+    await page.waitForFunction(() => document.activeElement?.matches('[data-sidebar-opener]'))
     await page.goto(`${origin}/settings`)
     await overlay.waitFor()
     await page.goBack()
-    await page.waitForURL(`${origin}/chat`)
+    await page.waitForURL(origin + "/chat/new")
     await overlay.waitFor({ state: "hidden" })
     await page.goForward()
     await overlay.waitFor()

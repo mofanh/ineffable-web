@@ -1,11 +1,10 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
-import { useNavigate } from "react-router-dom"
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { DockActions, DocumentAnchor } from "@/app/dsh/resource-actions"
 import { useTranslation } from "react-i18next"
 import { documentClass, MarkdownDelegateProvider, parseDocument, renderDocument } from "@/app/dsh/markdown-renderer.js"
 import { useAuthSession } from "@/features/auth/app-session"
 import { getImageReference, loadImageBlob } from "@/lib/api/images"
-import { fileTarget } from "@/app/dsh/resource-address"
-import { isWorkspaceResourceId, parseReferenceUri, workspaceDocumentPage } from "@/lib/workspace-file-reference"
+import { isWorkspaceResourceId, parseReferenceUri } from "@/lib/workspace-file-reference"
 import { normalizeAppError } from "@/lib/app/api-errors"
 import { statWorkspaceObject, statWorkspacePath, type WorkspaceObject } from "../api/workspace-api"
 
@@ -33,13 +32,10 @@ function sourcePath(base: string, value: string) {
 }
 async function describe(token: string, object: Pick<WorkspaceObject, "workspace_id" | "path">, value: string, signal: AbortSignal, identify?: (target: ImageTarget) => void) {
   const [destination] = value.split("#")
-  const pinned = parseReferenceUri(destination)
+  const direct = parseReferenceUri(destination)
   const queryIndex = destination.indexOf("?")
   const pathname = queryIndex < 0 ? destination : destination.slice(0, queryIndex)
   const query = new URLSearchParams(queryIndex < 0 ? "" : destination.slice(queryIndex+1))
-  const explicit = pathname.startsWith("/") ? fileTarget(pathname, query.toString()) : null
-  if (explicit?.kind === "invalid") return
-  const direct = pinned || (explicit?.kind === "document" ? {workspaceId:explicit.workspace, objectId:explicit.object, versionId:explicit.version} : null)
   if (direct) {
     if (direct.workspaceId === object.workspace_id) identify?.({ objectId: direct.objectId, version: direct.versionId })
     const found = await statWorkspaceObject(token, direct.objectId, { workspaceId: direct.workspaceId, versionId: direct.versionId, signal })
@@ -64,12 +60,13 @@ async function describe(token: string, object: Pick<WorkspaceObject, "workspace_
   return { object: entry, version: entry.current_version_id, pinned: false }
 }
 
-export function ResourceMarkdown({ object, content }: { object: WorkspaceObject; content: string }) {
+export function ResourceMarkdown({ object, content, compact = false }: { object: WorkspaceObject; content: string; compact?: boolean }) {
   const { accessToken } = useAuthSession()
   const book = useDocumentBook()
   const origin = useMemo(() => ({ workspace_id: object.workspace_id, path: object.path }), [object.workspace_id, object.path])
   const { t } = useTranslation()
-  const navigate = useNavigate()
+  const dock = useContext(DockActions)
+  const anchor = useContext(DocumentAnchor)
   const article = useRef<HTMLElement>(null)
   const lifetime = useRef<AbortController | null>(null)
   const [error, setError] = useState("")
@@ -92,8 +89,8 @@ export function ResourceMarkdown({ object, content }: { object: WorkspaceObject;
       heading.dataset.anchor = count ? name + "-" + count : name
       used.set(name, count + 1)
     }
-    if (window.location.hash) jump(window.location.hash)
-  }, [blocks, jump])
+    if (anchor?.hash) jump(anchor.hash)
+  }, [blocks, jump, anchor])
   useEffect(() => {
     const controller = new AbortController()
     lifetime.current = controller
@@ -241,12 +238,13 @@ export function ResourceMarkdown({ object, content }: { object: WorkspaceObject;
       if (!found) { setError(t("fileReferences.unavailable")); return }
       setError("")
       const hash = value.includes("#") ? "#" + value.split("#").slice(1).join("#") : ""
-      void navigate(found.object.kind === "folder"
-        ? "/workspace/" + found.object.workspace_id + "/objects?" + new URLSearchParams({ path: found.object.path })
-        : workspaceDocumentPage({ workspaceId: found.object.workspace_id, objectId: found.object.id, versionId: found.pinned ? found.version : undefined }) + hash)
+      dock?.openResource(found.object.kind === "folder"
+        ? { kind: "workspace", workspace: found.object.workspace_id, path: found.object.path }
+        : { kind: "document", workspace: found.object.workspace_id, object: found.object.id, version: found.pinned ? found.version ?? undefined : undefined },
+        { anchor: hash })
     } catch (cause) { if (!signal.aborted) setError(normalizeAppError(cause).message) }
   }
-  return <article ref={article} data-document-markdown className={documentClass + " min-w-0 px-4 py-4 text-sm leading-6 [overflow-wrap:anywhere] [&_h1]:text-[1.5em] [&_pre]:overflow-x-auto [&_table]:block [&_table]:overflow-x-auto"}>
+  return <article ref={article} data-document-markdown className={documentClass + (compact ? " max-w-3xl mx-auto" : "") + " min-w-0 px-4 py-4 text-sm leading-6 [overflow-wrap:anywhere] [&_h1]:text-[1.5em] [&_pre]:overflow-x-auto [&_table]:block [&_table]:overflow-x-auto"}>
     {error && <p role="alert">{error}</p>}<MarkdownDelegateProvider openFile={open}>{blocks}</MarkdownDelegateProvider>
   </article>
 }

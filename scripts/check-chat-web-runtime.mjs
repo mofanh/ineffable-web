@@ -19,7 +19,6 @@ import {
 } from "../src/features/chat/runtime/incremental-markdown.ts"
 import {
   extractWorkspaceArtifacts,
-  workspaceArtifactHref,
 } from "../src/features/chat/runtime/workspace-artifacts.ts"
 import { mergeAssistantDeltaEvents } from "../src/features/chat/runtime/assistant-event-coalescing.ts"
 import {
@@ -338,10 +337,7 @@ for (const [path, expectedMime] of artifactFixtures) {
   })
   assert.equal(artifact?.mimeType, expectedMime)
   assert.equal(artifact?.path, path)
-  assert.equal(
-    workspaceArtifactHref(artifact),
-    `/workspace/workspace-1/objects/object-${path}?version=version-1`
-  )
+  assert.deepEqual([artifact.workspaceId, artifact.objectId, artifact.versionId], ["workspace-1", "object-" + path, "version-1"])
   assert.equal("content" in artifact, false)
 }
 assert.deepEqual(

@@ -1,3 +1,4 @@
+import { OpenResource } from "@/app/dsh/resource-actions"
 import * as React from "react"
 import { useTranslation } from "react-i18next"
 import { AppDialog, FormField } from "@/components/app"
@@ -42,8 +43,8 @@ export function WorkspaceRuleField({ accessToken, workspaces, value, disabled, o
         <span className="min-w-0 flex-1 break-all text-sm text-muted-foreground">{automatic ? t("chat.rule.automatic") : effective ? (file.data ? `${workspaces.find(space => space.id === effective.workspace_id)?.name ?? effective.workspace_id}/${file.data.object.path}` : file.error ? t("chat.rule.unavailable") : t("common.loading")) : t("chat.rule.none")}</span>
         <Button type="button" size="sm" variant="outline" disabled={disabled} onClick={() => { setQuery(""); setOpen(true) }}>{t("chat.rule.choose")}</Button>
         {effective && <>
-          <a className="text-sm underline underline-offset-4" target="_blank" rel="noopener noreferrer" href={`/workspace/${effective.workspace_id}/objects/${effective.object_id}`}>{t("chat.rule.edit")}</a>
-          {file.data && <a className="text-sm underline underline-offset-4" target="_blank" rel="noopener noreferrer" href={`/workspace/${effective.workspace_id}/objects?${new URLSearchParams({ path: file.data.object.path.split("/").slice(0, -1).join("/") })}`}>{t("chat.rule.directory")}</a>}
+          <OpenResource className="text-sm underline underline-offset-4" target={{ kind: "document", workspace: effective.workspace_id, object: effective.object_id }}>{t("chat.rule.edit")}</OpenResource>
+          {file.data && <OpenResource className="text-sm underline underline-offset-4" target={{ kind: "workspace", workspace: effective.workspace_id, path: file.data.object.path.split("/").slice(0, -1).join("/") }}>{t("chat.rule.directory")}</OpenResource>}
         </>}
         {value !== undefined && <Button type="button" size="sm" variant="ghost" disabled={disabled} onClick={() => { onChange(undefined) }}>{t("chat.rule.useDefault")}</Button>}
         {value !== null && <Button type="button" size="sm" variant="ghost" disabled={disabled} onClick={() => { onChange(null) }}>{t("chat.rule.clear")}</Button>}

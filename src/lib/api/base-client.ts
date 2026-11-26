@@ -16,7 +16,7 @@ export function getApiBaseUrl() {
 }
 
 export function toApiUrl(path: string, method = "GET") {
-  if (import.meta.env?.VITE_WORKBENCH_PROFILE === "dsh") {
+  if (import.meta.env?.VITE_WORKBENCH_TRANSPORT === "host") {
     const remote = workbenchRemotePath(path, method)
     if (remote) return remote
   }

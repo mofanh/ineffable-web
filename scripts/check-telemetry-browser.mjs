@@ -24,7 +24,7 @@ try {
   document.dispatchEvent(new Event('scroll'))
   requestAnimationFrame(()=>setTimeout(()=>{const until=performance.now()+260;while(performance.now()<until){};requestAnimationFrame(resolve)},0))
  }))
- await page.evaluate(()=>{window.telemetry.route('/workspace/private-workspace/objects/private-object');window.telemetry.route('/workspace/another/objects/another')})
+ await page.evaluate(()=>{window.telemetry.route('/chat/private-conversation');window.telemetry.route('/chat/another-private-conversation')})
  await page.mouse.wheel(0,800);await page.waitForTimeout(800)
  // Force hidden lifecycle to flush INP and low-frequency aggregates.
  const other=await browser.newPage();await other.bringToFront()
@@ -36,7 +36,7 @@ try {
  const screens=received.filter(x=>x.body.payload.name==='screen_view')
  assert.equal(screens.length,2,"same route template is not duplicate navigation")
  const wire=JSON.stringify(received)
- for(const secret of ['private-token','private-input','Private conversation title','private-workspace','private-object'])assert.ok(!wire.includes(secret),secret)
+ for(const secret of ['private-token','private-conversation','private-input','Private conversation title','private-workspace','private-object'])assert.ok(!wire.includes(secret),secret)
  assert.ok(received.every(x=>!x.headers['openpanel-client-secret']&&!x.headers.cookie&&!x.headers.referer))
  assert.deepEqual(errors,[])
  await page.evaluate(()=>window.telemetry.stop())

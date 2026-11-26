@@ -1,9 +1,11 @@
+import { isConversationPath } from "./conversation-path"
 import { i18n } from "@/lib/i18n/i18n"
 
 type TranslationKey = string
 
 export type BreadcrumbEntry = {
   label: string
+  open?: () => void
   path?: string
 }
 
@@ -14,7 +16,7 @@ type BreadcrumbDefinition = {
 
 export const defaultPath = "/chat"
 
-export type RouteKind = "conversation" | "global" | "resource" | "settings"
+export type RouteKind = "conversation" | "global" | "settings"
 
 export type RouteMeta = {
   kind: RouteKind
@@ -114,27 +116,11 @@ function resolveRouteMeta(definition: RouteMetaDefinition): RouteMeta {
   }
 }
 
-const workspaceResourcePath = /^\/workspace\/[^/]+\/objects(?:\/|$)/
-
 export function getRouteMeta(pathname: string) {
-  if (pathname === "/files" || pathname.startsWith("/files/machines/") || workspaceResourcePath.test(pathname)) {
-    return {
-      kind: "resource" as const,
-      path: pathname,
-      title: i18n.t("shell.routes.workspaceFiles"),
-      breadcrumbs: [
-        { label: i18n.t("shell.routes.workspace") },
-        { label: i18n.t("shell.routes.files") },
-      ],
-    }
-  }
-
-  const definition = routeMetaMap.get(pathname)
+  const definition = routeMetaMap.get(isConversationPath(pathname) ? defaultPath : pathname)
   return definition ? resolveRouteMeta(definition) : undefined
 }
 
-// Unknown business/deep routes are global, never contextual merely because they are not chat.
 export function getRouteKind(pathname: string): RouteKind {
-  if (pathname === "/files" || pathname.startsWith("/files/machines/") || workspaceResourcePath.test(pathname)) return "resource"
-  return routeMetaMap.get(pathname)?.kind ?? "global"
+  return isConversationPath(pathname) ? "conversation" : routeMetaMap.get(pathname)?.kind ?? "global"
 }

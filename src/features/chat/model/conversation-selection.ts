@@ -38,9 +38,10 @@ export function shouldApplyConversationListRefresh(input: {
 
 export function commitConversationSelection(
   selectionRef: ConversationSelectionRef,
-  selectConversation: (conversationId: string | null) => void,
-  conversationId: string | null
+  selectConversation: (conversationId: string | null, replaceDraft?: boolean) => void,
+  conversationId: string | null,
+  replaceDraft?: boolean,
 ) {
   selectionRef.current = conversationId
-  selectConversation(conversationId)
+  selectConversation(conversationId, replaceDraft)
 }

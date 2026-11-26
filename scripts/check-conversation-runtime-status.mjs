@@ -211,7 +211,7 @@ const sidebarSource = readFileSync(
 assert.match(sidebarSource, /selectConversationTarget\(null\)/)
 assert.match(
   sidebarSource,
-  /selectConversationTarget\(targetConversationId\)/
+  /selectConversationTarget\(targetConversationId, true\)/
 )
 assert.match(
   sidebarSource,

@@ -73,7 +73,7 @@ try {
       await page.goto(origin + entryPath)
       await within(meEntered.promise, "auth request did not start")
       assert.equal(moduleRequests, 0, "unverified local token must not preload App")
-      assert.equal(await page.locator('[data-slot="sidebar-trigger"]').count(), 0)
+      assert.equal(await page.locator('[data-slot="dsh-workbench"]').count(), 0)
       meRelease.release()
       if (scenario === "unauthenticated") {
         await page.waitForFunction(() => window.__entryAuth?.status === "unauthenticated")
@@ -84,7 +84,7 @@ try {
         await within(appEntered.promise, "authenticated entry must overlap App module with held list")
         assert.equal(listRequests, 1, "preload does not duplicate bootstrap list")
         assert.equal(await page.evaluate(() => window.__entryAuth.isBootstrapping), true)
-        assert.equal(await page.locator('[data-slot="sidebar-trigger"]').count(), 0, "preload must not mount App before existing bootstrap")
+        assert.equal(await page.locator('[data-slot="dsh-workbench"]').count(), 0, "preload must not mount App before existing bootstrap")
         assert.equal(countPath(apiRequests(fixture.requests), "/messages"), 0, "preloading must not read an unconfirmed stored selection")
         if (scenario === "selection-change") await page.evaluate(() => window.__entrySelect("chosen"))
         if (["session-change", "token-refresh-overlap"].includes(scenario)) {
@@ -101,15 +101,15 @@ try {
           await within(oldResponse.then(response => response.finished()), "old session list did not settle")
           await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
           assert.equal(await page.evaluate(() => window.__entryAuth.isBootstrapping), true, "old session cannot clear new bootstrap")
-          assert.equal(await page.locator('[data-slot="sidebar-trigger"]').count(), 0, "new session cannot mount before its list reconciles")
+          assert.equal(await page.locator('[data-slot="dsh-workbench"]').count(), 0, "new session cannot mount before its list reconciles")
           secondListRelease.release()
         }
         listRelease.release()
         if (scenario === "chunk-failure") {
           await page.getByRole("button", { name: "Refresh page", exact: true }).waitFor()
-          assert.equal(await page.locator('[data-slot="sidebar-trigger"]').count(), 0)
+          assert.equal(await page.locator('[data-slot="dsh-workbench"]').count(), 0)
         } else {
-          await page.locator('[data-slot="sidebar-trigger"]').waitFor()
+          await page.locator('[data-slot="dsh-workbench"]').waitFor()
           await page.waitForFunction(() => !window.__entryAuth.isBootstrapping)
           const expected = scenario === "removed" || scenario === "draft" ? null : scenario === "selection-change" ? "chosen" : scenario === "session-change" ? "new-account" : "old"
           await page.waitForFunction(id => window.__entryConversation === id, expected)
@@ -123,10 +123,11 @@ try {
         // management deep links remain on their resource, root enters /chat.
         const bootstrapLists = ["selection-change", "session-change", "token-refresh-overlap"].includes(scenario) ? 2 : 1
         const selectedRuntimeRefresh = ["removed", "draft", "chunk-failure"].includes(scenario) ? 0 : 1
-        const expectedLists = bootstrapLists + selectedRuntimeRefresh + (entryPath === "/automation" && scenario !== "chunk-failure" ? 1 : 0)
+        const opensAutomation = entryPath === "/automation" && scenario !== "selection-change" && scenario !== "chunk-failure"
+        const expectedLists = bootstrapLists + selectedRuntimeRefresh + (opensAutomation ? 1 : 0)
         if (scenario !== "chunk-failure") {
-          assert.equal(new URL(page.url()).pathname, entryPath === "/" ? "/chat" : entryPath)
-          if (entryPath === "/automation") await page.getByRole("heading", { name: /automation/i }).first().waitFor()
+          assert.equal(new URL(page.url()).pathname, ["/", "/chat"].includes(entryPath) || scenario === "selection-change" ? "/chat/" + (await page.evaluate(() => window.__entryConversation) || "new") : entryPath)
+          if (opensAutomation) await page.getByRole("heading", { name: /automation/i }).first().waitFor()
         }
         assert.equal(listRequests, expectedLists, `${scenario}: only bootstrap and existing initialization refresh`)
       }

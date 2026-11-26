@@ -8,9 +8,9 @@ import { useAuthSession, useConversationSession, useWorkspaceSession } from "@/f
 import { listSandboxWorkspaceEnvironments } from "@/lib/api/api-client"
 import { useApiResource } from "@/lib/app/use-api-resource"
 import { normalizeAppError } from "@/lib/app/api-errors"
-import { filePath, type FileTarget } from "@/app/dsh/resource-address"
+import { type FileTarget } from "@/app/dsh/resource-address"
 import { requestApiJson } from "@/lib/api/base-client"
-import { DockActions, MachineLink } from "@/app/dsh/resource-actions"
+import { DockActions, OpenResource } from "@/app/dsh/resource-actions"
 import { MachineMarkdown } from "./machine-markdown"
 import { readMachinePage, type MachineFileOperation, type MachineFilePage } from "../api/sandbox-file-browser"
 
@@ -49,7 +49,7 @@ export function FileLocations() {
         },
       )
       if (!controller.signal.aborted)
-        dock.openLocal({ kind: "terminal", session: receipt.execution_session_id, environment })
+        dock.openResource({ kind: "terminal", session: receipt.execution_session_id, environment })
     } catch (error) {
       if (!controller.signal.aborted) setFailure(normalizeAppError(error).message)
     } finally {
@@ -69,14 +69,14 @@ export function FileLocations() {
     <div className="space-y-2 p-3">
       <h2 className="px-3 text-sm font-medium">{t("workbench.files")}</h2>
       {workspaces.map((space) => (
-        <Link
+        <OpenResource
           className={row}
           key={space.id}
-          to={filePath({ kind: "workspace", workspace: space.id, path: "" })}
+          target={{ kind: "workspace", workspace: space.id, path: "" }}
         >
           {space.workspace_type === "personal" ? <Cloud size={16} /> : <Users size={16} />}
           <span>{space.name}</span>
-        </Link>
+        </OpenResource>
       ))}
       <select aria-label={t("builtin.location")} className="max-w-full rounded border p-1 text-sm" value={machineWorkspace} onChange={e=>setMachineWorkspace(e.target.value)}>
         <option value="">{t("builtin.personalMachines")}</option>{workspaces.map(space=><option key={space.id} value={space.id}>{space.name}</option>)}
@@ -87,7 +87,7 @@ export function FileLocations() {
           const name = provider?.display_name || env.environment_id
           return (
             <div key={env.environment_id} className="flex items-center">
-              <MachineLink
+              <OpenResource
                 className={row + " flex-1"}
                 target={{ kind: "machine", environment: env.environment_id, directory: true, path: "." }}
               >
@@ -96,7 +96,7 @@ export function FileLocations() {
                 <span className="ml-auto text-xs text-muted-foreground">
                   {t("workbench.machineStatus", { status: env.status })}
                 </span>
-              </MachineLink>
+              </OpenResource>
               {dock && currentConversationId && (
                 <Button
                   size="icon-sm"
@@ -163,9 +163,9 @@ export function MachineFiles({ target }: { target: Machine }) {
   return (
     <section className="space-y-2 p-3">
       <header className="flex items-center gap-2">
-        <Link className="text-sm underline" to="/files">
+        <OpenResource className="text-sm underline" target={{ kind: "locations" }}>
           {t("workbench.files")}
-        </Link>
+        </OpenResource>
         <span className="break-all text-sm">{target.path}</span>
       </header>
       {error && (
@@ -194,14 +194,14 @@ export function MachineFiles({ target }: { target: Machine }) {
             <p className="text-sm text-muted-foreground">{t("interaction.emptyDirectory")}</p>
           )}
           {page.entries.map((entry) => (
-            <MachineLink
+            <OpenResource
               key={entry.path}
               className={row}
               target={{ ...target, directory: entry.is_dir, path: entry.path }}
             >
               {entry.is_dir ? <Folder size={16} /> : <File size={16} />}
               {entry.name}
-            </MachineLink>
+            </OpenResource>
           ))}
           {page.next_cursor && (
             <Button

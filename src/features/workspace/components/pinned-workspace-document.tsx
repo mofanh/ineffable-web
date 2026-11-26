@@ -2,14 +2,14 @@ import { AddFileToConversation } from "./add-file-to-conversation"
 import { useDocumentBook } from "../model/document-editors"
 import { useDocumentTitle } from "../model/document-tab-title"
 import * as React from "react"
-import { Link } from "react-router-dom"
 import { useTranslation } from "react-i18next"
 import type { Resources } from "@deepseek-ai/dsh-client-resources/client"
 import { useWorkbenchProfile } from "@/app/dsh/workbench-profile"
 import { Button } from "@/components/ui/button"
 import { useAuthSession } from "@/features/auth/app-session"
 import { normalizeAppError } from "@/lib/app/api-errors"
-import { workspaceDocumentPage, type WorkspaceFileReference } from "@/lib/workspace-file-reference"
+import { OpenResource } from "@/app/dsh/resource-actions"
+import { type WorkspaceFileReference } from "@/lib/workspace-file-reference"
 import { refreshWorkspaceDocument, workspaceDocumentAddress, type WorkspaceDocumentValue } from "../api/workspace-resource-provider"
 import { confirmWorkspaceRestriction } from "../api/workspace-access-recheck"
 import { readPinnedWorkspaceBytes } from "../api/workspace-version-document"
@@ -101,7 +101,7 @@ function VersionContent({ file, source }: { file: WorkspaceFileReference; source
       <span className="min-w-0 flex-1 truncate" title={ready.object.path}>{ready.object.name}</span>
       <span className="text-muted-foreground">{t("fileReferences.version", { version: ready.version.version_no })}</span>
       <AddFileToConversation file={{...file, label: ready.object.name}} />
-      <Link className="underline" to={workspaceDocumentPage({ workspaceId: file.workspaceId, objectId: file.objectId })}>{t("fileReferences.openCurrent")}</Link>
+      <OpenResource className="underline" target={{ kind: "document", workspace: file.workspaceId, object: file.objectId }}>{t("fileReferences.openCurrent")}</OpenResource>
       <Button size="sm" variant="ghost" onClick={() => { void download() }}>{t("workspaceLifecycle.download")}</Button>
     </header>
     <div className="min-h-0 flex-1 overflow-auto">

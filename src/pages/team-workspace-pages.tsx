@@ -1,3 +1,4 @@
+import { DockActions } from "@/app/dsh/resource-actions"
 import { FormControl } from "@/components/app/form"
 import * as React from "react";
 import { useTranslation } from "react-i18next";
@@ -928,6 +929,7 @@ export function WorkspaceNotificationsPage() {
 }
 
 export function AcceptWorkspaceInvitationPage() {
+  const dock = React.useContext(DockActions)
   const { t } = useTranslation();
   const { token } = useParams();
   const navigate = useNavigate();
@@ -1008,7 +1010,7 @@ export function AcceptWorkspaceInvitationPage() {
           {status === "accepted" ? (
             <Button
               type="button"
-              onClick={() => navigate(acceptedWorkspaceId ? `/workspace/${acceptedWorkspaceId}/objects` : defaultPath)}
+              onClick={() => acceptedWorkspaceId ? dock?.openResource({ kind: "workspace", workspace: acceptedWorkspaceId, path: "" }) : navigate(defaultPath)}
               className="h-12 w-full gap-2"
             >
               {t("team.invitation.enter")}

@@ -4,19 +4,18 @@ import { Button } from "@/components/ui/button"
 import { DownloadIcon, ExpandIcon, ShrinkIcon, FolderOpenIcon, ImagePlusIcon } from "lucide-react"
 import { AppDialog, AppDialogFooter } from "@/components/app/app-dialog"
 import type { ImageReference } from "@/lib/image-reference"
-import { workspaceDocumentPage } from "@/lib/workspace-file-reference"
+import { documentTarget } from "@/app/dsh/resource-address"
+import { OpenResource } from "@/app/dsh/resource-actions"
 import { DocumentBook } from "@/features/workspace/model/document-editors"
 import { confirmWorkspaceRestriction, deniedWorkspaceRead } from "@/features/workspace/api/workspace-access-recheck"
 import { normalizeAppError } from "@/lib/app/api-errors"
-import { Link, useInRouterContext } from "react-router-dom"
 
 function ImageTile({ image, accessToken, onReference, onReadError, compact, userMessage, multiple }: {
   onReadError?: (cause: unknown) => void
   image: ImageReference; accessToken: string; compact?: boolean; userMessage?: boolean; multiple?: boolean; onReference?: (image: ImageReference) => void
 }) {
   const { t } = useTranslation()
-  const routed = useInRouterContext()
-  const address = workspaceDocumentPage({ workspaceId: image.workspace_id, objectId: image.object_id, versionId: image.version_id })
+  const target = documentTarget({ workspaceId: image.workspace_id, objectId: image.object_id, versionId: image.version_id })
   const openLabel = <><FolderOpenIcon className="size-4" />{t("images.openWorkspace")}</>
   const actionClass = "h-auto min-h-8 min-w-0 justify-start gap-2 rounded-lg px-2.5 py-1.5 text-left text-[13px] font-normal whitespace-normal text-muted-foreground hover:text-foreground sm:justify-center"
   const tile = compact || (userMessage && multiple)
@@ -92,7 +91,7 @@ function ImageTile({ image, accessToken, onReference, onReadError, compact, user
         <a href={full.url} download={`image-${image.version_id}.${image.mime_type === "image/jpeg" ? "jpg" : image.mime_type.split("/")[1]}`}><DownloadIcon className="size-4" />{t("images.download")}</a>
       </Button> : <span role="status" className="px-2.5 text-xs text-muted-foreground">{full?.error ? t("images.loadFailed") : t("common.loading")}</span>}
       <Button type="button" variant="ghost" size="sm" className={actionClass} onClick={() => setFullSize((value) => !value)}>{fullSize ? <ShrinkIcon className="size-4" /> : <ExpandIcon className="size-4" />}{fullSize ? t("images.fit") : t("images.actualSize")}</Button>
-      <Button asChild variant="ghost" size="sm" className={actionClass}>{routed ? <Link to={address} onClick={() => setOpen(false)}>{openLabel}</Link> : <a href={address}>{openLabel}</a>}</Button>
+      <Button asChild variant="ghost" size="sm" className={actionClass}><OpenResource target={target} onClick={() => setOpen(false)}>{openLabel}</OpenResource></Button>
       {onReference ? <Button type="button" variant="ghost" size="sm" className={actionClass} onClick={() => { onReference(image); setOpen(false) }}><ImagePlusIcon className="size-4" />{t("images.useReference")}</Button> : null}
     </AppDialogFooter> : undefined}>
       {current?.url ? <div className="max-h-[65vh] overflow-auto"><img src={full?.url ?? current.url} alt={t("images.preview")} width={image.width} height={image.height} className={fullSize ? "h-auto max-w-none" : "h-auto max-w-full"} /></div> : null}

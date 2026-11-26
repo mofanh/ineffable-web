@@ -28,16 +28,9 @@ export function parseReferenceUri(uri: string, label = ""): WorkspaceFileReferen
   const match = uri.match(uriPattern)
   return match ? { workspaceId: match[1].toLowerCase(), objectId: match[2].toLowerCase(), versionId: match[3].toLowerCase(), label: label || match[2] } : null
 }
-export function workspaceDocumentPage(target: { workspaceId: string; objectId: string; versionId?: string | null }) {
-  const path = `/workspace/${encodeURIComponent(target.workspaceId)}/objects/${encodeURIComponent(target.objectId)}`
-  return target.versionId ? `${path}?version=${encodeURIComponent(target.versionId)}` : path
-}
-export function referencePage(ref: WorkspaceFileReference) {
-  return workspaceDocumentPage(ref)
-}
 function escapeLabel(label: string) { return label.replace(/\\/g, "\\\\").replace(/\[/g, "\\[").replace(/\]/g, "\\]").replace(/[\r\n]/g, " ") }
-export function referenceMarkdown(ref: WorkspaceFileReference, origin?: string) {
-  return `[${escapeLabel(ref.label)}](${origin ? origin + referencePage(ref) : referenceUri(ref)})`
+export function referenceMarkdown(ref: WorkspaceFileReference) {
+  return `[${escapeLabel(ref.label)}](${referenceUri(ref)})`
 }
 export function mergeReferences(...groups: WorkspaceFileReference[][]) {
   const map = new Map<string, WorkspaceFileReference>()
@@ -61,18 +54,6 @@ export function splitFileReferences(content: string) {
 }
 export function joinFileReferences(text: string, references: WorkspaceFileReference[]) {
   return references.length ? `${text}\n\n${mergeReferences(references).map(ref => referenceMarkdown(ref)).join("\n")}` : text
-}
-/** Only same-origin links minted with an immutable version become local pointers. */
-export function normalizeReferencePaste(text: string, origin: string) {
-  return text.replace(/\[((?:\\.|[^\]\\])*)\]\((https?:\/\/[^\s)]+)\)/g, (whole, label: string, href: string) => {
-    try {
-      const url = new URL(href)
-      const path = url.pathname.match(new RegExp(`^/workspace/(${uuid})/objects/(${uuid})$`))
-      if (url.origin !== origin || url.username || url.password || !path || url.hash || url.searchParams.size !== 1) return whole
-      const ref = parseReferenceUri(`workspace://${path[1]}/${path[2]}/${url.searchParams.get("version")}`, label.replace(/\\([\\[\]])/g, "$1"))
-      return ref ? referenceMarkdown(ref) : whole
-    } catch { return whole }
-  })
 }
 export function fileMentionAt(text: string, cursor: number) {
   const match = text.slice(0, cursor).match(/(^|\s)@([^@\n]*)$/)

@@ -80,7 +80,7 @@ export function DshSessionList({ items, selected, onSelect, onRefresh }) {
   }, [])
   const match = query.trim().toLocaleLowerCase()
   return <nav aria-label={t("workbench.conversations")} className={section.root}>
-    <div className={section.sectionHeader}>
+    <div className={section.sectionHeader} style={{ marginInlineEnd: 0 }}>
       {searching ? <input type="search" autoFocus className="h-7 min-w-0 flex-1 rounded-md border px-2 text-sm" value={query}
         aria-label={t("chat.header.search")} placeholder={t("chat.header.search")} onChange={event => setQuery(event.target.value)}
         onKeyDown={event => { if (event.key === "Escape") { event.stopPropagation(); setQuery(""); setSearching(false); requestAnimationFrame(() => searchButton.current?.focus()) } }} /> :

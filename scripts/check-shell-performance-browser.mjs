@@ -4,14 +4,16 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { chromium } from "playwright-core"
 import { build, createServer, preview } from "vite"
-import { installShellFixture, apiRequests, countPath, waitForShell, measureToggle, workspace, imageId, image } from "./shell-performance-fixture.mjs"
+import { openSettings } from "./workbench-resource-browser.mjs"
+import { openWorkspaceRoot, installShellFixture, apiRequests, countPath, waitForShell, measureToggle, workspace, imageId, image } from "./shell-performance-fixture.mjs"
 
 const production = process.argv.includes("--production")
 const executablePath = [process.env.CHROME_PATH, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/google-chrome", "/usr/bin/chromium"].find(p => p && existsSync(p))
 assert.ok(executablePath, "Chrome is required")
 const instrumented = new Map([
   ["src/app/app-shell.tsx", [/function WorkbenchContent\([\s\S]*?\) \{/, "shell"]],
-  ["src/features/workspace/app-sidebar.tsx", [/export function AppSidebar\([^\n]*\) \{/, "navigation"]],
+  ["src/app/dsh/sidebar.jsx", [/export function DshSidebar\([^\n]*\) \{/, "navigation"]],
+  ["src/features/workspace/components/workspace-files-navigator.tsx", [/export function WorkspaceFilesNavigator\([^\n]*\) \{/, "files"]],
   ["src/features/chat/gateway-chat-sidebar.tsx", ["}: GatewayChatSidebarProps) {", "chat"]],
 ])
 const measurementPlugin = {
@@ -93,7 +95,8 @@ try {
     }
     writeFileSync(output, JSON.stringify(results, null, 2))
     for (const sample of scenario.toggles) {
-      assert.equal(sample.renders.navigation, 0, "left animation does not render the workspace tree owner")
+      assert.ok(sample.renders.navigation <= 4, "left navigation updates only at layout transitions")
+      assert.equal(sample.renders.files, 0, "left animation does not render the file tree")
       if (!production) {
         assert.ok(sample.renders.shell <= 4, `no per-frame shell renders: ${JSON.stringify(sample.renders)}`)
         assert.ok(sample.renders.chat <= 2, "one shared sidebar context transition, never per-frame chat renders")
@@ -103,7 +106,7 @@ try {
     }
     const responseTimes = scenario.toggles.map(sample => sample.firstFrameMs).sort((a, b) => a - b)
     assert.ok((responseTimes[1] + responseTimes[2]) / 2 < 100, "median toggle-to-first-frame stays below 100 ms")
-    assert.equal(countPath(initialApi, "/workspace-invitations/incoming"), 1, "sidebar shares the canonical invitation resource")
+    assert.ok(countPath(initialApi, "/workspace-invitations/incoming") <= 1, "cold load does not duplicate invitation requests")
     assert.equal(countPath(initialApi, "/models/profiles"), 1, "central chat initializes regardless of retired sidebar preference")
     const composer = page.locator('[data-slot="chat-workbench"] textarea').first()
     assert.equal(await composer.isVisible(), false, "management deep link focuses resources")
@@ -111,7 +114,7 @@ try {
     await composer.waitFor()
     await composer.fill("KEEP_SIDEBAR_DRAFT")
     await page.waitForLoadState("networkidle")
-    await page.getByRole("link", { name: "Workspace", exact: true }).click()
+    await openWorkspaceRoot(page)
     // A retained SPA document can already be networkidle before its lazy route
     // mounts. Wait for the directory's data-dependent UI, not that old state.
     await page.locator('[data-slot="resource-workbench"]').getByRole("button", { name: "File 0.md", exact: true }).waitFor()
@@ -127,10 +130,10 @@ try {
     await page.waitForLoadState("networkidle")
     assert.deepEqual(apiRequests(fixture.requests).slice(beforeReopen), [], "focus/hide do not reload business data or stop execution")
     await page.setViewportSize({ width: 767, height: 900 })
-    await page.locator('[data-slot="sidebar-trigger"]:visible').click()
-    await page.locator('[data-side="left"][data-compact="true"]').waitFor()
+    await page.locator('[data-sidebar-opener]:visible').click()
+    await page.getByRole("dialog").waitFor()
     await page.keyboard.press("Escape")
-    await page.locator('[data-side="left"][data-compact="true"]').waitFor({ state: "hidden" })
+    await page.getByRole("dialog").waitFor({ state: "hidden" })
     assert.equal(await node.evaluate(el => el.isConnected), true)
     assert.deepEqual(fixture.errors, [])
     assert.deepEqual(fixture.unexpected, [])
@@ -143,12 +146,14 @@ try {
   for (const scenario of production ? ["success"] : ["reconcile", "success", "selection", "session", "unmount", "timeout"]) {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
     const fixture = await installShellFixture(page, false)
+    console.log("Reference handoff:", scenario)
     let release, started = false
     const hold = new Promise(resolve => { release = resolve })
     let releaseList
     if (scenario === "reconcile") {
       const listHold = new Promise(resolve => { releaseList = resolve })
       let listReads = 0
+      await page.route("**/gateway/v1/conversations/get?*", route => route.fulfill({ status: 404, json: { error: "conversation removed" } }))
       await page.addInitScript(() => localStorage.setItem("ineffable.chat.conversation_id", "removed-conversation"))
       await page.route("**/gateway/v1/conversations/list*", async route => {
         if (++listReads === 1) return route.fulfill({ json: { conversations: [{ id: "removed-conversation", title: "Old conversation", created_at: "2026-09-23T00:00:00Z", updated_at: "2026-09-23T00:00:00Z" }] } })
@@ -159,7 +164,9 @@ try {
     if (!production) await page.route("**/src/features/chat/gateway-chat-sidebar.tsx*", async route => {
       started = true; await hold; await route.continue()
     })
-    await page.goto(`${url}/workspace/${workspace}/objects/${imageId}`)
+    await page.goto(url + (scenario === "reconcile" ? "/chat/removed-conversation" : "/chat/new"), { waitUntil: "domcontentloaded" })
+    await openWorkspaceRoot(page)
+    await page.getByRole("button", { name: "sample.png", exact: true }).first().click()
     const reference = page.getByRole("button", { name: "Use as reference", exact: true })
     const attachments = page.getByRole("button", { name: "Remove attachment", exact: true })
     if (scenario === "reconcile") {
@@ -175,6 +182,11 @@ try {
         releaseList()
         await page.waitForFunction(() => localStorage.getItem("ineffable.chat.conversation_id") === null)
       }
+      if (scenario === "reconcile") {
+        const back = page.getByRole("link", { name: "Conversations", exact: true })
+        await back.click()
+        await page.waitForURL(url + "/chat/new")
+      }
       if (scenario === "selection") await page.evaluate(() => window.__shellSelectConversation(null))
       if (scenario === "session") await page.evaluate(() => {
         localStorage.setItem("ineffable.auth.session_id", "fixture-session-b")
@@ -182,7 +194,7 @@ try {
         window.dispatchEvent(new StorageEvent("storage", { key: "ineffable.auth.access_token" }))
       })
       if (scenario === "unmount") {
-        await page.getByRole("button", { name: "Settings", exact: true }).click()
+        await openSettings(page, "Fixture owner")
         await page.locator('[data-slot="settings-overlay"] a[href="/channels"]').click()
         await reference.waitFor({ state: "hidden" })
       }
@@ -207,7 +219,8 @@ try {
         await attachments.waitFor({ state: "hidden" })
         const resource = page.locator('[data-slot="resource-workbench"]')
         await resource.waitFor({ state: "hidden" })
-        await page.locator('[data-slot="workbench-conversation-header"]').getByRole("button", { name: "Workspace", exact: true }).click()
+        await openWorkspaceRoot(page)
+        await page.getByRole("button", { name: "sample.png", exact: true }).first().click()
         await resource.waitFor({ state: "visible" })
         await reference.click()
         await attachments.waitFor()
@@ -219,6 +232,10 @@ try {
         assert.equal(await page.evaluate(() => window.__shellNotifications.length), 0, "selecting the same draft republishes its owner without waiting for unrelated rerenders")
       }
     } else {
+      if (["reconcile", "session"].includes(scenario)) {
+        await openWorkspaceRoot(page)
+        await page.getByRole("button", { name: "sample.png", exact: true }).first().click()
+      }
       if (scenario !== "unmount") await page.waitForFunction(() => [...document.querySelectorAll("button")].some(b => b.textContent === "Use as reference" && !b.disabled))
       await page.waitForLoadState("networkidle")
       assert.equal(await attachments.count(), 0, `${scenario}: a cancelled or expired reference never arrives late`)

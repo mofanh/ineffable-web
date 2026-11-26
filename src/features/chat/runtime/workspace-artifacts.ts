@@ -1,6 +1,6 @@
 import type { ToolCallView } from "@/features/chat/chat-pane-state"
 import { parseLeadingJsonObject } from "../model/leading-json-object.ts"
-import { isWorkspaceResourceId, workspaceDocumentPage } from "../../../lib/workspace-file-reference.ts"
+import { isWorkspaceResourceId } from "../../../lib/workspace-file-reference.ts"
 
 export const WORKSPACE_WEB_PLUGIN_ID = "ineffable.web.workspace"
 
@@ -68,10 +68,6 @@ export function extractWorkspaceArtifacts(tool: ToolCallView): WorkspaceArtifact
   })
 }
 
-export function workspaceArtifactHref(reference: WorkspaceArtifactReference) {
-  return workspaceDocumentPage(reference)
-}
-
 /** An older structured result may identify a file without proving who wrote it. */
 export function workspaceResultReference(tool: ToolCallView) {
   if (tool.status !== "succeeded" || tool.workspaceChanges?.length || !tool.output || tool.output.length > 64 * 1024) return null
@@ -83,5 +79,5 @@ export function workspaceResultReference(tool: ToolCallView) {
   if (!isWorkspaceResourceId(workspaceId) || !isWorkspaceResourceId(objectId) || !stringValue(object?.path ?? result?.path)) return null
   const versionId = result?.version_id ?? object?.current_version_id
   if (versionId != null && !isWorkspaceResourceId(versionId)) return null
-  return { href: workspaceDocumentPage({ workspaceId, objectId, versionId }), pinned: Boolean(versionId) }
+  return { workspaceId, objectId, versionId, pinned: Boolean(versionId) }
 }

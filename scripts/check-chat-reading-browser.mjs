@@ -47,7 +47,7 @@ try {
     const input = page.locator("textarea")
     await input.waitFor()
     await page.evaluate(() => document.fonts.ready)
-    await page.locator('[data-slot="workspace-navigation"]').getByRole("link", { name: /^Personal/ }).waitFor()
+    await page.locator('[data-slot="workbench-conversation-header"]').waitFor()
     const pickerLabels = await page.evaluate(async () => {
       const { i18n } = await import("/src/lib/i18n/i18n.ts")
       return { model: i18n.t("chat.composer.modelPickerLabel"), sandbox: i18n.t("chat.composer.sandboxPickerLabel") }
@@ -68,7 +68,7 @@ try {
         assert.equal(sent, null, "IME and repeat keys never submit")
       }
       const geometry = await page.evaluate(() => {
-        const tree = document.querySelector('[data-slot="workspace-navigation"]')
+        const tree = document.querySelector('[data-slot="conversation-navigation"]')
         if (innerWidth >= 1024 && tree.scrollWidth > tree.clientWidth + 1) {
           throw new Error(`Workspace tree horizontal overflow: ${tree.scrollWidth}/${tree.clientWidth}; ` + Array.from(tree.querySelectorAll("*")).filter(node => node.getBoundingClientRect().right > tree.getBoundingClientRect().left + tree.clientWidth + 1).map(node => `${node.tagName}.${node.className}`).slice(0, 8).join("; "))
         }
@@ -99,8 +99,8 @@ try {
     assert.ok(await originalInput.evaluate(node => node === document.querySelector("textarea")), "empty-to-first-message preserves exact input DOM")
     assert.ok(await originalScroller.evaluate(node => node === document.querySelector("div[data-chat-scroll-region]")), "empty-to-first-message preserves exact scrollport DOM")
     await page.screenshot({ path: join(output, `${theme}-${language}-active.png`) })
-    const newLabel = await page.evaluate(async () => (await import("/src/lib/i18n/i18n.ts")).i18n.t("chat.header.newChat"))
-    await page.locator('[data-slot="conversation-navigation-actions"]').getByRole("button", { name: newLabel, exact: true }).click()
+    await page.locator('button:has([data-icon="dsw-icon-new-chat-outline-medium"])').first().click()
+    await page.waitForURL("**/chat/new")
     assert.ok(await originalInput.evaluate(node => !node.isConnected), "a distinct new draft still resets native input/IME context")
     assert.ok(await originalScroller.evaluate(node => node === document.querySelector("div[data-chat-scroll-region]")), "new draft preserves the one scrollport")
     assert.deepEqual(fixture.requests.filter(request => request.method === "POST" && request.path.startsWith("/gateway/")).map(request => request.path).sort(), ["/gateway/v1/conversations/create", "/gateway/v1/conversations/send"], "new navigation never sends Stop")

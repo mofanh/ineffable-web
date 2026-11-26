@@ -1,5 +1,7 @@
 import assert from "node:assert/strict"
 import { existsSync } from "node:fs"
+import { openSettings } from "./workbench-resource-browser.mjs"
+import { openWorkspaceRoot } from "./shell-performance-fixture.mjs"
 import { chromium } from "playwright-core"
 import { createServer } from "vite"
 const executablePath = [process.env.CHROME_PATH, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/chromium"].find(p => p && existsSync(p))
@@ -17,8 +19,14 @@ try {
   const actions = []
   let accessFailure = 0, rejectSave = false, accessRequests = 0, revokeAfterRestore = false, releaseStat
   const space = () => ({ ...team, status: archived ? "archived" : "active", archived_at: archived ? "2026-09-29T00:00:00Z" : null })
-  const file = id => ({ id, workspace_id: team.id, kind: "file", name: `${id}.txt`, path: `${id}.txt`, mime_type: "text/plain", current_version_id: `v-${id}` })
-  const version = (objectId, versionId) => ({ id: versionId, object_id: objectId, version_no: versionId === "v-old" ? 0 : 1, size_bytes: 24, mime_type: "text/plain" })
+  const id = n => "20000000-0000-4000-8000-" + String(n).padStart(12, "0")
+  const entries = Object.fromEntries(["a", "b", "gone", "notes", "sub"].map((name, index) => [name, id(index + 1)]))
+  const nameOf = object => Object.keys(entries).find(name => entries[name] === object)
+  const headOf = name => name === "a" ? id(11) : id(12)
+  const oldVersion = id(10)
+  const file = name => ({ id: entries[name], workspace_id: team.id, kind: "file", name: name + ".txt", path: name + ".txt", mime_type: "text/plain", current_version_id: headOf(name) })
+  const folder = (name, path = name) => ({ id: entries[name], workspace_id: team.id, kind: "folder", name, path })
+  const version = (name, versionId) => ({ id: versionId, object_id: entries[name], version_no: versionId === oldVersion ? 0 : 1, size_bytes: 24, mime_type: "text/plain" })
   await page.addInitScript(() => {
     document.cookie = "sidebar_state=true; path=/"
     localStorage.setItem("ineffable.ui.language", "en-US")
@@ -32,7 +40,7 @@ try {
     let body = { conversations: [], invitations: [], objects: [], profiles: [], providers: [], environments: [], items: [], next_cursor: null }
     if (path.endsWith("auth/me")) {
       if (failRefresh) return route.fulfill({ status: 503, json: { error: "refresh offline" } })
-      body = { user: { id: "actor", email: "actor@example.com", role: siteRole, status: "active" }, workspaces: [personal, ...(!archived && !left ? [team] : [])] }
+      body = { user: { id: "actor", email: "actor@example.com", display_name: "Fixture owner", role: siteRole, status: "active" }, workspaces: [personal, ...(!archived && !left ? [team] : [])] }
     } else if (path.endsWith("/access")) {
       accessRequests++
       if (accessFailure) return route.fulfill({ status: accessFailure, json: { error: "access refresh failed" } })
@@ -42,7 +50,7 @@ try {
     else if (path.endsWith("/members")) body = { members: [{ id: "owner-row", user_id: "actor", role, status: "active" }, { id: "member-row", user_id: "next-owner", role: soleOwner ? "member" : "owner", status: "active" }] }
     else if (path.endsWith("/members/next-owner") && method === "PATCH") { soleOwner = false; body = { membership: { user_id: "next-owner", role: "owner" } } }
     else if (path.endsWith("/directory") && url.searchParams.get("path") === "gone") return route.fulfill({ status: 404, json: { error: "private directory detail" } })
-    else if (path.endsWith("/directory")) body = { objects: [file("a"), file("b")], next_cursor: null }
+    else if (path.endsWith("/directory")) body = { objects: url.searchParams.get("path") === "notes" ? [folder("sub", "notes/sub")] : [folder("gone"), folder("notes"), file("a"), file("b")], next_cursor: null }
     else if (path.endsWith("/workspaces/create") && method === "POST") { created++; if (loseCreate) return route.abort("failed"); body = { workspace: team } }
     else if (path.endsWith("/invitations") && method === "POST") { invites++; body = { invitation: { id: "invited", email: "guest@example.com", role: "member", status: "pending" }, invite_url: "https://example.com/invite/one", email_error: "mail offline" } }
     else if (/\/(archive|restore|leave)$/.test(path)) {
@@ -58,28 +66,53 @@ try {
     } else if (path.includes("/workspace-object-versions/")) {
       if (left) return route.fulfill({ status: 403, json: { error: "membership removed" } })
       const versionId = path.split("/workspace-object-versions/")[1].split("/")[0]
-      const objectId = versionId === "v-old" ? "a" : versionId.slice(2)
-      body = { object: file(objectId), version: version(objectId, versionId), content: versionId === "v-old" ? "Private historical text" : "Content " + objectId.toUpperCase() }
+      const objectId = versionId === headOf("b") ? "b" : "a"
+      body = { object: file(objectId), version: version(objectId, versionId), content: versionId === oldVersion ? "Private historical text" : "Content " + objectId.toUpperCase() }
     } else if (path.endsWith("/restore-version")) {
-      left = revokeAfterRestore; body = { object: file("a"), version: { id: "v-restored", version_no: 3 } }
+      left = revokeAfterRestore; body = { object: file("a"), version: { id: id(13), version_no: 3 } }
     } else if (path.includes("/workspace-objects/")) {
       if (rejectSave && method !== "GET") {
         left = role !== "viewer"
         return route.fulfill({ status: 403, json: { error: "write refused" } })
       }
-      const id = path.split("/workspace-objects/")[1].split("/")[0]
+      const id = nameOf(path.split("/workspace-objects/")[1].split("/")[0])
       const head = version(id, file(id).current_version_id)
-      body = path.endsWith("/versions") ? { object: file(id), versions: [head, version(id, "v-old")] } : { object: file(id), version: head }
+      body = path.endsWith("/versions") ? { object: file(id), versions: [head, version(id, oldVersion)] } : { object: file(id), version: head }
     } else if (path.endsWith("/raw")) return route.fulfill({ contentType: "text/plain", body: "retained bytes" })
     await route.fulfill({ json: body })
   })
   const origin = `http://127.0.0.1:${server.httpServer.address().port}`
-  const openFile = () => page.goto(`${origin}/workspace/${team.id}/objects/a`)
+  const dock = page.locator('[data-slot="resource-dock"]')
+  const openRoot = async () => {
+    await page.goto(origin + "/chat/new")
+    await openWorkspaceRoot(page, team.name)
+  }
+  const openFile = async () => {
+    await openRoot()
+    await dock.getByRole("button", { name: "a.txt", exact: true }).first().click()
+  }
+  const openDirectory = async (...names) => {
+    await openRoot()
+    const [first, ...rest] = names
+    const row = dock.getByRole("button", { name: first, exact: true }).first()
+    await row.hover()
+    await row.locator("..").getByRole("button", { name: new RegExp(first + ".*actions|actions.*" + first, "i") }).click()
+    await page.getByRole("menuitem", { name: "Open folder" }).click()
+    for (const name of rest) await dock.getByRole("button", { name, exact: true }).first().click()
+  }
+  const closeChangedFile = async (name, action = "Discard changes") => {
+    const tabs = dock.locator("[data-dockkit-tab]")
+    const object = entries[name.split(".")[0]]
+    const unnamed = tabs.filter({ has: page.locator('[title="dsh-resource://workspace-file/' + team.id + '/' + object + '"]') })
+    const tab = tabs.filter({ hasText: name }).or(unnamed).first()
+    await tab.locator("[data-dockkit-tab-close]").click()
+    await page.getByRole("dialog", { name: "Unsaved changes", exact: true }).getByRole("button", { name: action, exact: true }).click()
+  }
   const openAction = async name => {
     if (!await page.getByRole("menuitem", { name, exact: true }).isVisible()) await page.getByRole("button", { name: "File actions", exact: true }).click()
     await page.getByRole("menuitem", { name, exact: true }).click()
   }
-  const sidebar = () => page.locator('[data-slot="sidebar"]').first()
+  const sidebar = () => page.locator('[data-slot="conversation-navigation"]').first()
   await page.goto(`${origin}/settings`)
   await page.getByRole("heading", { name: "Settings", exact: true }).waitFor()
   const settings = page.locator('[data-slot="settings-overlay"]')
@@ -94,11 +127,11 @@ try {
   siteRole = "admin"; await page.reload(); await page.locator('a[href="/system/users"]').waitFor()
   assert.equal(await sidebar().locator('a[href="/system/users"]').count(), 0); siteRole = "user"
   role = "viewer"
-  await page.goto(`${origin}/workspace/${team.id}/objects?path=gone`)
-  await page.locator("main").getByText("The requested resource was not found.", { exact: true }).waitFor()
-  assert.ok(page.url().endsWith("?path=gone"))
-  assert.equal(await page.locator("main").getByText("private directory detail").count(), 0)
-  assert.equal(await page.locator("main").getByText("You can view files in this space, but cannot edit them.").count(), 0)
+  await openDirectory("gone")
+  await dock.getByText("The requested resource was not found.", { exact: true }).waitFor()
+  assert.ok(page.url().endsWith("/chat/new"))
+  assert.equal(await dock.getByText("private directory detail").count(), 0)
+  assert.equal(await dock.getByText("You can view files in this space, but cannot edit them.").count(), 0)
   role = "owner"
   await openFile(); await page.getByText("Content A", { exact: true }).waitFor()
   accessFailure = 503
@@ -117,11 +150,9 @@ try {
   rejectSave = true
   await page.getByRole("button", { name: "Save", exact: true }).click()
   await page.getByRole("button", { name: "Export draft", exact: true }).waitFor()
-  await page.locator("main").getByText("Content A", { exact: true }).waitFor()
+  await dock.getByText("Content A", { exact: true }).waitFor()
   assert.equal(await page.getByText("The requested resource was not found.", { exact: true }).count(), 0)
-  await sidebar().getByRole("button", { name: "Settings", exact: true }).click()
-  await settings.locator('a[href="/models"]').click()
-  await page.getByRole("dialog").getByRole("button", { name: "Discard changes", exact: true }).click()
+  await closeChangedFile("a.txt")
   role = "owner"; rejectSave = false
   await openFile()
   await page.getByRole("button", { name: "Edit file", exact: true }).click()
@@ -130,10 +161,10 @@ try {
   const accessesBefore = accessRequests
   await page.getByRole("button", { name: "Save", exact: true }).click()
   await page.getByRole("button", { name: "Export draft", exact: true }).waitFor()
-  await sidebar().getByText(team.name, { exact: true }).waitFor({ state: "hidden" })
+  await dock.locator("[data-dockkit-tab]").filter({ hasText: "a.txt" }).waitFor({ state: "hidden" })
   assert.ok(accessRequests > accessesBefore, "object denial must refresh shared access")
   assert.equal(await page.locator('.cm-content[contenteditable="true"]').count(), 0)
-  assert.equal(await page.locator("main").getByText("Content A", { exact: true }).count(), 0)
+  assert.equal(await dock.getByText("Content A", { exact: true }).count(), 0)
   const revokedDraft = page.waitForEvent("download")
   await page.getByRole("button", { name: "Export draft", exact: true }).click()
   const draft = await revokedDraft
@@ -141,9 +172,7 @@ try {
   let draftBytes = 0
   for await (const chunk of await draft.createReadStream()) draftBytes += chunk.length
   assert.equal(draftBytes, 0, "the user's empty draft is still exportable")
-  await sidebar().getByRole("button", { name: "Settings", exact: true }).click()
-  await settings.locator('a[href="/models"]').click()
-  await page.getByRole("dialog").getByRole("button", { name: "Discard changes", exact: true }).click()
+  await closeChangedFile("a.txt")
   rejectSave = false; left = false
   await openFile(); await page.getByText("Content A", { exact: true }).waitFor()
   await openAction("Version history")
@@ -153,14 +182,14 @@ try {
   await page.getByRole("button", { name: "Restore this version", exact: true }).click()
   await page.getByRole("button", { name: "Restore version", exact: true }).click()
   await page.getByText("Private historical text", { exact: true }).waitFor({ state: "hidden" })
-  await sidebar().getByText(team.name, { exact: true }).waitFor({ state: "hidden" })
+  await dock.locator("[data-dockkit-tab]").filter({ hasText: "a.txt" }).waitFor({ state: "hidden" })
   assert.equal(await page.getByText("Content A", { exact: true }).count(), 0)
   left = false; revokeAfterRestore = false
   await openFile(); await page.getByText("Content A", { exact: true }).waitFor()
   page.once("dialog", dialog => dialog.accept("folder"))
   await openAction("Move to…")
   while (!releaseStat) await page.waitForTimeout(10)
-  await sidebar().locator(`a[href="/workspace/${team.id}/objects"]`).click()
+  await dock.locator("[data-dockkit-tab]").filter({ hasText: team.name }).first().click()
   await page.locator('[data-slot="workspace-files-navigation"]').getByRole("button", { name: "b.txt", exact: true }).click()
   await page.getByText("Content B", { exact: true }).waitFor()
   await page.getByRole("button", { name: "Edit file", exact: true }).click()
@@ -169,15 +198,13 @@ try {
   releaseStat(); await lateDenial; await page.waitForTimeout(100)
   assert.equal(await page.locator('.cm-content[contenteditable="true"]').textContent(), "B draft")
   assert.equal(await page.getByText("A membership removed", { exact: true }).count(), 0)
-  await sidebar().getByRole("button", { name: "Settings", exact: true }).click()
-  await settings.locator('a[href="/models"]').click()
-  await page.getByRole("dialog").getByRole("button", { name: "Discard changes", exact: true }).click()
+  await closeChangedFile("b.txt")
   await openFile(); await page.getByText("Content A", { exact: true }).waitFor()
-  assert.equal(await page.locator('nav[aria-label="breadcrumb"]').count(), 1)
-  await page.goto(`${origin}/workspace/${team.id}/objects?path=notes/sub`)
-  await page.locator('nav[aria-label="breadcrumb"]').getByText("sub", { exact: true }).waitFor()
-  await page.locator('nav[aria-label="breadcrumb"]').getByRole("link", { name: "notes", exact: true }).click()
-  assert.ok(page.url().endsWith("?path=notes"))
+  assert.equal(await dock.getByText("a.txt", { exact: true }).count() > 0, true)
+  await openDirectory("notes", "sub")
+  await dock.locator("header nav").getByText("sub", { exact: true }).waitFor()
+  await dock.locator("header nav").getByRole("button", { name: "notes", exact: true }).click()
+  assert.ok(page.url().endsWith("/chat/new"))
   assert.equal(await page.getByRole("button", { name: "Up one level", exact: true }).count(), 0)
   assert.equal(await page.getByRole("heading", { name: team.name, exact: true }).count(), 0)
   await openFile(); await page.getByText("Content A", { exact: true }).waitFor()
@@ -190,7 +217,7 @@ try {
   await page.getByRole("alertdialog").getByRole("button", { name: "Archive space", exact: true }).click()
   await page.getByRole("button", { name: "File actions", exact: true }).click()
   await page.getByRole("menuitem", { name: "Restore space", exact: true }).waitFor()
-  assert.ok(page.url().endsWith(`/workspace/${team.id}/objects/a`))
+  assert.ok(page.url().endsWith("/chat/new"))
   assert.equal(await page.getByRole("button", { name: "Edit file", exact: true }).count(), 0)
   assert.equal(await page.evaluate(() => window.__resourceBeforeRefresh.isConnected && window.__resourceBeforeRefresh === document.querySelector('[data-slot="resource-workbench"] > div')), true)
   await page.getByText("You are the last owner. Restore the space before managing ownership.", { exact: true }).waitFor()
@@ -200,9 +227,9 @@ try {
   await page.getByText("permission changed", { exact: true }).waitFor()
   assert.equal(archived, true); denied = false
   await page.goto(`${origin}/team-spaces/archived`)
-  await page.locator(`main a[href="/workspace/${team.id}/objects"]`).first().waitFor()
+  await page.getByRole("button", { name: team.name, exact: true }).first().waitFor()
   assert.ok(page.url().endsWith("/team-spaces?status=archived"))
-  await page.reload(); await page.locator(`main a[href="/workspace/${team.id}/objects"]`).first().click()
+  await page.reload(); await page.getByRole("button", { name: team.name, exact: true }).first().click()
   await page.locator('[data-slot="workspace-files-navigation"]').getByRole("button", { name: "a.txt", exact: true }).click()
   await page.getByText("Content A", { exact: true }).waitFor()
   await openAction("Restore space")
@@ -219,15 +246,14 @@ try {
   assert.equal(await page.locator('select[aria-label*="next-owner"]').isDisabled(), true)
   await openFile(); await page.getByText("Content A", { exact: true }).waitFor()
   assert.equal(await page.getByRole("button", { name: "Edit file", exact: true }).count(), 0)
-  role = "owner"; await page.reload()
+  role = "owner"; await openFile()
   await page.getByRole("button", { name: "Edit file", exact: true }).click()
   await page.locator('.cm-content[contenteditable="true"]').fill("My unsaved draft")
-  await sidebar().getByRole("button", { name: "Settings", exact: true }).click()
+  await closeChangedFile("a.txt", "Cancel")
+  await openSettings(page, "Fixture owner")
   await settings.locator('a[href="/models"]').click()
-  await page.getByRole("dialog", { name: "Unsaved changes", exact: true }).getByRole("button", { name: "Cancel", exact: true }).click()
-  await page.getByRole("dialog", { name: "Unsaved changes", exact: true }).waitFor({ state: "hidden" })
-  await settings.getByRole("button", { name: "Close", exact: true }).click()
-  await settings.waitFor({ state: "hidden" })
+  await page.waitForURL(origin + "/models")
+  await page.getByRole("button", { name: "Conversations", exact: true }).click()
   assert.ok((await page.locator(".cm-content").textContent()).includes("My unsaved draft"))
   await openAction("Archive space")
   await page.getByRole("alertdialog").getByRole("button", { name: "Archive space", exact: true }).click()
@@ -235,11 +261,11 @@ try {
   const draftDownload = page.waitForEvent("download")
   await page.getByRole("button", { name: "Export draft", exact: true }).click()
   assert.equal((await draftDownload).suggestedFilename(), "a.txt")
-  await sidebar().getByRole("button", { name: "Settings", exact: true }).click()
+  await closeChangedFile("a.txt")
+  await openSettings(page, "Fixture owner")
   await settings.locator('a[href="/models"]').click()
-  await page.getByRole("dialog").getByRole("button", { name: "Discard changes", exact: true }).click()
   await page.waitForURL(`${origin}/models`)
-  await sidebar().getByRole("button", { name: "Settings", exact: true }).click()
+  await openSettings(page, "Fixture owner")
   await page.getByRole("heading", { name: "Settings", exact: true }).waitFor()
   assert.equal(await page.evaluate(() => localStorage.getItem("ineffable.auth.workspace_id")), personal.id, "browsing and lifecycle actions never replace execution workspace")
   archived = false
@@ -267,12 +293,12 @@ try {
     if (process.env.INTERACTION_SCREENSHOTS) await page.screenshot({ path: `/tmp/interaction-settings-${width}.png` })
   }
   await page.setViewportSize({ width: 1500, height: 950 })
-  await page.goto(`${origin}/workspace/${team.id}/objects?path=notes/sub`)
-  await page.locator('nav[aria-label="breadcrumb"]').getByText("sub", { exact: true }).waitFor()
+  await openDirectory("notes", "sub")
+  await dock.locator("header nav").getByText("sub", { exact: true }).waitFor()
   if (process.env.INTERACTION_SCREENSHOTS) await page.screenshot({ path: "/tmp/interaction-directory.png" })
   await openFile(); await openAction("Leave space")
   await page.getByRole("alertdialog").getByRole("button", { name: "Leave space", exact: true }).click()
-  await page.waitForURL(`${origin}/team-spaces`); assert.equal(left, true); left = false
+  await page.waitForFunction(() => !document.querySelector('.cm-content[contenteditable="true"]')); await page.waitForURL(origin + "/chat/new"); assert.equal(left, true); left = false
   await openFile(); await openAction("Archive space"); failRefresh = true
   await page.getByRole("alertdialog").getByRole("button", { name: "Archive space", exact: true }).click()
   await page.getByText("Action succeeded, but the list could not refresh. Reload the page.", { exact: true }).waitFor()

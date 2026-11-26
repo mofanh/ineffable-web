@@ -719,6 +719,7 @@ export const resources = {
           linkCopied: "链接已复制",
         },
         actions: {
+          openFolder: "打开文件夹",
           preview: "预览文件",
           edit: "编辑文件",
           discard: "放弃修改",
@@ -781,6 +782,7 @@ export const resources = {
           errorTitle: "无法打开预览",
           failed: "Sandbox 预览打开失败，请重试。",
           invalid: "Sandbox 预览地址无效。",
+          openWindow: "在新窗口打开",
         },
         card: {
           title: "Web 应用预览",
@@ -2678,6 +2680,7 @@ export const resources = {
           linkCopied: "Link copied",
         },
         actions: {
+          openFolder: "Open folder",
           preview: "Preview file",
           edit: "Edit file",
           discard: "Discard changes",
@@ -2743,6 +2746,7 @@ export const resources = {
           errorTitle: "Unable to open preview",
           failed: "Unable to open the Sandbox preview. Please try again.",
           invalid: "The Sandbox preview address is invalid.",
+          openWindow: "Open in new window",
         },
         card: {
           title: "Web app preview",

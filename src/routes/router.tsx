@@ -1,15 +1,17 @@
-import { Suspense, lazy, useEffect, useState } from "react"
-import { Navigate, createBrowserRouter } from "react-router-dom"
+import { Suspense, lazy, useCallback, useEffect, useState } from "react"
+import { Navigate, Outlet, createBrowserRouter, useNavigate } from "react-router-dom"
 
 import { FullPageLoading } from "@/components/app/route-loading"
 import { RouteErrorPage } from "@/components/app/route-error-page"
 import {
+  AppSessionProvider,
   RedirectIfAuthenticated,
   RequireAdmin,
   RequireAuth,
   useAuthSession,
 } from "@/features/auth/app-session"
 import { AuthLayout } from "@/layouts/auth-layout"
+import { conversationPath, draftPath } from "./conversation-path"
 import { defaultPath } from "@/routes/navigation"
 import { createDeferredModule } from "@/lib/app/deferred-module"
 
@@ -88,10 +90,6 @@ const TeamWorkspaceMembersPage = lazy(async () => ({
 const WorkspaceNotificationsPage = lazy(async () => ({
   default: (await import("@/pages/team-workspace-pages")).WorkspaceNotificationsPage,
 }))
-const WorkspaceObjectEditorPage = lazy(async () => ({
-  default: (await import("@/pages/workspace-object-editor-page"))
-    .WorkspaceObjectEditorPage,
-}))
 const AdminLlmSettingsPage = lazy(async () => ({
   default: (await import("@/pages/system-management/models-page"))
     .AdminLlmSettingsPage,
@@ -168,7 +166,16 @@ const routeElements: Record<string, React.ReactElement> = {
   "/feedback": <Navigate to="/account" replace />,
 }
 
-export const router = createBrowserRouter([
+function SessionLayout() {
+  const navigate = useNavigate()
+  const open = useCallback((id: string | null, replaceDraft?: boolean) => {
+    const path = conversationPath(id)
+    if (window.location.pathname !== path) void navigate(path, { replace: replaceDraft && window.location.pathname === draftPath })
+  }, [navigate])
+  return <AppSessionProvider onConversationNavigation={open}><Outlet /></AppSessionProvider>
+}
+
+export const router = createBrowserRouter([{ element: <SessionLayout />, children: [
   {
     path: "/",
     errorElement: <RouteErrorPage />,
@@ -216,12 +223,7 @@ export const router = createBrowserRouter([
         path: path.replace(/^\//, ""),
         element,
       })),
-      {
-        path: "workspace/:workspaceId/objects/:objectId?",
-        element: <WorkspaceObjectEditorPage />,
-      },
-      { path: "files", element: null },
-      { path: "files/machines/:environment", element: null },
+      { path: "chat/:conversationId", element: null },
       { path: "team-spaces", element: <TeamWorkspaceDirectoryPage /> },
       { path: "team-spaces/archived", element: <Navigate to="/team-spaces?status=archived" replace /> },
       {
@@ -246,4 +248,4 @@ export const router = createBrowserRouter([
       },
     ],
   },
-])
+] }])

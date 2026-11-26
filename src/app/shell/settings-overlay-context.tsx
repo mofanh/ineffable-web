@@ -1,13 +1,15 @@
 import { createContext, useCallback, useContext, useRef, useState, type ReactNode } from "react"
 import { useLocation, useNavigate } from "react-router-dom"
 import { SettingsOverlay } from "./settings-overlay"
-import { defaultPath } from "@/routes/navigation"
+import { useConversationSession } from "@/features/auth/app-session"
+import { conversationPath } from "@/routes/conversation-path"
 
 const SettingsContext = createContext<{ openSettings: (trigger?: HTMLElement) => void; isSettingsOpen: boolean } | null>(null)
 
 // One Shell-owned presentation layer. Opening it never changes the route or
 // touches conversation/run ownership; actual business navigation still blocks.
 export function SettingsOverlayProvider({ children }: { children: ReactNode }) {
+  const { currentConversationId } = useConversationSession()
   const location = useLocation()
   const navigate = useNavigate()
   const [origin, setOrigin] = useState<{ key: string } | null>(null)
@@ -26,14 +28,18 @@ export function SettingsOverlayProvider({ children }: { children: ReactNode }) {
     <SettingsOverlay open={isSettingsOpen} onClose={() => {
       dismissed.current = true
       setOrigin(null)
-      if (deepLink) navigate(defaultPath, { replace: true })
+      if (deepLink) navigate(conversationPath(currentConversationId), { replace: true })
     }} onCloseAutoFocus={event => {
       event.preventDefault()
       // A committed business navigation owns its own focus, not the old trigger.
       if (!dismissed.current) return
       dismissed.current = false
-      const target = trigger.current?.isConnected ? trigger.current : document.querySelector<HTMLElement>('[data-sidebar="trigger"]')
-      target?.focus({ preventScroll: true })
+      const visible = (element: HTMLElement | null) => element?.isConnected && element.checkVisibility() && !element.closest("[inert]")
+      const opener = Array.from(document.querySelectorAll<HTMLElement>("[data-sidebar-opener]")).find(visible)
+      const current = trigger.current
+      if (opener) opener.focus({ preventScroll: true })
+      else if (current && visible(current)) current.focus({ preventScroll: true })
+      else Array.from(document.querySelectorAll<HTMLElement>("[data-sidebar-toggle]")).find(visible)?.focus({ preventScroll: true })
     }} />
   </SettingsContext.Provider>
 }

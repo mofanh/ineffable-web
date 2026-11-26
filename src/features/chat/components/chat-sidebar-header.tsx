@@ -1,4 +1,3 @@
-import { NewSessionAction } from "@/app/dsh/frame-seats"
 import * as React from "react"
 import { createPortal } from "react-dom"
 import { ConversationTitleEditor } from "./conversation-title-editor"
@@ -159,38 +158,9 @@ function runtimeStatusBadge(status: ConversationRuntimeStatus) {
 
 // Presentation only: selection and status remain owned by the single chat runtime.
 export function ConversationNavigation({
-  selectedConversationId, conversations, onSelectConversation,
-  onRefreshConversations, onStartNewChat, actionsTarget,
-}: Pick<ChatSidebarHeaderProps, "selectedConversationId" | "conversations" | "onSelectConversation" | "onRefreshConversations" | "onStartNewChat"> & { actionsTarget?: HTMLElement | null }) {
-  const { t } = useTranslation()
-  const [query, setQuery] = React.useState("")
-  const [searchOpen, setSearchOpen] = React.useState(false)
-  const searchButtonRef = React.useRef<HTMLButtonElement>(null)
-  const filtered = conversations.filter(item => item.title.toLowerCase().includes(query.trim().toLowerCase()))
-  const dsh = React.useContext(NewSessionAction)
-  if (dsh) return <React.Suspense fallback={null}><DshSessionList selected={selectedConversationId} items={conversations} onSelect={onSelectConversation} onRefresh={onRefreshConversations} /></React.Suspense>
-  const newChat = <Button variant="ghost" aria-label={t("chat.header.newChat")} title={t("chat.header.newChat")} className="h-[38px] w-full min-w-0 justify-start gap-1.5 px-2 group-data-[collapsible=icon]:size-8 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:p-0" onClick={onStartNewChat}><PlusIcon className="size-4" /><span className="group-data-[collapsible=icon]:hidden">{t("chat.header.newChat")}</span></Button>
-  return <>
-    {actionsTarget ? createPortal(newChat, actionsTarget) : newChat}
-    <nav aria-label={t("workbench.conversations")} className="px-2 pb-2 group-data-[collapsible=icon]:hidden">
-      <div className="flex h-9 items-center gap-1 px-2">
-        {searchOpen ? <Input autoFocus aria-label={t("chat.header.search")} placeholder={t("chat.header.search")} value={query} onChange={event => setQuery(event.target.value)} onKeyDown={event => { if (event.key === "Escape") { event.stopPropagation(); setQuery(""); setSearchOpen(false); requestAnimationFrame(() => searchButtonRef.current?.focus()) } }} className="h-7 min-w-0 flex-1 rounded-md border-transparent bg-sidebar-accent/40 px-2 text-xs shadow-none focus-visible:border-ring" /> : <>
-          <span className="min-w-0 flex-1 truncate text-xs font-medium text-muted-foreground">{t("workbench.conversations")}</span>
-          <Button ref={searchButtonRef} variant="ghost" size="icon-sm" aria-label={t("chat.header.search")} title={t("chat.header.search")} onClick={() => setSearchOpen(true)}><SearchIcon className="size-4" /></Button>
-          <HeaderActionButton title={t("chat.header.refresh")} onClick={onRefreshConversations}><RefreshCcwIcon className="size-4" /></HeaderActionButton>
-        </>}
-      </div>
-      {groupConversations(filtered).map(group => <div key={group.label}>
-        <div className="px-2 pb-1 pt-2 text-[11px] font-medium text-muted-foreground">{group.label}</div>
-        {group.items.map(item => <button key={item.id} type="button" aria-current={item.id === selectedConversationId ? "true" : undefined} onClick={() => onSelectConversation(item.id)} className={cn("flex h-8 w-full items-center gap-1.5 rounded-lg px-2 text-left text-sm text-sidebar-foreground/80 hover:bg-sidebar-accent focus-visible:outline-ring", item.id === selectedConversationId && "bg-sidebar-accent font-medium text-sidebar-foreground")}>
-          <MessageSquareTextIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
-          <span className="min-w-0 flex-1 truncate" title={item.title}>{item.title}</span>
-          {item.runtimeStatus ? <StatusBadge status={item.runtimeStatus} {...runtimeStatusBadge(item.runtimeStatus)} className="shrink-0 px-1 text-[10px]" /> : null}
-        </button>)}
-      </div>)}
-      {!filtered.length ? <p className="px-2 py-3 text-xs text-muted-foreground">{t(conversations.length ? "chat.header.noMatches" : "workbench.empty")}</p> : null}
-    </nav>
-  </>
+  selectedConversationId, conversations, onSelectConversation, onRefreshConversations,
+}: Pick<ChatSidebarHeaderProps, "selectedConversationId" | "conversations" | "onSelectConversation" | "onRefreshConversations">) {
+  return <React.Suspense fallback={null}><DshSessionList selected={selectedConversationId} items={conversations} onSelect={onSelectConversation} onRefresh={onRefreshConversations} /></React.Suspense>
 }
 
 export function ChatSidebarHeader({

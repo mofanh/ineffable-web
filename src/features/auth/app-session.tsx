@@ -14,6 +14,7 @@ import {
 } from "@/features/auth/api/auth-api"
 import {
   createConversation,
+  getConversation,
   listConversations,
   type Conversation,
 } from "@/features/chat/api/chat-api"
@@ -74,7 +75,8 @@ type ConversationSessionContextValue = {
   renameConversation: (conversationId: string, title: string) => Promise<void>
   createConversation: (title: string, options?: { select?: boolean }) => Promise<Conversation>
   getConversationSelectionIdentity: () => { sessionId: string | null; version: number }
-  selectConversation: (conversationId: string | null) => void
+  selectConversation: (conversationId: string | null, replaceDraft?: boolean) => void
+  restoreConversation: (id: string | null, verified?: Conversation) => void
 }
 
 type AppSessionContextValue = AuthSessionContextValue &
@@ -173,9 +175,10 @@ function chooseWorkspaceId(
 }
 
 export function AppSessionProvider({
-  children,
+  children, onConversationNavigation,
 }: {
   children: React.ReactNode
+  onConversationNavigation?: (id: string | null, replaceDraft?: boolean) => void
 }) {
   const [status, setStatus] = React.useState<SessionStatus>("loading")
   const [accessToken, setAccessToken] = React.useState<string | null>(
@@ -338,10 +341,22 @@ export function AppSessionProvider({
         return false
       }
 
-      setConversations(response.conversations)
+      const selected = conversationSelectionRef.current.conversationId
+      let items = response.conversations
+      if (selected && items.length >= 100 && !items.some(item => item.id === selected)) {
+        try {
+          const detail = await getConversation(token, selected)
+          if (detail.id === selected) items = [...items, detail]
+        } catch (error) {
+          if (!(error instanceof ApiRequestError && (error.status === 403 || error.status === 404))) throw error
+        }
+        if (!isCurrentSession(generation, identity) || requestId !== conversationRefreshRequestRef.current ||
+            selectionVersionAtRequest !== conversationSelectionRef.current.version) return false
+      }
+      setConversations(items)
       const nextId = reconcileConversationSelection({
         currentConversationId: conversationSelectionRef.current.conversationId,
-        availableConversationIds: response.conversations.map(
+        availableConversationIds: items.map(
           (conversation) => conversation.id,
         ),
         preserveNewConversationDraft:
@@ -626,14 +641,16 @@ export function AppSessionProvider({
         updateConversationSelection({ conversationId: conversation.id }, true)
         writeStorage(STORAGE_KEYS.conversationId, conversation.id)
         writeStorage(STORAGE_KEYS.newConversationDraft, null)
+        onConversationNavigation?.(conversation.id, true)
       }
       return conversation
     },
-    [accessToken, updateConversationSelection],
+    [accessToken, updateConversationSelection, onConversationNavigation],
   )
 
-  const selectConversation = React.useCallback(
-    (conversationId: string | null) => {
+  const restoreConversation = React.useCallback(
+    (conversationId: string | null, verified?: Conversation) => {
+      if (verified && verified.id === conversationId) setConversations(items => items.some(item => item.id === conversationId) ? items : [...items, verified])
       updateConversationSelection({ conversationId }, true)
       writeStorage(STORAGE_KEYS.conversationId, conversationId)
       writeStorage(
@@ -643,6 +660,11 @@ export function AppSessionProvider({
     },
     [updateConversationSelection],
   )
+
+  const selectConversation = React.useCallback((id: string | null, replaceDraft?: boolean) => {
+    restoreConversation(id)
+    onConversationNavigation?.(id, replaceDraft)
+  }, [restoreConversation, onConversationNavigation])
 
   const refreshConversationList = React.useCallback(
     async () => { await refreshConversations() },
@@ -715,6 +737,7 @@ export function AppSessionProvider({
       createConversation: createConversationForWorkspace,
       selectConversation,
       getConversationSelectionIdentity,
+      restoreConversation,
     }),
     [
       conversations,
@@ -725,6 +748,7 @@ export function AppSessionProvider({
       renameConversation,
       selectConversation,
       getConversationSelectionIdentity,
+      restoreConversation,
     ],
   )
 

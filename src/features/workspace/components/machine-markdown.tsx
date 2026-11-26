@@ -69,7 +69,7 @@ export function MachineMarkdown({
       const base = new URL(path.startsWith("/") ? path : "/" + path, "https://machine.invalid")
       const to = new URL(destination, base)
       if (to.origin === base.origin)
-        actions?.openLocal({
+        actions?.openResource({
           kind: "machine",
           environment,
           path: decodeURIComponent(to.pathname),

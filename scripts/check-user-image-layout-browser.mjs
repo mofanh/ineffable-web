@@ -39,7 +39,13 @@ try {
     assert.ok(await footer.evaluate(el=>el.scrollWidth<=el.clientWidth),"preview actions must fit viewport")
     await footer.getByRole("button",{name:"Actual size",exact:true}).click()
     await footer.getByRole("button",{name:"Fit",exact:true}).click()
-    assert.ok(await footer.getByRole("link",{name:"Open in workspace",exact:true}).getAttribute("href"))
+    await footer.getByRole("button", { name: "Open in workspace", exact: true }).click()
+    assert.deepEqual(JSON.parse(await page.locator("[data-opened-resource]").textContent()), {
+      kind: "document", workspace: "00000000-0000-0000-0000-000000000001",
+      object: "00000000-0000-0000-0000-000000000002", version: "00000000-0000-0000-0000-000000000003",
+    })
+    await single.getByRole("button", { name: "Image preview", exact: true }).click()
+    await footer.waitFor()
     if(process.env.IMAGE_LAYOUT_SCREENSHOT_DIR) await page.screenshot({path:`${process.env.IMAGE_LAYOUT_SCREENSHOT_DIR}/image-preview-${width}.png`})
     await footer.getByRole("button",{name:"Use as reference",exact:true}).click()
     await page.getByRole("dialog").waitFor({state:"hidden"})

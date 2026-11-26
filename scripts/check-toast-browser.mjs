@@ -85,12 +85,12 @@ try {
       // Portrait uses a modal drawer; landscape touch at 768–1023 uses a
       // docked navigation rail. Neither presentation may steal the draft.
       if (mobile) {
-        const drawer = page.locator('[data-compact="true"][role="dialog"]')
-        await page.locator('[data-slot="sidebar-trigger"]:visible').click()
+        const drawer = page.getByRole("dialog")
+        await page.locator(width < 768 ? "[data-sidebar-opener]:visible" : "[data-sidebar-toggle]:visible").first().click()
         if (width < 768) await drawer.waitFor()
         else {
           assert.equal(await drawer.count(), 0, "medium touch viewport expands a dock, not a modal drawer")
-          assert.ok(await page.locator('[data-slot="sidebar"]').first().evaluate(element => element.getBoundingClientRect().width >= 264))
+          await page.waitForFunction(() => document.querySelector("[data-rightbar-col]").previousElementSibling.getBoundingClientRect().left >= 264)
         }
         await notify("Above navigation", true)
         await measure("Above navigation")
@@ -99,7 +99,7 @@ try {
         if (width < 768) {
           await page.keyboard.press("Escape")
           await drawer.waitFor({ state: "hidden" })
-        } else await page.locator('[data-slot="sidebar-trigger"]:visible').click()
+        } else await page.locator(width < 768 ? "[data-sidebar-opener]:visible" : "[data-sidebar-toggle]:visible").first().click()
       }
       await composer.fill("Still editable after toast and drawer")
       assert.deepEqual(fixture.errors, [])

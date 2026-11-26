@@ -8,7 +8,7 @@ const executablePath = [process.env.CHROME_PATH, "/Applications/Google Chrome.ap
 const development = process.argv.includes("--development")
 const listen = { host: "127.0.0.1", port: 0 }
 const cacheDir = development ? mkdtempSync("node_modules/.vite-dsh-qa-") : undefined
-if (development) process.env.VITE_WORKBENCH_PROFILE = "dsh"
+
 const server = development
   ? await createServer({ cacheDir, server: { ...listen, watch: null, hmr: false } })
   : await preview({ preview: listen })
@@ -20,6 +20,16 @@ try {
   const fixture = await installShellFixture(page, false)
   const id = "a0000000-0000-4000-8000-000000000001"
   const run = "c0000000-0000-4000-8000-000000000003"
+  const exposure = "e0000000-0000-4000-8000-000000000004"
+  const previewHost = exposure + ".preview.localhost"
+  const ticket = "ephemeral-browser-test"
+  let sessions = 0
+  await page.route("**/gateway/v1/sandbox/exposures/" + exposure + "/session", route => {
+    assert.equal(route.request().method(), "POST")
+    sessions++
+    return route.fulfill({ json: { launch_url: "http://" + previewHost + "/?__ineffable_preview_ticket=" + ticket, expires_at: "2099-01-01" } })
+  })
+  await page.route(url => url.hostname === previewHost, route => route.fulfill({ contentType: "text/html", body: "<h1>Home preview</h1>" }))
   const date = "2026-11-24T06:10:00Z"
   const conversation = { id, title: "Review the workspace report", updated_at: date }
   const row = (seq, role, type, content, meta = {}) => ({
@@ -37,20 +47,23 @@ try {
     row(3, "tool", "tool_result", '{"lines":17,"marker":"ledger-result"}', { ...segment(1), tool_call_id: "read-42", tool_name: "workspace.read", settlement_status: "succeeded" }),
     row(4, "assistant", "tool_call", "", { ...segment(2), tool_calls: [{ id: "read-42", name: "workspace.read", input: { path: "comparison.md" } }] }),
     row(5, "tool", "tool_result", "second invocation result", { ...segment(2), tool_call_id: "read-42", tool_name: "workspace.read", settlement_status: "succeeded" }),
-    row(6, "assistant", "output", "The report contains 17 lines.", segment(3)),
+    row(6, "assistant", "output", "The report contains 17 lines.\n\n[Home service](http://" + previewHost + "/)", segment(3)),
   ]
   let denyOriginal = false
   await page.route("**/gateway/v1/workspace-invitations/incoming*", route => route.fulfill({ json: { invitations: [
     { invitation: { status: "pending" } }, { invitation: { status: "accepted" } },
   ] } }))
   const pixels = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l9sAAAAASUVORK5CYII=", "base64")
-  await page.route("**/workbench/v1/workspace/preview?*", route => route.fulfill({ contentType: "image/png", body: pixels }))
-  await page.route("**/workbench/v1/workspace/raw?*", route => denyOriginal && new URL(route.request().url()).searchParams.get("version_id") === image.version_id
+  await page.route(url => ["/workbench/v1/workspace/preview", "/gateway/v1/workspace-object-versions/" + image.version_id + "/image-preview"].includes(url.pathname), route => route.fulfill({ contentType: "image/png", body: pixels }))
+  await page.route(url => url.pathname === "/workbench/v1/workspace/raw" || url.pathname.endsWith("/raw"), route => denyOriginal && (new URL(route.request().url()).searchParams.get("version_id") === image.version_id || route.request().url().includes("/"+image.version_id+"/raw"))
     ? route.fulfill({ status: 403, json: { error: "forbidden" } }) : route.fulfill({ contentType: "image/png", body: pixels }))
-  await page.route("**/workbench/v1/workspace/stat?*", route => route.fulfill({ json: {
-    object: { id: image.object_id, workspace_id: image.workspace_id, current_version_id: nextImage.version_id, kind: "file", name: "image.png" },
-    version: { id: nextImage.version_id, object_id: image.object_id, version_no: 2 },
-  } }))
+  await page.route(url => url.pathname === "/workbench/v1/workspace/stat" || url.pathname === "/gateway/v1/workspace-objects/" + image.object_id, route => {
+    const versionId = new URL(route.request().url()).searchParams.get("version_id") ?? nextImage.version_id
+    return route.fulfill({ json: {
+    object: { id: image.object_id, workspace_id: image.workspace_id, current_version_id: nextImage.version_id, kind: "file", name: "image.png", mime_type: "image/png" },
+    version: { id: versionId, object_id: image.object_id, version_no: versionId === nextImage.version_id ? 2 : 1, mime_type: "image/png", size_bytes: pixels.length },
+    } })
+  })
   await page.addInitScript(() => {
     window.revokedImageUrls = []
     const revoke = URL.revokeObjectURL.bind(URL)
@@ -60,7 +73,7 @@ try {
   page.on("request", req => { if (req.method() === "POST" && /\/session\/prompt|\/conversations\/send/.test(req.url())) observedWrites.push(req.url()) })
   await page.route("**/gateway/v1/conversations/list*", route => route.fulfill({ json: { conversations: [conversation] } }))
   await page.route("**/gateway/v1/conversations/get?*", route => route.fulfill({ json: conversation }))
-  await page.route("**/workbench/v1/session/history*", route => route.fulfill({ json: { messages, page: { has_older: false } } }))
+  await page.route(url => ["/workbench/v1/session/history","/gateway/v1/conversations/messages"].includes(url.pathname), route => route.fulfill({ json: { messages, page: { has_older: false } } }))
   await page.route("**/gateway/v1/conversations/run-observations/access*", route => route.fulfill({ json: { allowed: false } }))
   await page.route("**/gateway/v1/plugins/agent-evolution?*", route => route.fulfill({ json: { eligible: false, iteration_requested: false, candidates: [] } }))
   await page.goto(origin + "/chat")
@@ -118,9 +131,18 @@ try {
   const blobUrl = await thumbnail.getAttribute("src")
   await thumbnail.click()
   const dialog = page.getByRole("dialog")
-  assert.match(await dialog.getByRole("link", { name: "Open in workspace" }).getAttribute("href"), new RegExp("version=" + image.version_id))
   await dialog.getByRole("link", { name: /download/i }).waitFor()
-  await page.keyboard.press("Escape")
+  const conversationUrl = page.url()
+  const resourceRead = page.waitForRequest(request => {
+    const url = new URL(request.url())
+    return url.searchParams.get("version_id") === image.version_id &&
+      (url.pathname === "/gateway/v1/workspace-objects/" + image.object_id || url.pathname === "/workbench/v1/workspace/stat")
+  })
+  await dialog.getByRole("button", { name: "Open in workspace" }).click()
+  await resourceRead
+  await dialog.waitFor({ state: "hidden" })
+  await page.locator('[data-slot="resource-dock"]').getByRole("img").first().waitFor()
+  assert.equal(page.url(), conversationUrl)
   denyOriginal = true
   await thumbnail.click()
   await ledger.getByRole("button", { name: /unavailable.*retry/i }).waitFor()
@@ -142,6 +164,17 @@ try {
   await page.getByRole("button", { name: "Fixture owner" }).click()
   await page.getByRole("menuitem", { name: /invitation.*\(1\)/i }).waitFor()
   await page.keyboard.press("Escape")
+  assert.equal(sessions, 0, "rendering a message does not open a private service")
+  const link = page.getByRole("link", { name: "Home service", exact: true })
+  await link.click()
+  const dock = page.locator('[data-slot="resource-dock"]')
+  await dock.frameLocator("iframe").getByRole("heading", { name: "Home preview" }).waitFor()
+  assert.equal(page.url(), conversationUrl)
+  assert.equal(await dock.getByRole("link", { name: "Open in new window" }).getAttribute("href"), "/sandbox-preview/" + exposure)
+  await link.click()
+  assert.equal(await dock.locator("[data-dockkit-tab]").filter({ hasText: "Web app preview" }).count(), 1)
+  assert.equal(sessions, 1)
+  assert.ok(!await page.evaluate(s => Object.values(localStorage).some(value => value.includes(s)), ticket))
   for (const message of messages) if (message.run_id) message.run_status = "failed"
   await page.reload()
   await page.getByRole("tab", { name: "Trajectory", exact: true }).click()

@@ -98,14 +98,14 @@
 
 ### 3.6 会话优先工作台
 
-默认 `/chat` 以会话为中心，不另设 Agent mode；文件深链和后端执行链保持不变。
+`/chat` 恢复当前会话，`/chat/:conversationId` 定位指定会话，`/chat/new` 打开草稿。草稿首次发送成功后用正式会话地址替换当前历史项。
 
 #### 3.6.1 页面信息架构
 
-1. 左栏采用 DSH 层次：固定品牌/折叠与新对话、中部全局入口和 Workspace 根/平铺会话、固定设置/账号。搜索默认图标，按需在 36px 标题行展开；会话行 32px。Conversation 无 workspace_id，不伪造工作区绑定或过滤。完整文件树不再占左栏。
+1. 左栏采用 DSH 层次：固定品牌/折叠与新对话、中部全局入口和 会话列表、固定设置/账号。搜索默认图标，按需在 36px 标题行展开；会话行 32px。Conversation 无 workspace_id，不伪造工作区绑定或过滤。完整文件树不再占左栏。
 2. 中央会话承载 transcript、执行过程与 composer；导航与标题 portal 复用唯一 Gateway runtime 的 guarded selection/new/refresh 回调，不建立第二份状态或订阅。顶部仅一条 48px 会话栏，与资源标题同轴，不另叠跨列“会话／工作区”栏或空白页签带；标题截断保留完整 title，操作按钮保持可达。资源/全局页面专注时自身标题提供返回会话，小屏仍保留 drawer 入口。
-3. 文件深链 `/workspace/:workspaceId/objects/:objectId?` 打开旁侧资源；管理、Automation、账户等 global 路由在中央显示，settings 由 Shell 唯一 overlay 协调。切换会话不隐式停止后台 run。
-4. 同一认证 session 内聊天始终在同一位置挂载；资源 Outlet 在布局隐藏或专注切换时不卸载，保留聊天草稿、附件与未保存文件编辑；实际换路由经 dirty guard 后可替换页面，不建立任意跨路由 keepalive。
+3. 文件树、会话附件和结果卡按资源身份打开右栏标签，标签按用户与会话保存。打开、关闭、分屏和切换资源只操作右栏。管理、Automation、账户等 global 路由在中央显示，settings 由 Shell 唯一 overlay 协调。切换会话不隐式停止后台 run。
+4. 同一认证 session 内聊天始终在同一位置挂载；文件编辑草稿按会话与文件保存。关闭最后一个未保存的文件标签须确认。
 
 结构：
 
@@ -113,12 +113,12 @@
 App Shell
 |- Navigation
 |  |- Brand / Collapse / New Conversation (fixed; action portal from single runtime)
-|  |- Global navigation + Workspace roots / Conversations (coordinated browser scroll)
+|  |- Global navigation + Conversations (coordinated browser scroll)
 |  |- Settings / Account (fixed)
 |- Central Conversation (persistent)
 |  |- Transcript / Execution / Composer
-|- Contextual Resource (persistent Outlet)
-   |- RoutedSurface: right/focused file editor OR central global pages
+|- Resource dock (per conversation)
+   |- Files: personal space, team spaces, machines / document and version tabs
 |- SettingsRoot (one Shell-owned overlay)
 ```
 
@@ -126,7 +126,7 @@ App Shell
 
 1. 视口高度使用 svh；紧凑布局跟随 visualViewport 高度与偏移，保证软键盘下输入区可见。
 2. 左栏默认 280px、拖拽 264–420px、折叠 56px rail；右列初始 45% 视口、最小 300px、最大 70%。保护中央 400px，右列先让步；不足并排时同一资源进入专注面。宽度偏好仅当前登录 session，刷新重置；计算夹取不污染拖拽偏好。
-3. 小于 1024px 导航自动 rail，可手动展开；小于 768px 才使用 modal drawer。自动收起只在进入断点/打开新资源时决定默认值，不能在 Shell 或列求解器中以 resourceOpen 永久覆盖显式展开；临时中屏选择不写桌面偏好，关闭资源保留明确导航选择。导航 presentation 与内容几何分开求解；资源因不足并排而专注时可切回同一聊天实例；选择会话时关闭 drawer。跨断点保留最近交互的会话/资源面，确保设置等 portal 不悬在已隐藏的所属面板之外；新资源路由仍先展示目标资源。
+3. 小于 1024px 导航自动 rail，可手动展开；小于 768px 才使用 modal drawer。自动收起只在进入断点/打开新资源时决定默认值，不能在 Shell 或列求解器中以 resourceOpen 永久覆盖显式展开；临时中屏选择不写桌面偏好，关闭资源保留明确导航选择。导航 presentation 与内容几何分开求解；资源因不足并排而专注时可切回同一聊天实例；选择会话时关闭 drawer。跨断点保留最近交互的会话/资源面，确保设置等 portal 不悬在已隐藏的所属面板之外；打开资源时显露对应标签。
 4. 视觉参照 DSH 的低噪音会话界面：柔和导航底色、平整主画布、共轴居中的消息/输入卡片、轻边框与有限阴影；保留 Ineffable 品牌和现有组件。第一轮布局作为对照入口，DSH 构建的装配与验证见下节。Workspace 根与会话共享浏览区；向下先移出全局入口再滚列表，向上先列表回顶再露出全局入口，列表保留原生滚动条及键盘滚动。完整文件树在资源根页面内滚动，不与会话竞争左栏空间。
 5. 不读取旧右栏 open/width 偏好决定会话可用性，不保留另一套 Agent mode。
 6. 消息与输入卡共用扣除同一 gutter 的可用宽 A，B=clamp(680,columnWidth*.64,880)，M=min(B,A−64)，C=M+32≤912；窄屏也保持实际 32px 宽差与同轴。sticky composer 在原会话滚动 owner 内，不另造跟随状态机。阅读锚点采集与恢复必须对齐同一 key 的语义 entry/node；虚拟测量包装层可包含过程行留白，不能拿包装层顶部替代内容节点顶部或硬减固定像素。
@@ -138,7 +138,7 @@ App Shell
 - AppShell 只拥有路由种类、几何、显示/专注、设置层与导航容器，不持有 run 或会话副本。ChatWorkbench 和 RoutedSurface/Outlet 保持稳定 DOM 兄弟，不通过 key/portal 重挂编辑器。
 - ChatWorkbench 延迟加载 GatewayChatSidebar；会话导航通过 portal 放入 AppSidebar。导航只过滤和展示，选择/新建/刷新调用既有受控命令。顶部与侧栏的新建命令额外通知 Shell 进入纯聊天面，即使已经是空草稿也关闭资源；不导航、卸载、清空脏编辑器或停止后台执行。不要用 conversationId=null 的 effect 关闭资源，空草稿下用户仍能主动打开文件。
 - 资源显隐/专注和紧凑聊天选择归属当前已提交 navigation key，成功导航后记录新 owner；同路径重选、仅 query 变化、前进/后退均能重新显露目标。不得在可被 dirty guard 取消的 Link onClick 提前变更显示，也不能用 Outlet key 强制重挂。
-- AppSidebar 仅拥有轻量工作区根和管理入口，/chat 不请求 directory。WorkspaceFilesNavigator 是原文件树的唯一业务 owner，随 CRUD、权限、复制引用、分页与事件刷新迁到 Workspace 资源根；?path/?cursor 继续进入既有分页目录，文件深链继续进入同一编辑器。导航 presentation context 只由叶子订阅，保持开合时 AppSidebar 零无关 render。资源根从已授权 access.workspace 获取元数据，不以仅含活跃空间的导航快照排除归档深链；异步操作在关键 await 后检查 route/session/unmount scope。加载 effect 每个 lifetime 都要有有效观察者，不用 loaded-key 锁存阻止 StrictMode 重启后的替代观察者。
+- WorkspaceFilesNavigator 在右栏的空间目录内负责权限、文件操作、分页和复制引用。目录路径和游标属于资源标签。聊天中的 `workspace://` 引用保留空间、文件和固定版本身份。空间管理继续使用独立的管理页面。
 - Gateway runtime、canonical timeline reducer、run store 和 renderer registry 继续独占聊天投影。不得按布局建立额外订阅、全会话详情 N+1 或第二个 composer。
 - 选中会话与执行所有权不同。导航、隐藏、专注和窗口变化不能隐式 Stop；会话身份变化仍使用原 generation/session fence。
 - 图片引用沿用 request/probe、preventDefault 和接收端 readiness 协议；只在接收端确认后显露中央会话，壳层不缓存待投递附件。
@@ -154,7 +154,7 @@ App Shell
 - 浏览器门禁通过稳定语义属性定位真实交互 owner，不把消息容器的直接父节点当成滚动区；历史定位使用 `data-chat-scroll-region`，保留真实滚轮输入、reading/following 与可滚动几何断言。稳定挂载的隐藏导航可以保留品牌 trigger，操作入口应严格选择唯一可见 trigger，不能用 first/force、放宽超时或删除断言掩盖重复匹配。独立输入用例须设置并核验自己的滚动前置条件；hook 忽略的按键仍可能触发浏览器默认滚动动画，不能假定固定 50ms 后 scrollTop 尚未变化。集成 fixture 同步实际组件所有权：联合验证树与 editor 的恢复时显式挂载单一经 useWorkspaceAccess 授权的资源树，不能假设统一导航仍内嵌整树；真实 Shell 的 HTTP mock 必须返回合法 DTO（如 invitations 数组），不能用 {} 冒充成功列表。
 - 跨时间段验证后台轮询停止时，计数器必须属于同一 document 与 fixture module 实例；正向轮询与终态静默区间均校验 owner，保留原 +2、零新增和时间预算。页面刷新或模块重初始化不能冒充观察停止；失败记录 mock run 版本、文档导航、模块身份和 Vite 消息。单次诊断未复现不等于已修复，不以重跑覆盖原失败证据。
 - 源码架构门禁约束函数/分支所有权时优先解析语法，不以两段代码相隔的字符数作为业务合同；仍保留 target/scope、异步身份与 ACK 边界断言，并用删除真实调用的负对照证明门禁有效。例如首发迭代交接在 accepted、cursor prime failure、admission failure 各自 body 内对账；已 ACK 后的观察错误不能撤销接纳。这类源码检查不替代浏览器或运行时行为验证。
-- DSH 参考固定在 0.2.2-rc.5 / 2e39e70496aa02986ca6a820c5d497e816b69d7e；发行时保留 [第三方 notice](<public/third-party-notices.txt>) 的来源清单与完整 MIT。保留 Ineffable 品牌、Inter/Lucide、模型/环境/管理页和 Workspace 对象版本语义，DSH profile 经有身份的 Host 调用产品服务。执行环境由 Sandbox 提供，普通会话沿用 Gateway 的归属。显式停止仍走原命令。
+- DSH 参考固定在 0.2.2-rc.5 / 2e39e70496aa02986ca6a820c5d497e816b69d7e；发行时保留 [第三方 notice](<public/third-party-notices.txt>) 的来源清单与完整 MIT。保留 Ineffable 品牌、Inter/Lucide、模型/环境/管理页和 Workspace 对象版本语义，前端默认连接 Rust Gateway，也支持通过 Workbench Host 转发已认证的请求。执行环境由 Sandbox 提供，普通会话沿用 Gateway 的归属。显式停止仍走原命令。
 - 本地 HTTP fixture 不代替真实 Gateway/PostgreSQL/provider、生产部署、真实移动设备触控/软键盘、Safari/Firefox 及后台长任务的端到端人工验收。本地截图也不是 DSH 已连接 GUI 的同尺寸像素对照；没有独立实机证据时，只能声称源码支撑的结构适配，不声称完整产品或逐像素等价。
 
 ## 4. 网关接口规范（前端必读）
@@ -351,11 +351,11 @@ FrontendMessage 字段：
 
 ## DSH 工作台构建与验证
 
-DSH profile 的左栏直接挂载固定版本的 `SidebarRoot` 和 `SessionNodeItem`。新建、选择与键盘操作共用聊天入口。插件、自动化和账户菜单进入现有产品页面，线上空间和机器目录由右侧 Files 提供。品牌、账号、运行状态取自 Ineffable。图标通过上游的 document sprite 随工作台挂载和卸载。
+工作台左栏直接挂载固定版本的 `SidebarRoot` 和 `SessionNodeItem`。新建、选择与键盘操作共用聊天入口。插件、自动化和账户菜单进入现有产品页面，线上空间和机器目录由右侧 Files 提供。品牌、账号、运行状态取自 Ineffable。图标通过上游的 document sprite 随工作台挂载和卸载。
 
 中央轨迹直接使用同版本的 `TrajectoryToolbar`、`TrajectoryTimeline` 和 `TrajectoryTable`。轮次、步骤、工具卡和图片均从现有时间线投影。相同调用的输入和结果进入同一条记录，历史翻页按稳定身份保留选中与折叠。模型观察仍由 Gateway 单独授权。从聊天定位一次调用，以及从记录回到原对话，均保留输入草稿。 `npm run check:dsh-resource-dock` 用浏览器验证 DSH 生产包，并用全新开发缓存复跑左栏、轨迹与图片权限交互。
 
-两种构建共用登录、会话发送、时间线 reducer 和 Workspace HTTP 合同。普通构建承接第一轮工作台。DSH 构建将这组业务组件挂到上游 AppFrame 的三个槽位，固定版本文件由 rightbar.openResource 选定标签、资源提供方读取。文件版本 v1 在 v2 发布后仍只读 v1。无版本的文件地址进入当前编辑器。
+所有构建共用 DSH AppFrame、登录、会话发送、时间线 reducer 和 Workspace HTTP 接口。`npm run build` 默认直连 Rust Gateway，`npm run build:workbench` 为同一界面启用 Host 转发。右栏按对象和可选版本打开资源。交付卡指定 v1 时，即使后来发布了 v2，标签仍展示 v1。用户从文件目录打开当前版时，编辑器读取打开时的最新版本。
 
 文件历史按需展开，每页 30 个版本。翻页使用 Gateway 返回的对象游标，期间的新写入不改变已展开的分页位置。聊天交付卡读取成功工具结算中的 `workspace_changes`。它用本次提交的版本打开文件，有写入前版时也能从详情打开前版。旧工具结果如果只有空间、对象和路径，详情提供「打开当前版」。
 
@@ -370,7 +370,7 @@ INEFFABLE_GATEWAY_ORIGIN=http://127.0.0.1:8787 npm run start:workbench-host
 在另一个终端运行以下命令。两个地址均是受部署方控制的上游。浏览器沿用同源登录，Host 的每个调用和事件订阅都通过 Gateway 验证当前访问令牌。
 
 ```sh
-VITE_WORKBENCH_PROFILE=dsh INEFFABLE_GATEWAY_ORIGIN=http://127.0.0.1:8787 WORKBENCH_HOST_ORIGIN=http://127.0.0.1:8790 npm run dev
+VITE_WORKBENCH_TRANSPORT=host INEFFABLE_GATEWAY_ORIGIN=http://127.0.0.1:8787 WORKBENCH_HOST_ORIGIN=http://127.0.0.1:8790 npm run dev
 ```
 
 Dockerfile.workbench 的 web 与 host 两个构建目标分别部署为 Web 和 workbench-host 服务。与 backend 加入同一应用网络，浏览器从 Web 入口登录。Host 只转发获准的会话与文件方法，Gateway 维护消息序号、事件游标和 run 终态。Host 重启后可用同一会话和原事件游标重连。

@@ -1,5 +1,6 @@
 import { DocumentBook, DocumentEditors } from "@/features/workspace/model/document-editors"
 import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react"
+import { FullPageLoading } from "@/components/app/route-loading"
 import { useAuthSession } from "@/features/auth/app-session"
 import { registerWorkspaceDocuments } from "@/features/workspace/api/workspace-resource-provider"
 import { createClientProfile } from "./client-profile.js"
@@ -7,8 +8,9 @@ import { createClientProfile } from "./client-profile.js"
 const WorkbenchProfile = createContext<ReturnType<typeof createClientProfile> | null>(null)
 
 export function WorkbenchProfileProvider({ children }: { children: ReactNode }) {
-  const { currentSessionId } = useAuthSession()
-  return <LoginWorkbench key={currentSessionId}>{children}</LoginWorkbench>
+  const { currentSessionId, currentUser } = useAuthSession()
+  if (!currentSessionId || !currentUser) return <FullPageLoading />
+  return <LoginWorkbench key={JSON.stringify([currentSessionId, currentUser.id])}>{children}</LoginWorkbench>
 }
 
 function LoginWorkbench({ children }: { children: ReactNode }) {

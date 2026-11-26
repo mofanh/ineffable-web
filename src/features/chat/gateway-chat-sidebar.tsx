@@ -298,9 +298,8 @@ function findToolInEntries(entries: ChatEntry[], toolId: string, runId: string) 
 type GatewayChatSidebarProps = {
   workbench?: boolean
   headerTarget?: HTMLElement | null
-  navigationActionsTarget?: HTMLElement | null
   navigationTarget?: HTMLElement | null
-  onReveal?: () => void
+  onReveal?: (id?: string | null) => void
   onNewChat?: () => boolean | void | Promise<false | void>
   isFullScreen: boolean
   onFullScreenChange: (isFullScreen: boolean) => void
@@ -346,7 +345,6 @@ export function GatewayChatSidebar({
   workbench = false,
   headerTarget,
   navigationTarget,
-  navigationActionsTarget,
   onReveal,
   onNewChat,
   isFullScreen,
@@ -464,15 +462,14 @@ export function GatewayChatSidebar({
     Promise.resolve()
   )
   const canInspectRun = useRunObservationAccess(accessToken,currentConversationId)
-  const dshViews = import.meta.env.VITE_WORKBENCH_PROFILE === "dsh" && workbench
   const [trajectoryFor, setTrajectoryFor] = React.useState<string | null>(() => new URLSearchParams(window.location.search).get("view") === "trajectory" ? currentConversationId : null)
   const [trajectoryFocus, setTrajectoryFocus] = React.useState<{ conversation: string | null; row: string; call?: string } | null>(null)
-  const trajectoryOpen = dshViews && !!currentConversationId && trajectoryFor === currentConversationId
+  const trajectoryOpen = workbench && !!currentConversationId && trajectoryFor === currentConversationId
   const [childView,setChildView]=React.useState<{conversation:string;agent:string}|null>(null)
   React.useEffect(()=>{
-    const show=(event:Event)=>{const target=(event as CustomEvent<{conversation:string;agent:string}>).detail;if(dshViews && target.conversation===currentConversationId){setChildView(target);setTrajectoryFor(currentConversationId)}}
+    const show=(event:Event)=>{const target=(event as CustomEvent<{conversation:string;agent:string}>).detail;if(workbench && target.conversation===currentConversationId){setChildView(target);setTrajectoryFor(currentConversationId)}}
     window.addEventListener("ineffable:inspect-child",show);return ()=>window.removeEventListener("ineffable:inspect-child",show)
-  },[currentConversationId,dshViews])
+  },[currentConversationId,workbench])
   const pendingJump = React.useRef<string | null>(null)
   React.useLayoutEffect(() => {
     if (trajectoryOpen || !pendingJump.current) return
@@ -667,7 +664,7 @@ export function GatewayChatSidebar({
   )
 
   const selectConversationTarget = React.useCallback(
-    (conversationId: string | null) => {
+    (conversationId: string | null, replaceDraft?: boolean) => {
       setIsSubmittingInput(false)
       sendViewRef.current = { ...sendViewRef.current, generation: sendViewRef.current.generation + 1, conversation: conversationId }
       if (conversationId === null) setNewDraftGeneration((generation) => generation + 1)
@@ -726,7 +723,8 @@ export function GatewayChatSidebar({
       commitConversationSelection(
         currentConversationIdRef,
         selectConversation,
-        conversationId
+        conversationId,
+        replaceDraft,
       )
     },
     [
@@ -3703,7 +3701,7 @@ export function GatewayChatSidebar({
             setIsAgentIterationResolved(true)
             setIsAgentIterationLoading(true)
           }
-          selectConversationTarget(targetConversationId)
+          selectConversationTarget(targetConversationId, true)
           submissionViewGeneration = sendViewRef.current.generation
           submissionSelectionVersion = getConversationSelectionIdentity().version
           setIsSubmittingInput(true)
@@ -4234,11 +4232,9 @@ export function GatewayChatSidebar({
     <div className="chat-conversation relative flex min-h-0 flex-1 flex-col">
       {navigationTarget ? createPortal(
         <ConversationNavigation
-          actionsTarget={navigationActionsTarget}
           selectedConversationId={currentConversationId}
           conversations={headerConversations}
-          onSelectConversation={(id) => { selectConversationTarget(id); onReveal?.() }}
-          onStartNewChat={startNewChat}
+          onSelectConversation={(id) => { selectConversationTarget(id); onReveal?.(id) }}
           onRefreshConversations={handleRefreshConversationList}
         />,
         navigationTarget,
@@ -4260,7 +4256,7 @@ export function GatewayChatSidebar({
         onCollapseSidebar={toggleSidebar}
       />
 
-      {dshViews && <div role="tablist" aria-label={i18n.t("workbench.conversations")} className="flex h-9 shrink-0 items-end gap-5 border-b px-5 text-sm">
+      {workbench && <div role="tablist" aria-label={i18n.t("workbench.conversations")} className="flex h-9 shrink-0 items-end gap-5 border-b px-5 text-sm">
         <button role="tab" aria-selected={!trajectoryOpen} className="h-full aria-selected:border-b-2 aria-selected:border-primary" onClick={() => setTrajectoryFor(null)}>{i18n.t("workbench.dialogue")}</button>
         <button role="tab" disabled={!currentConversationId} aria-selected={trajectoryOpen} className="h-full aria-selected:border-b-2 aria-selected:border-primary" onClick={() => { setTrajectoryFor(currentConversationId); window.dispatchEvent(new Event("ineffable:trajectory-open")) }}>{i18n.t("workbench.trajectory")}</button>
       </div>}
@@ -4385,8 +4381,8 @@ export function GatewayChatSidebar({
             compactingRunId={compactingRunId}
             accessToken={accessToken}
             onImageReference={imageDraft.addReference}
-            onInspectRun={dshViews || canInspectRun ? (runId, row, call) => {
-              if (dshViews) { setTrajectoryFocus({conversation: currentConversationId, row, call}); setTrajectoryFor(currentConversationId); window.dispatchEvent(new Event("ineffable:trajectory-open")); return }
+            onInspectRun={workbench || canInspectRun ? (runId, row, call) => {
+              if (workbench) { setTrajectoryFocus({conversation: currentConversationId, row, call}); setTrajectoryFor(currentConversationId); window.dispatchEvent(new Event("ineffable:trajectory-open")); return }
               if (currentConversationId) setInspectedRun({ conversationId: currentConversationId, runId })
             } : undefined}
             entries={renderedEntries}
@@ -4423,7 +4419,7 @@ export function GatewayChatSidebar({
         </ChatScrollBody>
       </SidebarContent></div></ConversationView>
 
-      {!dshViews && accessToken && inspectedRun && inspectedRun.conversationId === currentConversationId && canInspectRun && (
+      {!workbench && accessToken && inspectedRun && inspectedRun.conversationId === currentConversationId && canInspectRun && (
         <RunObservationPanel accessToken={accessToken} conversationId={inspectedRun.conversationId} runId={inspectedRun.runId} onClose={() => setInspectedRun(null)} />
       )}
     </div>

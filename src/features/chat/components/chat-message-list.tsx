@@ -510,7 +510,7 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
               className="flex w-full justify-start"
             >
               <div className="w-full min-w-0 space-y-5 pb-1 text-foreground">
-                <ToolTrajectoryLink.Provider value={import.meta.env?.VITE_WORKBENCH_PROFILE === "dsh" && entry.runId && onInspectRun ? (id) => onInspectRun(entry.runId!, entryKey(entry), id) : null}>
+                <ToolTrajectoryLink.Provider value={entry.runId && onInspectRun ? (id) => onInspectRun(entry.runId!, entryKey(entry), id) : null}>
                 <WebNodeList
                       accessToken={accessToken} onImageReference={onImageReference}
                   pane={entry.pane}
@@ -532,7 +532,7 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
                   </div>
                 ) : null}
 
-                {!showAnswerFooter && entry.runId && onInspectRun && <div className="pt-1"><Button type="button" size="sm" variant="ghost" className="text-muted-foreground" onClick={() => onInspectRun(entry.runId!, entryKey(entry))}><ListTreeIcon className="size-4" />{t(import.meta.env?.VITE_WORKBENCH_PROFILE === "dsh" ? "workbench.inspectTrajectory" : "trajectory.open")}</Button></div>}
+                {!showAnswerFooter && entry.runId && onInspectRun && <div className="pt-1"><Button type="button" size="sm" variant="ghost" className="text-muted-foreground" onClick={() => onInspectRun(entry.runId!, entryKey(entry))}><ListTreeIcon className="size-4" />{t("workbench.inspectTrajectory")}</Button></div>}
                 {showAnswerFooter ? (
                   <div
                     className="flex min-w-0 flex-wrap items-center gap-2 pt-1 text-muted-foreground"
@@ -540,7 +540,7 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
                     data-agent-trial-verdict={showTrialVerdict || undefined}
                   >
                     <div className="flex shrink-0 items-center gap-1">
-                      {entry.runId && onInspectRun && <Button type="button" size="icon-sm" variant="ghost" className="rounded-full" aria-label={t(import.meta.env?.VITE_WORKBENCH_PROFILE === "dsh" ? "workbench.inspectTrajectory" : "trajectory.open")} title={t(import.meta.env?.VITE_WORKBENCH_PROFILE === "dsh" ? "workbench.inspectTrajectory" : "trajectory.open")} onClick={() => onInspectRun(entry.runId!, entryKey(entry))}><ListTreeIcon className="size-4" /></Button>}
+                      {entry.runId && onInspectRun && <Button type="button" size="icon-sm" variant="ghost" className="rounded-full" aria-label={t("workbench.inspectTrajectory")} title={t("workbench.inspectTrajectory")} onClick={() => onInspectRun(entry.runId!, entryKey(entry))}><ListTreeIcon className="size-4" /></Button>}
                       <Button
                         type="button"
                         size="icon-sm"

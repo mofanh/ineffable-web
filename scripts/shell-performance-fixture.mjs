@@ -16,7 +16,7 @@ export async function installShellFixture(page, open, { leftOpen = true } = {}) 
       document.cookie = `sidebar_state=${leftOpen}; path=/`
       localStorage.setItem("ineffable.ui.navigation.user.open", String(leftOpen))
     }
-    window.__shellRenders = { shell: 0, navigation: 0, chat: 0 }
+    window.__shellRenders = { shell: 0, navigation: 0, files: 0, chat: 0 }
     window.__shellFocusReturnReads = 0
     window.__shellLongTasks = []
     window.__shellNotifications = []
@@ -40,7 +40,7 @@ export async function installShellFixture(page, open, { leftOpen = true } = {}) 
     else if (p.endsWith("/access")) body = { workspace: workspaces.find(item => item.id === p.split("/").at(-2)), membership: { role: "owner" }, can_write: true }
     else if (p.endsWith("/directory")) {
       const id = p.split("/").at(-2)
-      body = { workspace_id: id, next_cursor: null, objects: Array.from({ length: 100 }, (_, i) => ({ id: `${id}-${i}`, workspace_id: id, kind: "file", parent_id: null, name: `File ${i}.md`, path: `File ${i}.md`, created_at: "2026-09-23T00:00:00Z", updated_at: "2026-09-23T00:00:00Z" })) }
+      body = { workspace_id: id, next_cursor: null, objects: [object, ...Array.from({ length: 100 }, (_, i) => ({ id: "20000000-0000-4000-8000-" + String(i + 2).padStart(12, "0"), workspace_id: id, kind: "file", parent_id: null, name: `File ${i}.md`, path: `File ${i}.md`, created_at: "2026-09-23T00:00:00Z", updated_at: "2026-09-23T00:00:00Z" }))] }
     } else if (p.endsWith("/workspace-invitations/incoming")) body = { invitations: [] }
     else if (p.endsWith("/models/profiles")) body = { profiles: [{ id: "model", display_name: "Fixture model", input_modalities: ["text", "image"] }] }
     else if (p.endsWith("/sandbox/environments")) body = { providers: [], environments: [] }
@@ -63,14 +63,29 @@ export const apiRequests = requests => requests.filter(r => r.path.startsWith("/
 export const countPath = (requests, suffix) => requests.filter(r => r.path.endsWith(suffix)).length
 
 export async function waitForShell(page) {
-  await page.locator('[data-slot="sidebar-trigger"]').waitFor()
-  await page.locator(`[data-slot="workspace-navigation"] a[href="/workspace/${workspace}/objects"]`).waitFor()
+  await page.locator("[data-sidebar-toggle]").waitFor({ state: "attached" })
+  await page.locator('[data-slot="workbench-conversation-header"]').waitFor({ state: "attached" })
   await page.waitForLoadState("networkidle")
+}
+
+export async function openWorkspaceRoot(page, name = "Personal") {
+  const dock = page.locator('[data-slot="resource-dock"]')
+  if (!await dock.isVisible()) await page.locator('[data-slot="workbench-conversation-header"]').getByRole("button", { name: /^(Workspace|Resources|工作区|资源)$/ }).click()
+  const locations = dock.getByRole("button", { name, exact: true })
+  if (!await locations.isVisible()) {
+    const files = dock.locator('[data-dockkit-tab]').filter({ hasText: "Files" }).first()
+    if (await files.isVisible()) await files.click()
+    if (!await locations.isVisible()) {
+      const back = dock.getByRole("button", { name: /^(Files|文件)$/ })
+      if (await back.count()) await back.first().click()
+    }
+  }
+  await locations.click()
 }
 
 export async function measureToggle(page) {
   return page.evaluate(async () => {
-    window.__shellRenders = { shell: 0, navigation: 0, chat: 0 }
+    window.__shellRenders = { shell: 0, navigation: 0, files: 0, chat: 0 }
     window.__shellFocusReturnReads = 0
     window.__shellLongTasks = []
     const samples = []
@@ -86,10 +101,10 @@ export async function measureToggle(page) {
       }
       requestAnimationFrame(frame)
     })
-    document.querySelector('[data-slot="sidebar-trigger"]').click()
+    document.querySelector("[data-sidebar-toggle]").click()
     await done
     const values = samples.slice(1).sort((a, b) => a - b)
     return { renders: window.__shellRenders, focusReturnReads: window.__shellFocusReturnReads, firstFrameMs, frames: samples.length, p95: values[Math.ceil(values.length * .95) - 1], max: Math.max(...values), longTasks: window.__shellLongTasks,
-      gap: document.querySelector('[data-side="left"] [data-slot="sidebar-gap"]').getBoundingClientRect().width }
+      gap: document.querySelector("[data-rightbar-col]").previousElementSibling.getBoundingClientRect().left }
   })
 }

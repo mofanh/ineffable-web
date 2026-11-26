@@ -1,3 +1,4 @@
+import { openVersion } from "./workbench-resource-browser.mjs"
 // Exercise permission changes in a real DSH comparison pane. Only the denial responses are injected.
 import assert from "node:assert/strict"
 
@@ -18,10 +19,9 @@ export async function checkDocumentAccess({ page, gateway, headers, space, conve
   const markdown = await file("embedded-" + id + ".md", "# Embedded picture\n\n![Embedded test picture](workspace://" + space + "/" + image.object_id + "/" + image.version_id + ")")
   const md = { object: markdown.object.id, version: markdown.version.id }
   const img = { object: image.object_id, version: image.version_id }
-  const pageUrl = ({object, version}) => new URL("/workspace/" + space + "/objects/" + object + "?version=" + version, gateway).href
   const resource = ({object, version}) => "dsh-resource://workspace-file/" + space + "/" + object + "/" + version
   await page.waitForFunction(cid => history.state?.usr?.ineffableResourceOwner?.conversation === cid, conversation.id)
-  await page.goto(pageUrl(md))
+  await openVersion(page, space, md.object, md.version)
   await dock.getByRole("heading", { name: "Embedded picture" }).waitFor()
   await page.evaluate(({ cid, addresses }) => {
     const key = Object.keys(localStorage).find(key => key.startsWith("dsh.sidebar-right.v1.") && key.endsWith(cid))
@@ -63,7 +63,7 @@ export async function checkDocumentAccess({ page, gateway, headers, space, conve
   page.off("request", countPreview)
   assert.equal(downloads.length, 0, "rechecking a cached image must reuse its already authorized bytes")
   assert.equal(await inline.getAttribute("src"), cached, "rechecking the same Markdown keeps the authorized image bytes")
-  const point = url => url.pathname.endsWith("/stat") && url.searchParams.get("object_id") === image.object_id && url.searchParams.get("version_id") === image.version_id
+  const point = url => (url.pathname === "/gateway/v1/workspace-objects/" + image.object_id || (url.pathname === "/workbench/v1/workspace/stat" && url.searchParams.get("object_id") === image.object_id)) && url.searchParams.get("version_id") === image.version_id
   // Only the image document's recheck gets 410. Previously authorized Markdown stays visible.
   const deny = route => route.fulfill({ status: 410, json: { error: "Fixed image unavailable" } })
   await page.route(point, deny)

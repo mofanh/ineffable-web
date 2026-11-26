@@ -89,7 +89,7 @@ export function createClientProfile() {
   const slots = new SlotRegistry(ctx)
   slots.install(createSlotRenderer())
   installResources(ctx)
-  const tabs = import.meta.env.VITE_WORKBENCH_PROFILE === "dsh" ? installWorkspaceTabs(ctx) : null
-  const frame = import.meta.env.VITE_WORKBENCH_PROFILE === "dsh" ? installFrame(ctx, slots) : null
-  return { resources: ctx.resources, frame, tabs, dispose() { tabs?.dispose(); frame?.dispose(); return ctx.fiber.dispose() } }
+  const tabs = installWorkspaceTabs(ctx)
+  const frame = installFrame(ctx, slots)
+  return { resources: ctx.resources, frame, tabs, dispose() { tabs.dispose(); frame.dispose(); return ctx.fiber.dispose() } }
 }

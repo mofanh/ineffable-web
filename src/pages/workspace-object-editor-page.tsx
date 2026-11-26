@@ -5,14 +5,10 @@ import { WorkspaceImagePreview } from "@/features/workspace/components/workspace
 import { statWorkspacePath } from "@/features/workspace/api/workspace-api"
 import * as React from "react"
 import { WorkspaceDocumentPreview } from "@/features/workspace/components/workspace-document-preview"
-import { PinnedWorkspaceDocumentView } from "@/features/workspace/components/pinned-workspace-document"
-import { parseReferenceUri, workspaceDocumentPage } from "@/lib/workspace-file-reference"
 import { workspaceFileCapabilities } from "@/features/workspace/model/file-capabilities"
 import {
-  CopyIcon,
   CopyPlusIcon,
   DownloadIcon,
-  ExternalLinkIcon,
   FilePenIcon,
   FolderInputIcon,
   HistoryIcon,
@@ -24,7 +20,7 @@ import {
   SaveIcon,
   Trash2Icon,
 } from "lucide-react"
-import { Link, useBlocker, useNavigate, useParams, useSearchParams } from "react-router-dom"
+import { DockActions, OpenResource } from "@/app/dsh/resource-actions"
 import { useTranslation } from "react-i18next"
 
 import { useAppHeader } from "@/app/shell/app-header-context"
@@ -251,9 +247,9 @@ function HistoryModal({
                 : t("workspace.history.select")}
             </div>
             {object && previewVersion && <Button size="sm" variant="ghost" asChild>
-              <Link to={workspaceDocumentPage({ workspaceId: object.workspace_id, objectId: object.id, versionId: previewVersion.id })}>
+              <OpenResource onClick={onClose} target={{ kind: "document", workspace: object.workspace_id, object: object.id, version: previewVersion.id }}>
                 {t("chat.agent.openReferencedVersion")}
-              </Link>
+              </OpenResource>
             </Button>}
             {canRestore && previewVersion && previewVersion.id !== version?.id ? (
               <Button type="button" variant="outline" size="sm" onClick={() => onRestore(previewVersion)}>
@@ -271,32 +267,11 @@ function HistoryModal({
   )
 }
 
-export function WorkspaceObjectEditorPage() {
-  const { workspaceId, objectId } = useParams()
-  const [params] = useSearchParams()
-  const { currentSessionId } = useAuthSession()
-  const versions = params.getAll("version")
-  if (versions.length === 0) return <LiveWorkspaceObjectEditor workspaceId={workspaceId} objectId={objectId} directoryParams={params} />
-  const ref = versions.length === 1 ? parseReferenceUri(`workspace://${workspaceId}/${objectId}/${versions[0]}`) : null
-  return <PinnedWorkspaceDocumentView key={JSON.stringify([currentSessionId, workspaceId, objectId, versions])} file={ref} />
-}
-
-function RouteDraftGuard({ dirty, saving: isSaving, canWrite, save: saveContent }: {dirty: boolean; saving: boolean; canWrite: boolean; save(): Promise<boolean>}) {
-  const { t } = useTranslation()
-  const blocker = useBlocker(({currentLocation, nextLocation}) => dirty && (currentLocation.pathname !== nextLocation.pathname || new URLSearchParams(nextLocation.search).has("version")))
-  return (<AppDialog open={blocker.state === "blocked"} title={t("interaction.unsavedTitle")} description={t("interaction.unsavedHint")} onOpenChange={open => { if (!open && blocker.state === "blocked" && !isSaving) blocker.reset() }}>
-        <div className="flex flex-wrap justify-end gap-2">
-          <Button variant="ghost" disabled={isSaving} onClick={() => blocker.state === "blocked" && blocker.reset()}>{t("common.cancel")}</Button>
-          <Button variant="outline" disabled={isSaving} onClick={() => blocker.state === "blocked" && blocker.proceed()}>{t("workspace.actions.discard")}</Button>
-          <Button disabled={isSaving || !canWrite} onClick={async () => { if (await saveContent() && blocker.state === "blocked") blocker.proceed() }}>{t("workspace.actions.save")}</Button>
-        </div>
-      </AppDialog>)
-}
-
-export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryParams }: { workspaceId?: string; objectId?: string; directoryParams: URLSearchParams }) {
+export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryParams, tabId }: { workspaceId: string; objectId?: string; directoryParams: URLSearchParams; tabId: string }) {
   const { t } = useTranslation()
   const directoryPath = directoryParams.get("path") ?? ""
-  const navigate = useNavigate()
+  const dock = React.useContext(DockActions)
+  const openResource = dock?.openResource
   const { setHeaderContent } = useAppHeader()
   const { accessToken, currentUser, currentSessionId, refreshAppData } = useAuthSession()
   const contentScope = `${currentSessionId}:${workspaceId}:${objectId}`
@@ -308,7 +283,7 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
   const canWrite = access?.can_write === true
   const group = React.useContext(DocumentScope)
   const book = useDocumentBook()
-  const editor = book.editor(editorKey(group ?? "route", workspaceId, objectId))
+  const editor = book.editor(editorKey(group ?? "", workspaceId, objectId))
   const [verified, setVerified] = React.useState<string | null>(null)
   const readable = !objectId || verified === contentScope
   const [object, setObject] = useEditorField(editor, "object")
@@ -347,7 +322,6 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
   useDocumentTitle(readable ? object?.name || (!objectId && workspace?.name) || undefined : undefined)
   const inlineText = !!object && workspaceFileCapabilities(object).text && !!version && version.size_bytes <= 1024 * 1024
   const isDirty = savedBaseline === null || content !== savedBaseline
-  const dirtyRef = React.useRef(isDirty); dirtyRef.current = isDirty
   const displayedVersion = React.useRef<string | null | undefined>(null)
   displayedVersion.current = version?.id ?? object?.current_version_id
   const previewVersionIdRef = React.useRef<string | undefined>(undefined)
@@ -417,11 +391,9 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
     const pathParts = (objectId ? object?.path || object?.name || t("workspace.labels.file") : directoryPath)
       .split("/")
       .filter(Boolean)
-    const base = `/workspace/${workspaceId}/objects`
-    return [{ label: getWorkspaceLabel(workspace), path: base }, ...pathParts.map((label, index) => ({
-      label, path: `${base}?${new URLSearchParams({ path: pathParts.slice(0, index + 1).join("/") })}`,
-    }))]
-  }, [directoryPath, objectId, object?.name, object?.path, t, workspace, workspaceId])
+    const crumb = (label: string, path: string) => ({ label, open: () => openResource?.({ kind: "workspace", workspace: workspaceId, path }) })
+    return [crumb(getWorkspaceLabel(workspace), ""), ...pathParts.map((label, index) => crumb(label, pathParts.slice(0, index + 1).join("/")))]
+  }, [directoryPath, objectId, object?.name, object?.path, t, workspace, workspaceId, openResource])
   const statusLabel = isSaving
     ? t("workspace.saveState.saving")
     : isDirty
@@ -502,13 +474,13 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
     try {
       const { object: next } = await getLatestWorkspaceFile(accessToken, workspaceId, objectId)
       if (!isCurrent()) return
-      navigate(next ? `/workspace/${workspaceId}/objects/${next.id}` : `/workspace/${workspaceId}/objects`, { replace: true })
+      openResource?.(next ? { kind: "document", workspace: workspaceId, object: next.id } : { kind: "workspace", workspace: workspaceId, path: "" }, { replaceTab: tabId })
     } catch (replacementError) {
       if (isCurrent()) reportActionError(replacementError, t("workspace.feedback.loadFailed"), t("workspace.feedback.loadFailedTitle"), "read")
     } finally {
       if (isCurrent()) setIsLoading(false)
     }
-  }, [accessToken, currentSessionId, navigate, objectId, reportActionError, setError, setIsEditing, setIsSaving, setObject, setVersion, t, workspaceId])
+  }, [accessToken, currentSessionId, openResource, tabId, objectId, reportActionError, setError, setIsEditing, setIsSaving, setObject, setVersion, t, workspaceId])
 
   const loadContent = React.useCallback(async (revalidate = false, discard = false) => {
     if (!accessToken || !workspaceId || !objectId) {
@@ -646,7 +618,6 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
   }, [accessToken, book, currentSessionId, editor, objectId, openRemainingFile, reportActionError, setContent, setError, setObject, setSavedContent, setSaveState, setVersion, showUnavailableFile, t, workspaceId])
 
   React.useEffect(() => {
-    if (loadedScopeRef.current === contentScope && dirtyRef.current) return
     if (loadedScopeRef.current !== contentScope) {
       loadedScopeRef.current = contentScope
       deletedObjectRouteRef.current = null
@@ -906,7 +877,7 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
         title: t("workspace.feedback.fileCreated"),
         description: response.object.name,
       })
-      navigate(`/workspace/${workspaceId}/objects/${response.object.id}`)
+      openResource?.({ kind: "document", workspace: workspaceId, object: response.object.id })
     } catch (saveAsError) {
       if (!ownsDocument()) return
       const failure = normalizeAppError(saveAsError)
@@ -921,7 +892,7 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
     } finally {
       if (ownsDocument()) setIsSaving(false)
     }
-  }, [editor, accessToken, workspaceId, object, canWrite, isSaving, createUncertain, setCreateUncertain, captureScope, t, setIsSaving, setError, content, navigate, reportActionError])
+  }, [editor, accessToken, workspaceId, object, canWrite, isSaving, createUncertain, setCreateUncertain, captureScope, t, setIsSaving, setError, content, openResource, reportActionError])
 
   const duplicateObject = React.useCallback(async () => {
     if (!accessToken || !workspaceId || !object) {
@@ -960,7 +931,7 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
         description: response.object.name,
       })
       if (generation !== contentLoadRequestRef.current) return
-      navigate(`/workspace/${workspaceId}/objects/${response.object.id}`)
+      openResource?.({ kind: "document", workspace: workspaceId, object: response.object.id })
     } catch (duplicateError) {
       if (!isCurrent()) return
       reportActionError(
@@ -969,7 +940,7 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
         t("workspace.feedback.copyFailedTitle"),
       )
     }
-  }, [accessToken, captureScope, navigate, object, reportActionError, savedContent, t, workspaceId])
+  }, [accessToken, captureScope, openResource, object, reportActionError, savedContent, t, workspaceId])
 
   const renameObject = React.useCallback(async () => {
     if (!accessToken || !workspaceId || !object || object.id !== objectId) {
@@ -1098,25 +1069,6 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
     }
   }, [accessToken, currentSessionId, object, reportActionError, t, workspaceId])
 
-  const copyLink = React.useCallback(async () => {
-    if (!workspaceId || !object) {
-      return
-    }
-
-    const url = `${window.location.origin}/workspace/${workspaceId}/objects/${object.id}`
-    await navigator.clipboard?.writeText(url)
-    notify.info({ title: t("workspace.feedback.linkCopied") })
-  }, [object, t, workspaceId])
-
-  const openNewTab = React.useCallback(() => {
-    if (!workspaceId || !object) {
-      return
-    }
-
-    const url = `${window.location.origin}/workspace/${workspaceId}/objects/${object.id}`
-    window.open(url, "_blank", "noopener,noreferrer")
-  }, [object, workspaceId])
-
   const exportObject = React.useCallback(async () => {
     if (!object || !accessToken) return
     const owns = captureScope()
@@ -1231,15 +1183,6 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
                 <HistoryIcon />
                 <span>{t("workspace.actions.history")}</span>
               </DropdownMenuItem> : null}
-              <DropdownMenuItem className="gap-2 rounded-md" onClick={copyLink}>
-                <CopyIcon />
-                <span>{t("workspace.actions.copyLink")}</span>
-              </DropdownMenuItem>
-              <DropdownMenuItem className="gap-2 rounded-md" onClick={openNewTab}>
-                <ExternalLinkIcon />
-                <span>{t("workspace.actions.openNewTab")}</span>
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
               <DropdownMenuItem className="gap-2 rounded-md" onSelect={(event) => event.preventDefault()}>
                 <Maximize2Icon />
                 <span>{t("workspace.actions.fullWidth")}</span>
@@ -1285,20 +1228,21 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
     return () => {
       setHeaderContent(null)
     }
-  }, [readable, access, runLifecycle, lifecyclePending, canWrite, inlineText, breadcrumbParts, copyLink, currentUser?.display_name, deleteObject, duplicateObject, exportObject, isCompact, isDirty, isEditing, isFullWidth, isLoading, isSaving, loadVersions, moveObject, object, objectId, openNewTab, renameObject, saveContent, saveState, savedContent, setHeaderContent, statusLabel, t, version, workspaceId, setIsEditing, setContent])
+  }, [readable, access, runLifecycle, lifecyclePending, canWrite, inlineText, breadcrumbParts, currentUser?.display_name, deleteObject, duplicateObject, exportObject, isCompact, isDirty, isEditing, isFullWidth, isLoading, isSaving, loadVersions, moveObject, object, objectId, renameObject, saveContent, saveState, savedContent, setHeaderContent, statusLabel, t, version, workspaceId, setIsEditing, setContent])
 
-  const navigationGuard = !group && <RouteDraftGuard dirty={isDirty} saving={isSaving} canWrite={canWrite} save={saveContent} />
 
 
   if (accessStatus === 403 || accessStatus === 404) {
-    return <div className="p-6">{navigationGuard}<EmptyState title={t("error.notFound")} />{isDirty && <Button variant="outline" onClick={() => downloadTextFile("draft.txt", content, "text/plain")}>{t("interaction.exportDraft")}</Button>}</div>
+    return <div className="p-6"><EmptyState title={t("error.notFound")} />{isDirty && <Button variant="outline" onClick={() => downloadTextFile("draft.txt", content, "text/plain")}>{t("interaction.exportDraft")}</Button>}</div>
   }
   if (!workspaceId || !access) {
-    return <div className="p-6">{navigationGuard}<DataState state={accessResource.error ? "error" : accessResource.state} error={accessResource.error} onRetry={accessResource.reload}><span /></DataState>{isDirty && <Button variant="outline" onClick={() => downloadTextFile("draft.txt", content, "text/plain")}>{t("interaction.exportDraft")}</Button>}</div>
+    return <div className="p-6"><DataState state={accessResource.error ? "error" : accessResource.state} error={accessResource.error} onRetry={accessResource.reload}><span /></DataState>{isDirty && <Button variant="outline" onClick={() => downloadTextFile("draft.txt", content, "text/plain")}>{t("interaction.exportDraft")}</Button>}</div>
   }
-  if (objectId && !readable && group) return <div className="p-4" role="status">{error || t(isLoading ? "common.loading" : "fileReferences.unavailable")}
+  if (objectId && !readable) return <div className="p-4">
+    <p role="status">{error || t(isLoading ? "common.loading" : "fileReferences.unavailable")}</p>
     {isDirty && <Button variant="outline" onClick={()=>downloadTextFile("draft.txt", content, "text/plain")}>{t("interaction.exportDraft")}</Button>}
-    <Button variant="ghost" onClick={()=>void loadContent(true)}>{t("common.retry")}</Button></div>
+    <Button variant="ghost" onClick={() => void loadContent(true)}>{t("common.retry")}</Button>
+  </div>
   if (!objectId) {
     return (
       <section className="space-y-4 px-4 py-6 sm:px-8">
@@ -1316,11 +1260,11 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
 
   return (
     <section className="flex min-h-[calc(100svh-5rem)] flex-col overflow-hidden bg-background">
-      {group && readable && object && version && workspaceId && <div className="px-2"><AddFileToConversation file={{ workspaceId, objectId: object.id, versionId: version.id, label: object.name }} /></div>}
+      {readable && object && version && workspaceId && <div className="px-2"><AddFileToConversation file={{ workspaceId, objectId: object.id, versionId: version.id, label: object.name }} /></div>}
       {!canWrite && object && <div className="p-4"><Notice>{t(access.workspace.status === "archived" ? "workspaceLifecycle.readOnly" : "interaction.readOnly")}</Notice>
         {isDirty && <div className="mt-2"><p className="text-sm">{t("interaction.draftRetained")}</p><Button variant="outline" onClick={() => downloadTextFile(object?.name ?? "draft.txt", content, "text/plain")}>{t("interaction.exportDraft")}</Button></div>}
       </div>}
-      {navigationGuard}
+
       {!object && isDirty && <Notice>{t("interaction.draftRetained")} <Button variant="outline" onClick={() => downloadTextFile("draft.txt", content, "text/plain")}>{t("interaction.exportDraft")}</Button></Notice>}
       {saveState === "uncertain" && <Notice tone="warning">{t("workbench.uncertainSave")} <Button variant="link" onClick={async () => {
         if (!accessToken || !workspaceId || !objectId) return

@@ -31,7 +31,7 @@ assert.match(
 )
 assert.match(
   sidebar,
-  /pendingAgentIterationHandoffsRef\.current\.set\([\s\S]{0,420}selectConversationTarget\(targetConversationId\)/,
+  /pendingAgentIterationHandoffsRef\.current\.set\([\s\S]{0,420}selectConversationTarget\(targetConversationId, true\)/,
   "the handoff must be registered before selecting the newly created conversation"
 )
 assert.match(

@@ -23,7 +23,7 @@ export function trackTelemetry(event: TelemetryEvent) {
 
 /** Route allowlist also protects unknown routes and invitation tokens. */
 export function telemetryPath(pathname: string): string {
-  if (/^\/workspace\/[^/]+\/objects(?:\/[^/]+)?\/?$/.test(pathname)) return "/workspace/:workspaceId/objects/:objectId"
+  if (/^\/chat(?:\/[^/]+)?\/?$/.test(pathname)) return "/chat"
   if (/^\/team-spaces\/[^/]+\/members\/?$/.test(pathname)) return "/team-spaces/:workspaceId/members"
   if (pathname.startsWith("/workspace-invitations/")) return "/workspace-invitations/:token"
   if (pathname.startsWith("/sandbox-preview/")) return "/sandbox-preview/:exposureId"

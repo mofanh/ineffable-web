@@ -27,7 +27,7 @@ const agentNodeView = source(
 const agentEvolutionInvalidation = source(
   "src/features/chat/model/agent-evolution-invalidation.ts"
 )
-const appSidebar = source("src/features/workspace/app-sidebar.tsx")
+const appSidebar = source("src/app/dsh/sidebar.jsx")
 const router = source("src/routes/router.tsx")
 const agentPane = source("src/features/chat/components/agent-pane.tsx")
 const toolCallShell = source(
@@ -65,7 +65,7 @@ assert.match(sidebar, /messageProjectionRequestRef/)
 assert.match(sidebar, /shouldApplyConversationProjection/)
 assert.match(
   sidebar,
-  /clearConversation\(\)[\s\S]*selectConversationTarget\(targetConversationId\)/
+  /selectConversationTarget\(targetConversationId\s*,\s*true\)/
 )
 assert.match(projector, /"assistant\.snapshot"/)
 assert.match(projector, /"subagent\.completed"/)

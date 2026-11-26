@@ -48,7 +48,7 @@ try {
   await details.locator("summary").click()
   assert.match(await details.locator("p").innerText(),/保留来源/)
   await details.locator("summary").click()
-  const artifact = page.getByRole("link",{name:/整理.md/})
+  const artifact = page.getByRole("button",{name:/整理.md/}).filter({hasText:"Markdown"})
   assert.match(await artifact.innerText(),/Markdown.*2.0 KB/)
   assert.doesNotMatch(await artifact.innerText(),/text\/markdown|30000000-0000/)
   await page.getByRole("button",{name:"文件详情: 整理.md",exact:true}).click()

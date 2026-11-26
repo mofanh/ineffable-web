@@ -35,7 +35,7 @@ export function useWorkspaceLifecycle() {
       if (latest.current === scope) {
         notify.success({ title: t("workspaceLifecycle.saved") })
         done?.()
-        const target = matchPath("/workspace/:workspaceId/*", location.pathname) ?? matchPath("/team-spaces/:workspaceId/members", location.pathname)
+        const target = matchPath("/team-spaces/:workspaceId/members", location.pathname)
         if (action === "leave" && target?.params.workspaceId === id) navigate("/team-spaces", { replace: true })
       }
       // Global facts still need reconciliation after a route change; only local navigation is fenced.

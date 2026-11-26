@@ -2,12 +2,12 @@
 
 ## 开发访问
 
-`npm run dev` 保持 HTTP 启动。通过局域网 HTTP 地址访问时，若浏览器缺少发送所需的安全上下文功能，点击发送会显示统一 toast，提示使用 HTTPS；本机可通过 localhost 访问。检查失败时保留草稿，不创建会话或进入发送中状态。
+`npm run dev` 和 `npm run build` 使用 DSH 工作台，默认直接连接 Ineffable Gateway。部署 Workbench Host 时使用 `npm run build:workbench`，界面相同。通过局域网 HTTP 地址访问时，若浏览器缺少发送所需的安全上下文功能，点击发送会显示统一 toast，提示使用 HTTPS；本机可通过 localhost 访问。检查失败时保留草稿，不创建会话或进入发送中状态。
 
 当前前端采用会话优先工作台：
 
 - 默认 `/chat` 展示中央会话；左侧提供会话搜索、新建、运行状态与工作区导航。
-- 文件深链打开旁侧资源，保留编辑、版本与工作区管理；窄屏在会话/资源之间切换，不卸载聊天和当前资源宿主。
+- 工作台地址为 `/chat/:conversationId`，草稿为 `/chat/new`。点击会话中的文件、版本或右栏「文件」中的个人空间、团队空间、机器，即可在会话自己的资源标签中打开。浏览器前进、后退和刷新按会话定位。
 - 会话选择只改变查看对象，不隐式停止后台运行；聊天继续复用 Gateway 的唯一 runtime、reducer 和 store。
 - 视觉参考 DSH 的低噪音导航与平整主画布，保留 Ineffable 品牌，不依赖 DSH 运行时。
 - 布局与状态边界见 [工作台开发规范](FRONTEND_DEVELOPMENT_GUIDE.md#36-会话优先工作台)。本地串行门禁：`npm run check:conversation-workbench`；mock HTTP 浏览器结果不能替代真实后端/provider 或移动设备验收。

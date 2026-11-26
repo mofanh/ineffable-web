@@ -1,81 +1,29 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react"
 import { useTranslation } from "react-i18next"
+import { createIdempotencyKey } from "@/lib/api/base-client"
 import { confirm } from "@/lib/app/confirm"
 import { useDocumentBook } from "@/features/workspace/model/document-editors"
-import { useLocation, useNavigate, useNavigationType } from "react-router-dom"
 import { useAuthSession, useConversationSession } from "@/features/auth/app-session"
 import type { WorkspaceTabs } from "./client-profile.js"
-import { fileAddress, filePath, fileTarget, targetOf, type FileTarget } from "./resource-address"
+import { fileAddress, type FileTarget } from "./resource-address"
 
 export function useResourceNavigation(tabs: WorkspaceTabs) {
   const book = useDocumentBook()
   const { t } = useTranslation()
   useLayoutEffect(() => book.onRestriction(tabs.restrict), [book, tabs])
-  const location = useLocation()
-  const navigate = useNavigate()
-  const action = useNavigationType()
   const { currentUser, currentSessionId } = useAuthSession()
-  const { currentConversationId, selectConversation, getConversationSelectionIdentity } = useConversationSession()
+  const { currentConversationId, getConversationSelectionIdentity } = useConversationSession()
   const prefix = "ineffable." + encodeURIComponent(currentUser!.id) + "."
-  const [draft, setDraft] = useState(() => crypto.randomUUID())
+  const [draft, setDraft] = useState(() => createIdempotencyKey("draft"))
   const scope = prefix + (currentConversationId ? "conversation." + currentConversationId : "draft." + draft)
   const layout = useSyncExternalStore(tabs.subscribe, tabs.getSnapshot)
-  const last = useRef<{ key: string; scope: string } | null>(null)
-  const committed = useRef<{ from: string; url: string } | null>(null)
-  const syncUrl = useCallback((replace: boolean) => {
-    const active = tabs.active()
-    const target=active && targetOf(active.contentId)
-    const local=target && ["machine","terminal","child"].includes(target.kind)
-    const url=target && !local ? filePath(target) : "/chat"
-    if(local)replace=true
-    if (url === location.pathname + location.search) return
-    committed.current = { from: location.key, url }
-    void navigate(url, { replace })
-  }, [location.key, location.pathname, location.search, navigate, tabs])
+  const activeScope = useRef("")
   useLayoutEffect(() => {
-    const previous = last.current
-    if (previous?.scope === scope && previous.key === location.key) return
-    const changedScope = previous && previous.scope !== scope
-    const target = fileTarget(location.pathname, location.search)
-    const privateEntry = target || location.pathname === "/chat"
-    const stored = window.history.state
-    const owner = stored?.usr?.ineffableResourceOwner
-    if (privateEntry && previous?.key !== location.key && action === "POP" && owner?.session === currentSessionId) {
-      if (owner.conversation !== currentConversationId) {
-        selectConversation(owner.conversation ?? null)
-        return
-      }
-      if (!owner.conversation && owner.draft && owner.draft !== draft) {
-        setDraft(owner.draft)
-        return
-      }
-    }
-    last.current = { key: location.key, scope }
+    activeScope.current = scope
     tabs.select(scope, !currentConversationId)
-    if (privateEntry && currentSessionId) {
-      const provenance = { session: currentSessionId, conversation: currentConversationId, draft: currentConversationId ? undefined : draft }
-      window.history.replaceState({...stored, usr: {...stored?.usr, ineffableResourceOwner: provenance}}, "")
-    }
-    if (changedScope && previous.key === location.key) {
-      if (target || location.pathname === "/chat") syncUrl(true)
-      return
-    }
-    const owned = committed.current
-    committed.current = null
-    if (owned?.from === previous?.key && owned?.url === location.pathname + location.search) return
-    if (target) {
-      const address = fileAddress(target)
-      const active = tabs.active()
-      // All directories are browsed in the Files tab. Documents keep independent identities.
-      const navigator = active && ["files", "guide"].includes(active.kind) && ["workspace", "locations", "machine"].includes(target.kind)
-        && (target.kind !== "machine" || target.directory)
-      tabs.open(address, navigator ? { replaceTab: active.id } : undefined)
-    } else if (location.pathname === "/chat") {
-      if (previous && !changedScope) tabs.action("setExpanded", false)
-      else if (tabs.getSnapshot()?.expanded) syncUrl(true)
-    }
-  }, [tabs, scope, currentConversationId, currentSessionId, draft, action, selectConversation, location, syncUrl])
-
+    return () => { activeScope.current = "" }
+  }, [scope, currentConversationId, tabs])
+  const [anchor, setAnchor] = useState<{scope: string; address: string; hash: string} | null>(null)
   useEffect(() => {
     function promote(e: Event) {
       const data = (e as CustomEvent<{ sessionId: string; draft: string; conversationId: string }>).detail
@@ -116,33 +64,36 @@ export function useResourceNavigation(tabs: WorkspaceTabs) {
     const reset = () => {
       book.dropScope(abandoned)
       tabs.discard(abandoned)
-      setDraft(crypto.randomUUID())
+      setDraft(createIdempotencyKey("draft"))
       return true
     }
     if (!book.hasUnsaved(abandoned)) return reset()
     const before = getConversationSelectionIdentity()
     return confirm({ title: t("interaction.unsavedTitle"), description: t("interaction.unsavedHint") }).then(approved => {
       const now = getConversationSelectionIdentity()
-      if (!approved || before.sessionId !== now.sessionId || before.version !== now.version || last.current?.scope !== scope) return false
+      if (!approved || before.sessionId !== now.sessionId || before.version !== now.version || activeScope.current !== scope) return false
       return reset()
     })
   }
-  const reveal = () => {
-    if (!tabs.active()) void navigate("/files")
-    else { tabs.action("setExpanded", true); syncUrl(false) }
-  }
-  const hide = () => { tabs.action("setExpanded", false) }
-  const openLocal=(target:FileTarget)=>{
-    const active=tabs.active()
-    const replaceTab=target.kind==="machine" && target.directory && active?.kind==="files"? active.id:undefined
-    tabs.open(fileAddress(target),replaceTab?{replaceTab}:undefined)
-    syncUrl(true)
-  }
-  const compare=(before:FileTarget,after:FileTarget)=>{
+  const reveal = useCallback(() => {
+    if (tabs.active()) tabs.action("setExpanded", true)
+    else tabs.open("sidebar://files")
+  }, [tabs])
+  const hide = useCallback(() => tabs.action("setExpanded", false), [tabs])
+  const openResource = useCallback((target: FileTarget, options?: { replaceTab?: string; anchor?: string }) => {
+    if (activeScope.current !== scope) return
+    const active = tabs.active()
+    const directory = target.kind === "workspace" || target.kind === "locations" || (target.kind === "machine" && target.directory)
+    const replaceTab = options?.replaceTab ?? (directory && active?.kind === "files" ? active.id : undefined)
+    const address = fileAddress(target)
+    tabs.open(address, replaceTab ? { replaceTab } : undefined)
+    setAnchor(options?.anchor ? { scope, address, hash: options.anchor } : null)
+  }, [scope, tabs])
+  const compare = useCallback((before: FileTarget, after: FileTarget) => {
+    if (activeScope.current !== scope) return
     tabs.open(fileAddress(before))
-    tabs.open(fileAddress(after),{preferNewPane:true,revealIfOpened:false})
-    syncUrl(false)
-  }
-  return { tabs, scope, layout, syncUrl, openLocal, compare, newDraft, reveal, hide }
+    tabs.open(fileAddress(after), { preferNewPane: true, revealIfOpened: false })
+  }, [scope, tabs])
+  return { tabs, scope, layout, anchor, openResource, compare, newDraft, reveal, hide }
 }
 export type ResourceNavigation = ReturnType<typeof useResourceNavigation>

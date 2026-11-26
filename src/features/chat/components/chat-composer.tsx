@@ -5,7 +5,7 @@ import type { useConversationSession } from "@/features/auth/app-session"
 import { ConversationReferenceMenu } from "./conversation-references"
 import { WorkspaceFileMenu, type FileMenuHandle } from "./workspace-file-menu"
 import { WorkspaceFileTags } from "./workspace-file-tags"
-import { referenceMatchesImage, fileMentionAt, splitFileReferences, joinFileReferences, mergeReferences, normalizeReferencePaste, referenceUri, MAX_FILE_REFERENCES, type WorkspaceFileReference } from "@/lib/workspace-file-reference"
+import { referenceMatchesImage, fileMentionAt, splitFileReferences, joinFileReferences, mergeReferences, referenceUri, MAX_FILE_REFERENCES, type WorkspaceFileReference } from "@/lib/workspace-file-reference"
 import { notify } from "@/lib/app/notifications"
 import type { SandboxResultDeliveryHealth } from "@/lib/api/api-client"
 import { Notice } from "@/components/app/notice"
@@ -303,8 +303,7 @@ export function ChatComposer({
   }
   function handleReferencePaste(event: React.ClipboardEvent<HTMLTextAreaElement>) {
     if (!editable) return
-    const normalized = normalizeReferencePaste(event.clipboardData.getData("text/plain"), window.location.origin)
-    const pasted = splitFileReferences(normalized)
+    const pasted = splitFileReferences(event.clipboardData.getData("text/plain"))
     if (!pasted.references.length) return
     event.preventDefault()
     event.stopPropagation()

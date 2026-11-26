@@ -1,3 +1,4 @@
+import { DockActions } from "@/app/dsh/resource-actions"
 import { useWorkspaceLifecycle } from "../hooks/use-workspace-lifecycle"
 import { useActionScope } from "@/lib/app/use-action-scope"
 import { referenceMarkdown } from "@/lib/workspace-file-reference"
@@ -63,7 +64,6 @@ import {
   ChevronRightIcon,
   CopyIcon,
   DownloadIcon,
-  ExternalLinkIcon,
   FileCodeIcon,
   FilePlusIcon,
   FileTextIcon,
@@ -103,11 +103,10 @@ function EntryIcon({ item }: { item: SidebarEntry }) {
 }
 
 type WorkspaceObjectAction =
+  | "open-folder"
   | "copy-reference"
   | "new-file"
   | "new-folder"
-  | "copy-link"
-  | "open-new-tab"
   | "duplicate"
   | "rename"
   | "move"
@@ -118,15 +117,11 @@ type SpaceSectionAction =
   | "create-team"
   | "invite-members"
   | "manage-members"
-  | "copy-link"
-  | "open-new-tab"
   | "rename"
   | "export"
   | "delete"
 
 type TeamWorkspaceAction =
-  | "copy-link"
-  | "open-new-tab"
   | "invite-members"
   | "manage-members"
 
@@ -156,17 +151,10 @@ function WorkspaceObjectMenu({
         </SidebarMenuAction>
       </DropdownMenuTrigger>
       <DropdownMenuContent side="right" align="start" className="w-56">
+        {item.object?.kind === "folder" && <DropdownMenuItem onClick={() => onAction("open-folder", item)}>{t("workspace.actions.openFolder")}</DropdownMenuItem>}
         {item.object?.kind === "file" && <DropdownMenuItem disabled={!item.object.current_version_id} onClick={() => onAction("copy-reference", item)}>
           <LinkIcon /><span>{t("fileReferences.copy")}</span>
         </DropdownMenuItem>}
-        <DropdownMenuItem onClick={() => onAction("copy-link", item)}>
-          <LinkIcon />
-          <span>{t("sidebar.actions.copyLink")}</span>
-        </DropdownMenuItem>
-        <DropdownMenuItem onClick={() => onAction("open-new-tab", item)}>
-          <ExternalLinkIcon />
-          <span>{t("sidebar.actions.openNewTab")}</span>
-        </DropdownMenuItem>
         <DropdownMenuSeparator />
         {canWrite && item.kind === "folder" ? (
           <>
@@ -249,14 +237,6 @@ function TeamWorkspaceMenu({
         </SidebarMenuAction>
       </DropdownMenuTrigger>
       <DropdownMenuContent side="right" align="start" className="w-56">
-        <DropdownMenuItem onClick={() => onAction("copy-link", item)}>
-          <LinkIcon />
-          <span>{t("sidebar.actions.copyLink")}</span>
-        </DropdownMenuItem>
-        <DropdownMenuItem onClick={() => onAction("open-new-tab", item)}>
-          <ExternalLinkIcon />
-          <span>{t("sidebar.actions.openNewTab")}</span>
-        </DropdownMenuItem>
         <DropdownMenuSeparator />
         {access?.can_manage_members && <DropdownMenuItem onClick={() => onAction("invite-members", item)}>
           <UserPlusIcon />
@@ -318,7 +298,6 @@ function SidebarEntryButton({
     </SidebarMenuItem></ContextMenuTrigger>
     {item.object?.kind === "file" && <ContextMenuContent>
       <ContextMenuItem disabled={!item.object.current_version_id} onSelect={() => onAction("copy-reference", item)}>{t("fileReferences.copy")}</ContextMenuItem>
-      <ContextMenuItem onSelect={() => onAction("copy-link", item)}>{t("sidebar.actions.copyLink")}</ContextMenuItem>
     </ContextMenuContent>}
     </ContextMenu>
   )
@@ -436,6 +415,7 @@ export function WorkspaceFilesNavigator({ workspace, canWrite }: { workspace: Wo
   // absent from the active-workspace navigation snapshot.
   const workspaces = React.useMemo(() => [workspace], [workspace])
   const location = useLocation()
+  const openResource = React.useContext(DockActions)?.openResource
   const navigate = useNavigate()
   const captureActionScope = useActionScope(`${currentSessionId}:${location.key}`)
   const [selectedEntryId, setSelectedEntryId] = React.useState("")
@@ -462,13 +442,6 @@ export function WorkspaceFilesNavigator({ workspace, canWrite }: { workspace: Wo
     },
     []
   )
-
-  React.useEffect(() => {
-    const match = location.pathname.match(/^\/workspace\/[^/]+\/objects\/([^/]+)/)
-    if (match?.[1]) {
-      setSelectedEntryId(decodeURIComponent(match[1]))
-    } else setSelectedEntryId("")
-  }, [location.pathname])
 
   const refreshWorkspaceTrees = React.useCallback(
     async (options?: { workspaceIds?: string[]; showLoading?: boolean }) => {
@@ -684,7 +657,7 @@ export function WorkspaceFilesNavigator({ workspace, canWrite }: { workspace: Wo
 
         if (isCurrent()) setSelectedEntryId(response.object.id)
         if (isCurrent() && response.object.kind === "file") {
-          void navigate(`/workspace/${workspace.id}/objects/${response.object.id}`)
+          openResource?.({ kind: "document", workspace: workspace.id, object: response.object.id })
         }
         void refreshWorkspaceTrees({
           workspaceIds: [workspace.id],
@@ -707,7 +680,7 @@ export function WorkspaceFilesNavigator({ workspace, canWrite }: { workspace: Wo
         )
       }
     },
-    [accessToken, captureActionScope, navigate, refreshWorkspaceTrees, reportActionError, t]
+    [accessToken, captureActionScope, openResource, refreshWorkspaceTrees, reportActionError, t]
   )
 
   const duplicateObject = React.useCallback(
@@ -792,6 +765,10 @@ export function WorkspaceFilesNavigator({ workspace, canWrite }: { workspace: Wo
         return
       }
 
+      if (action === "open-folder" && item.object?.kind === "folder") {
+        openResource?.({ kind: "workspace", workspace: item.workspaceId, path: item.object.path })
+        return
+      }
       const workspace = workspaces.find((candidate) => candidate.id === item.workspaceId)
       if (!workspace) {
         return
@@ -801,7 +778,7 @@ export function WorkspaceFilesNavigator({ workspace, canWrite }: { workspace: Wo
       try {
         if (action === "copy-reference") {
           if (!item.object?.current_version_id || !navigator.clipboard) throw new Error(t("fileReferences.copyFailed"))
-          const text = referenceMarkdown({ workspaceId: workspace.id, objectId: item.object.id, versionId: item.object.current_version_id, label: `${workspace.name}/${item.object.path}` }, window.location.origin)
+          const text = referenceMarkdown({ workspaceId: workspace.id, objectId: item.object.id, versionId: item.object.current_version_id, label: `${workspace.name}/${item.object.path}` })
           await navigator.clipboard.writeText(text)
           if (!isCurrent()) return
           notify.success({ title: t("fileReferences.copied") })
@@ -813,22 +790,6 @@ export function WorkspaceFilesNavigator({ workspace, canWrite }: { workspace: Wo
             parentId: item.object?.kind === "folder" ? item.object.id : null,
             kind: action === "new-file" ? "file" : "folder",
           })
-          return
-        }
-
-        const url =
-          item.object?.kind === "file" && item.workspaceId
-            ? `${window.location.origin}/workspace/${item.workspaceId}/objects/${item.object.id}`
-            : `${window.location.origin}/workspace/${item.workspaceId}/objects?${new URLSearchParams({ path: item.object?.path ?? "" })}`
-        if (action === "copy-link") {
-          await navigator.clipboard?.writeText(url)
-          if (!isCurrent()) return
-          notify.info({ title: t("workspace.sidebarFeedback.linkCopied") })
-          return
-        }
-
-        if (action === "open-new-tab") {
-          window.open(url, "_blank", "noopener,noreferrer")
           return
         }
 
@@ -986,6 +947,7 @@ export function WorkspaceFilesNavigator({ workspace, canWrite }: { workspace: Wo
     [
       accessToken,
       captureActionScope,
+      openResource,
       createObject,
       duplicateObject,
       refreshWorkspaceTrees,
@@ -1005,31 +967,6 @@ export function WorkspaceFilesNavigator({ workspace, canWrite }: { workspace: Wo
         selectedTeam = currentWorkspace
       }
       selectedTeam ??= teamWorkspaces[0]
-
-      if (action === "copy-link") {
-        if (!selectedTeam) {
-          notify.warning({ title: t("workspace.sidebarFeedback.noTeamSpace") })
-          return
-        }
-        void navigator.clipboard?.writeText(
-          `${window.location.origin}/workspace/${selectedTeam.id}/objects`
-        )
-        notify.info({ title: t("workspace.sidebarFeedback.teamLinkCopied") })
-        return
-      }
-
-      if (action === "open-new-tab") {
-        if (!selectedTeam) {
-          notify.warning({ title: t("workspace.sidebarFeedback.noTeamSpace") })
-          return
-        }
-        window.open(
-          `${window.location.origin}/workspace/${selectedTeam.id}/objects`,
-          "_blank",
-          "noopener,noreferrer"
-        )
-        return
-      }
 
       if (action === "create-team") {
         navigate("/team-spaces/new")
@@ -1102,10 +1039,10 @@ export function WorkspaceFilesNavigator({ workspace, canWrite }: { workspace: Wo
       }
 
       if (item.object?.kind === "file" && item.workspaceId) {
-        navigate(`/workspace/${item.workspaceId}/objects/${item.object.id}`)
+        openResource?.({ kind: "document", workspace: item.workspaceId, object: item.object.id })
       }
     },
-    [navigate, collapsedEntryIds, loadDirectory, workspaceTrees]
+    [openResource, collapsedEntryIds, loadDirectory, workspaceTrees]
   )
 
   return <div data-slot="workspace-files-navigation" className="min-w-0 py-2">

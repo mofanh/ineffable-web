@@ -58,25 +58,24 @@ try {
   assert.equal(requests.at(-1).searchParams.get("cursor"), null, "query resets pagination")
   await input.press("Enter")
   assert.equal(await input.inputValue(), "前文  后文", "middle completion preserves suffix")
-  await page.locator("[data-workspace-file-tags]").getByRole("link").waitFor()
+  await page.locator("[data-workspace-file-tags] button[title]").waitFor()
   assert.match(await page.evaluate(() => window.efficiencyFixture.getComposer()), /workspace:\/\//)
   await input.fill("第一行\n")
   assert.equal(await input.inputValue(), "第一行\n", "typing a new line after attaching does not lose it")
-  const origin = new URL(page.url()).origin
-  const copied = `[B/报告](${origin}/workspace/${b}/objects/${object}?version=${version})`
+  const copied = `[B/报告](workspace://${b}/${object}/${version})`
   async function paste(text) { await input.evaluate((el, text) => { const data = new DataTransfer(); data.setData("text/plain", text); el.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: data })) }, text) }
   await paste(`对比 ${copied}\n${copied}`)
-  assert.equal(await page.locator("[data-workspace-file-tags] a").count(), 2, "cross-space refs dedupe by identity")
+  assert.equal(await page.locator("[data-workspace-file-tags] button[title]").count(), 2, "cross-space refs dedupe by identity")
   assert.match(await input.inputValue(), /对比/)
   await paste(`[外部](https://other.test/workspace/${a}/objects/${object}?version=${version})`)
-  assert.equal(await page.locator("[data-workspace-file-tags] a").count(), 2, "external links do not attach")
-  await page.locator("[data-workspace-file-tags]").getByRole("button").first().click()
-  assert.equal(await page.locator("[data-workspace-file-tags] a").count(), 1)
+  assert.equal(await page.locator("[data-workspace-file-tags] button[title]").count(), 2, "external links do not attach")
+  await page.locator("[data-workspace-file-tags] button[aria-label]").first().click()
+  assert.equal(await page.locator("[data-workspace-file-tags] button[title]").count(), 1)
   await input.fill("@")
   await page.getByRole("option", { name: "folder", exact: true }).waitFor()
   await input.dispatchEvent("compositionstart")
   await input.dispatchEvent("keydown", { key: "Enter", code: "Enter", isComposing: true })
-  assert.equal(await page.locator("[data-workspace-file-tags] a").count(), 1, "IME Enter does not choose/submit")
+  assert.equal(await page.locator("[data-workspace-file-tags] button[title]").count(), 1, "IME Enter does not choose/submit")
   await input.dispatchEvent("compositionend")
   await input.press("Escape")
   assert.equal(await page.locator("[data-workspace-file-menu]").count(), 0)
@@ -90,7 +89,7 @@ try {
   }), "keyboard selection scrolls into view")
   await input.press("Escape")
   const image = { workspace_id: a, object_id: object, version_id: version, mime_type: "image/png", width: 1, height: 1, size_bytes: 68 }
-  const imageCopy = `[A/image.png](${origin}/workspace/${a}/objects/${object}?version=${version})`
+  const imageCopy = `[A/image.png](workspace://${a}/${object}/${version})`
   for (const imageFirst of [true, false]) {
     await page.evaluate(() => window.efficiencyFixture.setComposer(""))
     await page.waitForFunction(() => window.efficiencyFixture.getComposer() === "")
@@ -98,9 +97,9 @@ try {
     if (imageFirst) await page.getByRole("button", { name: "Remove test image", exact: true }).waitFor()
     await paste(imageCopy)
     if (!imageFirst) await page.evaluate(image => window.efficiencyFixture.addImage(image), image)
-    await page.waitForFunction(() => document.querySelectorAll("[data-workspace-file-tags] a").length === 0)
+    await page.waitForFunction(() => document.querySelectorAll("[data-workspace-file-tags] button[title]").length === 0)
     assert.equal(await page.getByRole("button", { name: "Remove test image", exact: true }).count(), 1)
-    assert.equal(await page.locator("[data-workspace-file-tags] a").count(), 0, "both addition orders share one image display")
+    assert.equal(await page.locator("[data-workspace-file-tags] button[title]").count(), 0, "both addition orders share one image display")
     await page.getByRole("button", { name: "Remove test image", exact: true }).click()
     assert.doesNotMatch(await page.evaluate(() => window.efficiencyFixture.getComposer()), /workspace:\/\//, "removal clears any canonical pointer so send cannot restore the image")
   }
@@ -120,7 +119,7 @@ try {
   await page.waitForTimeout(750)
   assert.equal(await input.inputValue(), "new draft")
   assert.equal(await page.locator("[data-workspace-file-menu]").count(), 0, "late result cannot re-open another conversation")
-  assert.equal(await page.locator("[data-workspace-file-tags] a").count(), 0)
+  assert.equal(await page.locator("[data-workspace-file-tags] button[title]").count(), 0)
   assert.deepEqual(errors, [])
   // Exercise the actual Workspace sidebar context menu and clipboard feedback.
   const sidebar = await browser.newPage()
@@ -146,7 +145,7 @@ try {
   await sidebar.getByRole("button", { name: "reference.txt", exact: true }).click({ button: "right" })
   await sidebar.getByRole("menuitem", { name: /复制文件引用|Copy file reference/ }).click()
   await sidebar.waitForFunction(() => window.copiedReferences.length === 1)
-  assert.match((await sidebar.evaluate(() => window.copiedReferences))[0], new RegExp(`/workspace/${a}/objects/${object}\\?version=${version}`))
+  assert.match((await sidebar.evaluate(() => window.copiedReferences))[0], new RegExp(`workspace://${a}/${object}/${version}`))
   await sidebar.evaluate(() => { window.failClipboard = true })
   await sidebar.getByRole("button", { name: "reference.txt", exact: true }).click({ button: "right" })
   await sidebar.getByRole("menuitem", { name: /复制文件引用|Copy file reference/ }).click()

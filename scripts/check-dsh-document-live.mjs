@@ -1,3 +1,4 @@
+import { openVersion } from "./workbench-resource-browser.mjs"
 // Exercise the document and navigation contracts against a disposable, authenticated Gateway.
 import assert from "node:assert/strict"
 import { checkDocumentAccess } from "./check-dsh-document-access.mjs"
@@ -42,42 +43,41 @@ try {
   const other = await file("other-" + id + ".md", "# Other document")
   const name = "review-" + id + ".md"
   const initial = await file(name, "# First document\n\n[Other](" + other.object.name + ")\n\n![Network image][tracking]\n\n[tracking]: https://example.invalid/tracker.png\n\n![Other space][space]\n\n[space]: workspace://" + crossSpace + "/" + randomUUID() + "/" + randomUUID() + "\n\n![Network shorthand][protocol]\n\n[protocol]: //example.invalid/tracker.png")
-  const current = base + "/workspace/" + space + "/objects/" + initial.object.id
-  const pinned = current + "?version=" + initial.version.id
   const dock = page.locator("[data-slot=resource-dock]")
   await page.reload()
   async function select(conversation) {
     await page.getByText(conversation.title, { exact: true }).first().click()
-    await page.waitForFunction(id => window.history.state?.usr?.ineffableResourceOwner?.conversation === id, conversation.id)
+    await page.waitForURL("**/chat/" + conversation.id)
   }
   await select(a)
-  await page.goto(pinned)
+  await openVersion(page, space, initial.object.id, initial.version.id)
   await dock.getByRole("heading", { name: "First document" }).waitFor()
   await dock.getByRole("link", { name: "Network image" }).waitFor()
   await dock.getByRole("link", { name: "Network shorthand" }).waitFor()
   await dock.getByRole("button", { name: "Other space" }).waitFor()
   assert.equal(await dock.locator("img[src*='tracker.png']").count(), 0)
   await dock.getByRole("button", { name: "Add to conversation" }).click()
-  const ref = page.locator("[data-slot=chat-workbench] a").filter({ hasText: name })
-  assert.equal(new URL(await ref.getAttribute("href"), base).href, pinned)
+  const ref = page.locator("[data-workspace-file-tags] button[title]").filter({ hasText: name })
+  await ref.waitFor()
   await dock.getByRole("button", { name: "Other", exact: true }).click()
   await dock.getByRole("heading", { name: "Other document" }).waitFor()
+  await ref.click()
   await select(b)
-  await page.waitForURL("**/chat")
+  await page.waitForURL("**/chat/" + b.id)
   assert.equal(await ref.count(), 0, "B starts with its own input")
   await page.goBack()
   await dock.getByRole("heading", { name: "First document" }).waitFor()
-  assert.equal(await page.evaluate(() => window.history.state.usr.ineffableResourceOwner.conversation), a.id)
-  assert.equal(new URL(await ref.getAttribute("href"), base).href, pinned, "A restores its own draft")
+  assert.equal(new URL(page.url()).pathname, "/chat/" + a.id)
+  await ref.waitFor()
   await select(b)
   assert.equal(await dock.getByRole("heading", { name: "First document" }).count(), 0)
   await select(a)
-  await dock.getByRole("link", { name: /open current/i }).click()
+  await dock.getByRole("button", { name: /open current/i }).click()
   await dock.getByRole("button", { name: "Edit file", exact: true }).click()
   const editor = dock.locator(".cm-content")
   await editor.fill("# Unsaved revision")
   const tabs = page.locator("[data-dockkit-tab]")
-  const pinnedStat = url => url.pathname.endsWith("/stat") && url.searchParams.get("version_id") === initial.version.id
+  const pinnedStat = url => (url.pathname === "/gateway/v1/workspace-objects/" + initial.object.id || url.pathname === "/workbench/v1/workspace/stat") && url.searchParams.get("version_id") === initial.version.id
   const gone = route => route.fulfill({ status: 410, json: { error: "Historical bytes purged" } })
   await page.route(pinnedStat, gone)
   await ref.click()
