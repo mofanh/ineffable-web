@@ -1,6 +1,7 @@
 import * as React from "react"
 import { createRoot } from "react-dom/client"
 import { MemoryRouter } from "react-router-dom"
+import { DockActions, type ResourceActions } from "../src/app/dsh/resource-actions"
 import { TooltipProvider } from "../src/components/ui/tooltip"
 import { ChatMessageList } from "../src/features/chat/components/chat-message-list"
 import { ChatScrollBody } from "../src/features/chat/components/chat-scroll-body"
@@ -121,4 +122,10 @@ function Fixture() {
     </div>
   </div>
 }
-createRoot(document.getElementById("root")!).render(<MemoryRouter><TooltipProvider><Fixture /></TooltipProvider></MemoryRouter>)
+const resourceActions: ResourceActions = {
+  openResource(target) { document.body.dataset.openedResource = JSON.stringify(target) },
+  compare() { throw new Error("Unexpected comparison in the conversation fixture") },
+}
+createRoot(document.getElementById("root")!).render(
+  <MemoryRouter><TooltipProvider><DockActions.Provider value={resourceActions}><Fixture /></DockActions.Provider></TooltipProvider></MemoryRouter>,
+)

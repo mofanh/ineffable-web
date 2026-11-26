@@ -25,7 +25,13 @@ try {
   for(const body of ["PROCESS ONLY","STAGE ANSWER","UNKNOWN OLD ANSWER","THINK ONE"]) assert.equal(await page.getByText(body,{exact:false}).count(),0)
   assert.equal(await page.getByText("FINAL ANSWER",{exact:true}).isVisible(),true)
   assert.equal(await page.locator("table").isVisible(),true,"the full final response stays visible")
-  assert.equal(await page.getByRole("link",{name:/result.md/}).isVisible(),true)
+  const artifact = page.getByRole("button", { name: /^result\.md/i })
+  await artifact.click()
+  assert.deepEqual(await page.evaluate(() => JSON.parse(document.body.dataset.openedResource)), {
+    kind: "document", workspace: "10000000-0000-4000-8000-000000000001",
+    object: "20000000-0000-4000-8000-000000000002", version: "30000000-0000-4000-8000-000000000003",
+  })
+  assert.equal(page.url(), url)
   await page.getByText("FINAL ANSWER",{exact:true}).evaluate(n=>{const r=document.createRange();r.selectNodeContents(n);const s=window.getSelection();s.removeAllRanges();s.addRange(r)})
   await page.waitForFunction(()=>window.getSelection().toString().includes("FINAL ANSWER"))
   assert.equal(await pane.getAttribute("data-chat-process-mode"),"completed","new selections cannot reopen a completed layout")
