@@ -19,8 +19,9 @@ try {
       localStorage.setItem("theme", theme)
     }, { language, theme })
     const object = { id: `${workspace}-99`, workspace_id: workspace, kind: "file", name: "File 99.md", path: "notes/File 99.md", mime_type: "text/markdown", current_version_id: "version" }
-    await page.route(url => /^\/gateway\/v1\/workspace-objects\/[^/]+\/versions$/.test(url.pathname), route => route.fulfill({ json: { object, versions: [{ id: "version", version_no: 1 }] } }))
-    await page.route("**/gateway/v1/**/content*", route => route.fulfill({ json: { object, version: { id: "version", version_no: 1 }, content: "ORIGINAL" } }))
+    const version = { id: object.current_version_id, object_id: object.id, version_no: 1, size_bytes: 8, mime_type: object.mime_type }
+    await page.route(url => url.pathname === "/gateway/v1/workspace-objects/" + object.id, route => route.fulfill({ json: { object: object, version } }))
+    await page.route(url => url.pathname === "/gateway/v1/workspace-object-versions/" + version.id + "/content", route => route.fulfill({ json: { object: object, version, content: "ORIGINAL" } }))
     await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/chat`)
     await page.locator(`[data-slot="workspace-navigation"] a[href="/workspace/${workspace}/objects"]`).click()
     await page.locator('[data-slot="resource-workbench"]').getByRole("button", { name: "File 99.md", exact: true }).first().click()

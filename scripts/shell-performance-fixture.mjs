@@ -47,6 +47,7 @@ export async function installShellFixture(page, open, { leftOpen = true } = {}) 
     else if (p.endsWith("/conversations/capability-catalog")) body = { items: [] }
     else if (p.endsWith("/capability-exposure/policy")) body = { selection: { mode: "smart" }, capability_exposure_policy: { policy: { allowed_modes: ["smart"], exposure_budget: { max_count: 24 } } } }
     else if (p.endsWith("/conversations/preferences")) body = { timezone: "UTC", version: 1, defaults_json: {} }
+    else if (p === "/gateway/v1/workspace-objects/" + imageId) body = { object, version: { id: version, object_id: imageId, version_no: 1, size_bytes: png.length, mime_type: "image/png" } }
     else if (p.endsWith("/versions")) body = { object, versions: [{ id: version, version_no: 1 }] }
     else if (p.endsWith("/image")) body = { image }
     else if (p.endsWith("/image-preview") || p.endsWith("/raw")) return route.fulfill({ contentType: "image/png", body: png })

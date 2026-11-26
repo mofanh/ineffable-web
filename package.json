@@ -69,7 +69,7 @@
     "check:dsh-document-live": "node scripts/check-dsh-document-live.mjs",
     "check:dsh-session-live": "node scripts/check-dsh-session-live.mjs",
     "check:dsh-workbench-live": "node scripts/check-dsh-workbench-live.mjs",
-    "check:dsh-host": "npm run build:workbench-host && node scripts/check-workbench-host.mjs",
+    "check:dsh-host": "npm run build:workbench-host && node --experimental-strip-types scripts/check-workbench-host.mjs",
     "check:dsh-resource-dock": "node scripts/check-dsh-resource-dock.mjs && node scripts/check-dsh-trajectory.mjs && node scripts/check-dsh-trajectory.mjs --development"
   },
   "dependencies": {

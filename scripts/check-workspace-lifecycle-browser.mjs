@@ -18,6 +18,7 @@ try {
   let accessFailure = 0, rejectSave = false, accessRequests = 0, revokeAfterRestore = false, releaseStat
   const space = () => ({ ...team, status: archived ? "archived" : "active", archived_at: archived ? "2026-09-29T00:00:00Z" : null })
   const file = id => ({ id, workspace_id: team.id, kind: "file", name: `${id}.txt`, path: `${id}.txt`, mime_type: "text/plain", current_version_id: `v-${id}` })
+  const version = (objectId, versionId) => ({ id: versionId, object_id: objectId, version_no: versionId === "v-old" ? 0 : 1, size_bytes: 24, mime_type: "text/plain" })
   await page.addInitScript(() => {
     document.cookie = "sidebar_state=true; path=/"
     localStorage.setItem("ineffable.ui.language", "en-US")
@@ -56,7 +57,9 @@ try {
       return route.fulfill({ status: 403, json: { error: "A membership removed" } })
     } else if (path.includes("/workspace-object-versions/")) {
       if (left) return route.fulfill({ status: 403, json: { error: "membership removed" } })
-      body = { object: file("a"), version: { id: "v-old", object_id: "a", version_no: 0 }, content: "Private historical text" }
+      const versionId = path.split("/workspace-object-versions/")[1].split("/")[0]
+      const objectId = versionId === "v-old" ? "a" : versionId.slice(2)
+      body = { object: file(objectId), version: version(objectId, versionId), content: versionId === "v-old" ? "Private historical text" : "Content " + objectId.toUpperCase() }
     } else if (path.endsWith("/restore-version")) {
       left = revokeAfterRestore; body = { object: file("a"), version: { id: "v-restored", version_no: 3 } }
     } else if (path.includes("/workspace-objects/")) {
@@ -65,7 +68,8 @@ try {
         return route.fulfill({ status: 403, json: { error: "write refused" } })
       }
       const id = path.split("/workspace-objects/")[1].split("/")[0]
-      body = { object: file(id), version: { id: `v-${id}`, version_no: 1 }, versions: [{ id: `v-${id}`, version_no: 1 }, { id: "v-old", version_no: 0 }], content: `Content ${id.toUpperCase()}` }
+      const head = version(id, file(id).current_version_id)
+      body = path.endsWith("/versions") ? { object: file(id), versions: [head, version(id, "v-old")] } : { object: file(id), version: head }
     } else if (path.endsWith("/raw")) return route.fulfill({ contentType: "text/plain", body: "retained bytes" })
     await route.fulfill({ json: body })
   })

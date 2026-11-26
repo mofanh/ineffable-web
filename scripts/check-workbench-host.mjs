@@ -4,6 +4,7 @@ import { once } from "node:events"
 import { createServer } from "node:http"
 import { createServer as reserve } from "node:net"
 import { randomUUID } from "node:crypto"
+import { workbenchRemotePath } from "../src/lib/api/workbench-remote.ts"
 
 const conversations = { a: randomUUID(), b: randomUUID() }
 const actors = { a: randomUUID(), b: randomUUID() }
@@ -92,7 +93,8 @@ try {
   assert.equal(unscoped.status, 200)
   assert.equal((await unscoped.json()).object.workspace_id, document.workspace)
   assert.equal((await fetch(stat, { headers: auth("b") })).status, 404)
-  assert.equal((await fetch(stat + "&object_id=" + randomUUID(), { headers: auth("a") })).status, 400)
+  const conflicting = workbenchRemotePath("/gateway/v1/workspace-objects/" + document.object + "?object_id=" + randomUUID())
+  assert.equal((await fetch(new URL(conflicting, base), { headers: auth("a") })).status, 400)
   requireTenant = true
   assert.equal((await fetch(stat, { headers: auth("a") })).status, 400)
   for (const version of [null, document.delivered]) {
