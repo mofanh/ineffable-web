@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto"
 
 const conversations = { a: randomUUID(), b: randomUUID() }
 const actors = { a: randomUUID(), b: randomUUID() }
+const document = { workspace: randomUUID(), object: randomUUID(), current: randomUUID(), delivered: randomUUID() }
 const sends = []
 const observed = []
 let closed
@@ -17,6 +18,17 @@ const backend = createServer(async (req, res) => {
   observed.push({ user, path: url.pathname })
   res.setHeader("content-type", "application/json")
   if (!Object.hasOwn(actors, user)) { res.writeHead(401).end("{}"); return }
+  const workspace = req.headers["x-tenant-id"]
+  if (workspace && (user !== "a" || workspace !== document.workspace)) { res.writeHead(403).end("{}"); return }
+  if (url.pathname === "/gateway/v1/workspace-objects/" + document.object) {
+    const version = url.searchParams.get("version_id") ?? document.current
+    if (workspace !== document.workspace || ![document.current, document.delivered].includes(version)) {
+      res.writeHead(404).end("{}")
+      return
+    }
+    res.end(JSON.stringify({ object: { id: document.object, workspace_id: workspace, current_version_id: document.current }, version: { id: version, object_id: document.object } }))
+    return
+  }
   if (url.pathname.endsWith("/auth/me")) { res.end(JSON.stringify({ user: { id: actors[user] } })); return }
   if (url.pathname.endsWith("/conversations/send")) {
     const chunks = []
@@ -72,6 +84,16 @@ try {
   assert.equal((await fetch(history, { headers: auth("b") })).status, 404)
   assert.equal((await fetch(history + "&conversation_id=" + conversations.b, { headers: auth("a") })).status, 400)
   assert.equal((await fetch(history + "&principal=owner", { headers: auth("a") })).status, 400)
+  const stat = base + "workspace/stat?object_id=" + document.object
+  const scoped = { ...auth("a"), "x-tenant-id": document.workspace }
+  for (const version of [null, document.delivered]) {
+    const response = await fetch(stat + (version ? "&version_id=" + version : ""), { headers: scoped })
+    assert.equal(response.status, 200)
+    assert.deepEqual(await response.json(), { object: { id: document.object, workspace_id: document.workspace, current_version_id: document.current }, version: { id: version ?? document.current, object_id: document.object } })
+  }
+  assert.equal((await fetch(stat, { headers: { ...auth("b"), "x-tenant-id": document.workspace } })).status, 403)
+  assert.equal((await fetch(stat + "&version_id=" + randomUUID(), { headers: scoped })).status, 404)
+  assert.equal((await fetch(stat, { method: "DELETE", headers: scoped })).status, 405)
   const stop = new AbortController()
   const stream = await fetch(base + "session/follow?conversation_id=" + conversations.a + "&after_seq=7", { headers: auth("a"), signal: stop.signal })
   assert.equal(stream.headers.get("content-type"), "text/event-stream")

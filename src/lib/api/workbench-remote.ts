@@ -1,6 +1,7 @@
 /** Project existing Gateway calls onto the named DSH Host methods in the product profile. */
-export function workbenchRemotePath(path: string): string | undefined {
+export function workbenchRemotePath(path: string, method = "GET"): string | undefined {
   const [pathname, query = ""] = path.split("?")
+  if (method.toUpperCase() !== (pathname === "/gateway/v1/conversations/send" ? "POST" : "GET")) return
   const prefix = "/workbench/v1/"
   const sessions: Record<string, string> = {
     "/gateway/v1/conversations/send": "prompt",
@@ -9,9 +10,9 @@ export function workbenchRemotePath(path: string): string | undefined {
   }
   if (Object.hasOwn(sessions, pathname)) return prefix + "session/" + sessions[pathname] + (query ? "?" + query : "")
   const params = new URLSearchParams(query)
-  const stat = /^\/gateway\/v1\/workspaces\/([^/]+)\/stat$/.exec(pathname)
-  if (stat && params.has("object_id")) {
-    params.set("workspace_id", decodeURIComponent(stat[1]))
+  const stat = /^\/gateway\/v1\/workspace-objects\/([^/]+)$/.exec(pathname)
+  if (stat) {
+    params.set("object_id", decodeURIComponent(stat[1]))
     return prefix + "workspace/stat?" + params
   }
   const read = /^\/gateway\/v1\/workspace-object-versions\/([^/]+)\/(content|raw|image|image-preview)$/.exec(pathname)

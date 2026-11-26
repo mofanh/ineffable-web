@@ -19,7 +19,7 @@ const schemas = {
     history: z.strictObject({ conversation_id: uuid, before: z.string().optional(), limit: z.string().regex(/^\d+$/).optional() }),
   },
   workspace: {
-    stat: z.strictObject({ workspace_id: uuid, object_id: uuid, version_id: uuid.optional() }),
+    stat: z.strictObject({ object_id: uuid, version_id: uuid.optional() }),
     content: version, raw: version.extend({ download: z.enum(["true", "false"]).optional() }), image: version, preview: version,
   },
 }
@@ -50,7 +50,7 @@ class SessionRemote extends Service {
 class WorkspaceRemote extends Service {
   readonly typertRemote
   constructor(ctx: Context) { super(ctx, "workspace"); this.typertRemote = bindTypertRemote(this, "workspace") }
-  @Remote stat({ workspace_id, ...query }: Arguments) { return forward(`workspaces/${workspace_id}/stat`, query) }
+  @Remote stat({ object_id, ...query }: Arguments) { return forward(`workspace-objects/${object_id}`, query) }
   @Remote content(input: Arguments) { return forward(`workspace-object-versions/${input.version_id}/content`) }
   @Remote raw({ version_id, ...query }: Arguments) { return forward(`workspace-object-versions/${version_id}/raw`, query) }
   @Remote image(input: Arguments) { return forward(`workspace-object-versions/${input.version_id}/image`) }
@@ -83,7 +83,10 @@ export async function createWorkbenchHost(origin: string) {
     async dispatch(namespace: Namespace, method: string, input: unknown, headers: Headers, signal: AbortSignal, consume: (result: Response) => Promise<void>) {
       const authorization = headers.get("authorization")
       if (!authorization?.startsWith("Bearer ")) return consume(new Response(null, { status: 401 }))
-      const me = await fetch(new URL("/gateway/v1/auth/me", base), { headers: { authorization }, redirect: "error", signal })
+      const identityHeaders = new Headers({ authorization })
+      const workspace = headers.get("x-tenant-id")
+      if (workspace) identityHeaders.set("x-tenant-id", workspace)
+      const me = await fetch(new URL("/gateway/v1/auth/me", base), { headers: identityHeaders, redirect: "error", signal })
       if (!me.ok) return consume(me)
       const identity = await me.json() as { user?: { id?: string } }
       const userId = uuid.safeParse(identity.user?.id)

@@ -41,7 +41,7 @@ const server = createServer(async (req, res) => {
     const [, namespace, method] = route
     if (req.method !== (namespace === "session" && method === "prompt" ? "POST" : "GET")) throw new BadRequest(405)
     const headers = new Headers()
-    for (const key of ["authorization", "accept", "idempotency-key", "content-type"]) {
+    for (const key of ["authorization", "accept", "idempotency-key", "content-type", "x-tenant-id"]) {
       const value = req.headers[key]
       if (typeof value === "string") headers.set(key, value)
     }

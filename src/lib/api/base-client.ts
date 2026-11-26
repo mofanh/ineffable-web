@@ -15,9 +15,9 @@ export function getApiBaseUrl() {
   return API_BASE_URL || "(same-origin)"
 }
 
-export function toApiUrl(path: string) {
+export function toApiUrl(path: string, method = "GET") {
   if (import.meta.env?.VITE_WORKBENCH_PROFILE === "dsh") {
-    const remote = workbenchRemotePath(path)
+    const remote = workbenchRemotePath(path, method)
     if (remote) return remote
   }
   if (!API_BASE_URL) {
@@ -100,7 +100,7 @@ export async function requestApi(
   }
   const performRequest = (token: string | null) => {
     assertSession()
-    return fetch(toApiUrl(path), {
+    return fetch(toApiUrl(path, requestInit.method), {
       ...requestInit,
       headers: {
         ...buildApiHeaders({

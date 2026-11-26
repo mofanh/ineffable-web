@@ -871,13 +871,18 @@ export function statWorkspacePath(accessToken: string, workspaceId: string, path
 }
 
 /** Resolve exactly one authorized live or pinned version before reading any bytes. */
-export function statWorkspaceObject(accessToken: string, workspaceId: string, objectId: string, versionId?: string, signal?: AbortSignal) {
-  const query = new URLSearchParams({ object_id: objectId })
-  if (versionId !== undefined) query.set("version_id", versionId)
-  return requestApiJson<{ object: WorkspaceObject; version: (WorkspaceObjectVersion & { mime_type: string }) | null }>(
-    `/gateway/v1/workspaces/${encodeURIComponent(workspaceId)}/stat?${query}`,
+export async function statWorkspaceObject(accessToken: string, workspaceId: string, objectId: string, versionId?: string, signal?: AbortSignal) {
+  const query = versionId ? "?" + new URLSearchParams({ version_id: versionId }) : ""
+  const result = await requestApiJson<{ object: WorkspaceObject; version: (WorkspaceObjectVersion & { mime_type: string }) | null }>(
+    "/gateway/v1/workspace-objects/" + encodeURIComponent(objectId) + query,
     { accessToken, workspaceId, signal },
   )
+  const expected = versionId ?? result.object?.current_version_id ?? null
+  if (result.object?.id !== objectId || result.object.workspace_id !== workspaceId ||
+      (result.version?.id ?? null) !== expected || (result.version && result.version.object_id !== objectId)) {
+    throw createApiError("workspace_reference_unavailable", 404)
+  }
+  return result
 }
 
 export function searchWorkspacePaths(accessToken: string, workspaceId: string, path: string, query: string, cursor?: string) {
