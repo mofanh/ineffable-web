@@ -6,7 +6,7 @@ import { useAuthSession } from "@/features/auth/app-session"
 import { DocumentScope, editorKey, useDocumentBook } from "@/features/workspace/model/document-editors"
 import { AutomationDraft } from "./automation-draft"
 import { useDocumentTitle } from "@/features/workspace/model/document-tab-title"
-import { getAutomation } from "@/lib/api/api-client"
+import { readAutomation } from "./automation-resources"
 import { useApiResource } from "@/lib/app/use-api-resource"
 import { AutomationEditor } from "./automation-editor"
 import { automationTriggerLabel } from "./automation-trigger-label"
@@ -18,7 +18,7 @@ export function AutomationDocument({ id }: { id: string }) {
   const book = useDocumentBook()
   const key = editorKey(scope, "automation", id)
   const editing = useSyncExternalStore(book.subscribeDrafts, () => book.automation(key))
-  const load = useCallback(async () => (await getAutomation(accessToken!, id)).automation, [accessToken, id])
+  const load = useCallback(() => readAutomation(accessToken!, currentSessionId, id), [accessToken, currentSessionId, id])
   const rule = useApiResource({ cacheKey: ["automation", currentSessionId, id], enabled: !!accessToken, load, staleTime: 0 })
   useDocumentTitle(rule.data?.name)
   const denied = [401, 403, 404].includes(rule.error?.status ?? 0)

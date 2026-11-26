@@ -5,21 +5,33 @@ export async function verifyAutomationEdits(page, base, initialRule, run, editFr
   let readStatus = 200
   let writeStatus = 200
   let pending
+  let heldReceipt, heldDetail
+  let archived = false
   const writes = []
   const list = base + "/gateway/v1/automations"
   const url = list + "/" + rule.id
   const ok = json => ({ json })
   const failure = status => ({ status, json: { error: "Fixture HTTP " + status } })
-  await page.route(list, route => route.fulfill(readStatus === 200 ? ok({ automations: [rule], runs: [run] }) : failure(readStatus)))
+  await page.route(list, route => route.fulfill(readStatus === 200 ? ok({ automations: archived ? [] : [rule], runs: archived ? [] : [run] }) : failure(readStatus)))
   await page.route(url, async route => {
-    if (route.request().method() === "GET") return route.fulfill(readStatus === 200 ? ok({ automation: rule }) : failure(readStatus))
+    if (route.request().method() === "GET") {
+      const response = archived ? failure(404) : readStatus === 200 ? ok({ automation: rule }) : failure(readStatus)
+      if (heldDetail) await heldDetail
+      return route.fulfill(response)
+    }
+    if (route.request().method() === "DELETE") {
+      archived = true
+      return route.fulfill(ok({ automation: { ...rule, revision: rule.revision + 1, status: "archived" } }))
+    }
     const { expected_revision, ...patch } = route.request().postDataJSON()
     writes.push(patch)
     if (pending) await pending
     if (writeStatus !== 200) return route.fulfill(failure(writeStatus))
     if (expected_revision !== rule.revision) return route.fulfill(failure(409))
     rule = { ...rule, ...patch, revision: rule.revision + 1 }
-    return route.fulfill(ok({ automation: rule }))
+    const receipt = ok({ automation: rule })
+    if (heldReceipt) await heldReceipt
+    return route.fulfill(receipt)
   })
   const { editor, display, editButton, chat } = await editFromBothSurfaces(page, base, initialRule)
   const name = editor.getByRole("textbox", { name: "Name", exact: true })
@@ -86,6 +98,14 @@ export async function verifyAutomationEdits(page, base, initialRule, run, editFr
   await dialog.getByRole("button", { name: "Save", exact: true }).click()
   await editor.getByText("Please check the submitted information.", { exact: true }).waitFor()
   assert.equal(writes.length, before + 1)
+  await name.fill("Timezone guard")
+  await editor.getByPlaceholder("Asia/Shanghai").fill("")
+  await closeRule()
+  await dialog.getByRole("button", { name: "Save", exact: true }).click()
+  await dialog.waitFor({ state: "hidden" })
+  assert.equal(await editor.getByPlaceholder("Asia/Shanghai").inputValue(), "")
+  assert.equal(writes.length, before + 1)
+  await editor.getByPlaceholder("Asia/Shanghai").fill("UTC")
 
   await name.fill("Draft across views")
   let release
@@ -128,5 +148,84 @@ export async function verifyAutomationEdits(page, base, initialRule, run, editFr
   assert.equal(await display.isVisible(), false)
   await dock.getByRole("button", { name: "Retry", exact: true }).waitFor()
   assert.equal(page.url(), chat)
-  console.log("PASS automation schedule precision, invalid time, retained drafts, delayed conflict, save receipt and lost access")
+  readStatus = writeStatus = 200
+  await page.reload()
+  await open()
+  await name.fill("Saved while away")
+  const tabFor = title => dock.locator("[data-dockkit-tab]").filter({ hasText: title })
+  await tabFor(rule.name).locator("[data-dockkit-tab-close]").click()
+  heldReceipt = new Promise(resolve => { release = resolve })
+  const closingRequest = page.waitForRequest(req => req.url() === url && req.method() === "PATCH")
+  await dialog.getByRole("button", { name: "Save", exact: true }).click()
+  await closingRequest
+  await page.goBack()
+  await page.locator('[data-slot="automation-item"]').first().waitFor()
+  const closeAck = patchReceived()
+  release()
+  heldReceipt = undefined
+  assert.equal((await closeAck).status(), 200)
+  await conversation()
+  await page.locator("[data-automation-instruction] summary").waitFor()
+  assert.equal(await tabFor("Acknowledged revision").count(), 0)
+  await page.getByRole("button", { name: "Open schedule", exact: true }).click()
+  await display.getByRole("heading", { name: "Saved while away" }).waitFor()
+  await open()
+  await name.fill("Fresh edit after returning")
+  await saveForm()
+
+  await open()
+  await name.fill("Earlier accepted edit")
+  heldReceipt = new Promise(resolve => { release = resolve })
+  const firstWrite = page.waitForRequest(req => req.url() === url && req.method() === "PATCH")
+  await save.click()
+  await firstWrite
+  await listPage()
+  rule = { ...rule, revision: rule.revision + 1, name: "Newer server revision" }
+  let releaseRead
+  heldDetail = new Promise(resolve => { releaseRead = resolve })
+  const newerRead = page.waitForRequest(req => req.url() === url && req.method() === "GET")
+  await conversation()
+  await newerRead
+  const earlierAck = patchReceived()
+  release()
+  heldReceipt = undefined
+  assert.equal((await earlierAck).status(), 200)
+  releaseRead()
+  heldDetail = undefined
+  await display.getByRole("heading", { name: "Newer server revision" }).waitFor()
+
+  // The server processes PATCH first. A newer DELETE completes in another view
+  // before the browser receives the older successful reply.
+  await open()
+  await name.fill("Superseded receipt")
+  heldReceipt = new Promise(resolve => { release = resolve })
+  const editingRequest = page.waitForRequest(req => req.url() === url && req.method() === "PATCH")
+  await save.click()
+  await editingRequest
+  await listPage()
+  const item = page.locator('[data-slot="automation-item"]').first()
+  await item.getByRole("button", { name: "Archive", exact: true }).click()
+  const confirmation = page.getByRole("alertdialog").or(page.getByRole("dialog")).filter({ hasText: /Archive/ })
+  await confirmation.getByRole("button", { name: "Archive", exact: true }).click()
+  await item.waitFor({ state: "hidden" })
+  heldDetail = new Promise(resolve => { releaseRead = resolve })
+  const recheck = page.waitForRequest(req => req.url() === url && req.method() === "GET")
+  await conversation()
+  await recheck
+  const deferredAck = patchReceived()
+  release()
+  heldReceipt = undefined
+  assert.equal((await deferredAck).status(), 200)
+  const rejectedRead = page.waitForResponse(r => r.url() === url && r.request().method() === "GET" && r.status() === 404)
+  releaseRead()
+  heldDetail = undefined
+  await rejectedRead
+  await dock.getByRole("button", { name: "Retry", exact: true }).waitFor()
+  assert.equal(await display.isVisible(), false)
+  readStatus = 503
+  const listUnavailable = page.waitForResponse(r => r.url() === list && r.status() === 503)
+  await listPage()
+  await listUnavailable
+  assert.equal(await page.locator('[data-slot="automation-item"]').count(), 0)
+  console.log("PASS automation precision, retained drafts, save while leaving, newer reads, conflicts, archive and access loss during a save")
 }

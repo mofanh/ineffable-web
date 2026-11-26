@@ -80,7 +80,7 @@ export function ResourceDock({ navigation }: { navigation: ResourceNavigation })
   const { tabs, layout, scope, anchor } = navigation
   const book = useDocumentBook()
   const { accessToken } = useAuthSession()
-  const [closing, setClosing] = useState<{scope: string; id: string; editor: string} | null>(null)
+  const [closing, setClosing] = useState<{scope: string; id: string; editor: string; address: string} | null>(null)
   const liveScope = useRef(scope)
   useLayoutEffect(() => { liveScope.current = scope; return () => { liveScope.current = "" } }, [scope])
   const documentKey = useCallback((address: string) => {
@@ -111,7 +111,7 @@ export function ResourceDock({ navigation }: { navigation: ResourceNavigation })
           notify.info({ title: t("workspace.actions.saving") })
           return
         }
-        if (key && editor?.dirty) setClosing({ scope, id, editor: key })
+        if (key && editor?.dirty) setClosing({ scope, id, editor: key, address: tab.contentId })
         else closeOne(id, key)
       },
       duplicateTab: id => commit("duplicateTab", id), floatTab: (id, rect) => commit("floatTab", id, rect),
@@ -143,9 +143,12 @@ export function ResourceDock({ navigation }: { navigation: ResourceNavigation })
           const revision = doc?.revision
           if (!doc || doc.snapshot.saving) return
           const saved = await doc.save(accessToken)
-          if (book.resource(closing.editor) !== doc || liveScope.current !== closing.scope) return
-          if (saved && !doc.dirty && doc.revision === revision) closeOne(closing.id, closing.editor)
-          else {
+          if (book.resource(closing.editor) !== doc) return
+          if (saved && !doc.dirty && doc.revision === revision) {
+            tabs.close(closing.id, closing.scope, closing.address)
+            book.close(closing.editor, doc)
+            if (liveScope.current === closing.scope) setClosing(null)
+          } else if (liveScope.current === closing.scope) {
             tabs.action("focusTab", closing.id)
             setClosing(null)
           }

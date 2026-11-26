@@ -1,13 +1,12 @@
 import type { SetStateAction } from "react"
-import { createAutomation, updateAutomation, type Automation, type AutomationRuntimeConfig, type AutomationRun } from "@/lib/api/api-client"
+import { createAutomation, updateAutomation, type Automation, type AutomationRuntimeConfig } from "@/lib/api/api-client"
 import { captureAuthSession } from "@/lib/api/auth-session-runtime"
 import { normalizeAppError } from "@/lib/app/api-errors"
-import { getApiResourceEntry } from "@/lib/app/api-resource-cache"
+import { automationEntry, applyRule, refreshConflictedRule, removeRule } from "./automation-resources"
 import { i18n } from "@/lib/i18n/i18n"
 import { buildTriggerSpec, initialForm } from "./automation-form"
 
 type Form = ReturnType<typeof initialForm>
-type Overview = { automations: Automation[]; runs: Record<string, AutomationRun[]> }
 type State = {
   form: Form
   runtimeConfig: AutomationRuntimeConfig | null
@@ -16,47 +15,6 @@ type State = {
   conflict: boolean
   createUncertain: boolean
   error: string | null
-}
-
-function applyRule(session: string | null, saved: Automation) {
-  const detail = getApiResourceEntry(JSON.stringify(["automation", session, saved.id]))
-  const list = getApiResourceEntry(JSON.stringify(["automations", session]))
-  const snapshotBeforeWrite = detail.getSnapshot()
-  if (snapshotBeforeWrite.error && [401, 403, 404].includes(normalizeAppError(snapshotBeforeWrite.error).status ?? 0)) {
-    detail.invalidate()
-    list.invalidate()
-    return
-  }
-  const previous = snapshotBeforeWrite.data as Automation | undefined
-  if (!previous || previous.revision <= saved.revision) detail.setData(saved)
-  const snapshot = list.getSnapshot().data as Overview | undefined
-  if (snapshot) {
-    const previousRow = snapshot.automations.find(rule => rule.id === saved.id)
-    if (!previousRow || previousRow.revision <= saved.revision) {
-      const rows = previousRow ? snapshot.automations.map(rule => rule.id === saved.id ? saved : rule) : [saved, ...snapshot.automations]
-      list.setData({ ...snapshot, automations: rows })
-    }
-  }
-  list.invalidate()
-}
-
-function recheckRule(session: string | null, id: string, denied: boolean, error: unknown) {
-  const detail = getApiResourceEntry(JSON.stringify(["automation", session, id]))
-  const list = getApiResourceEntry(JSON.stringify(["automations", session]))
-  detail.clear()
-  if (denied) {
-    detail.publish({ state: "error", error })
-    const snapshot = list.getSnapshot().data as Overview | undefined
-    if (snapshot) {
-      const runs = { ...snapshot.runs }
-      delete runs[id]
-      list.setData({ automations: snapshot.automations.filter(rule => rule.id !== id), runs })
-    }
-  } else {
-    detail.invalidate()
-    list.clear()
-  }
-  list.invalidate()
 }
 
 // A tab can unmount while its draft or PATCH is still owned by this conversation.
@@ -114,6 +72,14 @@ export class AutomationDraft {
     const { form, runtimeConfig, conversationTarget, saving, conflict, createUncertain } = this.state
     const rule = this.automation
     if (!this.alive || saving || conflict || createUncertain || !this.hasRevision || !runtimeConfig?.model_profile_id) return false
+    const calendar = form.trigger_kind === "calendar"
+    const monthDays = form.calendar_month_days.split(",").map(value => value.trim())
+    if (calendar && (!form.calendar_timezone.trim() ||
+      (form.calendar_frequency === "monthly" && !monthDays.every(day => /^\d{1,2}$/.test(day) && Number(day) >= 1 && Number(day) <= 31)) ||
+      (form.calendar_frequency === "weekly" && !form.calendar_weekdays.length))) {
+      this.write({ error: i18n.t("error.validation") })
+      return false
+    }
     const interval = Number(form.interval_preset === "seconds" ? form.interval_seconds : form.interval_minutes)
     if (!form.name.trim() || !form.message.trim() || (form.trigger_kind === "interval" && (!Number.isSafeInteger(interval) || interval < 1))) {
       this.write({ error: i18n.t("error.validation") })
@@ -124,6 +90,7 @@ export class AutomationDraft {
       return false
     }
     const ownsSession = captureAuthSession(token)
+    const readRevision = rule ? automationEntry(this.session, rule.id).revision : undefined
     const originalRunAt = rule?.trigger_kind === "once" ? rule.trigger_spec.run_at : undefined
     const triggerSpec = buildTriggerSpec(form, originalRunAt)
     if (form.trigger_kind === "once" && !triggerSpec.run_at) {
@@ -147,14 +114,15 @@ export class AutomationDraft {
         : await createAutomation(token, { name: form.name, description: form.description, message: form.message,
             runtime_config: runtimeConfig, ...trigger, ...(conversationTarget === "__new__" ? {} : { conversation_id: conversationTarget }) })
       if (!ownsSession()) return false
-      applyRule(this.session, saved)
+      applyRule(this.session, saved, readRevision)
       this.saved = true
       return this.alive
     } catch (caught) {
       if (!ownsSession()) return false
       const failure = normalizeAppError(caught, { fallbackMessage: i18n.t("automation.feedback.saveFailed") })
       const denied = [401, 403, 404].includes(failure.status ?? 0)
-      if (rule && (denied || failure.status === 409)) recheckRule(this.session, rule.id, denied, caught)
+      if (rule && denied) removeRule(this.session, rule.id, caught)
+      else if (rule && failure.status === 409) refreshConflictedRule(this.session, rule)
       const rejected = ["validation", "unauthorized", "forbidden", "not_found"].includes(failure.kind) || failure.status === 409 || failure.status === 429
       this.write({ error: failure.message, conflict: !!rule && failure.status === 409, createUncertain: !rule && !rejected })
       return false

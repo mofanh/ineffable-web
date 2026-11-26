@@ -6,9 +6,11 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { useAuthSession, useConversationSession } from "@/features/auth/app-session"
 import { AutomationEditor } from "@/features/automations/automation-editor"
+import { applyRule, automationEntry, reconcileAutomationList, removeRule } from "@/features/automations/automation-resources"
 import { automationTriggerLabel } from "@/features/automations/automation-trigger-label"
 import { deleteAutomation, listAutomations, runAutomation, updateAutomation, type Automation, type AutomationRun } from "@/lib/api/api-client"
-import { normalizeAppError } from "@/lib/app/api-errors"
+import { ApiRequestError, normalizeAppError } from "@/lib/app/api-errors"
+import { captureAuthSession } from "@/lib/api/auth-session-runtime"
 import { confirm } from "@/lib/app/confirm"
 import { useActionScope } from "@/lib/app/use-action-scope"
 import { invalidateApiResourceCache } from "@/lib/app/api-resource-cache"
@@ -109,10 +111,10 @@ export function AutomationPage() {
       refreshConversations(),
     ])
     return {
-      automations: automationsResponse.automations,
+      automations: reconcileAutomationList(currentSessionId, automationsResponse.automations),
       runs: groupRunsByAutomation(automationsResponse.runs),
     }
-  }, [accessToken, refreshConversations])
+  }, [accessToken, currentSessionId, refreshConversations])
 
   const automationResource = useApiResource({
     cacheKey: ["automations", currentSessionId],
@@ -178,6 +180,7 @@ export function AutomationPage() {
   async function runAction(automation: Automation, action: "archive" | "toggle" | "run") {
     if (pendingActions.current.has(automation.id) || actionStates[automation.id] === "uncertain") return
     const isCurrent = captureActionScope()
+    const ownsSession = captureAuthSession(accessToken)
     pendingActions.current.add(automation.id)
     let submitted = false
     try {
@@ -185,14 +188,20 @@ export function AutomationPage() {
       if (!isCurrent()) return
       setActionStates(current => ({ ...current, [automation.id]: "pending" }))
       submitted = true
-      if (action === "archive") await deleteAutomation(accessToken, automation.id)
-      else if (action === "toggle") await updateAutomation(accessToken, automation.id, { status: automation.status === "active" ? "inactive" : "active" })
-      else {
+      if (action === "archive") {
+        await deleteAutomation(accessToken, automation.id)
+        if (ownsSession()) removeRule(currentSessionId, automation.id, new ApiRequestError(t("error.notFound"), { status: 404 }))
+      } else if (action === "toggle") {
+        const baseline = automationEntry(currentSessionId, automation.id).revision
+        const { automation: saved } = await updateAutomation(accessToken, automation.id, { status: automation.status === "active" ? "inactive" : "active" })
+        if (ownsSession()) applyRule(currentSessionId, saved, baseline)
+      } else {
         const response = await runAutomation(accessToken, automation.id)
+        if (!ownsSession()) return
+        invalidateApiResourceCache(["automations", currentSessionId])
+        invalidateApiResourceCache(["automation", currentSessionId, automation.id])
         if (isCurrent()) setLastRunConversationId(response.conversation_id)
       }
-      invalidateApiResourceCache(["automations", currentSessionId])
-      invalidateApiResourceCache(["automation", currentSessionId, automation.id])
       if (!isCurrent()) return
       if (action === "archive") setEditor(current => current?.automation?.id === automation.id ? null : current)
       notify.success({ title: t(action === "run" ? "interaction.receivedTask" : action === "archive" ? "automation.feedback.archived" : automation.status === "active" ? "automation.feedback.paused" : "automation.feedback.enabled"), description: automation.name })

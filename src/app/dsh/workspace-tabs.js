@@ -2,7 +2,7 @@ import { activeDockPaneId, getPane } from "@deepseek-ai/dsh-client-ui-dockkit"
 import { SidebarRightTabRegistry } from "@deepseek-ai/dsh-client-ui-sidebar-right/src/client/tab-registry.ts"
 import { createSidebarRightController } from "@deepseek-ai/dsh-client-ui-sidebar-right/src/client/service.ts"
 import { clearSidebarLayout, writeSidebarLayout } from "@deepseek-ai/dsh-client-ui-sidebar-right/src/client/persistence.ts"
-import { createSidebarRightStore } from "@deepseek-ai/dsh-client-ui-sidebar-right/src/client/stores.ts"
+import { canCloseTab, createSidebarRightStore } from "@deepseek-ai/dsh-client-ui-sidebar-right/src/client/stores.ts"
 import { i18n } from "@/lib/i18n/i18n"
 import { targetOf } from "./resource-address"
 
@@ -84,7 +84,15 @@ export function installWorkspaceTabs(ctx) {
       else right.controller.openResource(address, options)
     },
     action(name, ...args) { if (held) held.store.actions[name](held.key, ...args) },
-    close(tabId) { if (held) right.controller.closeIn(held.key, tabId) },
+    close(tabId, scope = held?.key, address) {
+      if (!scope) return
+      const store = held?.key === scope ? held.store : draftStores.get(scope) ?? handle.create(scope)
+      const surface = store.getSnapshot().bySession[scope]
+      const tab = surface?.layout.tabs[tabId]
+      if (!tab || (address !== undefined && address !== tab.contentId) || !canCloseTab(surface, tabId)) return
+      if (held?.key === scope) right.controller.closeIn(scope, tabId)
+      else store.actions.closeTab(scope, tabId)
+    },
     restrict(workspace, object, version) {
       let changed = false
       for (const [id, { address }] of verifiedTitles) {
