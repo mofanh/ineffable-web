@@ -176,11 +176,16 @@ try {
   assert.equal(sessions, 1)
   assert.ok(!await page.evaluate(s => Object.values(localStorage).some(value => value.includes(s)), ticket))
   for (const message of messages) if (message.run_id) message.run_status = "failed"
+  messages.find(message => message.role === "tool").metadata_json.settlement_status = "not_started"
   await page.reload()
   await page.getByRole("tab", { name: "Trajectory", exact: true }).click()
   await ledger.locator('tr[data-kind="message"]').last().click()
   await ledger.getByRole("tab", { name: "Summary", exact: true }).click()
   await ledger.getByRole("tabpanel").getByText("Failed", { exact: true }).waitFor()
+  await tool.first().click()
+  await ledger.getByRole("tab", { name: "Summary", exact: true }).click()
+  await ledger.getByRole("tabpanel").getByText("Not started", { exact: true }).waitFor()
+  assert.notEqual(await tool.first().getAttribute("data-error"), "true", "a settled unstarted call is not a failed tool")
   assert.deepEqual(observedWrites, [])
   assert.deepEqual(fixture.errors, [])
   console.log("DSH sidebar, repeated calls, draft return, exact-version image denial and restored run status passed.")

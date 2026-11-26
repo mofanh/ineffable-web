@@ -5,7 +5,7 @@ import { chatEntryIdentity, type AssistantEntry, type ChatEntry } from "../gatew
 import type { ToolCallView } from "../chat-pane-state"
 
 type SourceBlock = { type: string; content: string; callId?: string; toolName?: string; attachment?: { id: string; name: string; mimeType: string; width: number; height: number; bytes: number; image: ImageReference } }
-type RecordState = "complete" | "running" | "error" | "waiting" | "cancelled"
+type RecordState = "complete" | "running" | "error" | "waiting" | "cancelled" | "not_started"
 export type TraceRecord = {
   index: number; recordId: string; row: string; callId?: string; protocolId?: string; nodeId?: string; toolName?: string
   kind: "user" | "context" | "message" | "tool" | "subtool"; text: string
@@ -116,10 +116,12 @@ export function trajectoryTurns(entries: ChatEntry[], stepLabel: (step: number) 
         for (const [callId, { tool, nodeId }] of calls) {
           const settled = !!tool.settlementStatus || ["succeeded", "failed", "cancelled"].includes(tool.status)
           const result = tool.settlementStatus ?? tool.status
+          const notStarted = result === "not_started"
           cells.push({ index: ++index, recordId: callId, row, kind: "tool", toolName: tool.name, text: tool.name,
             callId, protocolId: tool.protocolId || tool.id, nodeId, inputDetail: tool.input, result, resultPreviewMarkdown: tool.output || undefined,
             outputDetail: settled ? tool.output : undefined, outputBlocks: [{ type: "text", content: tool.output }, ...images(tool.images)],
-            isError: settled && result !== "succeeded", timeSeconds: null })
+            status: notStarted ? { state: "not_started", label: statusLabel(result) } : undefined,
+            isError: settled && !notStarted && result !== "succeeded", timeSeconds: null })
         }
         exchange.groups.push({ title: segment.segmentIdentity ? stepLabel(segment.segmentIdentity.turn) : "", cells })
       }

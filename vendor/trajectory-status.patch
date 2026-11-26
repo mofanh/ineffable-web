@@ -5,7 +5,7 @@
    | 'timing'
    | 'diff'
 -type RecordState = 'complete' | 'running' | 'error'
-+type RecordState = 'complete' | 'running' | 'error' | 'waiting' | 'cancelled'
++type RecordState = 'complete' | 'running' | 'error' | 'waiting' | 'cancelled' | 'not_started'
 @@ -746,4 +746,5 @@
  function stateOf(record: TableRecord): RecordState {
 +  if (record.cell.status) return record.cell.status.state
@@ -37,7 +37,7 @@
    /** Raw Markdown source converted into the tool-result summary at its consumer. */
    resultPreviewMarkdown?: string
 +  /** Status recorded by the session owner, including human waits and cancellation. */
-+  status?: { state: 'complete' | 'running' | 'error' | 'waiting' | 'cancelled'; label: string }
++  status?: { state: 'complete' | 'running' | 'error' | 'waiting' | 'cancelled' | 'not_started'; label: string }
    /** Tool call id used to link message source blocks to tool records. */
    callId?: string
    /** Recorded tool name; independent of the display summary. */
