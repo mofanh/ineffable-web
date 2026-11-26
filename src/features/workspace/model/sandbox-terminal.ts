@@ -4,6 +4,7 @@ import {
   type SandboxFileOperation,
   type TerminalControlAction,
 } from "@/lib/api/api-client"
+import { getSessionAccessToken } from "@/lib/api/auth-session-runtime"
 import { normalizeAppError } from "@/lib/app/api-errors"
 import { i18n } from "@/lib/i18n/i18n"
 
@@ -60,15 +61,20 @@ export class TerminalController {
   private flushing = false
   private wantedSize?: { rows: number; cols: number }
   private resizing = false
-  private activeRead = false
+  private activeRead?: AbortSignal
   private heartbeat = 0
-  private token: string
+  private readonly loginSession: string | null
   private env: string
   private original: string
-  constructor(token: string, env: string, original: string) {
-    this.token = token
+  constructor(loginSession: string | null, env: string, original: string) {
+    this.loginSession = loginSession
     this.env = env
     this.original = original
+  }
+  private accessToken() {
+    const token = getSessionAccessToken(this.loginSession)
+    if (!token) throw Error(i18n.t("common.sessionExpired.signedOut"))
+    return token
   }
   getSnapshot = () => this.state
   subscribe = (fn: () => void) => {
@@ -88,6 +94,7 @@ export class TerminalController {
     void this.observe(life.signal)
     return () => {
       life.abort()
+      if (this.lifetime !== life) return
       this.pendingInput = ""
       this.wantedSize = undefined
       this.update({ writable: false })
@@ -96,7 +103,8 @@ export class TerminalController {
   }
   private async receipt(id: string, signal: AbortSignal) {
     for (let i = 0; i < 30; i++) {
-      const view = await getSandboxExecutionSession(this.token, null, id, signal)
+      const view = await getSandboxExecutionSession(this.accessToken(), null, id, signal)
+      signal.throwIfAborted()
       if (view.environment_id !== this.env || view.execution_session_id !== id)
         throw Error(i18n.t("sessionPanel.unavailable"))
       if (view.status === "completed") {
@@ -120,7 +128,7 @@ export class TerminalController {
   }
   private async submit(op: SandboxFileOperation, signal: AbortSignal) {
     const response = await createSandboxFileExecutionRequest(
-      this.token,
+      this.accessToken(),
       null,
       { environment_id: this.env, operation: op },
       signal,
@@ -158,8 +166,8 @@ export class TerminalController {
     return info.state === "running"
   }
   private async observe(signal: AbortSignal) {
-    if (this.activeRead) return
-    this.activeRead = true
+    if (signal.aborted || this.activeRead === signal) return
+    this.activeRead = signal
     try {
       if (this.cursor === undefined) {
         const first = await this.receipt(this.original, signal)
@@ -168,7 +176,7 @@ export class TerminalController {
       }
       let interval = 350
       while (!signal.aborted) {
-        this.readReceipt ??= await this.submit(
+        const read = this.readReceipt ?? await this.submit(
           {
             operation: "terminal_read",
             session_id: this.original,
@@ -179,7 +187,9 @@ export class TerminalController {
           },
           signal,
         )
-        const next = await this.receipt(this.readReceipt, signal)
+        signal.throwIfAborted()
+        this.readReceipt = read
+        const next = await this.receipt(read, signal)
         signal.throwIfAborted()
         this.readReceipt = undefined
         if (!this.apply(next)) break
@@ -193,7 +203,7 @@ export class TerminalController {
     } catch (e) {
       if (!signal.aborted) this.fail(e)
     } finally {
-      this.activeRead = false
+      if (this.activeRead === signal) this.activeRead = undefined
     }
   }
   private fail(e: unknown) {

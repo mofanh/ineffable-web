@@ -7,11 +7,11 @@ import { Button } from "@/components/ui/button"
 
 const theme = { fontFamilies: { terminal: "" }, fontSizes: { terminal: 13 } }
 export function SandboxTerminal({ environment, session }: { environment: string; session: string }) {
-  const { accessToken } = useAuthSession()
+  const { currentSessionId } = useAuthSession()
   const { t } = useTranslation()
   const model = useMemo(
-    () => new TerminalController(accessToken!, environment, session),
-    [accessToken, environment, session],
+    () => new TerminalController(currentSessionId, environment, session),
+    [currentSessionId, environment, session],
   )
   const state = useSyncExternalStore(model.subscribe, model.getSnapshot)
   const [confirm, setConfirm] = useState(false)

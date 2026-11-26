@@ -91,7 +91,16 @@ try {
   await button.click()
   const panel = page.locator("[data-session-panel]")
   await panel.getByRole("heading", { name: /Background tasks/ }).waitFor()
+  const inspection = "**/gateway/v1/sandbox/execution-sessions/" + terminal.execution_session_id
+  let resumeInspection
+  const paused = new Promise(resolve => { resumeInspection = resolve })
+  const started = page.waitForRequest(request => request.url().endsWith("/execution-sessions/" + terminal.execution_session_id))
+  await page.route(inspection, async route => { await paused; await route.continue().catch(() => {}) })
   await panel.getByRole("button", { name: "Open in sidebar", exact: true }).first().click()
+  await started
+  resumeInspection()
+  await page.unroute(inspection)
+
   const tty = page.locator("[data-sidebar-terminal]")
   await tty.locator(".xterm").waitFor({ timeout: 45000 })
   await tty.getByRole("button", { name: "Take control", exact: true }).click()
@@ -104,6 +113,22 @@ try {
     () =>
       !document.querySelector("[data-sidebar-terminal] [role=status]")?.textContent?.includes("Read only"),
   )
+  const originalInput = await input.elementHandle()
+  const refreshed = await page.evaluate(async () => {
+    const response = await fetch("/gateway/v1/auth/refresh", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ refresh_token: localStorage.getItem("ineffable.auth.refresh_token") }) })
+    if (!response.ok) return false
+    const { tokens } = await response.json()
+    if (tokens.session_id !== localStorage.getItem("ineffable.auth.session_id")) return false
+    for (const key of ["access_token", "refresh_token", "access_expires_at", "refresh_expires_at"])
+      localStorage.setItem("ineffable.auth." + key, String(tokens[key]))
+    window.dispatchEvent(new StorageEvent("storage", { key: "ineffable.auth.access_token" }))
+    return true
+  })
+  assert.ok(refreshed)
+  await page.waitForFunction(element => element.isConnected && !element.readOnly, originalInput)
+  assert.equal(await input.evaluate((element, previous) => element === previous, originalInput), true)
+  a.headers.authorization = "Bearer " + await page.evaluate(() => localStorage.getItem("ineffable.auth.access_token"))
   // Interrupt one observer read at the transport boundary, leaving the original PTY and writer alive.
   const observer = (await login("OWNER")).page
   let interrupted, resumed
