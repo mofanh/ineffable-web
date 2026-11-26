@@ -20,7 +20,7 @@ export async function checkDocumentAccess({ page, gateway, headers, space, conve
   const md = { object: markdown.object.id, version: markdown.version.id }
   const img = { object: image.object_id, version: image.version_id }
   const resource = ({object, version}) => "dsh-resource://workspace-file/" + space + "/" + object + "/" + version
-  await page.waitForFunction(cid => history.state?.usr?.ineffableResourceOwner?.conversation === cid, conversation.id)
+  await page.waitForURL("**/chat/" + conversation.id)
   await openVersion(page, space, md.object, md.version)
   await dock.getByRole("heading", { name: "Embedded picture" }).waitFor()
   await page.evaluate(({ cid, addresses }) => {
@@ -45,10 +45,16 @@ export async function checkDocumentAccess({ page, gateway, headers, space, conve
   await page.waitForFunction(width => document.querySelector("[data-document-markdown] img")?.naturalWidth === width, thumbnailWidth)
   const cached = await inline.getAttribute("src")
   assert.match(cached, /^blob:/)
-  const checked = page.waitForResponse(r => new URL(r.url()).pathname.endsWith("/stat") && new URL(r.url()).searchParams.get("version_id") === markdown.version.id)
+  const statObject = url => url.pathname === "/workbench/v1/workspace/stat"
+    ? url.searchParams.get("object_id")
+    : /^\/gateway\/v1\/workspace-objects\/([^/]+)$/.exec(url.pathname)?.[1]
+  const checksVersion = (url, target) => statObject(url) === target.object && url.searchParams.get("version_id") === target.version
+  const checked = page.waitForResponse(r => checksVersion(new URL(r.url()), md))
   const imageRequest = (read, raw) => {
     const url = new URL(raw)
-    return url.pathname === "/workbench/v1/workspace/" + read && url.searchParams.get("version_id") === img.version
+    const operation = read === "preview" ? "image-preview" : read
+    return url.pathname === "/gateway/v1/workspace-object-versions/" + img.version + "/" + operation ||
+      (url.pathname === "/workbench/v1/workspace/" + read && url.searchParams.get("version_id") === img.version)
   }
   const imageCheck = page.waitForResponse(r => imageRequest("image", r.url()))
   const downloads = []
@@ -63,7 +69,7 @@ export async function checkDocumentAccess({ page, gateway, headers, space, conve
   page.off("request", countPreview)
   assert.equal(downloads.length, 0, "rechecking a cached image must reuse its already authorized bytes")
   assert.equal(await inline.getAttribute("src"), cached, "rechecking the same Markdown keeps the authorized image bytes")
-  const point = url => (url.pathname === "/gateway/v1/workspace-objects/" + image.object_id || (url.pathname === "/workbench/v1/workspace/stat" && url.searchParams.get("object_id") === image.object_id)) && url.searchParams.get("version_id") === image.version_id
+  const point = url => checksVersion(url, img)
   // Only the image document's recheck gets 410. Previously authorized Markdown stays visible.
   const deny = route => route.fulfill({ status: 410, json: { error: "Fixed image unavailable" } })
   await page.route(point, deny)
@@ -75,12 +81,12 @@ export async function checkDocumentAccess({ page, gateway, headers, space, conve
   assert.equal(await dock.getByRole("heading", { name: "Embedded picture" }).isVisible(), true)
   await page.unroute(point, deny)
   const spaceAccess = url => url.pathname.endsWith("/workspaces/" + space + "/access")
-  const stat = url => url.pathname.endsWith("/stat")
+  const stat = url => Boolean(statObject(url))
   let workspaceChecks = 0
   const workspaceDenied = route => route.fulfill({ status: ++workspaceChecks === 1 ? 503 : 404, json: { error: "Workspace unavailable" } })
   const objectDenied = route => {
-    const query = new URL(route.request().url()).searchParams
-    if (query.get("object_id") === img.object || workspaceChecks >= 2)
+    const object = statObject(new URL(route.request().url()))
+    if (object === img.object || workspaceChecks >= 2)
       return route.fulfill({ status: 404, json: { error: "Document unavailable" } })
     return route.continue()
   }
