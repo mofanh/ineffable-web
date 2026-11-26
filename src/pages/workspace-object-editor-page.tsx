@@ -540,7 +540,7 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
     }
     window.addEventListener(WORKSPACE_OBJECTS_CHANGED_EVENT, observeDeletion)
     try {
-      const { object: entry, versions: fileVersions } = await getWorkspaceDocumentMetadata(accessToken, workspaceId, objectId)
+      const { object: entry, version: head } = await getWorkspaceDocumentMetadata(accessToken, workspaceId, objectId)
       if (!ownsRead()) return
       if (entry.workspace_id !== workspaceId || entry.id !== objectId) {
         showUnavailableFile(true)
@@ -551,40 +551,35 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
         await openRemainingFile()
         return
       }
-      const head = fileVersions.find(item => item.id === entry.current_version_id)
-      const metadataOnly = (head && head.size_bytes > 1024 * 1024) || !workspaceFileCapabilities(entry).text
-      bodyVersion = !metadataOnly && group ? head?.id : undefined
-      liveBodyRead.current = bodyVersion ? { request: requestId, version: bodyVersion } : null
-      const contentResponse = metadataOnly
-        ? { object: entry, version: head ?? null, content: "" }
-        : bodyVersion ? await getWorkspaceObjectVersionContent(accessToken, workspaceId, bodyVersion)
-          : await getWorkspaceObjectContentDeduped(accessToken, workspaceId, objectId)
-      if (!ownsRead()) {
-        return
+      const selectedObject = head ? { ...entry, mime_type: head.mime_type } : entry
+      let content = ""
+      if (head && head.size_bytes <= 1024 * 1024 && workspaceFileCapabilities(selectedObject).text) {
+        bodyVersion = head.id
+        liveBodyRead.current = { request: requestId, version: head.id }
+        const body = await getWorkspaceObjectVersionContent(accessToken, workspaceId, head.id)
+        if (!ownsRead()) return
+        if (body.object.workspace_id !== workspaceId || body.object.id !== objectId ||
+            body.version?.id !== head.id || body.version.object_id !== objectId) {
+          showUnavailableFile(true)
+          return
+        }
+        if (deletionCovers(entry.path) || deletionCovers(body.object.path)) {
+          await openRemainingFile()
+          return
+        }
+        content = body.content
       }
-      if (contentResponse.object.workspace_id !== workspaceId || contentResponse.object.id !== objectId) {
-        showUnavailableFile(true)
-        return
-      }
-      verifiedPathRef.current = { scope: route, path: contentResponse.object.path }
-      if (deletionCovers(contentResponse.object.path)) {
-        await openRemainingFile()
-        return
-      }
-      const loadedVersion = contentResponse.version && contentResponse.version.size_bytes == null
-        ? { ...contentResponse.version, size_bytes: new TextEncoder().encode(contentResponse.content).byteLength }
-        : contentResponse.version
       setVerified(route)
       // A sibling pane may have saved, typed, or undone an edit since this read began.
       if (editor.snapshot.version?.id !== baselineVersionId) return
       if (editor.revision !== startingRevision || (editor.dirty && !discard)) {
         // If permission was regained, attach the retained local draft to the newly verified object.
         if (!editor.snapshot.object) {
-          setObject(contentResponse.object)
-          setVersion(loadedVersion)
-          setSavedContent(contentResponse.content)
+          setObject(selectedObject)
+          setVersion(head)
+          setSavedContent(content)
         }
-        if (editor.dirty && draftVersionId && contentResponse.version?.id !== draftVersionId) {
+        if (editor.dirty && draftVersionId && head?.id !== draftVersionId) {
           setSaveState("conflict")
           setError(t("workspace.feedback.conflict"))
         }
@@ -592,13 +587,13 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
       }
       setError(null)
       setSaveState("idle")
-      setObject(contentResponse.object)
-      setVersion(loadedVersion)
-      setContent(contentResponse.content)
-      setSavedContent(contentResponse.content)
+      setObject(selectedObject)
+      setVersion(head)
+      setContent(content)
+      setSavedContent(content)
       if (!revalidate) {
         versionRequest.current++
-        setVersions(fileVersions)
+        setVersions(head ? [head] : [])
         setNextVersionCursor(null)
         setLoadingVersions(false)
       }
@@ -610,6 +605,14 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
       }
       liveBodyRead.current = null
       const { kind, status } = normalizeAppError(loadError)
+      if (!bodyVersion && status === 410) {
+        // The current head was purged. The response does not identify other pinned versions.
+        editor.restrict()
+        setVerified(null)
+        setIsLoading(false)
+        setError(t("error.notFound"))
+        return
+      }
       if (bodyVersion && status && deniedWorkspaceRead(loadError)) {
         const signal = deniedRead.current?.signal
         if (signal) void confirmWorkspaceRestriction(book, accessToken, workspaceId, objectId, bodyVersion, status, signal)
@@ -639,7 +642,7 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
         setIsLoading(false)
       }
     }
-  }, [accessToken, book, currentSessionId, editor, group, objectId, openRemainingFile, reportActionError, setContent, setError, setObject, setSavedContent, setSaveState, setVersion, showUnavailableFile, t, workspaceId])
+  }, [accessToken, book, currentSessionId, editor, objectId, openRemainingFile, reportActionError, setContent, setError, setObject, setSavedContent, setSaveState, setVersion, showUnavailableFile, t, workspaceId])
 
   React.useEffect(() => {
     if (loadedScopeRef.current === contentScope && dirtyRef.current) return

@@ -42,7 +42,7 @@ async function describe(token: string, object: Pick<WorkspaceObject, "workspace_
   const direct = pinned || (explicit?.kind === "document" ? {workspaceId:explicit.workspace, objectId:explicit.object, versionId:explicit.version} : null)
   if (direct) {
     if (direct.workspaceId === object.workspace_id) identify?.({ objectId: direct.objectId, version: direct.versionId })
-    const found = await statWorkspaceObject(token, direct.workspaceId, direct.objectId, direct.versionId, signal)
+    const found = await statWorkspaceObject(token, direct.objectId, { workspaceId: direct.workspaceId, versionId: direct.versionId, signal })
     if (found.object.workspace_id === direct.workspaceId && found.object.id === direct.objectId && (!direct.versionId || found.version?.id === direct.versionId))
       return { object: found.object, version: direct.versionId || found.object.current_version_id, pinned: !!direct.versionId }
     return
@@ -57,7 +57,7 @@ async function describe(token: string, object: Pick<WorkspaceObject, "workspace_
   if (entry.workspace_id !== object.workspace_id || entry.path !== path) return
   if (versions.length) {
     identify?.({ objectId: entry.id, version: versions[0] })
-    const exact = await statWorkspaceObject(token, object.workspace_id, entry.id, versions[0], signal)
+    const exact = await statWorkspaceObject(token, entry.id, { workspaceId: object.workspace_id, versionId: versions[0], signal })
     if (exact.object.id !== entry.id || exact.object.workspace_id !== entry.workspace_id || exact.version?.id !== versions[0]) return
     return { object: entry, version: versions[0], pinned: true }
   }
@@ -161,8 +161,7 @@ export function ResourceMarkdown({ object, content }: { object: WorkspaceObject;
           if (signal.aborted) return
           const target = { objectId: found.object.id, version: found.version }
           request.target = target
-          const image = await getImageReference(accessToken, found.version, signal)
-          if (image.workspace_id !== found.object.workspace_id || image.object_id !== found.object.id || image.version_id !== found.version) throw Error("unavailable")
+          const image = await getImageReference(accessToken, { workspace_id: found.object.workspace_id, object_id: found.object.id, version_id: found.version }, signal)
           if (signal.aborted || urls.get(value)?.version === found.version) return
           const bytes = await loadImageBlob(accessToken, image, signal, true)
           if (!signal.aborted) update(value, { ...target, url: URL.createObjectURL(bytes) })
@@ -186,7 +185,7 @@ export function ResourceMarkdown({ object, content }: { object: WorkspaceObject;
             const key = JSON.stringify([previous.objectId, previous.version])
             if (controller.signal.aborted || checked.has(key)) continue
             checked.add(key)
-            try { await statWorkspaceObject(accessToken, origin.workspace_id, previous.objectId, previous.version, controller.signal) }
+            try { await statWorkspaceObject(accessToken, previous.objectId, { workspaceId: origin.workspace_id, versionId: previous.version, signal: controller.signal }) }
             catch (verification) {
               if (!controller.signal.aborted && deniedWorkspaceRead(verification)) await confirmWorkspaceRestriction(
                 book, accessToken, origin.workspace_id, previous.objectId, previous.version, normalizeAppError(verification).status!, controller.signal,

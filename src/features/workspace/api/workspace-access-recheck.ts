@@ -20,7 +20,7 @@ export async function confirmWorkspaceRestriction(
   book.restrictResource(workspace, object, version)
   if (version) {
     if (status === 410) return
-    try { await statWorkspaceObject(token, workspace, object, undefined, signal); return }
+    try { await statWorkspaceObject(token, object, { workspaceId: workspace, signal }); return }
     catch (cause) {
       if (signal.aborted || !deniedWorkspaceRead(cause)) return
       book.restrictResource(workspace, object)

@@ -871,14 +871,18 @@ export function statWorkspacePath(accessToken: string, workspaceId: string, path
 }
 
 /** Resolve exactly one authorized live or pinned version before reading any bytes. */
-export async function statWorkspaceObject(accessToken: string, workspaceId: string, objectId: string, versionId?: string, signal?: AbortSignal) {
-  const query = versionId ? "?" + new URLSearchParams({ version_id: versionId }) : ""
+export async function statWorkspaceObject(
+  accessToken: string,
+  objectId: string,
+  { workspaceId, versionId, signal }: { workspaceId?: string; versionId?: string; signal?: AbortSignal } = {},
+) {
+  const query = versionId !== undefined ? "?" + new URLSearchParams({ version_id: versionId }) : ""
   const result = await requestApiJson<{ object: WorkspaceObject; version: (WorkspaceObjectVersion & { mime_type: string }) | null }>(
     "/gateway/v1/workspace-objects/" + encodeURIComponent(objectId) + query,
     { accessToken, workspaceId, signal },
   )
   const expected = versionId ?? result.object?.current_version_id ?? null
-  if (result.object?.id !== objectId || result.object.workspace_id !== workspaceId ||
+  if (result.object?.id !== objectId || (workspaceId !== undefined && result.object.workspace_id !== workspaceId) ||
       (result.version?.id ?? null) !== expected || (result.version && result.version.object_id !== objectId)) {
     throw createApiError("workspace_reference_unavailable", 404)
   }

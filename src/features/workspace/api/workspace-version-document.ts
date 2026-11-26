@@ -5,7 +5,7 @@ import { getWorkspaceObjectVersionContent, statWorkspaceObject } from "./workspa
 
 async function describeVersion(accessToken: string, file: WorkspaceFileReference, signal: AbortSignal) {
   const { workspaceId, objectId, versionId } = file
-  const { object, version } = await statWorkspaceObject(accessToken, workspaceId, objectId, versionId, signal)
+  const { object, version } = await statWorkspaceObject(accessToken, objectId, { workspaceId, versionId, signal })
   if (object.workspace_id !== workspaceId || object.id !== objectId || object.kind !== "file" ||
       version?.id !== versionId || version.object_id !== objectId) {
     throw createApiError("workspace_reference_unavailable", 404)

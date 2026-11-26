@@ -33,11 +33,8 @@ export function WorkspaceImagePreview({ object, versionId = object.current_versi
     setError(null)
     if (!accessToken || !versionId) return
     const controller = new AbortController()
-    void getImageReference(accessToken, versionId, controller.signal).then(reference => {
+    void getImageReference(accessToken, { workspace_id: object.workspace_id, object_id: object.id, version_id: versionId }, controller.signal).then(reference => {
       if (controller.signal.aborted) return
-      if (reference.version_id !== versionId || reference.object_id !== object.id || reference.workspace_id !== object.workspace_id) {
-        setError(t("images.loadFailed")); return
-      }
       setImage(reference)
     }).catch(cause => {
       if (controller.signal.aborted) return

@@ -26,17 +26,18 @@ try {
     const object = (id) => ({ id, workspace_id: workspace, kind: "file", name: id === objectId ? "sample.png" : "note.txt", path: id === objectId ? "会话附件/2026-09/sample.png" : "note.txt", mime_type: id === objectId ? "image/png" : "text/plain", current_version_id: id === objectId ? versionId : "text-version", updated_at: "2026-09-17T00:00:00Z" })
     await page.route("**/gateway/v1/**", async route => {
       const path = new URL(route.request().url()).pathname
+      if (path.includes("/workspace-object-versions/")) assert.equal(route.request().headers()["x-tenant-id"], workspace, "all image reads carry the selected resource's workspace")
       if (deniedRead && path.endsWith(deniedRead)) return route.fulfill({ status: 404, json: { error: "private image detail" } })
       let body = { items: [], profiles: [], environments: [], conversations: [], events: [], next_seq: 0 }
       if (path.endsWith("auth/me")) body = { user: { id: "actor", role: "user", status: "active" }, workspaces: [{ id: workspace, workspace_type: "personal", name: "Workspace" }], current_workspace_id: workspace }
       else if (path.endsWith("/access")) body = { workspace: { id: workspace, workspace_type: "personal", name: "Workspace", status: "active" }, membership: { role: "owner" }, can_write: true }
-      else if (path.includes("workspace-objects/") && path.endsWith("/versions")) {
+      else if (path.includes("/workspace-objects/")) {
         const id = path.split("workspace-objects/")[1].split("/")[0]
-        body = { object: object(id), versions: [{ id: object(id).current_version_id, version_no: 1 }] }
+        body = { object: object(id), version: { id: object(id).current_version_id, object_id: id, version_no: 1, size_bytes: 16, mime_type: object(id).mime_type } }
       } else if (path.endsWith("/content")) {
         textReads.push(path)
-        assert.ok(path.includes("/text/"), "image must never request text content")
-        body = { object: object("text"), version: { id: "text-version", version_no: 1 }, content: "TEXT_CONTENT" }
+        assert.ok(path.includes("/text-version/"), "image must never request text content")
+        body = { object: object("text"), version: { id: "text-version", object_id: "text", version_no: 1, size_bytes: 12, mime_type: "text/plain" }, content: "TEXT_CONTENT" }
       } else if (path.endsWith("/image")) {
         if (hold) await new Promise(resolve => { release = resolve })
         body = { image }

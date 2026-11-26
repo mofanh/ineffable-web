@@ -49,7 +49,7 @@ try {
       window.addEventListener("ineffable:workspace-objects-changed", event => window.workspaceChanges.push(event.detail))
     })
     const file = () => ({ id: "file", workspace_id: workspace, parent_id: null, name: revision > 1 ? "fresh.txt" : "old.txt", path: revision > 1 ? "fresh.txt" : "old.txt", kind: "file", mime_type: "text/plain", current_version_id: `v${revision}`, created_at: now, updated_at: now })
-    const version = () => ({ id: `v${revision}`, version_no: revision, created_at: now, size_bytes: 20 })
+    const version = () => ({ id: `v${revision}`, object_id: "file", mime_type: "text/plain", version_no: revision, created_at: now, size_bytes: 20 })
     const change = () => ({ workspace_id: workspace, object_id: "file", path: file().path, version_id: version().id, action: "write_file" })
     const run = { id: "run-a", status: "streaming", execution_epoch: 1, is_streaming: true, is_live: true }
     const conversation = id => ({ id, title: id, current_run_id: scenario === "sse-handoff" && id === "first" ? run.id : null, current_run: scenario === "sse-handoff" && id === "first" ? run : null })
@@ -67,8 +67,10 @@ try {
         body = { messages: url.searchParams.get("conversation_id") === "first" ? url.searchParams.has("before") ? older : canonical : [], next_seq: coverage, page: { has_older: older.length > 0 && !url.searchParams.has("before"), before: older.length ? "older-page" : null } }
       } else if (path.endsWith("/access")) body = { workspace: { id: workspace, name: "Workspace", workspace_type: "personal", status: "active" }, membership: { role: "owner", status: "active" }, can_write: true }
       else if (path.endsWith("/directory")) body = { objects: [file(), ...(scenario === "canonical-image" && revision > 1 ? [{ id: imageId, workspace_id: workspace, parent_id: null, name: "generated.png", path: "generated.png", kind: "file", mime_type: "image/png", current_version_id: imageVersion }] : [])], next_cursor: null }
-      else if (path.includes("/second/") && path.endsWith("/versions")) body = { object: { ...file(), id: "second", path: "second.txt", name: "second.txt" }, versions: [version()] }
-      else if (path.includes("/second/") && path.endsWith("/content")) body = { object: { ...file(), id: "second", path: "second.txt", name: "second.txt" }, version: version(), content: "SECOND FILE CONTENT" }
+      else if (path.endsWith("/workspace-objects/second") || path.endsWith("/second-version/content")) {
+        body = { object: { ...file(), id: "second", current_version_id: "second-version", path: "second.txt", name: "second.txt" }, version: { ...version(), id: "second-version", object_id: "second", mime_type: "text/plain" }, content: "SECOND FILE CONTENT" }
+      }
+      else if (path.endsWith("/workspace-objects/file")) body = { object: file(), version: version() }
       else if (path.endsWith("/content") && route.request().method() === "PATCH") {
         assert.equal(route.request().postDataJSON().expected_version_id, "v1")
         revision = 2
@@ -76,7 +78,10 @@ try {
       }
       else if (path.endsWith("/versions")) body = { object: file(), versions: [version()] }
       else if (path.endsWith("/content")) {
-        body = { object: file(), version: version(), content: revision > 1 ? "NEW CONTENT" : "OLD CONTENT" }
+        const object = scenario === "recovery" && revision === 1
+          ? { ...file(), current_version_id: "later-image", mime_type: "image/png" }
+          : file()
+        body = { object, version: version(), content: revision > 1 ? "NEW CONTENT" : "OLD CONTENT" }
         if (holdRead) {
           await new Promise(resolve => { releaseRead = resolve })
           if (scenario === "saved-before-revalidation-error") return route.fulfill({ status: 500, json: { error: "STALE_REVALIDATION_FAILURE" } })
@@ -85,9 +90,13 @@ try {
       await route.fulfill({ json: body })
     })
     await page.goto(`${origin}/scripts/workspace-recovery-fixture.html`)
-    await page.getByText("OLD CONTENT", { exact: true }).waitFor()
+    await page.getByText("OLD CONTENT", { exact: true }).waitFor().catch(async error => {
+      throw new Error(JSON.stringify({ scenario, errors, requests: requests.slice(-15), view: (await page.locator("body").innerText()).slice(0, 600) }), { cause: error })
+    })
     await page.getByRole("button", { name: "old.txt", exact: true }).waitFor()
     const reads = suffix => requests.filter(request => request.path.endsWith(suffix)).length
+    assert.equal(reads("/versions"), 0, "opening the current file uses object metadata without enumerating its history")
+    assert.ok(requests.some(req => req.path.endsWith("/workspace-object-versions/v1/content")), "read the version selected by metadata")
     const before = { directory: reads("/directory"), content: reads("/content") }
     if (scenario === "sse-handoff") {
       await page.getByRole("button", { name: "Select first", exact: true }).click()

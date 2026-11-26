@@ -21,11 +21,11 @@ export function WorkspaceImagePicker({ accessToken, workspaceId, onSelect, disab
   React.useEffect(() => () => { generation.current += 1 }, [accessToken, workspaceId])
   const load = React.useCallback(() => listWorkspaceDirectory(accessToken, workspaceId, path, cursor), [accessToken, workspaceId, path, cursor])
   const resource = useApiResource({ enabled: open, load, errorMessage: t("images.loadFailed") })
-  async function select(versionId: string) {
+  async function select(objectId: string, versionId: string) {
     const selectedGeneration = ++generation.current
     setBusy(true); setError(null)
     try {
-      const image = await getImageReference(accessToken, versionId)
+      const image = await getImageReference(accessToken, { workspace_id: workspaceId, object_id: objectId, version_id: versionId })
       if (selectedGeneration !== generation.current) return
       onSelect(image); setOpen(false)
     } catch (error) {
@@ -43,7 +43,7 @@ export function WorkspaceImagePicker({ accessToken, workspaceId, onSelect, disab
           const image = ["image/png", "image/jpeg", "image/webp"].includes(object.mime_type ?? "")
           return <Button key={object.id} type="button" variant="ghost" className="w-full justify-start truncate" disabled={busy || (!folder && (!image || !object.current_version_id))} onClick={() => {
             if (folder) { setPath(object.path); setCursor(undefined) }
-            else if (object.current_version_id) void select(object.current_version_id)
+            else if (object.current_version_id) void select(object.id, object.current_version_id)
           }}>{folder ? "▸ " : ""}{object.name}</Button>
         })}</div>
         {resource.data?.next_cursor ? <Button type="button" variant="outline" size="sm" onClick={() => setCursor(resource.data?.next_cursor ?? undefined)}>{t("images.nextPage")}</Button> : null}

@@ -12,7 +12,7 @@ export function workbenchRemotePath(path: string, method = "GET"): string | unde
   const params = new URLSearchParams(query)
   const stat = /^\/gateway\/v1\/workspace-objects\/([^/]+)$/.exec(pathname)
   if (stat) {
-    params.set("object_id", decodeURIComponent(stat[1]))
+    params.append("object_id", decodeURIComponent(stat[1]))
     return prefix + "workspace/stat?" + params
   }
   const read = /^\/gateway\/v1\/workspace-object-versions\/([^/]+)\/(content|raw|image|image-preview)$/.exec(pathname)
