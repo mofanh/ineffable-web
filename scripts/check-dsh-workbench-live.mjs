@@ -196,15 +196,15 @@ async function checkPublishedFile({ page, headers }, conversationId) {
   await page.goto(base + "/chat")
   await page.getByRole("navigation", { name: "Conversations", exact: true }).getByText(title, { exact: true }).click()
   const name = change.path.split("/").at(-1)
-  const written = page.locator("[data-slot=chat-workbench]").getByRole("button").filter({ hasText: name }).first()
-  await written.waitFor()
+  const card = page.locator(`[data-slot=chat-workbench] [data-workspace-artifact="${change.object_id}"][data-workspace-version="${change.version_id}"]`)
+  await card.waitFor()
   for (const previous of [true, false]) {
     const versionId = previous ? change.write_base.version_id : change.version_id
     if (previous) {
-      await written.locator("..").getByRole("button", { name: "File details: " + name }).click()
+      await card.getByRole("button", { name: "File details: " + name }).click()
       await page.getByRole("button", { name: "Open the version before this write" }).click()
     } else {
-      await written.click()
+      await card.getByRole("button").filter({ hasText: name }).click()
     }
     const downloading = page.waitForEvent("download")
     await page.getByRole("button", { name: "Download file", exact: true }).click()

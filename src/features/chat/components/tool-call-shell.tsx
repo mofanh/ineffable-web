@@ -84,11 +84,13 @@ export function ToolCallShell({
     defaultOpen ?? (autoOpenActive && isActive)
   )
   const previousStatusRef = React.useRef<ToolCallStatus>(tool.status)
+  const notStarted = tool.settlementStatus === "not_started"
+  const showError = !notStarted && (tool.status === "failed" || summaryTone === "error")
   const attention = tool.settlementStatus === "outcome_unknown" || tool.operation?.status === "save_pending"
   const quietSuccess = tool.status === "succeeded" && statusLabel == null && !summaryTone &&
     tool.settlementStatus !== "outcome_unknown" && tool.operation?.status !== "save_pending"
-  const StatusIcon = tool.status === "failed" || summaryTone === "error" ? CircleXIcon
-    : tool.status === "cancelled" ? CircleMinusIcon
+  const StatusIcon = showError ? CircleXIcon
+    : notStarted || tool.status === "cancelled" ? CircleMinusIcon
     : quietSuccess ? CheckIcon : tool.status === "running" ? LoaderCircleIcon
     : tool.status === "waiting" || attention ? CircleHelpIcon : DotIcon
 
@@ -133,7 +135,7 @@ export function ToolCallShell({
               data-tool-summary
               className={cn(
                 "order-3 min-w-0 basis-full truncate pl-5 text-[11px] text-foreground/50 @md/tool:order-2 @md/tool:max-w-[35%] @md/tool:basis-auto @md/tool:pl-0",
-                (tool.status === "failed" || summaryTone === "error") && "text-destructive/85"
+                showError && "text-destructive/85"
               )}
             >
               {summary}
@@ -143,7 +145,7 @@ export function ToolCallShell({
             aria-live="polite"
             className={cn(
               "order-2 ml-auto inline-flex shrink-0 items-center gap-1 text-[10px] @md/tool:order-3",
-              summaryTone === "error" ? "text-destructive" : attention ? "text-amber-700 dark:text-amber-400"
+              notStarted ? "text-muted-foreground" : summaryTone === "error" ? "text-destructive" : attention ? "text-amber-700 dark:text-amber-400"
                 : tool.status === "succeeded" && statusLabel != null ? "text-foreground/60" : statusTone(tool.status)
             )}
           >
@@ -154,7 +156,7 @@ export function ToolCallShell({
                 tool.status === "running" && "motion-safe:animate-spin"
               )}
             />
-            <span data-tool-status-label className={quietSuccess ? "sr-only" : undefined}>{statusLabel ?? (tool.settlementStatus === "outcome_unknown" ? i18n.t("trajectory.statuses.outcome_unknown")
+            <span data-tool-status-label className={quietSuccess ? "sr-only" : undefined}>{notStarted ? i18n.t("trajectory.statuses.not_started") : statusLabel ?? (tool.settlementStatus === "outcome_unknown" ? i18n.t("trajectory.statuses.outcome_unknown")
               : tool.operation?.status === "save_pending" ? i18n.t("chat.agent.storagePending") : toolStatusLabel(tool.status))}</span>
             <ChevronDownIcon className="size-3.5 flex-none -rotate-90 transition-transform group-data-[state=open]:rotate-0" />
           </span>

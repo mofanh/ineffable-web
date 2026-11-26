@@ -143,7 +143,7 @@ const WorkspaceArtifactCard = React.memo(function WorkspaceArtifactCard({
   const title = artifact.path.split("/").filter(Boolean).at(-1) ?? artifact.path
   const size = formatArtifactSize(artifact.sizeBytes)
   return (
-    <div className="flex min-w-0 items-center gap-1">
+    <div data-workspace-artifact={artifact.objectId} data-workspace-version={artifact.versionId} className="flex min-w-0 items-center gap-1">
       <OpenResource
         target={documentTarget(artifact)}
         className="group flex flex-1 min-w-0 items-center gap-2.5 rounded-lg border border-border/65 bg-muted/20 px-2.5 py-2 transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"

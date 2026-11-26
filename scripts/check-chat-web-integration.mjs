@@ -533,6 +533,7 @@ assert.deepEqual(getToolCallPresentation(fileRead).action, {
   label: i18n.t("chat.agent.toolTitles.readFile"), target: "src/app.ts", kind: "read",
 })
 for (const [facts, expected] of [
+  [{status:"failed",settlementStatus:"not_started"}, i18n.t("trajectory.statuses.not_started")],
   [{settlementStatus:"outcome_unknown"}, i18n.t("trajectory.statuses.outcome_unknown")],
   [{operation:{status:"save_pending",executionIdentity:"operation",replayable:false}}, i18n.t("chat.agent.storagePending")],
 ]) {
