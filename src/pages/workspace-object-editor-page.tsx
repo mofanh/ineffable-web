@@ -606,7 +606,8 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
       liveBodyRead.current = null
       const { kind, status } = normalizeAppError(loadError)
       if (!bodyVersion && status === 410) {
-        // The current head was purged. The response does not identify other pinned versions.
+        // The 410 describes the head observed by this read, even if a sibling has since saved.
+        if (editor.snapshot.version?.id !== baselineVersionId) return
         editor.restrict()
         setVerified(null)
         setIsLoading(false)

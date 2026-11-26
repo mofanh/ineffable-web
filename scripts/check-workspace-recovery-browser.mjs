@@ -34,7 +34,8 @@ try {
   await server.listen()
   browser = await chromium.launch({ executablePath, headless: true })
   const origin = `http://127.0.0.1:${server.httpServer.address().port}`
-  for (const scenario of ["recovery", "sse-handoff", "older-page", "old-delete", "draft-same-version", "draft-changed-version", "canonical-image", "late-history-session", "late-file-selection", "saved-before-revalidation-error"]) {
+  for (const scenario of ["recovery", "sse-handoff", "older-page", "old-delete", "draft-same-version", "draft-changed-version", "canonical-image", "late-history-session", "late-file-selection", "saved-before-revalidation-error", "saved-before-head-purge"]) {
+    const saveDuringRead = ["saved-before-revalidation-error", "saved-before-head-purge"].includes(scenario)
     const page = await browser.newPage({ viewport: { width: 1600, height: 950 } })
     page.setDefaultTimeout(10000)
     const errors = [], requests = []
@@ -70,7 +71,13 @@ try {
       else if (path.endsWith("/workspace-objects/second") || path.endsWith("/second-version/content")) {
         body = { object: { ...file(), id: "second", current_version_id: "second-version", path: "second.txt", name: "second.txt" }, version: { ...version(), id: "second-version", object_id: "second", mime_type: "text/plain" }, content: "SECOND FILE CONTENT" }
       }
-      else if (path.endsWith("/workspace-objects/file")) body = { object: file(), version: version() }
+      else if (path.endsWith("/workspace-objects/file")) {
+        if (holdRead && scenario === "saved-before-head-purge") {
+          await new Promise(resolve => { releaseRead = resolve })
+          return route.fulfill({ status: 410, json: { error: "Previous head purged" } })
+        }
+        body = { object: file(), version: version() }
+      }
       else if (path.endsWith("/content") && route.request().method() === "PATCH") {
         assert.equal(route.request().postDataJSON().expected_version_id, "v1")
         revision = 2
@@ -109,7 +116,7 @@ try {
     } else {
       await page.getByRole("button", { name: "Select other", exact: true }).click()
       await page.waitForTimeout(100)
-      if (!["draft-same-version", "saved-before-revalidation-error"].includes(scenario)) revision = 2
+      if (scenario !== "draft-same-version" && !saveDuringRead) revision = 2
     }
     if (scenario === "old-delete") canonical = history({ ...change(), object_id: "deleted-prior-file", path: "old.txt", version_id: null, action: "delete" })
     else if (scenario === "canonical-image") canonical = [message("image-answer", "output", 1, "CANONICAL RESULT", { assistant_phase: "final_answer", images: [{ workspace_id: workspace, object_id: imageId, version_id: imageVersion, mime_type: "image/png", width: 1, height: 1, size_bytes: 100 }] })]
@@ -121,7 +128,7 @@ try {
       await page.getByRole("button", { name: "Select other", exact: true }).click()
       await page.waitForTimeout(100)
     }
-    if (scenario.startsWith("draft-") || ["late-file-selection", "saved-before-revalidation-error"].includes(scenario)) holdRead = true
+    if (scenario.startsWith("draft-") || scenario === "late-file-selection" || saveDuringRead) holdRead = true
     if (scenario === "late-history-session") holdHistory = true
     await page.getByRole("button", { name: "Select first", exact: true }).click()
     if (scenario === "late-history-session") {
@@ -150,7 +157,7 @@ try {
       await page.waitForTimeout(200)
       assert.equal(await page.getByText("SECOND FILE CONTENT", { exact: true }).count(), 1, "old file revalidation cannot overwrite a new route")
       assert.equal(await page.getByText("NEW CONTENT", { exact: true }).count(), 0)
-    } else if (scenario === "saved-before-revalidation-error") {
+    } else if (saveDuringRead) {
       await waitUntil(() => Boolean(releaseRead))
       await page.getByRole("button", { name: "Edit file", exact: true }).click()
       const editor = page.locator(".cm-content[contenteditable=true]")
