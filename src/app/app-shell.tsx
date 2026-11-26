@@ -44,7 +44,12 @@ function WorkbenchFrame({ frame, dock }: { frame: ProductFrame; dock: ResourceNa
   const { width, open, drawer, columns } = frame.geometry(state)
   const { conversations, currentConversationId } = useConversationSession()
   const title = useMemo(() => conversations.find(item => item.id === currentConversationId)?.title, [conversations, currentConversationId])
-  useLayoutEffect(() => frame.selectSession(currentConversationId ?? dock.scope, title), [frame, currentConversationId, dock.scope, title])
+  const [boundFrame, setBoundFrame] = useState<ProductFrame | null>(null)
+  useLayoutEffect(() => {
+    frame.selectSession(currentConversationId ?? dock.scope, title)
+    setBoundFrame(frame)
+  }, [frame, currentConversationId, dock.scope, title])
+  if (boundFrame !== frame) return <RouteLoading />
   const setOpen = (next: boolean) => { if (next !== open) frame.toggleSidebar() }
   return <SidebarProvider compact={false} open={open} onOpenChange={setOpen} persistCookie={false} className="relative h-svh min-h-0 overflow-hidden">
     <WorkbenchContent frame={frame} dock={dock} geometry={{ width, drawer, navigationExpanded: open, columns: { sidebar: columns.sidebar, right: columns.rightbar } }} />

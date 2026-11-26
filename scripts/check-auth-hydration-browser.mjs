@@ -78,6 +78,7 @@ try {
       await within(recoveryEntered.promise)
       assert.equal(await composer.count(), 0, "retry must finish selection before mounting")
       recoveryRelease.release()
+      await page.waitForURL("**/chat/new-account")
       await page.waitForFunction(() => window.__conversation === "new-account" && !window.__auth.isBootstrapping)
       await composer.waitFor()
       await page.waitForLoadState("networkidle")

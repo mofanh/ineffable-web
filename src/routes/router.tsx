@@ -11,7 +11,7 @@ import {
   useAuthSession,
 } from "@/features/auth/app-session"
 import { AuthLayout } from "@/layouts/auth-layout"
-import { conversationPath, draftPath } from "./conversation-path"
+import { chatEntry, conversationPath, draftPath, isConversationPath } from "./conversation-path"
 import { defaultPath } from "@/routes/navigation"
 import { createDeferredModule } from "@/lib/app/deferred-module"
 
@@ -168,6 +168,14 @@ const routeElements: Record<string, React.ReactElement> = {
 
 function SessionLayout() {
   const navigate = useNavigate()
+  useEffect(() => {
+    const leavePreviousConversation = () => {
+      const path = window.location.pathname
+      if (path !== chatEntry && isConversationPath(path)) void navigate(chatEntry, { replace: true })
+    }
+    window.addEventListener("ineffable:session-ended", leavePreviousConversation)
+    return () => window.removeEventListener("ineffable:session-ended", leavePreviousConversation)
+  }, [navigate])
   const open = useCallback((id: string | null, replaceDraft?: boolean) => {
     const path = conversationPath(id)
     if (window.location.pathname !== path) void navigate(path, { replace: replaceDraft && window.location.pathname === draftPath })
