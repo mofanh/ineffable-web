@@ -113,21 +113,37 @@ try {
   const exposure = "00000000-0000-4000-8000-000000000001"
   const service = "http://" + exposure + ".preview.localhost"
   let issued = 0
+  const credentials = []
   await page.route("**/gateway/v1/**", async route => {
     const path = new URL(route.request().url()).pathname
     if (path.endsWith("/exposures/" + exposure + "/session")) {
+      credentials.push(route.request().headers().authorization)
       const launch_url = service + "/?__ineffable_preview_ticket=" + ++issued
       return route.fulfill({ json: { launch_url, expires_at: "2099-01-01" } })
     }
     const json = path.endsWith("auth/me") ? { user: { id: "admin", status: "active" }, workspaces: [] } : { conversations: [] }
     return route.fulfill({ json })
   })
-  await page.route(service + "/**", route => route.fulfill({ contentType: "text/html", body: "Preview" }))
+  await page.route(service + "/**", route => route.fulfill({ contentType: "text/html", body: '<input aria-label="Preview notes">' }))
   await page.goto(origin + "/scripts/full-logic-fixture.html?panes")
   await page.locator("iframe").nth(1).waitFor()
   const launches = await page.locator("iframe").evaluateAll(nodes => nodes.map(node => node.src))
   assert.equal(issued, 2)
   assert.equal(new Set(launches).size, 2, "each visible preview consumes its own single-use ticket")
+  const notes = page.frameLocator("iframe").nth(0).getByRole("textbox", { name: "Preview notes" })
+  await notes.fill("Keep my changes")
+  const refreshed = page.waitForResponse(r => r.url().includes("/auth/me") && r.request().headers().authorization === "Bearer fresh-token")
+  await page.evaluate(() => {
+    localStorage.setItem("ineffable.auth.access_token", "fresh-token")
+    window.dispatchEvent(new StorageEvent("storage", { key: "ineffable.auth.access_token" }))
+  })
+  await refreshed
+  assert.equal(await notes.inputValue(), "Keep my changes")
+  assert.deepEqual(await page.locator("iframe").evaluateAll(nodes => nodes.map(node => node.src)), launches)
+  await page.getByRole("button", { name: "Refresh", exact: true }).first().click()
+  await page.waitForFunction(url => document.querySelector("iframe")?.src !== url && document.querySelectorAll("iframe").length === 2, launches[0])
+  assert.equal(await notes.inputValue(), "")
+  assert.deepEqual(credentials, ["Bearer test-token", "Bearer test-token", "Bearer fresh-token"])
   await page.close()
  }
  const {workspaceFileCapabilities}=await server.ssrLoadModule("/src/features/workspace/model/file-capabilities.ts")

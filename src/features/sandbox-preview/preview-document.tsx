@@ -4,26 +4,28 @@ import { ExternalLinkIcon, RotateCwIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { ErrorState } from "@/components/app/error-state"
 import { useAuthSession } from "@/features/auth/app-session"
+import { getSessionAccessToken } from "@/lib/api/auth-session-runtime"
 import { normalizeAppError, type AppError } from "@/lib/app/api-errors"
 import { sandboxPreviewLaunchPath } from "@/lib/app/sandbox-preview"
 import { createSandboxPreviewLauncher } from "./api/sandbox-preview-api"
 
 export function PreviewDocument({ exposure }: { exposure: string }) {
   const { t } = useTranslation()
-  const { accessToken, currentSessionId } = useAuthSession()
+  const { currentSessionId, status } = useAuthSession()
   const [launch] = useState(createSandboxPreviewLauncher)
   const [attempt, setAttempt] = useState(0)
   const [result, setResult] = useState<{ owner: string; url?: string; error?: AppError } | null>(null)
   const owner = JSON.stringify([currentSessionId, exposure, attempt])
   useEffect(() => {
-    if (!accessToken || !currentSessionId) return
+    const accessToken = getSessionAccessToken(currentSessionId)
+    if (status !== "authenticated" || !accessToken) return
     let live = true
     void launch(accessToken, exposure).then(
       ticket => { if (live) setResult({ owner, url: ticket.launch_url }) },
       cause => { if (live) setResult({ owner, error: normalizeAppError(cause) }) },
     )
     return () => { live = false }
-  }, [accessToken, currentSessionId, exposure, owner, launch])
+  }, [status, currentSessionId, exposure, owner, launch])
   const current = result?.owner === owner ? result : null
   const mixedContent = current?.url && window.location.protocol === "https:" && new URL(current.url).protocol === "http:"
   const refresh = () => setAttempt(value => value + 1)
