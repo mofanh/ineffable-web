@@ -9,6 +9,7 @@ import { IMAGE_REFERENCE_REQUEST, IMAGE_REFERENCE_TARGET_PROBE, IMAGE_REFERENCE_
 import { ImageAttachmentActions } from "@/features/chat/components/image-attachment-actions"
 import { canAnalyzeImageInput } from "./model/capability-catalog-selection";
 import { WorkspaceImagePicker } from "@/features/chat/components/workspace-image-picker"
+import { captureConversationNavigation } from "@/routes/conversation-path"
 import { useComposerDraft } from "./model/use-composer-draft"
 import { useImageAttachments } from "@/features/chat/model/use-image-attachments"
 import { ImageAttachments } from "@/features/chat/components/image-attachments"
@@ -371,6 +372,9 @@ export function GatewayChatSidebar({
 
   const [newDraftGeneration, setNewDraftGeneration] = React.useState(0)
   const [composerDomHandoff, setComposerDomHandoff] = React.useState<{ conversationId: string; identity: string } | null>(null)
+  const reservedDraft = React.useRef<{
+    key: string; conversation: Promise<{ id: string }>; input?: { key: string; id: string }
+  } | null>(null)
   const submissionLifecycleRef = React.useRef(0)
   const runtimePreferenceRevisionRef = React.useRef(0)
   React.useLayoutEffect(() => {
@@ -3655,13 +3659,14 @@ export function GatewayChatSidebar({
       pendingSubmissionRef.current = null
       setIsSubmittingInput(false)
     }
+    let ownsNavigation = captureConversationNavigation()
     const submissionOwner = { session: currentSessionId, workspace: attachmentWorkspace?.id }
     let submissionViewGeneration = sendViewRef.current.generation
     let submissionSelectionVersion = getConversationSelectionIdentity().version
     const submissionLifecycle = submissionLifecycleRef.current
     const submissionPreferenceRevision = runtimePreferenceRevisionRef.current
     const ownsSession = () => getConversationSelectionIdentity().sessionId === submissionOwner.session
-    const isCurrentSubmission = () => ownsSession()
+    const isCurrentSubmission = () => ownsSession() && ownsNavigation()
       && submissionLifecycleRef.current === submissionLifecycle
       && getConversationSelectionIdentity().version === submissionSelectionVersion
       && sendViewRef.current.workspace === submissionOwner.workspace
@@ -3673,48 +3678,19 @@ export function GatewayChatSidebar({
     const resourceDraft: { draft?: string } = {}
     if (!submissionConversationId) window.dispatchEvent(new CustomEvent("ineffable:draft:capture", { detail: resourceDraft }))
     let targetConversationId = submissionConversationId
+    let reservation: typeof reservedDraft.current = null
     if (!targetConversationId) {
+      const key = JSON.stringify([currentSessionId, resourceDraft.draft ?? newDraftGeneration])
+      if (reservedDraft.current?.key !== key) {
+        reservedDraft.current = { key, conversation: createConversation(buildConversationTitle(content), { select: false }) }
+      }
+      reservation = reservedDraft.current
       try {
-        const createdConversation = await createConversation(buildConversationTitle(content), { select: false })
+        const created = await reservation.conversation
         if (!ownsSession()) { releaseSubmission(); return false }
-        targetConversationId = createdConversation.id
-        // The hook captures the submitted draft object, never the newer draft.
-        composerDraft.moveTo(targetConversationId)
-        imageDraft.moveTo(`${submissionOwner.session}:${targetConversationId}:${submissionOwner.workspace}`)
-        if (isCurrentSubmission()) {
-          // Preserve only this still-owned draft's DOM during canonical creation.
-          // Menus keep the actual conversation scope; other selections still rekey.
-          setComposerDomHandoff({ conversationId: targetConversationId, identity: `new:${newDraftGeneration}` })
-          skipNextConversationSyncRef.current = targetConversationId
-          clearConversation()
-          setIsSubmittingInput(true)
-          if (iterationRequestedForSubmission !== undefined) {
-            const handoffTargetKey = agentNodeManagementTargetKey(
-              targetConversationId,
-              submissionAgentEvolutionWorkspaceId
-            )
-            pendingAgentIterationHandoffsRef.current.set(handoffTargetKey, {
-              requested: iterationRequestedForSubmission,
-            })
-            setAgentIterationConversationId(targetConversationId)
-            setAgentIterationRequestedState(iterationRequestedForSubmission)
-            setIsAgentIterationResolved(true)
-            setIsAgentIterationLoading(true)
-          }
-          selectConversationTarget(targetConversationId, true)
-          submissionViewGeneration = sendViewRef.current.generation
-          submissionSelectionVersion = getConversationSelectionIdentity().version
-          setIsSubmittingInput(true)
-        }
-        if (typeof window !== "undefined") {
-          writeComposerRuntimeSelectionDraft(
-            window.localStorage,
-            targetConversationId,
-            submissionRuntimeSelection,
-            { updateRecent: canUpdateRecentSelection() }
-          )
-        }
+        targetConversationId = created.id
       } catch (createError) {
+        if (reservedDraft.current === reservation) reservedDraft.current = null
         releaseSubmission()
         if (!isCurrentSubmission()) return false
         reportChatError(
@@ -3744,16 +3720,51 @@ export function GatewayChatSidebar({
     }
 
     if (!ownsSession()) { releaseSubmission(); return false }
-    const inputRequestId = crypto.randomUUID()
+    let inputRequestId: string = crypto.randomUUID()
+    if (reservation) {
+      const key = JSON.stringify([content, images, mode, submissionModelProfileId, sandboxPayload, iterationRequestedForSubmission, submissionRuntimeOverrides, submissionCapabilityExposure])
+      if (reservation.input?.key === key) inputRequestId = reservation.input.id
+      else reservation.input = { key, id: inputRequestId }
+    }
     let accepted = false
     const acceptSubmission = (commitSelection = true) => {
-      if (accepted) {
-        return
-      }
+      if (accepted) return
       accepted = true
-      if (resourceDraft.draft && isCurrentSubmission()) window.dispatchEvent(new CustomEvent("ineffable:draft:accepted", {
-        detail: { sessionId: submissionOwner.session, conversationId: targetConversationId, draft: resourceDraft.draft },
-      }))
+      if (reservation && ownsSession()) {
+        if (reservedDraft.current === reservation) reservedDraft.current = null
+        if (resourceDraft.draft) window.dispatchEvent(new CustomEvent("ineffable:draft:accepted", {
+          detail: { sessionId: submissionOwner.session, conversationId: targetConversationId, draft: resourceDraft.draft },
+        }))
+        // The hook captures the submitted draft object, never the newer draft.
+        composerDraft.moveTo(targetConversationId)
+        imageDraft.moveTo(`${submissionOwner.session}:${targetConversationId}:${submissionOwner.workspace}`)
+        if (isCurrentSubmission()) {
+          // Preserve only this still-owned draft's DOM during canonical creation.
+          // Menus keep the actual conversation scope; other selections still rekey.
+          setComposerDomHandoff({ conversationId: targetConversationId, identity: `new:${newDraftGeneration}` })
+          skipNextConversationSyncRef.current = targetConversationId
+          clearConversation()
+          setIsSubmittingInput(true)
+          if (iterationRequestedForSubmission !== undefined) {
+            const handoffTargetKey = agentNodeManagementTargetKey(
+              targetConversationId,
+              submissionAgentEvolutionWorkspaceId
+            )
+            pendingAgentIterationHandoffsRef.current.set(handoffTargetKey, {
+              requested: iterationRequestedForSubmission,
+            })
+            setAgentIterationConversationId(targetConversationId)
+            setAgentIterationRequestedState(iterationRequestedForSubmission)
+            setIsAgentIterationResolved(true)
+            setIsAgentIterationLoading(true)
+          }
+          selectConversationTarget(targetConversationId, true)
+          ownsNavigation = captureConversationNavigation()
+          submissionViewGeneration = sendViewRef.current.generation
+          submissionSelectionVersion = getConversationSelectionIdentity().version
+          setIsSubmittingInput(true)
+        }
+      }
       releaseSubmission()
       if (ownsSession() && typeof window !== "undefined") {
         if (commitSelection) {

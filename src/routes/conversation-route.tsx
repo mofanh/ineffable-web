@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react"
+import { useCallback, useLayoutEffect, useState, type ReactNode } from "react"
 import { Link, Navigate, useLocation } from "react-router-dom"
 import { useTranslation } from "react-i18next"
 import { useAuthSession, useConversationSession } from "@/features/auth/app-session"
@@ -18,22 +18,16 @@ export function ConversationRoute({ children }: { children: ReactNode }) {
   const [attempt, setAttempt] = useState(0)
   const retry = useCallback(() => { setFailure(null); setAttempt(n => n + 1) }, [])
   const [mounted, setMounted] = useState(false)
-  const applied = useRef<string | null>(null)
   const { t } = useTranslation()
 
   useLayoutEffect(() => {
-    if (applied.current === key && (known || pathname === draftPath)) return
-    if (pathname === draftPath) {
-      applied.current = key
-      if (currentConversationId !== null) restoreConversation(null)
-      return
-    }
-    if (!target || !accessToken) return
-    if (known) {
-      applied.current = key
-      if (currentConversationId !== target) restoreConversation(target)
-      return
-    }
+    if (window.location.pathname !== pathname) return
+    if (pathname === draftPath && currentConversationId !== null) restoreConversation(null)
+    if (target && known && currentConversationId !== target) restoreConversation(target)
+  })
+
+  useLayoutEffect(() => {
+    if (!target || known || !accessToken || window.location.pathname !== pathname) return
     let active = true
     const owner = getConversationSelectionIdentity()
     const owns = () => {
@@ -43,7 +37,6 @@ export function ConversationRoute({ children }: { children: ReactNode }) {
     void getConversation(accessToken, target).then(row => {
       if (!owns()) return
       if (row.id === target) {
-        applied.current = key
         restoreConversation(target, row)
       }
       else setFailure({ key, message: t("error.notFound") })

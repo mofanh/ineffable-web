@@ -178,7 +178,7 @@ function SessionLayout() {
   }, [navigate])
   const open = useCallback((id: string | null, replaceDraft?: boolean) => {
     const path = conversationPath(id)
-    if (window.location.pathname !== path) void navigate(path, { replace: replaceDraft && window.location.pathname === draftPath })
+    if (window.location.pathname !== path) void navigate(path, { replace: replaceDraft && window.location.pathname === draftPath, flushSync: true })
   }, [navigate])
   return <AppSessionProvider onConversationNavigation={open}><Outlet /></AppSessionProvider>
 }

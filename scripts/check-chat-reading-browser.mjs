@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { chromium } from "playwright-core"
 import { createServer } from "vite"
-import { installShellFixture } from "./shell-performance-fixture.mjs"
+import { installShellFixture, openWorkspaceRoot, workspace } from "./shell-performance-fixture.mjs"
 
 const executablePath = [process.env.CHROME_PATH, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/google-chrome", "/usr/bin/chromium"].find(path => path && existsSync(path))
 assert.ok(executablePath, "Chrome required")
@@ -22,6 +22,20 @@ try {
       localStorage.setItem("theme", theme)
       localStorage.setItem("ineffable.ui.language", language)
     }, { theme, language })
+    const exerciseRetry = theme === "light" && language === "en-US"
+    const resource = page.locator('[data-slot="resource-workbench"]')
+    const editor = resource.locator('.cm-content[contenteditable="true"]').first()
+    const unsaved = "Unpublished notes for the first task"
+    if (exerciseRetry) {
+      const file = { id: "20000000-0000-4000-8000-000000000101", workspace_id: workspace, kind: "file", name: "File 99.md", path: "notes/File 99.md", mime_type: "text/markdown", current_version_id: "draft-version" }
+      const version = { id: file.current_version_id, object_id: file.id, version_no: 1, size_bytes: 5, mime_type: file.mime_type }
+      await page.route(url => url.pathname === "/gateway/v1/workspace-objects/" + file.id, route => route.fulfill({ json: { object: file, version } }))
+      await page.route(url => url.pathname === "/gateway/v1/workspace-object-versions/" + version.id + "/content", route => route.fulfill({ json: { object: file, version, content: "Notes" } }))
+    }
+    let rejectNext = exerciseRetry
+    let creations = 0
+    const submittedIds = []
+    let holdSend
     let sent = null
     const conversation = { id: "reading", title: "Reading fixture", current_run: null }
     await page.route("**/gateway/**", async route => {
@@ -32,8 +46,14 @@ try {
       else if (path.endsWith("/conversations/events")) body = { events: [], next_seq: 0 }
       else if (path.endsWith("/plugins/agent-evolution")) body = { enabled: false }
       else if (path.endsWith("/conversations/get")) body = conversation
-      else if (path.endsWith("/conversations/create")) body = conversation
+      else if (path.endsWith("/conversations/create")) { creations++; body = conversation }
       else if (path.endsWith("/conversations/send")) {
+        submittedIds.push(route.request().postDataJSON().input_request_id)
+        if (rejectNext) {
+          rejectNext = false
+          return route.fulfill({ status: 403, json: { error: "Request was rejected" } })
+        }
+        if (holdSend) await holdSend
         sent = route.request().postDataJSON()
         return route.fulfill({ contentType: "text/event-stream", body: `data: ${JSON.stringify({ status: "queued", queue_len: 1, pending_id: 1, conversation_id: "reading", message_id: "input", input_request_id: sent.input_request_id })}\n\n` })
       } else if (path.endsWith("/conversations/list")) body = { conversations: sent ? [conversation] : [] }
@@ -88,13 +108,33 @@ try {
       assert.ok(await originalInput.evaluate(node => node === document.querySelector("textarea")), "resize preserves exact input DOM")
       await page.screenshot({ path: join(output, `${theme}-${language}-${width}.png`) })
     }
+    if (exerciseRetry) {
+      await openWorkspaceRoot(page)
+      await resource.getByRole("button", { name: "File 99.md", exact: true }).first().click()
+      await resource.getByRole("button", { name: "Edit file", exact: true }).click()
+      await editor.fill(unsaved)
+    }
     await input.fill("First actual send")
+    if (exerciseRetry) {
+      const rejected = page.waitForResponse(r => r.url().endsWith("/conversations/send") && r.status() === 403)
+      await input.press("Enter")
+      await rejected
+      await page.getByRole("button", { name: "Send", exact: true }).waitFor()
+      assert.equal(new URL(page.url()).pathname, "/chat/new")
+      assert.equal(await input.inputValue(), "First actual send")
+      assert.equal(await editor.innerText(), unsaved)
+    }
     await input.press("Enter")
     await page.waitForFunction(() => document.querySelector('[data-chat-entry-role="user"]')).catch(async error => {
       console.error({ sent, requests: fixture.requests.filter(request => request.path.startsWith("/gateway/")), unexpected: fixture.unexpected, errors: fixture.errors, body: (await page.locator("body").innerText()).slice(-5000) })
       throw error
     })
     assert.equal(sent.content, "First actual send")
+    if (exerciseRetry) {
+      await page.waitForURL("**/chat/reading")
+      await editor.waitFor()
+      assert.equal(await editor.innerText(), unsaved, "the accepted conversation inherits the draft resource and unsaved text")
+    }
     assert.equal(sent.runtime_overrides.workspace.mode, "disabled")
     assert.ok(await originalInput.evaluate(node => node === document.querySelector("textarea")), "empty-to-first-message preserves exact input DOM")
     assert.ok(await originalScroller.evaluate(node => node === document.querySelector("div[data-chat-scroll-region]")), "empty-to-first-message preserves exact scrollport DOM")
@@ -103,9 +143,28 @@ try {
     await page.waitForURL("**/chat/new")
     assert.ok(await originalInput.evaluate(node => !node.isConnected), "a distinct new draft still resets native input/IME context")
     assert.ok(await originalScroller.evaluate(node => node === document.querySelector("div[data-chat-scroll-region]")), "new draft preserves the one scrollport")
-    assert.deepEqual(fixture.requests.filter(request => request.method === "POST" && request.path.startsWith("/gateway/")).map(request => request.path).sort(), ["/gateway/v1/conversations/create", "/gateway/v1/conversations/send"], "new navigation never sends Stop")
+    const posts = fixture.requests.filter(request => request.method === "POST" && request.path.startsWith("/gateway/")).map(request => request.path)
+    assert.equal(creations, 1, "a rejected first send reuses the allocated conversation")
+    assert.deepEqual(posts, ["/gateway/v1/conversations/create", ...submittedIds.map(() => "/gateway/v1/conversations/send")])
+    assert.equal(submittedIds.length, exerciseRetry ? 2 : 1)
+    assert.equal(new Set(submittedIds).size, 1, "retry the same input with the same idempotency identity")
     assert.deepEqual(fixture.unexpected, [])
     assert.deepEqual(fixture.errors, [])
+    if (exerciseRetry) {
+      let release
+      holdSend = new Promise(resolve => { release = resolve })
+      const sending = page.waitForRequest(req => req.url().endsWith("/conversations/send"))
+      await input.fill("Continue in the background")
+      await input.press("Enter")
+      await sending
+      await page.getByRole("button", { name: "Plugins", exact: true }).click()
+      await page.waitForURL("**/plugins")
+      const accepted = page.waitForResponse(r => r.url().endsWith("/conversations/send") && r.ok())
+      release()
+      await accepted
+      await page.waitForLoadState("networkidle")
+      assert.equal(new URL(page.url()).pathname, "/plugins")
+    }
     await originalInput.dispose()
     await originalScroller.dispose()
     await page.close()

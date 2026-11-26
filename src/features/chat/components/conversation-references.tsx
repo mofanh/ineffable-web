@@ -2,6 +2,7 @@ import { useState, type ReactNode } from "react"
 import { useTranslation } from "react-i18next"
 import { getConversation } from "@/lib/api/api-client"
 import { useAuthSession, useConversationSession } from "@/features/auth/app-session"
+import { captureConversationNavigation } from "@/routes/conversation-path"
 import { notify } from "@/lib/app/notifications"
 
 export function ConversationReferenceMenu({ conversations, query, select }: {
@@ -24,8 +25,9 @@ function Reference({ id, label, open }: {id: string; label: string; open(id: str
   async function follow() {
     if (!accessToken || busy) return
     setBusy(true)
+    const ownsNavigation = captureConversationNavigation()
     const before = getConversationSelectionIdentity()
-    const current = () => { const now = getConversationSelectionIdentity(); return now.sessionId === before.sessionId && now.version === before.version }
+    const current = () => { const now = getConversationSelectionIdentity(); return ownsNavigation() && now.sessionId === before.sessionId && now.version === before.version }
     try {
       const result = await getConversation(accessToken, id)
       if (current() && result.id === id) open(id)
