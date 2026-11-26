@@ -1,10 +1,9 @@
 // Follow the same composer reference and tab actions that a user can perform.
 export async function openVersion(page, workspace, object, version) {
   const composer = page.locator('[data-slot="chat-workbench"] textarea').first()
-  if (!await composer.isVisible()) {
-    const back = page.locator('[data-slot="workbench-resource-header"]').getByRole("button", { name: /^(Conversations|会话)$/ })
-    if (await back.isVisible()) await back.click()
-  }
+  const back = page.locator('[data-slot="workbench-resource-header"]').getByRole("button", { name: /^(Conversations|会话)$/ })
+  await composer.or(back).filter({ visible: true }).first().waitFor()
+  if (!await composer.isVisible()) await back.click()
   await composer.waitFor()
   const label = "Reference " + version
   await composer.evaluate((node, text) => {
