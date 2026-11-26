@@ -6,17 +6,17 @@
 
 当前前端采用会话优先工作台：
 
-- 默认 `/chat` 展示中央会话；左侧提供会话搜索、新建、运行状态与工作区导航。
+- 从 `/chat` 进入工作台。左栏提供新建、搜索和切换会话，以及插件和自动化入口。
 - 工作台地址为 `/chat/:conversationId`，草稿为 `/chat/new`。点击会话中的文件、版本或右栏「文件」中的个人空间、团队空间、机器，即可在会话自己的资源标签中打开。浏览器前进、后退和刷新按会话定位。
 - 会话选择只改变查看对象，不隐式停止后台运行；聊天继续复用 Gateway 的唯一 runtime、reducer 和 store。
-- 视觉参考 DSH 的低噪音导航与平整主画布，保留 Ineffable 品牌，不依赖 DSH 运行时。
+- 浏览器使用 DSH 的布局、侧栏和标签组件。中央「对话」与「轨迹」读取同一次执行，标题栏的会话面板展示环境、子智能体和后台任务。
 - 布局与状态边界见 [工作台开发规范](FRONTEND_DEVELOPMENT_GUIDE.md#36-会话优先工作台)。本地串行门禁：`npm run check:conversation-workbench`；mock HTTP 浏览器结果不能替代真实后端/provider 或移动设备验收。
 
 ## 当前生效的数据链路
 
-1. 发送消息：`POST /gateway/v1/chat`（`stream=true`）
-2. 流式接收：SSE `text/event-stream`
-3. 补偿拉取：`GET /gateway/v1/channels/poll`
+1. 通过 `POST /gateway/v1/conversations/send` 提交输入并接收发送回执。
+2. 通过 `GET /gateway/v1/conversations/subscribe` 订阅该会话的 SSE 事件。
+3. 通过 `GET /gateway/v1/conversations/messages` 分页读取会话历史，通过 `GET /gateway/v1/conversations/events` 按游标补拉过程事件。
 
 与 `FRONTEND_DEVELOPMENT_GUIDE.md` 一致，浏览器前端不直接使用 channel 插件进程协议。
 
