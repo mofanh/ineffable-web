@@ -37,8 +37,19 @@ export async function verifyAutomationEdits(page, base, initialRule, run, editFr
   const name = editor.getByRole("textbox", { name: "Name", exact: true })
   const save = editor.getByRole("button", { name: "Save automation" })
   const open = () => display.getByRole("button", editButton).click()
-  const listPage = () => page.getByRole("button", { name: "Automation", exact: true }).click()
-  const conversation = () => page.locator('[data-slot="conversation-navigation"]').getByText("Schedule conversation", { exact: true }).first().click()
+  const listPage = async () => {
+    await page.getByRole("button", { name: "Automation", exact: true }).click()
+    await page.getByRole("heading", { name: "Automation", exact: true }).waitFor()
+    await page.locator('[data-slot="resource-dock"]').waitFor({ state: "detached" })
+  }
+  const conversation = async () => {
+    await page.locator('[data-slot="conversation-navigation"]').getByText("Schedule conversation", { exact: true }).first().click()
+    await page.waitForURL(chat)
+  }
+  const returnToRule = async () => {
+    await conversation()
+    await page.getByRole("button", { name: "Open schedule", exact: true }).click()
+  }
   const patchReceived = () => page.waitForResponse(r => r.url() === url && r.request().method() === "PATCH")
   const saveForm = async () => {
     const [ack] = await Promise.all([patchReceived(), save.click()])
@@ -184,7 +195,7 @@ export async function verifyAutomationEdits(page, base, initialRule, run, editFr
   let releaseRead
   heldDetail = new Promise(resolve => { releaseRead = resolve })
   const newerRead = page.waitForRequest(req => req.url() === url && req.method() === "GET")
-  await conversation()
+  await returnToRule()
   await newerRead
   const earlierAck = patchReceived()
   release()
@@ -193,6 +204,42 @@ export async function verifyAutomationEdits(page, base, initialRule, run, editFr
   releaseRead()
   heldDetail = undefined
   await display.getByRole("heading", { name: "Newer server revision" }).waitFor()
+
+  // Another browser revokes access. A failed retry cannot restore the rule
+  // from a PATCH that the server processed before the denial.
+  await open()
+  await name.fill("Accepted before access changed")
+  heldReceipt = new Promise(resolve => { release = resolve })
+  const preDenial = page.waitForRequest(req => req.url() === url && req.method() === "PATCH")
+  await save.click()
+  await preDenial
+  await listPage()
+  readStatus = 404
+  await returnToRule()
+  const retry = dock.getByRole("button", { name: "Retry", exact: true })
+  await retry.waitFor()
+  readStatus = 503
+  heldDetail = new Promise(resolve => { releaseRead = resolve })
+  const retryRead = page.waitForRequest(req => req.url() === url && req.method() === "GET")
+  await retry.click()
+  await retryRead
+  const preDenialAck = patchReceived()
+  release()
+  heldReceipt = undefined
+  assert.equal((await preDenialAck).status(), 200)
+  const unavailable = page.waitForResponse(r => r.url() === url && r.status() === 503)
+  releaseRead()
+  heldDetail = undefined
+  await unavailable
+  await retry.waitFor()
+  assert.equal(await display.isVisible(), false)
+  const failedList = page.waitForResponse(r => r.url() === list && r.status() === 503)
+  await listPage()
+  await failedList
+  assert.equal(await page.locator('[data-slot="automation-item"]').count(), 0)
+  readStatus = 200
+  await returnToRule()
+  await display.getByRole("heading", { name: rule.name }).waitFor()
 
   // The server processes PATCH first. A newer DELETE completes in another view
   // before the browser receives the older successful reply.
@@ -210,7 +257,7 @@ export async function verifyAutomationEdits(page, base, initialRule, run, editFr
   await item.waitFor({ state: "hidden" })
   heldDetail = new Promise(resolve => { releaseRead = resolve })
   const recheck = page.waitForRequest(req => req.url() === url && req.method() === "GET")
-  await conversation()
+  await returnToRule()
   await recheck
   const deferredAck = patchReceived()
   release()

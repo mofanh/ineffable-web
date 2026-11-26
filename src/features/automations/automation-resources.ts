@@ -1,4 +1,5 @@
 import { getAutomation, type Automation, type AutomationRun } from "@/lib/api/api-client"
+import { captureAuthSession } from "@/lib/api/auth-session-runtime"
 import { normalizeAppError } from "@/lib/app/api-errors"
 import { getApiResourceEntry } from "@/lib/app/api-resource-cache"
 
@@ -8,9 +9,18 @@ const overviewEntry = (session: string | null) => getApiResourceEntry(JSON.strin
 
 export async function readAutomation(token: string, session: string | null, id: string) {
   const entry = automationEntry(session, id)
-  const { automation } = await getAutomation(token, id)
-  const known = entry.getSnapshot().data as Automation | undefined
-  return known && known.revision > automation.revision ? known : automation
+  const revision = entry.revision
+  const ownsSession = captureAuthSession(token)
+  try {
+    const { automation } = await getAutomation(token, id)
+    const known = entry.getSnapshot().data as Automation | undefined
+    return known && known.revision > automation.revision ? known : automation
+  } catch (error) {
+    const status = normalizeAppError(error).status
+    if (ownsSession() && entry.revision === revision && [401, 403, 404].includes(status ?? 0))
+      removeRule(session, id, error)
+    throw error
+  }
 }
 
 export function reconcileAutomationList(session: string | null, rows: Automation[]) {
