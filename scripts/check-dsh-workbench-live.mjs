@@ -1,3 +1,4 @@
+import { checkAutomationResource } from "./workbench-automation-live.mjs"
 import { openVersion } from "./workbench-resource-browser.mjs"
 // Uses two disposable accounts, creates version history and sends one ordinary model request.
 import assert from "node:assert/strict"
@@ -309,6 +310,9 @@ try {
   assert.equal((await other.page.request.get(base + historyPath, { headers: other.headers })).status(), 404)
   if (process.env.WORKBENCH_SMOKE_PUBLICATION_CONVERSATION) {
     await checkPublishedFile(owner, process.env.WORKBENCH_SMOKE_PUBLICATION_CONVERSATION)
+  }
+  if (process.env.WORKBENCH_SMOKE_AUTOMATION_PROFILE) {
+    await checkAutomationResource(owner, other, base, process.env.WORKBENCH_SMOKE_AUTOMATION_PROFILE)
   }
   assert.deepEqual(errors, [])
   console.log("DSH live smoke passed: two browser accounts, pinned text and image pixels/downloads, bounded version history during a write, tenant isolation, normal send, canonical recovery, mobile draft and SSE reconnect.")

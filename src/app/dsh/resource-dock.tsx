@@ -15,6 +15,7 @@ import { PinnedWorkspaceDocumentView } from "@/features/workspace/components/pin
 import { targetOf } from "./resource-address"
 import type { ResourceNavigation } from "./use-resource-navigation"
 
+const AutomationDocument = lazy(async () => ({ default: (await import("@/features/automations/automation-document")).AutomationDocument }))
 const TerminalDocument = lazy(async () => ({default:(await import("@/features/workspace/components/sandbox-terminal")).SandboxTerminal}))
 const ChildDocument = lazy(async () => ({default:(await import("@/features/chat/components/session-panel")).ChildDocument}))
 const LiveDocument = lazy(async () => ({ default: (await import("@/pages/workspace-object-editor-page")).LiveWorkspaceObjectEditor }))
@@ -55,6 +56,7 @@ function DocumentPane({ tab, scope }: {tab: TabRecord; scope: string}) {
   }, [anchor, scope])
   let body
   if (target.kind === "terminal") body = <TerminalDocument key={tab.contentId} environment={target.environment} session={target.session} />
+  else if (target.kind === "automation") body = <AutomationDocument key={tab.contentId} id={target.id} />
   else if (target.kind === "preview") body = <PreviewDocument key={tab.contentId} exposure={target.exposure} />
   else if (target.kind === "child") body = <ChildDocument key={tab.contentId} conversation={target.conversation} agent={target.agent} />
   else if (target.kind === "locations") body = <FileLocations />

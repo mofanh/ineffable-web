@@ -241,6 +241,7 @@ export type AutomationRuntimeConfig = {
 }
 
 export type Automation = {
+  revision: number
   pause_reason?: string | null
   updated_at?: string
   runtime_config: AutomationRuntimeConfig | null
@@ -1071,6 +1072,12 @@ export function deleteWorkspaceObject(
   )
 }
 
+export function getAutomation(accessToken: string, automationId: string) {
+  return requestApiJson<{ automation: Automation }>(
+    `/gateway/v1/automations/${encodeURIComponent(automationId)}`, { accessToken }
+  )
+}
+
 export function listAutomations(accessToken: string) {
   return requestApiJson<{
     automations: Automation[]
@@ -1101,6 +1108,7 @@ export function updateAutomation(
   accessToken: string,
   automationId: string,
   payload: {
+    expected_revision?: number
     runtime_config?: AutomationRuntimeConfig
     conversation_id?: string
     name?: string

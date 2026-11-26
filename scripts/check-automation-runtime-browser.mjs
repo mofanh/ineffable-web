@@ -1,3 +1,4 @@
+import { editRuleFromCardAndList } from "./workbench-automation-live.mjs"
 import assert from "node:assert/strict"
 import { existsSync } from "node:fs"
 import { chromium } from "playwright-core"
@@ -58,7 +59,7 @@ try {
     localStorage.setItem("ineffable.auth.access_expires_at", String(Date.now() / 1000 + 3600))
   })
   const config = saved.runtime_config
-  const automations = ["A", "B"].map((name) => ({ id: name, name, message: "Task", conversation_id: "conversation-a", status: "active", trigger_kind: "manual", trigger_spec: {}, runtime_config: config }))
+  const automations = ["A", "B"].map((name) => ({ id: name, revision: 1, name, message: "Task", conversation_id: "conversation-a", status: "active", trigger_kind: "manual", trigger_spec: {}, runtime_config: config }))
   const creations=[]
   let createFailure = null
   let createAttempts = 0
@@ -213,5 +214,34 @@ try {
     console.log(`PASS automation layout: ${language} ${width}px`)
     await mobile.close()
   }
+  const workbench = await browser.newPage({ viewport: { width: 1560, height: 900 } })
+  const shell = await installShellFixture(workbench, false)
+  const conversation = { id: "aa000000-0000-4000-8000-000000000001", title: "Schedule conversation" }
+  const initialRule = { id: "bb000000-0000-4000-8000-000000000001", conversation_id: conversation.id, revision: 3,
+    name: "Weekday summary", message: "Write my summary", status: "active", trigger_kind: "interval",
+    trigger_spec: { interval_minutes: 60 }, runtime_config: config }
+  let rule = initialRule
+  const at = "2026-11-24T06:10:00Z"
+  const run = { id: "occurrence", conversation_id: conversation.id, automation_id: rule.id, status: "completed", created_at: at }
+  const input = { message_id: "scheduled", conversation_id: conversation.id, phase: "accepted", kind: "pre_input",
+    automation_source: { automation_id: rule.id, occurrence_id: run.id, name: rule.name } }
+  const messages = [{ id: input.message_id, conversation_id: conversation.id, message_seq: 1, canonical_seq: 1, timeline_seq: 1,
+    timeline_unit_id: "message:scheduled", created_at: at, role: "user", message_type: "input", content: rule.message, metadata_json: { input_progress: input } }]
+  await workbench.route("**/gateway/v1/conversations/list*", route => route.fulfill({ json: { conversations: [conversation] } }))
+  await workbench.route("**/gateway/v1/conversations/get?*", route => route.fulfill({ json: conversation }))
+  await workbench.route(url => ["/gateway/v1/conversations/messages", "/workbench/v1/session/history"].includes(url.pathname),
+    route => route.fulfill({ json: { messages, page: { has_older: false } } }))
+  await workbench.route("**/gateway/v1/automations", route => route.fulfill({ json: { automations: [rule], runs: [run] } }))
+  await workbench.route("**/gateway/v1/automations/" + rule.id, async route => {
+    if (route.request().method() === "PATCH") {
+      const update = route.request().postDataJSON()
+      assert.equal(update.expected_revision, rule.revision)
+      rule = { ...rule, trigger_spec: update.trigger_spec, revision: rule.revision + 1 }
+    }
+    await route.fulfill({ json: { automation: rule } })
+  })
+  await editRuleFromCardAndList(workbench, "http://127.0.0.1:" + server.httpServer.address().port, initialRule)
+  assert.deepEqual(shell.errors, [])
+  await workbench.close()
   console.log("automation runtime browser checks passed")
 } finally { await browser?.close(); await server.close() }

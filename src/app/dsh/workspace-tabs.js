@@ -10,9 +10,10 @@ export function installWorkspaceTabs(ctx) {
   const types = new SidebarRightTabRegistry(ctx)
   const files = () => i18n.t("workbench.files")
   types.register({ id: "ineffable.files", kind: "files", priority: "builtin", patterns: ["dsh-resource://files/**"], title: files })
-  for (const protocol of ["workspace-file", "sandbox-file", "terminal", "child", "preview"]) {
+  for (const protocol of ["workspace-file", "sandbox-file", "terminal", "child", "preview", "automation"]) {
     types.register({ id: "ineffable." + protocol, kind: protocol, priority: "builtin", patterns: ["dsh-resource://" + protocol + "/**"], title: address => {
       const target = targetOf(address)
+      if (target.kind === "automation") return i18n.t("presentation.automation")
       if (target.kind === "preview") return i18n.t("sandboxPreview.card.title")
       if (target.kind === "terminal" || target.kind === "child") return i18n.t(target.kind === "terminal" ? "sessionPanel.terminal" : "sessionPanel.children")
       return target.kind === "machine" ? target.path.split("/").pop() : files()

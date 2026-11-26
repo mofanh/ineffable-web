@@ -596,6 +596,8 @@ export const resources = {
         },
         form: {
           editTitle: "编辑自动任务",
+          openRule: "查看任务规则",
+          revisionConflict: "这条规则已更新。请取消编辑，重新打开后再保存。",
           createTitle: "新建自动任务",
           conversation: "运行会话",
           newConversation: "新建会话",
@@ -2548,6 +2550,8 @@ export const resources = {
         },
         form: {
           editTitle: "Edit automation",
+          openRule: "Open schedule",
+          revisionConflict: "This rule has changed. Cancel and reopen the editor before saving.",
           createTitle: "Create automation",
           conversation: "Conversation",
           newConversation: "Create a new conversation",
