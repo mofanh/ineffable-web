@@ -107,6 +107,29 @@ try {
   if(change==="target") {await page.evaluate(()=>window.session.logout());await page.evaluate(()=>window.tickets[1]());await page.waitForTimeout(100);assert.ok(page.url().startsWith(origin))}
   await page.close()
  }
+ {
+  const page = await browser.newPage()
+  await setup(page)
+  const exposure = "00000000-0000-4000-8000-000000000001"
+  const service = "http://" + exposure + ".preview.localhost"
+  let issued = 0
+  await page.route("**/gateway/v1/**", async route => {
+    const path = new URL(route.request().url()).pathname
+    if (path.endsWith("/exposures/" + exposure + "/session")) {
+      const launch_url = service + "/?__ineffable_preview_ticket=" + ++issued
+      return route.fulfill({ json: { launch_url, expires_at: "2099-01-01" } })
+    }
+    const json = path.endsWith("auth/me") ? { user: { id: "admin", status: "active" }, workspaces: [] } : { conversations: [] }
+    return route.fulfill({ json })
+  })
+  await page.route(service + "/**", route => route.fulfill({ contentType: "text/html", body: "Preview" }))
+  await page.goto(origin + "/scripts/full-logic-fixture.html?panes")
+  await page.locator("iframe").nth(1).waitFor()
+  const launches = await page.locator("iframe").evaluateAll(nodes => nodes.map(node => node.src))
+  assert.equal(issued, 2)
+  assert.equal(new Set(launches).size, 2, "each visible preview consumes its own single-use ticket")
+  await page.close()
+ }
  const {workspaceFileCapabilities}=await server.ssrLoadModule("/src/features/workspace/model/file-capabilities.ts")
  for(const mime of ["text/plain; charset=utf-8","application/json","application/xml","application/javascript","application/yaml","application/x-yaml",null])assert.equal(workspaceFileCapabilities({kind:"file",mime_type:mime}).duplicate,true,mime)
  for(const mime of ["image/png","application/octet-stream","application/sql","application/ld+json","application/json; charset=utf-8"])assert.equal(workspaceFileCapabilities({kind:"file",mime_type:mime}).duplicate,false,mime)

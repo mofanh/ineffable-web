@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next"
 
 import { ErrorState } from "@/components/app/error-state"
 import { useAuthSession } from "@/features/auth/app-session"
-import { createSandboxPreviewSession } from "@/features/sandbox-preview/api/sandbox-preview-api"
+import { createSandboxPreviewLauncher } from "@/features/sandbox-preview/api/sandbox-preview-api"
 import { normalizeAppError, type AppError } from "@/lib/app/api-errors"
 
 const UUID_PATTERN =
@@ -15,9 +15,9 @@ export function SandboxPreviewLaunchPage() {
   const { t } = useTranslation()
   const { exposureId = "" } = useParams()
   const { accessToken, currentSessionId } = useAuthSession()
+  const [launch] = React.useState(createSandboxPreviewLauncher)
   const [attempt, setAttempt] = React.useState(0)
   const [error, setError] = React.useState<AppError | null>(null)
-
 
   React.useEffect(() => {
     if (!accessToken || !currentSessionId) {
@@ -35,7 +35,7 @@ export function SandboxPreviewLaunchPage() {
 
     let current = true
     setError(null)
-    void createSandboxPreviewSession(accessToken, exposureId)
+    void launch(accessToken, exposureId)
       .then((ticket) => {
         if (current) window.location.replace(ticket.launch_url)
       })
@@ -48,7 +48,7 @@ export function SandboxPreviewLaunchPage() {
         )
       })
     return () => { current = false }
-  }, [accessToken, currentSessionId, attempt, exposureId, t])
+  }, [accessToken, currentSessionId, attempt, exposureId, t, launch])
 
   return (
     <main className="flex min-h-svh items-center justify-center bg-background px-6 py-12">

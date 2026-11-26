@@ -5,6 +5,7 @@ import { FormField, FormControl } from "../src/components/app/form"
 import { Input } from "../src/components/ui/input"
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "../src/components/ui/select"
 import { AppSessionProvider, useAppSession } from "../src/features/auth/app-session"
+import { PreviewDocument } from "../src/features/sandbox-preview/preview-document"
 import { SandboxPreviewLaunchPage } from "../src/pages/sandbox-preview-launch-page"
 import { i18n } from "../src/lib/i18n/i18n"
 import "../src/index.css"
@@ -20,5 +21,10 @@ function Fields(){return <main>
   <FormField group label="Range"><Input aria-label="From"/><Input aria-label="To"/></FormField>
 </main>}
 await i18n.changeLanguage("en")
-createRoot(document.getElementById("root")!).render(new URLSearchParams(location.search).has("preview")?
- <React.StrictMode><MemoryRouter initialEntries={[`/sandbox-preview/${exposure}`]}><AppSessionProvider><Harness/></AppSessionProvider></MemoryRouter></React.StrictMode>:<Fields/>)
+const params = new URLSearchParams(location.search)
+const preview = params.has("panes")
+  ? <><PreviewDocument exposure={exposure}/><PreviewDocument exposure={exposure}/></>
+  : <Harness/>
+createRoot(document.getElementById("root")!).render(params.has("preview") || params.has("panes")
+  ? <React.StrictMode><MemoryRouter initialEntries={[`/sandbox-preview/${exposure}`]}><AppSessionProvider>{preview}</AppSessionProvider></MemoryRouter></React.StrictMode>
+  : <Fields/>)
