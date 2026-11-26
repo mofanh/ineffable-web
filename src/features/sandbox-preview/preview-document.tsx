@@ -25,13 +25,14 @@ export function PreviewDocument({ exposure }: { exposure: string }) {
     return () => { live = false }
   }, [accessToken, currentSessionId, exposure, owner, launch])
   const current = result?.owner === owner ? result : null
+  const mixedContent = current?.url && window.location.protocol === "https:" && new URL(current.url).protocol === "http:"
   const refresh = () => setAttempt(value => value + 1)
   return <section className="flex h-full min-h-0 flex-col" aria-label={t("sandboxPreview.card.title")}>
     <div className="flex shrink-0 items-center justify-end gap-1 border-b px-2 py-1">
       <Button onClick={refresh} variant="ghost" size="icon-sm" aria-label={t("common.refresh")}><RotateCwIcon /></Button>
       <Button variant="ghost" size="sm" asChild><a href={sandboxPreviewLaunchPath(exposure)} target="_blank" rel="noopener noreferrer"><ExternalLinkIcon />{t("sandboxPreview.launch.openWindow")}</a></Button>
     </div>
-    {current?.url ? <iframe key={attempt} title={t("sandboxPreview.card.title")} src={current.url}
+    {mixedContent ? <p role="status" className="p-4 text-sm">{t("sandboxPreview.launch.mixedContent")}</p> : current?.url ? <iframe key={attempt} title={t("sandboxPreview.card.title")} src={current.url}
       className="min-h-0 w-full flex-1 border-0" sandbox="allow-forms allow-scripts allow-same-origin" referrerPolicy="no-referrer" /> :
       current?.error ? <ErrorState error={current.error} onRetry={refresh} className="p-4" /> :
       <p role="status" className="p-4 text-sm">{t("common.loading")}</p>}

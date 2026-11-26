@@ -783,6 +783,7 @@ export const resources = {
           failed: "Sandbox 预览打开失败，请重试。",
           invalid: "Sandbox 预览地址无效。",
           openWindow: "在新窗口打开",
+          mixedContent: "当前工作台使用 HTTPS。请在新窗口打开这个 HTTP 服务。",
         },
         card: {
           title: "Web 应用预览",
@@ -2747,6 +2748,7 @@ export const resources = {
           failed: "Unable to open the Sandbox preview. Please try again.",
           invalid: "The Sandbox preview address is invalid.",
           openWindow: "Open in new window",
+          mixedContent: "This workbench uses HTTPS. Open this HTTP service in a new window.",
         },
         card: {
           title: "Web app preview",
