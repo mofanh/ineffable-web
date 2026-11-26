@@ -505,6 +505,7 @@ export const resources = {
           daily: "每天",
           custom: "自定义分钟数",
           everyMinutes: "每 {{minutes}} 分钟",
+          everySeconds: "每 {{seconds}} 秒", seconds: "自定义秒数",
           fixed: "固定间隔",
         },
         weekdays: {
@@ -597,6 +598,7 @@ export const resources = {
         form: {
           editTitle: "编辑自动任务",
           openRule: "查看任务规则",
+          invalidTime: "请输入有效的 24 小时时间，例如 09:30 或 09:30:15。",
           revisionConflict: "这条规则已更新。请取消编辑，重新打开后再保存。",
           createTitle: "新建自动任务",
           conversation: "运行会话",
@@ -2458,6 +2460,7 @@ export const resources = {
           daily: "Daily",
           custom: "Custom minutes",
           everyMinutes: "Every {{minutes}} minutes",
+          everySeconds: "Every {{seconds}} seconds", seconds: "Custom seconds",
           fixed: "Fixed interval",
         },
         weekdays: {
@@ -2551,6 +2554,7 @@ export const resources = {
         form: {
           editTitle: "Edit automation",
           openRule: "Open schedule",
+          invalidTime: "Enter a valid 24-hour time such as 09:30 or 09:30:15.",
           revisionConflict: "This rule has changed. Cancel and reopen the editor before saving.",
           createTitle: "Create automation",
           conversation: "Conversation",

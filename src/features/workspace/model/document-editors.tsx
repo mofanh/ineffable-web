@@ -1,3 +1,4 @@
+import type { AutomationDraft } from "@/features/automations/automation-draft"
 import { createContext, useCallback, useContext, useSyncExternalStore, type SetStateAction } from "react"
 import { updateWorkspaceObjectContent, type WorkspaceObject, type WorkspaceObjectVersion } from "../api/workspace-api"
 import { dispatchWorkspaceObjectsChanged } from "@/lib/workspace-events"
@@ -101,9 +102,25 @@ export class DocumentEditors {
   invalidatePath(workspace: string, path: string) {
     return [...this.pathObservers].flatMap(observer => observer(workspace, path))
   }
-  private entries = new Map<string, DocumentEditor>()
+  private entries = new Map<string, DocumentEditor | AutomationDraft>()
+  private draftListeners = new Set<() => void>()
+  subscribeDrafts = (listener: () => void) => {
+    this.draftListeners.add(listener)
+    return () => { this.draftListeners.delete(listener) }
+  }
+  private changedDrafts() { for (const listener of this.draftListeners) listener() }
+  automation(key: string) {
+    const entry = this.entries.get(key)
+    return entry instanceof DocumentEditor ? undefined : entry
+  }
+  editAutomation(key: string, create: () => AutomationDraft) {
+    if (this.entries.has(key)) return
+    this.entries.set(key, create())
+    this.changedDrafts()
+  }
+  resource(key: string) { return this.entries.get(key) }
   editor(key: string) {
-    let editor = this.entries.get(key)
+    let editor = this.peek(key)
     if (!editor) {
       const [, workspace, object] = key.split("/")
       editor = new DocumentEditor(() => this.restrictResource(workspace, object))
@@ -118,6 +135,7 @@ export class DocumentEditors {
   }
   restrictResource(workspace: string, object?: string, version?: string) {
     for (const [key, editor] of this.entries) {
+      if (!(editor instanceof DocumentEditor)) continue
       const [, space, id] = key.split("/")
       if (space === workspace && (!object || object === id) && (!version || (editor.snapshot.version?.id ?? editor.snapshot.object?.current_version_id) === version)) {
         editor.restrict()
@@ -125,20 +143,30 @@ export class DocumentEditors {
     }
     for (const notify of this.restrictions) notify(workspace, object, version)
   }
-  peek(key: string) { return this.entries.get(key) }
-  close(key: string) { this.entries.get(key)?.dispose(); this.entries.delete(key) }
+  peek(key: string) {
+    const entry = this.entries.get(key)
+    return entry instanceof DocumentEditor ? entry : undefined
+  }
+  close(key: string, expected?: DocumentEditor | AutomationDraft) {
+    const entry = this.entries.get(key)
+    if (!entry || (expected && entry !== expected)) return
+    entry.dispose()
+    this.entries.delete(key)
+    this.changedDrafts()
+  }
   promote(from: string, to: string) {
     for (const [key, doc] of this.entries) if (key.startsWith(from + "/")) {
       const next = to + key.slice(from.length)
       if (!this.entries.has(next)) { this.entries.delete(key); this.entries.set(next, doc) }
     }
+    this.changedDrafts()
   }
   hasUnsaved(scope: string) {
     for (const [key, editor] of this.entries) if (key.startsWith(scope + "/") && (editor.dirty || editor.snapshot.saving)) return true
     return false
   }
   dropScope(scope: string) { for (const key of this.entries.keys()) if (key.startsWith(scope + "/")) this.close(key) }
-  dispose() { for (const value of this.entries.values()) value.dispose(); this.entries.clear() }
+  dispose() { for (const value of this.entries.values()) value.dispose(); this.entries.clear(); this.changedDrafts() }
   get dirty() { return [...this.entries.values()].some(entry => entry.dirty) }
 }
 export const DocumentBook = createContext<DocumentEditors | null>(null)

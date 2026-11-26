@@ -1,3 +1,4 @@
+import { notify } from "@/lib/app/notifications"
 import { lazy, Suspense, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { PreviewDocument } from "@/features/sandbox-preview/preview-document"
@@ -84,10 +85,11 @@ export function ResourceDock({ navigation }: { navigation: ResourceNavigation })
   useLayoutEffect(() => { liveScope.current = scope; return () => { liveScope.current = "" } }, [scope])
   const documentKey = useCallback((address: string) => {
     const target = targetOf(address)
+    if (target.kind === "automation") return editorKey(scope, "automation", target.id)
     return target.kind === "document" && !target.version ? editorKey(scope, target.workspace, target.object) : undefined
   }, [scope])
   const closeOne = useCallback((id: string, key?: string) => {
-    if (liveScope.current !== scope) return
+    if (liveScope.current !== scope || (key && book.resource(key)?.snapshot.saving)) return
     tabs.close(id)
     if (key) book.close(key)
     setClosing(null)
@@ -104,7 +106,12 @@ export function ResourceDock({ navigation }: { navigation: ResourceNavigation })
         if (!tab) return
         const last = Object.values(items!).filter(item => item.contentId === tab.contentId).length === 1
         const key = last ? documentKey(tab.contentId) : undefined
-        if (key && book.peek(key)?.dirty) setClosing({ scope, id, editor: key })
+        const editor = key ? book.resource(key) : undefined
+        if (editor?.snapshot.saving) {
+          notify.info({ title: t("workspace.actions.saving") })
+          return
+        }
+        if (key && editor?.dirty) setClosing({ scope, id, editor: key })
         else closeOne(id, key)
       },
       duplicateTab: id => commit("duplicateTab", id), floatTab: (id, rect) => commit("floatTab", id, rect),
@@ -112,7 +119,7 @@ export function ResourceDock({ navigation }: { navigation: ResourceNavigation })
       dropTab: (id, pane, zone) => commit("dropTab", id, pane, zone), moveFloat: (id, x, y) => tabs.action("moveFloat", id, x, y),
       resizeFloat: (id, rect) => tabs.action("resizeFloat", id, rect), resizeSplit: (id, sizes) => tabs.action("resizeSplit", id, sizes),
     }
-  }, [tabs, book, scope, closeOne, documentKey])
+  }, [tabs, book, scope, closeOne, documentKey, t])
   const labels: DockLabels = {
     emptyPane: t("workbench.files"), addTab: t("workbench.addTab"), closeTab: t("workbench.closeTab"),
     splitPane: t("workbench.compare"), splitPaneNarrow: t("workbench.tooNarrow"), splitPaneDisabled: t("workbench.twoPanes"),
@@ -132,9 +139,16 @@ export function ResourceDock({ navigation }: { navigation: ResourceNavigation })
         <Button variant="outline" onClick={() => { if (closing) closeOne(closing.id, closing.editor) }}>{t("workspace.actions.discard")}</Button>
         <Button onClick={async () => {
           if (!closing || !accessToken) return
-          const doc = book.peek(closing.editor)
+          const doc = book.resource(closing.editor)
           const revision = doc?.revision
-          if (doc && await doc.save(accessToken) && !doc.dirty && doc.revision === revision && liveScope.current === closing.scope) closeOne(closing.id, closing.editor)
+          if (!doc || doc.snapshot.saving) return
+          const saved = await doc.save(accessToken)
+          if (book.resource(closing.editor) !== doc || liveScope.current !== closing.scope) return
+          if (saved && !doc.dirty && doc.revision === revision) closeOne(closing.id, closing.editor)
+          else {
+            tabs.action("focusTab", closing.id)
+            setClosing(null)
+          }
         }}>{t("workspace.actions.save")}</Button></div>
     </AppDialog>
     <DockSurface state={layout} intents={intents} labels={labels} canSplit={dockPaneIds(layout).length < 2} dropZones="horizontal"

@@ -9,184 +9,38 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Textarea } from "@/components/ui/textarea"
 import { useAuthSession, useConversationSession } from "@/features/auth/app-session"
 import { RuntimeConfigurationFields as AutomationRuntimeFields } from "@/features/chat/components/runtime-configuration-fields"
-import { createAutomation, updateAutomation, type Automation, type AutomationRuntimeConfig } from "@/lib/api/api-client"
-import { normalizeAppError } from "@/lib/app/api-errors"
-import { invalidateApiResourceCache } from "@/lib/app/api-resource-cache"
+import { type Automation } from "@/lib/api/api-client"
 import { useActionScope } from "@/lib/app/use-action-scope"
 import { notify } from "@/lib/app/notifications"
-import { buildOnceRunAt, DateTimePicker, defaultOnceDateTime, normalizeTimeValue, parseOnceRunAt } from "./automation-date-time"
+import { INTERVAL_OPTIONS, WEEKDAY_OPTIONS } from "./automation-form"
+import { AutomationDraft } from "./automation-draft"
+import { DateTimePicker, defaultOnceDateTime } from "./automation-date-time"
 
-const INTERVAL_OPTIONS = [
-  { value: "15", labelKey: "automation.interval.every15Minutes" },
-  { value: "30", labelKey: "automation.interval.every30Minutes" },
-  { value: "60", labelKey: "automation.interval.hourly" },
-  { value: "180", labelKey: "automation.interval.every3Hours" },
-  { value: "360", labelKey: "automation.interval.every6Hours" },
-  { value: "720", labelKey: "automation.interval.every12Hours" },
-  { value: "1440", labelKey: "automation.interval.daily" },
-  { value: "custom", labelKey: "automation.interval.custom" },
-]
-
-const INTERVAL_VALUES = new Set(INTERVAL_OPTIONS.map((option) => option.value))
-const WEEKDAY_OPTIONS = [
-  { value: 1, labelKey: "automation.weekdays.monday" },
-  { value: 2, labelKey: "automation.weekdays.tuesday" },
-  { value: 3, labelKey: "automation.weekdays.wednesday" },
-  { value: 4, labelKey: "automation.weekdays.thursday" },
-  { value: 5, labelKey: "automation.weekdays.friday" },
-  { value: 6, labelKey: "automation.weekdays.saturday" },
-  { value: 7, labelKey: "automation.weekdays.sunday" },
-]
-
-function numberArray(value: unknown) {
-  if (!Array.isArray(value)) return []
-  return value
-    .map((item) => Number(item))
-    .filter((item) => Number.isInteger(item))
-}
-
-function initialForm(automation: Automation | null) {
-  if (!automation) return {
-    name: "", description: "", message: "", trigger_kind: "manual", ...defaultOnceDateTime(),
-    interval_preset: "60", interval_minutes: "60", calendar_frequency: "daily", calendar_time: "09:00:00",
-    calendar_timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
-    calendar_weekdays: [1, 2, 3, 4, 5], calendar_month_days: "1",
-  }
-  const onceDateTime = parseOnceRunAt(automation.trigger_spec?.run_at)
-  const intervalMinutes =
-    typeof automation.trigger_spec?.interval_minutes === "number"
-      ? String(automation.trigger_spec.interval_minutes)
-      : typeof automation.trigger_spec?.interval_seconds === "number"
-        ? String(
-            Math.max(
-              1,
-              Math.round(automation.trigger_spec.interval_seconds / 60),
-            ),
-          )
-        : "60"
-  const calendarWeekdays = numberArray(automation.trigger_spec?.weekdays)
-  const calendarMonthDays = numberArray(automation.trigger_spec?.month_days)
-  return {
-    name: automation.name,
-    description: automation.description || "",
-    message: automation.message,
-    trigger_kind: automation.trigger_kind || "manual",
-    ...onceDateTime,
-    interval_preset: INTERVAL_VALUES.has(intervalMinutes)
-      ? intervalMinutes
-      : "custom",
-    interval_minutes: intervalMinutes,
-    calendar_frequency:
-      typeof automation.trigger_spec?.frequency === "string"
-        ? automation.trigger_spec.frequency
-        : "daily",
-    calendar_time:
-      typeof automation.trigger_spec?.time === "string"
-        ? normalizeTimeValue(automation.trigger_spec.time)
-        : "09:00:00",
-    calendar_timezone:
-      typeof automation.trigger_spec?.timezone === "string"
-        ? automation.trigger_spec.timezone
-        : Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
-    calendar_weekdays: calendarWeekdays.length
-      ? calendarWeekdays
-      : [1, 2, 3, 4, 5],
-    calendar_month_days: calendarMonthDays.length
-      ? calendarMonthDays.join(", ")
-      : "1",
-
-  }
-}
-
-export function AutomationEditor({ automation, inline = false, close }: {
+export function AutomationEditor({ automation, shared, inline = false, close }: {
   automation: Automation | null
+  shared?: AutomationDraft
   inline?: boolean
   close(): void
 }) {
   const { t } = useTranslation()
   const { accessToken, currentSessionId } = useAuthSession()
   const { conversations } = useConversationSession()
-  const [form, setForm] = React.useState(() => initialForm(automation))
-  const [runtimeConfig, setRuntimeConfig] = React.useState<AutomationRuntimeConfig | null>(() => automation ? automation.runtime_config : {
-    model_profile_id: "", workspace_id: null, sandbox: null, capability_exposure: { mode: "smart" },
-  })
-  const [conversationTarget, setConversationTarget] = React.useState(automation?.conversation_id ?? "__new__")
-  const [createUncertain, setCreateUncertain] = React.useState(false)
-  const [conflict, setConflict] = React.useState(false)
-  const [error, setError] = React.useState<string | null>(null)
-  const [saving, setSaving] = React.useState(false)
-  const hasRevision = !automation || (Number.isSafeInteger(automation.revision) && automation.revision >= 0)
-  const submitting = React.useRef(false)
+  const [local] = React.useState(() => shared ?? new AutomationDraft(automation, currentSessionId))
+  const draft = shared ?? local
+  const { form, runtimeConfig, conversationTarget, saving, conflict, createUncertain, error } =
+    React.useSyncExternalStore(draft.subscribe, draft.getSnapshot)
+  const { setForm, setRuntimeConfig, setConversationTarget, hasRevision } = draft
   const captureScope = useActionScope(JSON.stringify([currentSessionId, automation?.id]))
   const instance = React.useId()
   const fieldId = (name: string) => (inline ? instance : "automation") + "-" + name
 
-  function buildTriggerSpec() {
-    if (form.trigger_kind === "once")
-      return { run_at: buildOnceRunAt(form.once_date, form.once_time) }
-    if (form.trigger_kind === "interval")
-      return { interval_minutes: Number(form.interval_minutes) || 60 }
-    if (form.trigger_kind === "calendar") {
-      const spec: Record<string, unknown> = {
-        timezone: form.calendar_timezone || "UTC",
-        frequency: form.calendar_frequency || "daily",
-        time: normalizeTimeValue(form.calendar_time),
-      }
-      if (form.calendar_frequency === "weekly") {
-        spec.weekdays = form.calendar_weekdays.length
-          ? form.calendar_weekdays
-          : [1]
-      }
-      if (form.calendar_frequency === "monthly") {
-        const monthDays = form.calendar_month_days
-          .split(",")
-          .map((value) => Number(value.trim()))
-          .filter(
-            (value) => Number.isInteger(value) && value >= 1 && value <= 31,
-          )
-        spec.month_days = monthDays.length ? monthDays : [1]
-      }
-      return spec
-    }
-    return {}
-  }
-
   async function handleSaveAutomation(event: React.FormEvent) {
     event.preventDefault()
-    if (!accessToken || submitting.current || !hasRevision || conflict || createUncertain || !runtimeConfig?.model_profile_id) return
+    if (!accessToken) return
     const isCurrent = captureScope()
-    submitting.current = true
-    setSaving(true)
-    setError(null)
-    try {
-      const payload = { runtime_config: runtimeConfig, name: form.name, description: form.description,
-        message: form.message, trigger_kind: form.trigger_kind, trigger_spec: buildTriggerSpec() }
-      const { automation: saved } = automation
-        ? await updateAutomation(accessToken, automation.id, { ...payload, expected_revision: automation.revision })
-        : await createAutomation(accessToken, { ...payload, ...(conversationTarget === "__new__" ? {} : { conversation_id: conversationTarget }) })
-      invalidateApiResourceCache(["automations", currentSessionId])
-      invalidateApiResourceCache(["automation", currentSessionId, saved.id])
-      if (!isCurrent()) return
-      notify.success({ title: t("automation.feedback.saved"), description: form.name })
-      close()
-    } catch (caught) {
-      if (!isCurrent()) return
-      const failure = normalizeAppError(caught, { fallbackMessage: t("automation.feedback.saveFailed") })
-      if (automation && [401, 403, 404, 409].includes(failure.status ?? 0)) {
-        if (failure.status === 409) setConflict(true)
-        invalidateApiResourceCache(["automation", currentSessionId, automation.id])
-        invalidateApiResourceCache(["automations", currentSessionId])
-      }
-      if (!automation) {
-        const rejected = ["validation", "unauthorized", "forbidden", "not_found"].includes(failure.kind)
-          || failure.status === 409 || failure.status === 429
-        setCreateUncertain(!rejected)
-      }
-      setError(failure.message)
-    } finally {
-      submitting.current = false
-      if (isCurrent()) setSaving(false)
-    }
+    if (!await draft.save(accessToken)) return
+    if (isCurrent()) notify.success({ title: t("automation.feedback.saved"), description: form.name })
+    if (shared || isCurrent()) close()
   }
 
   const footer = <AppDialogFooter>
@@ -324,7 +178,7 @@ export function AutomationEditor({ automation, inline = false, close }: {
                   ...current,
                   interval_preset: value,
                   interval_minutes:
-                    value === "custom" ? current.interval_minutes : value,
+                    value === "custom" || value === "seconds" ? current.interval_minutes : value,
                 }))
               }
             >
@@ -339,17 +193,18 @@ export function AutomationEditor({ automation, inline = false, close }: {
                 ))}
               </SelectContent>
             </Select>
-            {form.interval_preset === "custom" ? (
+            {["custom", "seconds"].includes(form.interval_preset) ? (
               <Input
                 className="h-10"
                 type="number"
                 min="1"
-                aria-label={t("automation.form.minutes")} placeholder={t("automation.form.minutes")}
-                value={form.interval_minutes}
+                aria-label={t(form.interval_preset === "seconds" ? "automation.interval.seconds" : "automation.form.minutes")}
+                placeholder={t(form.interval_preset === "seconds" ? "automation.interval.seconds" : "automation.form.minutes")}
+                value={form.interval_preset === "seconds" ? form.interval_seconds : form.interval_minutes}
                 onChange={(event) =>
                   setForm((current) => ({
                     ...current,
-                    interval_minutes: event.target.value,
+                    [current.interval_preset === "seconds" ? "interval_seconds" : "interval_minutes"]: event.target.value,
                   }))
                 }
                 required
@@ -462,5 +317,5 @@ export function AutomationEditor({ automation, inline = false, close }: {
     <h2 className="font-semibold">{title}</h2>{fields}{footer}
   </section>
   return <AppDialog open title={title} description={t("automation.form.dialogDescription")} footer={footer}
-    onOpenChange={open => { if (!open && !submitting.current) close() }}>{fields}</AppDialog>
+    onOpenChange={open => { if (!open && !draft.snapshot.saving) close() }}>{fields}</AppDialog>
 }

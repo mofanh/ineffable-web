@@ -63,9 +63,11 @@ export function parseOnceRunAt(runAt: unknown) {
   }
 }
 
-export function buildOnceRunAt(dateValue: string, timeValue: string) {
+export function buildOnceRunAt(dateValue: string, timeValue: string, original: unknown) {
   const date = new Date(`${dateValue}T${normalizeTimeValue(timeValue)}`)
-  return Number.isNaN(date.getTime()) ? "" : date.toISOString()
+  if (Number.isNaN(date.getTime())) return ""
+  const fraction = typeof original === "string" ? /\.(\d+)(?:Z|[+-]\d{2}:\d{2})$/i.exec(original)?.[1] : undefined
+  return fraction ? date.toISOString().replace(".000Z", "." + fraction + "Z") : date.toISOString()
 }
 
 function parseLocalDate(dateValue: string) {
