@@ -1,6 +1,10 @@
 import { createContext, useContext, type RefObject, type ReactNode } from "react"
 
 export const NewSessionAction = createContext<RefObject<(() => void) | null> | null>(null)
+export type ConversationScrollRef = (element: HTMLElement | null) => void
+export type ConversationNavigationSeat = { target: HTMLDivElement; bindScrollerRef: ConversationScrollRef | null }
+// The chat owns the navigation portal. Its list uses the scroll handoff of the sidebar hosting it.
+export const ConversationListScroller = createContext<ConversationScrollRef | null>(null)
 export type SidebarGeometry = { width: number; drawer: boolean; collapsed: boolean }
 type FrameContent = { sidebar: (geometry: SidebarGeometry) => ReactNode; main: ReactNode; rightbar: ReactNode; fullscreen: boolean; visible: boolean }
 export const FrameSeats = createContext<FrameContent | null>(null)

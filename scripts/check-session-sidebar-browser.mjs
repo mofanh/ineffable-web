@@ -6,14 +6,93 @@ import { installShellFixture } from "./shell-performance-fixture.mjs"
 
 const executablePath = [process.env.CHROME_PATH, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/google-chrome", "/usr/bin/chromium"].find(path => path && existsSync(path))
 const server = await createServer({ logLevel: "error", server: { host: "127.0.0.1", port: 0, watch: null, hmr: false } })
+
+function observeMotion() {
+  const motion = window.sidebarMotion = { moves: [], exits: [], searches: [] }
+  const animate = Element.prototype.animate
+  Element.prototype.animate = function (keyframes, options) {
+    if (this.dataset.rowKey && keyframes.some?.(frame => frame.transform)) motion.moves.push(this.dataset.rowKey)
+    if (this.matches('[role="treeitem"]') && this.parentElement?.getAttribute("aria-hidden") === "true") {
+      motion.exits.push({ inert: this.inert, title: this.textContent })
+    }
+    return animate.call(this, keyframes, options)
+  }
+  document.addEventListener("transitionrun", event => {
+    if (event.propertyName === "max-width" && event.target.querySelector('input[role="searchbox"]')) {
+      motion.searches.push(event.propertyName)
+    }
+  })
+}
+
+async function checkScrollHandoff(page, nav) {
+  const scroller = page.locator("[data-sidebar-list-area]")
+  await scroller.getByRole("treeitem").last().waitFor()
+  const measures = () => scroller.evaluate(list => {
+    const viewport = list.closest("[data-sidebar-scrollport]")
+    const header = list.previousElementSibling
+    return {
+      outer: viewport.scrollTop, outerLimit: viewport.scrollHeight - viewport.clientHeight,
+      inner: list.scrollTop, innerLimit: list.scrollHeight - list.clientHeight,
+      headerGap: header.getBoundingClientRect().top - viewport.getBoundingClientRect().top,
+      fits: list.closest('[data-slot="conversation-navigation"]').scrollWidth <=
+        list.closest('[data-slot="conversation-navigation"]').clientWidth + 1,
+    }
+  })
+  const initial = await measures()
+  assert.ok(initial.outerLimit > 80 && initial.innerLimit > 350, JSON.stringify(initial))
+  assert.ok(initial.fits, "sidebar fits even when the list displays a classic scrollbar")
+  const thumb = () => scroller.evaluate(list => getComputedStyle(list, "::-webkit-scrollbar-thumb").backgroundColor)
+  assert.equal(await scroller.evaluate(list => getComputedStyle(list, "::-webkit-scrollbar").width), "5px")
+  assert.equal(await thumb(), "rgba(0, 0, 0, 0)", "the scrollbar is hidden before hover")
+  const bounds = await scroller.boundingBox()
+  await page.mouse.move(bounds.x + 50, bounds.y + 24)
+  assert.notEqual(await thumb(), "rgba(0, 0, 0, 0)", "hovering the portaled rows reveals the scrollbar")
+  await page.mouse.wheel(0, 60)
+  await page.waitForFunction(() => document.querySelector("[data-sidebar-scrollport]").scrollTop >= 59)
+  assert.equal((await measures()).inner, 0, "the panel entrances scroll away first")
+  await page.mouse.wheel(0, initial.outerLimit)
+  await page.waitForFunction(() => document.querySelector("[data-sidebar-list-area]").scrollTop > 0)
+  const docked = await measures()
+  assert.ok(Math.abs(docked.outer - docked.outerLimit) < 2 && Math.abs(docked.headerGap) < 2, JSON.stringify(docked))
+  await page.mouse.wheel(0, docked.innerLimit)
+  await page.waitForFunction(() => {
+    const list = document.querySelector("[data-sidebar-list-area]")
+    return list.scrollHeight - list.clientHeight - list.scrollTop < 2
+  })
+  const last = await scroller.getByRole("treeitem").last().boundingBox()
+  const list = await scroller.boundingBox()
+  const viewport = await page.locator("[data-sidebar-scrollport]").boundingBox()
+  const visibleBottom = Math.min(list.y + list.height, viewport.y + viewport.height)
+  assert.ok(last && last.y + last.height <= visibleBottom + 1, "the last conversation fits in the visible scroller")
+  await page.mouse.wheel(0, -60)
+  await page.waitForFunction(inner => document.querySelector("[data-sidebar-list-area]").scrollTop < inner, docked.innerLimit)
+  assert.ok(Math.abs((await measures()).outer - docked.outerLimit) < 2, "scrolling back moves the rows before the toolbar")
+  const openSearch = nav.getByRole("button", { name: /Search conversations/i })
+  await openSearch.click()
+  await nav.getByRole("searchbox").fill("No matching conversation")
+  await nav.getByRole("searchbox").press("Escape")
+  assert.equal(await openSearch.evaluate(button => button === document.activeElement), true)
+  assert.ok(Math.abs((await measures()).headerGap) < 2, "search keeps the toolbar docked")
+  await page.mouse.move(bounds.x + 50, bounds.y + 24)
+  await page.mouse.wheel(0, -(initial.outerLimit + initial.innerLimit))
+  await page.waitForFunction(() => document.querySelector("[data-sidebar-scrollport]").scrollTop === 0)
+  assert.equal((await measures()).inner, 0)
+  await page.mouse.click(700, 100)
+  await page.waitForFunction(() => {
+    const list = document.querySelector("[data-sidebar-list-area]")
+    return getComputedStyle(list, "::-webkit-scrollbar-thumb").backgroundColor === "rgba(0, 0, 0, 0)"
+  })
+}
+
 let browser
 try {
   await server.listen()
   const root = "http://127.0.0.1:" + server.httpServer.address().port
-  browser = await chromium.launch({ executablePath })
+  browser = await chromium.launch({ executablePath, ignoreDefaultArgs: ["--hide-scrollbars"], args: ["--disable-features=OverlayScrollbar"] })
   const page = await browser.newPage({ viewport: { width: 1280, height: 850 } })
   const fixture = await installShellFixture(page, false)
   await page.addInitScript(() => localStorage.setItem("ineffable.ui.language", "en-US"))
+  await page.addInitScript(observeMotion)
   const alpha = { id: "alpha", title: "Alpha chat", status: "active", current_run: null }
   const beta = { id: "beta", title: "Beta chat", status: "active", current_run: { id: "beta-run", status: "failed", execution_epoch: 3, version: 4 } }
   const old = { id: "old", title: "From last year", status: "active", current_run: { id: "old-run", status: "failed", execution_epoch: 2, version: 3 } }
@@ -67,21 +146,53 @@ try {
       query === "phrase" && !cursor ? hits([old], "A phrase inside the message") : []
     await route.fulfill({ json: { matches, next_cursor: query === "phrase" && !cursor ? "next" : null } }).catch(() => {})
   })
-  await page.goto(root + "/chat/alpha")
+  await page.goto(root + "/chat/new")
   const nav = page.getByRole("navigation", { name: "Conversations", exact: true })
   const item = title => nav.getByRole("treeitem").filter({ hasText: title })
   const betaRow = () => item(beta.title)
   const menuAction = name => page.getByRole("menuitem", { name, exact: true }).click()
   const rightClick = async () => { await betaRow().click({ button: "right" }); await page.getByRole("menu").waitFor() }
   await betaRow().waitFor()
+  const searchButton = nav.getByRole("button", { name: /Search conversations/i })
+  const searchField = nav.locator('input[role="searchbox"]')
+  const fieldBefore = await searchField.elementHandle()
+  assert.equal(await searchField.isDisabled(), true)
+  assert.equal(await page.evaluate(() => window.sidebarMotion.moves.length), 0, "no animation on the initial list load")
+  await searchButton.click()
+  await page.waitForFunction(() => window.sidebarMotion.searches.length === 1)
+  assert.equal(await searchField.evaluate((field, original) => field === original && document.activeElement === field, fieldBefore), true)
+  assert.equal(await nav.getByRole("button", { name: "View options" }).count(), 0)
+  await searchField.dispatchEvent("keydown", { key: "Escape", isComposing: true, bubbles: true })
+  assert.equal(await searchField.isEnabled(), true, "Escape in an IME session preserves the search")
+  await searchField.press("ArrowDown")
+  assert.equal(await item(alpha.title).evaluate(row => row === document.activeElement), true)
+  await nav.getByRole("button", { name: "Clear search" }).press("Escape")
+  assert.equal(await searchField.isDisabled(), true)
+  assert.equal(await searchButton.evaluate(button => button === document.activeElement), true)
+  const alphaTitle = item(alpha.title).getByText(alpha.title, { exact: true })
+  await page.evaluate(({ title, search }) => {
+    title.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }))
+    search.click()
+  }, { title: await alphaTitle.elementHandle(), search: await searchButton.elementHandle() })
+  await page.waitForTimeout(360)
+  assert.equal(new URL(page.url()).pathname, "/chat/new", "opening search cancels a pending title click")
+  assert.equal(await searchField.isEnabled(), true)
+  await searchField.press("Escape")
+  await searchButton.click()
+  await alphaTitle.click()
+  await page.waitForURL(root + "/chat/alpha")
+  assert.equal(await searchField.isDisabled(), true, "clicking a title closes empty search and opens the conversation")
   await betaRow().getByText(beta.title, { exact: true }).dblclick()
   await page.getByRole("dialog").waitFor()
   assert.equal(new URL(page.url()).pathname,"/chat/alpha","renaming a background title keeps the current conversation")
   await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click()
   await betaRow().hover()
   await betaRow().getByRole("button", { name: /actions/i }).click()
+  const betaElement = await betaRow().elementHandle()
   await menuAction("Pin session")
   await page.waitForFunction(() => document.querySelector('[data-dsh-session-list] [role=treeitem]')?.textContent.includes("Beta chat"))
+  await page.waitForFunction(() => window.sidebarMotion.moves.includes("session:beta"))
+  assert.equal(await betaRow().evaluate((row, original) => row === original, betaElement), true, "reordering preserves the row's DOM")
   assert.equal(new URL(page.url()).pathname,"/chat/alpha")
   await betaRow().focus()
   await page.keyboard.press("Shift+F10")
@@ -97,7 +208,13 @@ try {
   await rightClick()
   await menuAction("Archive session")
   await betaRow().waitFor({ state: "detached" })
-  await nav.getByRole("button", { name: "View options" }).click()
+  assert.ok(await page.evaluate(() => window.sidebarMotion.exits.some(exit => exit.inert && exit.title.includes("Renamed beta"))))
+  const viewOptions = nav.getByRole("button", { name: "View options" })
+  await viewOptions.click()
+  const triggerBounds = await viewOptions.boundingBox()
+  const menuBounds = await page.getByRole("menu").boundingBox()
+  assert.ok(menuBounds && Math.abs(menuBounds.x + menuBounds.width - triggerBounds.x - triggerBounds.width) < 2,
+    "the options menu aligns with the trigger instead of projecting into the chat")
   await menuAction("Archived only")
   await nav.getByRole("button", { name: /Search conversations/i }).click()
   await nav.getByRole("searchbox").fill("excerpt")
@@ -158,17 +275,49 @@ try {
   const fromDialogue = page.waitForRequest(r => r.url().endsWith("/beta/sidebar") && r.postDataJSON().execution_epoch === 5)
   await page.getByRole("tab", { name: /^(Dialogue|Conversation|Chat)$/ }).click()
   await fromDialogue
-  const touch = await browser.newPage({ hasTouch: true, viewport: { width: 1280, height: 850 } })
+  await page.emulateMedia({ reducedMotion: "reduce" })
+  const beforeReduced = await page.evaluate(() => structuredClone(window.sidebarMotion))
+  await searchButton.click()
+  assert.equal(await searchField.evaluate(field => getComputedStyle(field).transitionDuration), "0s")
+  await searchField.press("Escape")
+  await rightClick()
+  await menuAction("Unpin session")
+  await betaRow().waitFor()
+  await page.waitForFunction(() => {
+    const order = Array.from(document.querySelectorAll("[data-row-key]"), row => row.dataset.rowKey)
+    return order.indexOf("session:beta") > order.indexOf("session:alpha")
+  })
+  assert.deepEqual(await page.evaluate(() => window.sidebarMotion), beforeReduced, "reduced motion skips search and list animations")
+
+  const long = await browser.newPage({ viewport: { width: 1280, height: 660 } })
+  await installShellFixture(long, false)
+  const conversations = Array.from({ length: 60 }, (_, i) => ({ id: "chat-" + i, title: "Conversation " + i, status: "active" }))
+  await long.route("**/gateway/v1/conversations/list*", route => route.fulfill({ json: { conversations } }))
+  await long.route("**/gateway/v1/conversations/search", route => route.fulfill({ json: { matches: [], next_cursor: null } }))
+  await long.goto(root + "/chat/new")
+  await checkScrollHandoff(long, long.getByRole("navigation", { name: "Conversations", exact: true }))
+  await long.close()
+
+  const touch = await browser.newPage({ hasTouch: true, viewport: { width: 390, height: 850 } })
   await installShellFixture(touch, false)
   await touch.route("**/gateway/v1/conversations/search", r => r.fulfill({ json: { matches: hits([old], "Touch search excerpt"), next_cursor: null } }))
   await touch.route("**/gateway/v1/conversations/get*", r => r.fulfill({json: old}))
   await touch.goto(root + "/chat/new")
-  const touchNav = touch.getByRole("navigation", { name: "Conversations", exact: true })
-  await touchNav.getByRole("button", { name: /Search conversations/i }).tap()
-  await touchNav.getByRole("searchbox").fill("Touch")
+  const opener = touch.locator("[data-sidebar-opener]")
+  const drawer = touch.getByRole("dialog")
+  await opener.tap()
+  const touchNav = drawer.getByRole("navigation", { name: "Conversations", exact: true })
+  const touchSearch = touchNav.getByRole("button", { name: /Search conversations/i })
+  const touchField = touchNav.getByRole("searchbox")
+  await touchSearch.tap()
+  await touchField.press("Escape")
+  assert.equal(await drawer.isVisible(), true, "Escape closes search before closing the drawer")
+  await touchSearch.tap()
+  await touchField.fill("Touch")
   await touchNav.getByRole("treeitem").filter({hasText: "Touch search excerpt"}).getByRole("button", { name: /actions/i }).tap()
   await touch.getByRole("menuitem", {name: "Rename"}).waitFor()
   await touch.close()
   assert.deepEqual(fixture.errors, [])
   console.log("Sidebar: hover, keyboard, unread epoch, pin, rename, archive/restore, paged body search, stale query and old-session navigation passed")
+  console.log("Sidebar: in-place search, keyboard focus, row motion, reduced motion and long-list scroll handoff passed")
 } finally { await browser?.close(); await server.close() }

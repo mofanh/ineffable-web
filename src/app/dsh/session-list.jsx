@@ -1,7 +1,13 @@
-import { useEffect, useRef, useState } from "react"
+import { useCallback, useContext, useEffect, useRef, useState } from "react"
+import { clsx } from "clsx"
 import { useLocation } from "react-router-dom"
 import { useTranslation } from "react-i18next"
-import { Archive, ArchiveRestore, Check, Copy, Ellipsis, Pencil, Pin, PinOff, RefreshCw, Search, SlidersHorizontal, X } from "lucide-react"
+import { AnimatedRows } from "@deepseek-ai/dsh-client-ui-primitives/src/AnimatedRows.tsx"
+import { HoverCardGroup } from "@deepseek-ai/dsh-client-ui-primitives/src/HoverCardGroup.tsx"
+import {
+  IconArchiveOutlineRegular, IconCopyOutlineRegular, IconEditOutlineRegular, IconEllipsisOutlineRegular,
+  IconMailReadOutlineRegular, IconPinFillRegular, IconPinOutlineRegular, IconUnarchiveOutlineRegular,
+} from "@deepseek-ai/dsh-client-ui-primitives/src/icons/index.tsx"
 import { Menu } from "@deepseek-ai/dsh-client-ui-primitives/src/Menu.tsx"
 import { SessionNodeItem } from "@deepseek-ai/dsh-client-ui-workspace/src/client/rows/Rows.tsx"
 import { en, zh } from "@deepseek-ai/dsh-client-ui-workspace/src/client/locales.ts"
@@ -17,6 +23,8 @@ import { copyTextToClipboard } from "@/lib/app/clipboard"
 import { normalizeAppError } from "@/lib/app/api-errors"
 import { notify } from "@/lib/app/notifications"
 import { viewLocale } from "./view-locale"
+import { ConversationListScroller } from "./frame-seats"
+import { SessionSearchHeader } from "./session-search-header"
 
 export function DshSessionList(props) {
   const { currentSessionId, accessToken } = useAuthSession()
@@ -31,13 +39,12 @@ function SessionList({ items, selected, onSelect, onRefresh, token, session }) {
   const [query, setQuery] = useState("")
   const [searching, setSearching] = useState(false)
   const [archived, setArchived] = useState(false)
-  const [optionsOpen, setOptionsOpen] = useState(false)
   const [menu, setMenu] = useState(null)
   const [renaming, setRenaming] = useState(null)
   const [revision, setRevision] = useState(0)
   const titleClick = useRef(null)
   const busy = useRef(new Set())
-  const searchButton = useRef(null)
+  const bindScrollerRef = useContext(ConversationListScroller)
   const tree = useRef(null)
   const [now, setNow] = useState(Date.now)
   useEffect(() => {
@@ -63,7 +70,7 @@ function SessionList({ items, selected, onSelect, onRefresh, token, session }) {
     clearTimeout(titleClick.current?.timer)
     titleClick.current = null
   }
-  useEffect(() => cancelTitleClick, [locationKey, selected, searching, archived])
+  useEffect(() => cancelTitleClick, [locationKey, selected, term, archived])
   function clickRow(item, event) {
     const title = event.target.closest("." + row.title)
     if (!title || item.archived || !event.detail || window.matchMedia("(hover: none)").matches) {
@@ -79,11 +86,10 @@ function SessionList({ items, selected, onSelect, onRefresh, token, session }) {
     cancelTitleClick()
     setRenaming(item)
   }
-  function closeSearch(restoreFocus = false) {
+  const closeSearch = useCallback(() => {
     setSearching(false)
     setQuery("")
-    if (restoreFocus) requestAnimationFrame(() => searchButton.current?.focus())
-  }
+  }, [])
   function openItem(item) {
     cancelTitleClick()
     if (item.archived) { notify.info({ title: labels("toast.archivedNotOpenable") }); return }
@@ -123,13 +129,13 @@ function SessionList({ items, selected, onSelect, onRefresh, token, session }) {
 
   const target = menu?.item
   const actions = target ? [
-    !target.archived && { id: "pin", label: labels(target.pinned ? "menu.unpinSession" : "menu.pinSession"), icon: target.pinned ? <PinOff size={15} /> : <Pin size={15} /> },
-    !target.archived && { id: "rename", label: labels("rename"), icon: <Pencil size={15} /> },
+    !target.archived && { id: "pin", label: labels(target.pinned ? "menu.unpinSession" : "menu.pinSession"), icon: target.pinned ? <IconPinFillRegular /> : <IconPinOutlineRegular /> },
+    !target.archived && { id: "rename", label: labels("rename"), icon: <IconEditOutlineRegular /> },
     (target.runtimeStatus === "failed" || target.runtimeStatus === "completed_unread") && target.runId && target.epoch != null &&
-      { id: "read", label: labels("menu.markRead"), icon: <Check size={15} /> },
-    { id: "copy", label: labels("menu.sessionId"), icon: <Copy size={15} /> },
+      { id: "read", label: labels("menu.markRead"), icon: <IconMailReadOutlineRegular /> },
+    { id: "copy", label: labels("menu.sessionId"), icon: <IconCopyOutlineRegular /> },
     { type: "separator", id: "divider" },
-    { id: target.archived ? "restore" : "archive", label: labels(target.archived ? "menu.unarchiveSession" : "menu.archiveSession"), icon: target.archived ? <ArchiveRestore size={15} /> : <Archive size={15} /> },
+    { id: target.archived ? "restore" : "archive", label: labels(target.archived ? "menu.unarchiveSession" : "menu.archiveSession"), icon: target.archived ? <IconUnarchiveOutlineRegular /> : <IconArchiveOutlineRegular /> },
   ].filter(Boolean) : []
 
   function contextHandlers(item, handlers) {
@@ -150,7 +156,7 @@ function SessionList({ items, selected, onSelect, onRefresh, token, session }) {
         event.stopPropagation()
         const bounds = event.currentTarget.getBoundingClientRect()
         openMenu(item, event.currentTarget, { x: bounds.left, y: bounds.bottom })
-      }}><Ellipsis size={16} /></button>
+      }}><IconEllipsisOutlineRegular size={16} /></button>
   }
   function renderSearchResult(item) {
     const selectedRow = selected === item.id
@@ -188,34 +194,28 @@ function SessionList({ items, selected, onSelect, onRefresh, token, session }) {
       }} />
   }
 
-  return <nav aria-label={t("workbench.conversations")} className={section.root}>
-    <div className={section.sectionHeader} style={{ marginInlineEnd: 0 }}>
-      {searching ? <input type="search" autoFocus className="h-7 min-w-0 flex-1 rounded-md border px-2 text-sm" maxLength={200} value={query}
-        aria-label={t("chat.header.search")} placeholder={t("chat.header.search")} onChange={event => setQuery(event.target.value)}
-        onKeyDown={event => {
-          if (event.key === "Escape") { event.stopPropagation(); closeSearch(true) }
-          else if (event.key === "ArrowDown") { event.preventDefault(); tree.current?.querySelector('[role=treeitem]')?.focus() }
-          else if (event.key === "Enter" && term && results[0]) { event.preventDefault(); openItem(results[0]) }
-        }} /> : <span className={section.sectionLabel}>{archived ? labels("viewOptions.onlyArchived") : t("workbench.conversations")}</span>}
-      <div className={section.headerActions} style={{ marginInlineStart: "auto" }}>
-        <button ref={searchButton} type="button" className={section.searchButton} aria-label={searching ? t("common.close") : t("chat.header.search")}
-          onClick={() => searching ? closeSearch(true) : setSearching(true)}>{searching ? <X size={15} /> : <Search size={15} />}</button>
-        {!searching && <Menu open={optionsOpen} onClose={() => setOptionsOpen(false)} portal autoFocus align="end"
-          anchor={<button type="button" aria-label={labels("viewOptions.label")} aria-haspopup="menu" aria-expanded={optionsOpen}
-            className={section.searchButton} onClick={() => setOptionsOpen(!optionsOpen)}><SlidersHorizontal size={15} /></button>}
-          selectedId={archived ? "archived" : "active"} items={[
-            { id: "active", label: labels("viewOptions.hideArchived") }, { id: "archived", label: labels("viewOptions.onlyArchived") },
-            { type: "separator", id: "divider" }, { id: "refresh", label: t("common.refresh"), icon: <RefreshCw size={14} /> },
-          ]} onSelect={id => { setOptionsOpen(false); if (id === "refresh") { onRefresh(); setRevision(value => value + 1) } else setArchived(id === "archived") }} />}
+  const listLabel = t("workbench.conversations")
+  return <nav aria-label={listLabel} className={section.root}>
+    <SessionSearchHeader title={archived ? labels("viewOptions.onlyArchived") : listLabel} labels={labels}
+      expanded={searching} onExpand={() => { cancelTitleClick(); setSearching(true) }} onClose={closeSearch} query={query} onQuery={setQuery}
+      onFirst={() => tree.current?.querySelector('[role=tree] [role=treeitem]')?.focus()}
+      onOpenFirst={() => { if (results[0]) openItem(results[0]) }}
+      archived={archived} onViewChange={setArchived} onRefresh={() => { onRefresh(); setRevision(value => value + 1) }} />
+    <div ref={bindScrollerRef} className={section.listArea} data-sidebar-list-area="">
+      <div ref={tree} data-dsh-session-list="">
+        {term ? <div role="tree" aria-label={listLabel} className={section.searchTree}>{results.map(renderSearchResult)}</div> :
+          <HoverCardGroup className={clsx(section.treeBody, section.wide)}>
+            <AnimatedRows className={clsx(section.list, section.flatList)} role="tree" label={listLabel}
+              rowKeys={results.map(item => "session:" + item.id)} ready={!history.pending} resetKey={archived ? "archived" : "active"}>
+              {results.map(renderRow)}
+            </AnimatedRows>
+          </HoverCardGroup>}
       </div>
+      {history.pending && <div role="status" className={section.searchStatus}>{labels("search.pending")}</div>}
+      {history.error && <div role="alert" className={section.searchStatus}>{history.error} <button type="button" onClick={history.load}>{t("common.retry")}</button></div>}
+      {!history.pending && !history.error && !results.length && <div className={section.searchStatus}>{labels(term ? "empty.noMatches" : archived ? "empty.noneArchived" : "empty.none")}</div>}
+      {history.cursor && !history.pending && !history.error && <button type="button" className={section.searchStatus} onClick={history.load}>{t("common.loadMore")}</button>}
     </div>
-    <div ref={tree} className={section.flatList} role="tree" aria-label={t("workbench.conversations")} data-dsh-session-list="">
-      {results.map(term ? renderSearchResult : renderRow)}
-    </div>
-    {history.pending && <div role="status" className={section.searchStatus}>{labels("search.pending")}</div>}
-    {history.error && <div role="alert" className={section.searchStatus}>{history.error} <button type="button" onClick={history.load}>{t("common.retry")}</button></div>}
-    {!history.pending && !history.error && !results.length && <div className={section.searchStatus}>{labels(term ? "empty.noMatches" : archived ? "empty.noneArchived" : "empty.none")}</div>}
-    {history.cursor && !history.pending && !history.error && <button type="button" className={section.searchStatus} onClick={history.load}>{t("common.loadMore")}</button>}
     {menu && <Menu open portal contextual autoFocus anchor={null} anchorPoint={menu.point} returnFocus={() => menu.trigger}
       items={actions} onClose={() => setMenu(null)} onSelect={action => void runAction(action, menu.item)} />}
     {renaming && <ConversationTitleEditor key={renaming.id} title={renaming.title} onDismiss={() => setRenaming(null)} onSave={async title => {

@@ -20,7 +20,7 @@ import { getRouteKind, getRouteMeta } from "@/routes/navigation"
 import { SettingsOverlayProvider } from "@/app/shell/settings-overlay-context"
 
 import { useWorkbenchProfile } from "@/app/dsh/workbench-profile"
-import { FrameSeats, NewSessionAction, type SidebarGeometry } from "@/app/dsh/frame-seats"
+import { ConversationListScroller, FrameSeats, NewSessionAction, type ConversationNavigationSeat, type SidebarGeometry } from "@/app/dsh/frame-seats"
 import { DockActions, type ResourceActions } from "@/app/dsh/resource-actions"
 import { SessionPanel } from "@/features/chat/components/session-panel"
 import { ResourceDock } from "@/app/dsh/resource-dock"
@@ -73,9 +73,8 @@ function WorkbenchContent({ frame, dock, geometry }: {
     ?? getRouteMeta(pathname)?.breadcrumbs
     ?? []
   const [headerTarget, setHeaderTarget] = useState<HTMLDivElement | null>(null)
-  const [navigationTarget, setNavigationTarget] = useState<HTMLDivElement | null>(null)
+  const [navigationSeat, setNavigationSeat] = useState<ConversationNavigationSeat | null>(null)
   const newSessionAction = useRef<(() => void) | null>(null)
-  const conversationSlot = useMemo(() => <div ref={setNavigationTarget} data-slot="conversation-navigation" />, [])
   const hasResource = !!dock.layout?.expanded || !!dock.layout?.floats.length
   const global = kind === "global"
   const compact = columns.right === 0
@@ -138,7 +137,9 @@ function WorkbenchContent({ frame, dock, geometry }: {
               <SessionPanel navigation={dock} />
               <Button variant="ghost" size="icon-sm" onClick={openResource} aria-label={t("workbench.resources")} title={t("workbench.resources")} aria-pressed={showResource}><FolderOpenIcon /></Button>
             </header>
-            <ChatWorkbench visible={showChat} headerTarget={headerTarget} navigationTarget={navigationTarget} onReveal={revealChat} onNewChat={revealNewChat} />
+            <ConversationListScroller.Provider value={navigationSeat?.bindScrollerRef ?? null}>
+              <ChatWorkbench visible={showChat} headerTarget={headerTarget} navigationTarget={navigationSeat?.target ?? null} onReveal={revealChat} onNewChat={revealNewChat} />
+            </ConversationListScroller.Provider>
           </section>)
   const resource = (<section aria-label={t("workbench.resources")} data-slot="resource-workbench" onPointerDownCapture={() => setCompactChat(null)} onFocusCapture={() => setCompactChat(null)} className={cn(
             "relative min-h-0 min-w-0 flex-col overflow-hidden bg-background",
@@ -178,7 +179,7 @@ function WorkbenchContent({ frame, dock, geometry }: {
             </div>
           </section>)
   return <DockActions.Provider value={actions}><NewSessionAction.Provider value={newSessionAction}><FrameSeats.Provider value={{ sidebar: (geometry: SidebarGeometry) =>
-    <Suspense fallback={null}><DshSidebar {...geometry} toggleSidebar={frame.toggleSidebar} startSession={() => newSessionAction.current?.()}>{conversationSlot}</DshSidebar></Suspense>, main: <>{chat}{global && resource}</>, rightbar: global || !hasResource ? null : resource, fullscreen: resourceFocused, visible: showResource && !global }}>
+    <Suspense fallback={null}><DshSidebar {...geometry} onNavigationSeat={setNavigationSeat} toggleSidebar={frame.toggleSidebar} startSession={() => newSessionAction.current?.()} /></Suspense>, main: <>{chat}{global && resource}</>, rightbar: global || !hasResource ? null : resource, fullscreen: resourceFocused, visible: showResource && !global }}>
     <div data-slot="dsh-workbench" className="isolate h-full min-h-0 w-full min-w-0">{frame.root}</div>
   </FrameSeats.Provider></NewSessionAction.Provider></DockActions.Provider>
 }
