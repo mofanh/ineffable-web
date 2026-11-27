@@ -55,7 +55,7 @@ export const ConversationStatisticsDock = memo(function ConversationStatisticsDo
     ? reportedCache : null
   const cacheHit = cache && cache.input_tokens > 0 ? cachePercent(cache.read_tokens, cache.input_tokens, locale) : null
   const context = statistics.context
-  const contextInput = context && Number.isSafeInteger(context.input_tokens) && context.input_tokens > 0
+  const contextInput = context && Number.isSafeInteger(context.input_tokens) && context.input_tokens >= 0
     ? context.input_tokens : null
   const windowTokens = context?.window_tokens
   const capacity = typeof windowTokens === "number" && Number.isSafeInteger(windowTokens) && windowTokens > 0

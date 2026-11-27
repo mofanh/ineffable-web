@@ -386,7 +386,9 @@ try {
   await contextDetails.getByText("2,501", { exact: true }).waitFor()
   await contextDetails.getByText("Unrecorded", { exact: true }).waitFor()
   delete statistics.cache
+  statistics.context = { input_tokens: 0, window_tokens: 240_000 }
   await page.reload()
+  await stats.getByRole("button", { name: "Context occupancy 0%", exact: true }).waitFor()
   await stats.getByRole("button", { name: "Conversation usage 25.4K tok", exact: true }).click()
   await usageDetails.getByText("No cache-read counts are recorded.", { exact: true }).waitFor()
   statistics.cache = { read_tokens: 0, input_tokens: 0, partial: true }
