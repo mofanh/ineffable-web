@@ -4320,6 +4320,8 @@ export function GatewayChatSidebar({
                 accessToken={accessToken} conversation={currentConversationId} inspect={canInspectRun} selectedRun={inspectedRun?.runId}
                 selectRun={id => setInspectedRun(id ? { conversationId: currentConversationId, runId: id } : null)}
                 returnTo={key => {
+                  if (currentConversationIdRef.current !== currentConversationId) return
+                  pendingScrollRestoreRef.current = null
                   const viewport = scrollViewportRef.current
                   if (viewport && viewport.scrollHeight > viewport.clientHeight) handleViewportScrollIntent("up")
                   pendingJump.current = { conversation: currentConversationId, key, selection: getConversationSelectionIdentity() }
