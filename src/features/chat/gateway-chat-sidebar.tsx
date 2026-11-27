@@ -375,7 +375,16 @@ export function GatewayChatSidebar({
   const attachmentWorkspace = workspaces.find(space => space.workspace_type === "personal") ?? null
 
   const [newDraftGeneration, setNewDraftGeneration] = React.useState(0)
-  const draftWorkingDirectory = React.useRef<{ sessionId: string | null; directory: ConversationWorkingDirectory } | null>(null)
+  const draftWorkingDirectory = React.useRef<{
+    sessionId: string | null
+    selectionVersion: number
+    directoryId: string
+  } | null>(null)
+  const readDraftDirectory = React.useCallback(() => {
+    const draft = draftWorkingDirectory.current
+    const identity = getConversationSelectionIdentity()
+    return draft && draft.sessionId === identity.sessionId && draft.selectionVersion === identity.version ? draft.directoryId : null
+  }, [getConversationSelectionIdentity])
   const [composerDomHandoff, setComposerDomHandoff] = React.useState<{ conversationId: string; identity: string } | null>(null)
   const reservedDraft = React.useRef<{
     key: string; conversation: Promise<{ id: string }>; input?: { key: string; id: string }
@@ -1238,8 +1247,10 @@ export function GatewayChatSidebar({
       currentConversationId
     )
     setSelectedModelProfileId(cachedSelection.modelProfileId)
-    setSelectedSandboxEnvironmentId(cachedSelection.sandboxEnvironmentId)
-  }, [currentConversationId])
+    if (currentConversationId || !readDraftDirectory()) {
+      setSelectedSandboxEnvironmentId(cachedSelection.sandboxEnvironmentId)
+    }
+  }, [currentConversationId, currentSessionId, readDraftDirectory])
 
   const loadModelCatalog = React.useCallback(
     () => listModelProfiles(accessToken ?? ""), [accessToken]
@@ -1379,13 +1390,13 @@ export function GatewayChatSidebar({
     void getConversationPreferences(accessToken).then(({ defaults_json: defaults }) => {
       if (cancelled || currentConversationIdRef.current !== conversationId || runtimePreferenceRevisionRef.current !== revision) return
       if (defaults.model_profile_id) setSelectedModelProfileId(defaults.model_profile_id)
-      if (Object.hasOwn(defaults, "sandbox") && (conversationId || draftWorkingDirectory.current?.sessionId !== currentSessionId)) {
+      if (Object.hasOwn(defaults, "sandbox") && (conversationId || !readDraftDirectory())) {
         setSelectedSandboxEnvironmentId(defaults.sandbox?.environment_id ?? "")
       }
       if (defaults.capability_exposure && !capabilityExposureDraftDirtyRef.current) setCapabilityExposureSelection(defaults.capability_exposure)
     }).catch(() => { /* Existing catalog and explicit choices remain usable. */ })
     return () => { cancelled = true }
-  }, [accessToken, currentConversationId, currentSessionId, selectedConversation?.last_message_at])
+  }, [accessToken, currentConversationId, readDraftDirectory, selectedConversation?.last_message_at])
 
   const selectedLiveRun = React.useMemo(
     () => getLiveConversationRun(selectedConversation),
@@ -3306,8 +3317,7 @@ export function GatewayChatSidebar({
   async function startNewChat(directory?: ConversationWorkingDirectory | null) {
     const identity = getConversationSelectionIdentity()
     const preferredDirectory = directory === undefined
-      ? workingDirectories.find(item => item.id === selectedConversation?.working_directory_id) ??
-        (draftWorkingDirectory.current?.sessionId === identity.sessionId ? draftWorkingDirectory.current?.directory : null)
+      ? workingDirectories.find(item => item.id === (selectedConversation?.working_directory_id ?? readDraftDirectory()))
       : directory
     const result = onNewChat?.()
     if (result instanceof Promise ? await result === false : result === false) return
@@ -3329,7 +3339,8 @@ export function GatewayChatSidebar({
     updateStreamStatus("idle")
     clearConversation()
     if (preferredDirectory) {
-      draftWorkingDirectory.current = { sessionId: identity.sessionId, directory: preferredDirectory }
+      draftWorkingDirectory.current = { sessionId: identity.sessionId,
+        selectionVersion: getConversationSelectionIdentity().version, directoryId: preferredDirectory.id }
       runtimePreferenceRevisionRef.current += 1
       setSelectedSandboxEnvironmentId(preferredDirectory.environment_id)
     }
@@ -3674,8 +3685,8 @@ export function GatewayChatSidebar({
     if (!targetConversationId) {
       const key = JSON.stringify([currentSessionId, resourceDraft.draft ?? newDraftGeneration])
       if (reservedDraft.current?.key !== key) {
-        const workingDirectoryId = draftWorkingDirectory.current?.sessionId === currentSessionId
-          ? draftWorkingDirectory.current?.directory.id : undefined
+        const draftDirectory = readDraftDirectory()
+        const workingDirectoryId = workingDirectories.find(directory => directory.id === draftDirectory)?.id
         reservedDraft.current = { key,
           conversation: createConversation(buildConversationTitle(content), { select: false, workingDirectoryId }) }
       }

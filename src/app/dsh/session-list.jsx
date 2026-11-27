@@ -40,6 +40,12 @@ export function DshSessionList(props) {
   return <SessionList key={currentSessionId + ":" + currentUser?.id} {...props} session={currentSessionId} token={accessToken} owner={currentUser?.id} />
 }
 
+function readToggleAction(item) {
+  if (!item?.runId || item.epoch == null || item.archived ||
+      !["completed", "failed", "cancelled"].includes(item.runStatus)) return null
+  return item.runtimeStatus === "failed" || item.runtimeStatus === "completed_unread" ? "read" : "unread"
+}
+
 function SessionList({ items, selected, onSelect, onStartDirectory, onRefresh, token, session, owner }) {
   const { t, i18n } = useTranslation()
   const { key: locationKey, pathname } = useLocation()
@@ -196,7 +202,7 @@ function SessionList({ items, selected, onSelect, onStartDirectory, onRefresh, t
   }
 
   const target = menu?.item
-  const targetUnread = target?.runtimeStatus === "failed" || target?.runtimeStatus === "completed_unread"
+  const readToggle = readToggleAction(target)
   const directory = menu?.directory
   const defaultDirectory = t("sidebarDirectory.default")
   const folderActions = directory ? [
@@ -208,8 +214,8 @@ function SessionList({ items, selected, onSelect, onStartDirectory, onRefresh, t
   const actions = target ? [
     !target.archived && { id: "pin", label: labels(target.pinned ? "menu.unpinSession" : "menu.pinSession"), icon: target.pinned ? <IconPinFillRegular /> : <IconPinOutlineRegular /> },
     !target.archived && { id: "rename", label: labels("rename"), icon: <IconEditOutlineRegular />, shortcut: sidebarShortcut("session.rename") },
-    !target.archived && (targetUnread || target.runStatus === "completed" || target.runStatus === "failed") && target.runId && target.epoch != null &&
-      (targetUnread ? { id: "read", label: labels("menu.markRead"), icon: <IconMailReadOutlineRegular />, shortcut: sidebarShortcut("session.toggleRead") }
+    readToggle &&
+      (readToggle === "read" ? { id: "read", label: labels("menu.markRead"), icon: <IconMailReadOutlineRegular />, shortcut: sidebarShortcut("session.toggleRead") }
         : { id: "unread", label: labels("menu.markUnread"), icon: <IconMailUnreadOutlineRegular />, shortcut: sidebarShortcut("session.toggleRead") }),
     target.hasHistory && { id: "fork", label: labels("menu.fork"), icon: <IconBranchOutlineRegular />, shortcut: sidebarShortcut("session.fork") },
     workingDirectories.length > 0 && { id: "move", label: t("sidebarDirectory.move"), icon: <IconFolderOpenRegular />,
@@ -228,16 +234,14 @@ function SessionList({ items, selected, onSelect, onStartDirectory, onRefresh, t
     if (!current || current.archived) return
     const command = matchSidebarShortcut(event, ["session.rename", "session.archive", "session.toggleRead", "session.fork"])
     if (!command) return
-    if (command === "session.toggleRead" && (!current.runId || current.epoch == null ||
-        (current.runStatus !== "completed" && current.runStatus !== "failed"))) return
+    const readToggle = readToggleAction(current)
+    if (command === "session.toggleRead" && !readToggle) return
     if (command === "session.fork" && !current.hasHistory) return
     event.preventDefault()
     if (command === "session.rename") void runAction("rename", current)
     else if (command === "session.archive") void runAction("archive", current)
     else if (command === "session.fork") void runAction("fork", current)
-    else if (command === "session.toggleRead") {
-      void runAction(current.runtimeStatus === "failed" || current.runtimeStatus === "completed_unread" ? "read" : "unread", current)
-    }
+    else if (command === "session.toggleRead") void runAction(readToggle, current)
   })
   const onNavigationCommand = useEffectEvent(event => {
     if (!token || event.detail?.session !== session) return

@@ -24,12 +24,15 @@ export function sidebarShortcut(id) {
 }
 
 export function matchSidebarShortcut(event, allowed) {
-  if (event.defaultPrevented || event.repeat || event.isComposing || event.keyCode === 229 ||
-      document.querySelector('[role="dialog"][aria-modal="true"]:not([data-shortcut-modal="sidebar"])')) return null
+  if (event.defaultPrevented || event.repeat || event.isComposing || event.keyCode === 229) return null
   const mac = usesMeta()
   if (event.metaKey !== mac || event.ctrlKey === mac) return null
-  return allowed.find(id => {
+  const command = allowed.find(id => {
     const [key, modifier] = commands[id]
     return event.code === "Key" + key && event.shiftKey === (modifier === "shift") && event.altKey === (modifier === "alt")
-  }) ?? null
+  })
+  if (!command) return null
+  const overlays = document.querySelectorAll('[role="dialog"][aria-modal="true"], [role="dialog"][data-state="open"], [role="alertdialog"], [role="menu"]')
+  if (Array.from(overlays).some(element => element.dataset.shortcutModal !== "sidebar" && element.getClientRects().length > 0)) return null
+  return command
 }

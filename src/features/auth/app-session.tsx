@@ -44,6 +44,18 @@ import {
 
 export type SessionStatus = "loading" | "authenticated" | "unauthenticated"
 const CONVERSATION_LIST_PAGE = 100
+type ConversationPageLink = { offset: number; cursor?: string }
+
+function nextConversationPage(response: Awaited<ReturnType<typeof listConversations>>, offset: number): ConversationPageLink | null {
+  const count = response.conversations.length
+  if (!(response.has_more ?? count >= CONVERSATION_LIST_PAGE) || count === 0) return null
+  return { offset: offset + count, cursor: response.next_cursor ?? undefined }
+}
+
+function appendUnlistedConversations(current: Conversation[], additional: Conversation[]) {
+  const known = new Set(current.map(item => item.id))
+  return [...current, ...additional.filter(item => !known.has(item.id))]
+}
 
 type AuthSessionContextValue = {
   status: SessionStatus
@@ -206,7 +218,8 @@ export function AppSessionProvider({
   const [conversations, setConversations] = React.useState<Conversation[]>([])
   const [workingDirectories, setWorkingDirectories] = React.useState<ConversationWorkingDirectory[]>([])
   const [hasMoreConversations, setHasMoreConversations] = React.useState(false)
-  const conversationListLimit = React.useRef(CONVERSATION_LIST_PAGE)
+  const nextConversationPageRef = React.useRef<ConversationPageLink | null>(null)
+  const hasLoadedEarlierConversations = React.useRef(false)
   const loadMoreRequest = React.useRef<Promise<void> | null>(null)
   const [manualUnread, setManualUnread] = React.useState<{ key: string; selectionVersion: number } | null>(null)
   const [selection, setSelection] = React.useState(() => ({
@@ -259,7 +272,8 @@ export function AppSessionProvider({
     setWorkingDirectories([])
     setManualUnread(null)
     setHasMoreConversations(false)
-    conversationListLimit.current = CONVERSATION_LIST_PAGE
+    nextConversationPageRef.current = null
+    hasLoadedEarlierConversations.current = false
     loadMoreRequest.current = null
     writeStorage(STORAGE_KEYS.workspaceId, null)
     writeStorage(STORAGE_KEYS.conversationId, null)
@@ -347,9 +361,8 @@ export function AppSessionProvider({
         return false
       }
 
-      const limit = conversationListLimit.current
       const response = await listConversations(token, {
-        limit,
+        limit: CONVERSATION_LIST_PAGE,
         offset: 0,
       })
       if (
@@ -366,20 +379,28 @@ export function AppSessionProvider({
 
       const selected = conversationSelectionRef.current.conversationId
       let items = response.conversations
-      const hasMore = response.has_more ?? items.length >= limit
-      if (selected && hasMore && !items.some(item => item.id === selected)) {
+      const nextPage = nextConversationPage(response, 0)
+      let inaccessible: string | null = null
+      if (selected && (nextPage || hasLoadedEarlierConversations.current) && !items.some(item => item.id === selected)) {
         try {
           const detail = await getConversation(token, selected)
           if (detail.id === selected) items = [...items, detail]
         } catch (error) {
           if (!(error instanceof ApiRequestError && (error.status === 403 || error.status === 404))) throw error
+          inaccessible = selected
         }
         if (!isCurrentSession(generation, identity) || requestId !== conversationRefreshRequestRef.current ||
             selectionVersionAtRequest !== conversationSelectionRef.current.version) return false
       }
-      setConversations(items)
+      const keepEarlier = hasLoadedEarlierConversations.current
+      setConversations(previous => keepEarlier
+        ? appendUnlistedConversations(items, previous.filter(item => item.id !== inaccessible))
+        : items)
       setWorkingDirectories(response.working_directories ?? [])
-      setHasMoreConversations(hasMore)
+      if (!keepEarlier && !loadMoreRequest.current) {
+        nextConversationPageRef.current = nextPage
+        setHasMoreConversations(nextPage !== null)
+      }
       const nextId = reconcileConversationSelection({
         currentConversationId: conversationSelectionRef.current.conversationId,
         availableConversationIds: items.map(
@@ -698,18 +719,26 @@ export function AppSessionProvider({
   )
   const loadMoreConversations = React.useCallback(async () => {
     if (loadMoreRequest.current) return loadMoreRequest.current
-    const previousLimit = conversationListLimit.current
+    const page = nextConversationPageRef.current
+    if (!accessToken || !page) return
     const generation = sessionGenerationRef.current
-    conversationListLimit.current += CONVERSATION_LIST_PAGE
-    const request = refreshConversationList().catch(error => {
-      if (generation === sessionGenerationRef.current) conversationListLimit.current = previousLimit
-      throw error
+    const identity = sessionIdentityRef.current
+    const request = listConversations(accessToken, {
+      limit: CONVERSATION_LIST_PAGE,
+      cursor: page.cursor,
+      offset: page.cursor ? undefined : page.offset,
+    }).then(response => {
+      if (!isCurrentSession(generation, identity) || nextConversationPageRef.current !== page) return
+      hasLoadedEarlierConversations.current = true
+      nextConversationPageRef.current = nextConversationPage(response, page.offset)
+      setHasMoreConversations(nextConversationPageRef.current !== null)
+      setConversations(items => appendUnlistedConversations(items, response.conversations))
     })
     loadMoreRequest.current = request
     try { await request } finally {
       if (loadMoreRequest.current === request) loadMoreRequest.current = null
     }
-  }, [refreshConversationList])
+  }, [accessToken, isCurrentSession])
 
   const authValue = React.useMemo<AuthSessionContextValue>(
     () => ({

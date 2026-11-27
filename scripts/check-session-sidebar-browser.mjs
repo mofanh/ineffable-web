@@ -199,6 +199,11 @@ try {
   await betaRow().getByText(beta.title, { exact: true }).dblclick()
   await page.getByRole("dialog").waitFor()
   assert.equal(new URL(page.url()).pathname,"/chat/alpha","renaming a background title keeps the current conversation")
+  const platformShortcut = await page.evaluate(() => /Mac|iPhone|iPad/.test(navigator.platform) ? "Meta" : "Control")
+  await page.keyboard.press(platformShortcut + "+Alt+N")
+  await page.keyboard.press(platformShortcut + "+Alt+A")
+  assert.equal(new URL(page.url()).pathname, "/chat/alpha", "an open modal owns the shortcut context")
+  assert.equal(alpha.status, "active")
   await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click()
   await betaRow().hover()
   await betaRow().getByRole("button", { name: "Pin session", exact: true }).waitFor()
@@ -322,14 +327,34 @@ try {
     return order.indexOf("session:beta") > order.indexOf("session:alpha")
   })
   assert.deepEqual(await page.evaluate(() => window.sidebarMotion), beforeReduced, "reduced motion skips search and list animations")
+  const cancelled = { id: "cancelled", title: "Cancelled chat", status: "active",
+    current_run: { id: "cancelled-run", status: "cancelled", execution_epoch: 6, version: 7 },
+    read_run_id: "cancelled-run", read_execution_epoch: 6 }
+  list.push(cancelled)
+  all.push(cancelled)
+  await page.goto(root + "/chat/cancelled")
+  const cancelledRow = item(cancelled.title)
+  await cancelledRow.click({ button: "right" })
+  await page.getByRole("menuitem", { name: "Mark as unread", exact: true }).waitFor()
+  await page.keyboard.press("Escape")
+  await page.getByRole("menu").waitFor({ state: "hidden" })
+  await cancelledRow.focus()
+  await Promise.all([
+    page.waitForResponse(response => response.url().endsWith("/cancelled/sidebar") && response.request().postDataJSON().action === "unread"),
+    page.keyboard.press(platformShortcut + "+Shift+U"),
+  ])
+  assert.deepEqual(updates.at(-1), ["cancelled", { action: "unread", run_id: "cancelled-run", execution_epoch: 6 }])
 
   const long = await browser.newPage({ viewport: { width: 1280, height: 660 } })
   await installShellFixture(long, false)
   const conversations = Array.from({ length: 60 }, (_, i) => ({ id: "chat-" + i, title: "Conversation " + i, status: "active" }))
   const older = { id: "earlier", title: "Earlier conversation", status: "active" }
   await long.route("**/gateway/v1/conversations/list*", route => {
-    const expanded = Number(new URL(route.request().url()).searchParams.get("limit")) > 100
-    return route.fulfill({ json: { conversations: expanded ? [...conversations, older] : conversations, has_more: !expanded } })
+    const query = new URL(route.request().url()).searchParams
+    assert.equal(query.get("limit"), "100")
+    const expanded = query.get("cursor") === "previous-page"
+    return route.fulfill({ json: { conversations: expanded ? [older] : conversations, has_more: !expanded,
+      next_cursor: expanded ? null : "previous-page" } })
   })
   await long.route("**/gateway/v1/conversations/search", route => route.fulfill({ json: { matches: [], next_cursor: null } }))
   await long.goto(root + "/chat/new")
@@ -365,10 +390,15 @@ try {
   await olderButton.click()
   await olderButton.waitFor({ state: "hidden" })
   await longNav.getByRole("button", { name: "Show 56 more sessions", exact: true }).waitFor()
+  await longNav.getByRole("button", { name: "View options" }).click()
+  await Promise.all([long.waitForResponse(response => response.url().endsWith("?limit=100&offset=0")),
+    long.getByRole("menuitem", { name: "Refresh", exact: true }).click()])
+  await longNav.getByRole("button", { name: "Show 56 more sessions", exact: true }).waitFor()
   await long.close()
 
   const grouped = await browser.newPage({ viewport: { width: 1280, height: 850 } })
   const directoryFixture = await installShellFixture(grouped, false)
+  await grouped.addInitScript(() => localStorage.setItem("ineffable.chat.sandbox.new", "recent"))
   const rootDirectory = { id: "root", environment_id: "machine", path: ".", title: "Home machine" }
   const projectDirectory = { id: "project", environment_id: "machine", path: "project", title: "Project directory" }
   const directories = [rootDirectory, projectDirectory]
@@ -379,9 +409,25 @@ try {
   await grouped.route("**/gateway/v1/conversations/list*", route =>
     route.fulfill({ json: { conversations: directoryConversations, working_directories: directories } }))
   await grouped.route("**/gateway/v1/sandbox/environments*", route => route.fulfill({ json: {
-    environments: [{ environment_id: "machine", provider_id: "provider", status: "ready", environment_type: "local" }],
-    providers: [{ provider_id: "provider", display_name: "Home machine", status: "online" }],
+    environments: [
+      { environment_id: "machine", provider_id: "provider", status: "ready", environment_type: "local" },
+      { environment_id: "recent", provider_id: "recent-provider", status: "ready", environment_type: "local" },
+    ],
+    providers: [
+      { provider_id: "provider", display_name: "Home machine", status: "online" },
+      { provider_id: "recent-provider", display_name: "Recent machine", status: "online" },
+    ],
   } }))
+  await grouped.route("**/gateway/v1/conversations/preferences", route => route.fulfill({ json: {
+    timezone: "UTC", version: 1, defaults_json: { model_profile_id: "model", sandbox: { environment_id: "recent" } },
+  } }))
+  await grouped.route("**/gateway/v1/conversations/get*", route => {
+    const id = new URL(route.request().url()).searchParams.get("conversation_id")
+    return route.fulfill({ json: directoryConversations.find(item => item.id === id) })
+  })
+  await grouped.route("**/gateway/v1/conversations/messages*", route => route.fulfill({ json: { messages: [], page: { has_older: false } } }))
+  await grouped.route("**/gateway/v1/conversations/events*", route => route.fulfill({ json: { events: [], next_seq: 0 } }))
+  await grouped.route("**/gateway/v1/conversations/*/pending-inputs*", route => route.fulfill({ json: { pending_inputs: [] } }))
   const paths = new Map()
   await grouped.route("**/gateway/v1/sandbox/execution-requests/file", route => {
     const { environment_id, operation } = route.request().postDataJSON()
@@ -463,6 +509,26 @@ try {
   await grouped.getByRole("menuitem", { name: "Remove working directory" }).click()
   await grouped.getByRole("dialog", { name: "Remove working directory" }).getByRole("button", { name: "Remove working directory" }).click()
   await folder("Source directory").waitFor({ state: "detached" })
+  await firstRow.click()
+  await grouped.waitForURL(root + "/chat/project-chat")
+  await folder("Project directory").hover()
+  await groups.getByRole("button", { name: "New session in Project directory", exact: true }).click()
+  await grouped.waitForURL(root + "/chat/new")
+  await grouped.route("**/gateway/v1/conversations/create", route => {
+    const request = route.request().postDataJSON()
+    assert.equal(request.working_directory_id, "project")
+    const created = { ...request, id: "directory-draft", status: "active" }
+    directoryConversations.push(created)
+    return route.fulfill({ json: created })
+  })
+  await grouped.route("**/gateway/v1/conversations/send", route => route.fulfill({ status: 409, json: { error: "fixture send ended" } }))
+  const sent = grouped.waitForRequest(request => request.url().endsWith("/conversations/send"))
+  const composer = grouped.locator('[data-slot="conversation-workbench"] textarea, [data-slot="dsh-workbench"] textarea').first()
+  await composer.fill("Send a task to the working directory")
+  await composer.press("Enter")
+  const request = (await sent).postDataJSON()
+  assert.equal(request.conversation_id, "directory-draft")
+  assert.equal(request.sandbox.environment_id, "machine", "the selected directory wins over the recent and preferred Sandbox defaults")
   assert.deepEqual(directoryFixture.errors, [])
   await grouped.close()
 
