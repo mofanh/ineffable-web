@@ -30,6 +30,11 @@ try {
     await page.route("**/gateway/v1/conversations/get*", route => route.fulfill({ json: conversations.find(item => item.id === new URL(route.request().url()).searchParams.get("conversation_id")) }))
     await page.route("**/gateway/v1/conversations/*/pending-inputs*", route => route.fulfill({ json: { pending_inputs: [] } }))
     await page.route("**/gateway/v1/conversations/messages*", route => route.fulfill({ json: { messages: [], page: { has_older: false, before: null } } }))
+    await page.route("**/gateway/v1/conversations/events?*", route => {
+      const id = new URL(route.request().url()).searchParams.get("conversation_id")
+      if (route.request().method() !== "GET" || !conversations.some(item => item.id === id)) return route.fallback()
+      return route.fulfill({ json: { events: [], next_seq: null } })
+    })
     await page.route("**/gateway/v1/conversations/run-observations/access*", route => route.fulfill({ json: { allowed: false } }))
     await page.route("**/gateway/v1/plugins/agent-evolution?*", route => route.fulfill({ json: {
       conversation_id: new URL(route.request().url()).searchParams.get("conversation_id"),
@@ -65,8 +70,9 @@ try {
     const searchButton = nav.getByRole("button", { name: zh ? "搜索历史对话…" : "Search conversations…" })
     await searchButton.click()
     const search = nav.getByRole("searchbox")
-    await search.fill("Beta")
+    await search.fill("B")
     assert.equal(await nav.getByRole("treeitem").count(), 1)
+    assert.ok(await nav.getByRole("treeitem").getByText("Beta task", { exact: true }).isVisible())
     await search.press("Escape")
     await searchButton.waitFor()
     await page.waitForFunction(button => document.activeElement === button, await searchButton.elementHandle())

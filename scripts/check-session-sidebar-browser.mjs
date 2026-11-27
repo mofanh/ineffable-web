@@ -62,8 +62,10 @@ async function checkScrollHandoff(page, nav) {
   const last = await scroller.getByRole("treeitem").last().boundingBox()
   const list = await scroller.boundingBox()
   const viewport = await page.locator("[data-sidebar-scrollport]").boundingBox()
+  const visibleTop = Math.max(list.y, viewport.y)
   const visibleBottom = Math.min(list.y + list.height, viewport.y + viewport.height)
-  assert.ok(last && last.y + last.height <= visibleBottom + 1, "the last conversation fits in the visible scroller")
+  assert.ok(last && last.y >= visibleTop - 1 && last.y + last.height <= visibleBottom + 1,
+    "the last conversation fits in the visible scroller")
   await page.mouse.wheel(0, -60)
   await page.waitForFunction(inner => document.querySelector("[data-sidebar-list-area]").scrollTop < inner, docked.innerLimit)
   assert.ok(Math.abs((await measures()).outer - docked.outerLimit) < 2, "scrolling back moves the rows before the toolbar")

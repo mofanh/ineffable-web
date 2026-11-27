@@ -15,7 +15,6 @@ export function SessionSearchHeader({ title, labels, expanded, onExpand, onClose
   const searchLabel = t("chat.header.search")
   const optionsLabel = labels("viewOptions.label")
   const field = useRef(null)
-  const button = useRef(null)
   const search = useRef(null)
   useLayoutEffect(() => {
     if (expanded) field.current?.focus({ preventScroll: true })
@@ -30,7 +29,7 @@ export function SessionSearchHeader({ title, labels, expanded, onExpand, onClose
   }, [expanded, query, onClose])
   function dismiss() {
     onClose()
-    button.current?.focus({ preventScroll: true })
+    search.current?.querySelector("button[aria-expanded]")?.focus({ preventScroll: true })
   }
   return <div className={clsx(section.sectionHeader, section.searchSpacingMotion)} data-sidebar-workspace-header="">
     <span className={clsx(section.sectionLabel, section.wide, expanded && section.sectionLabelHidden)} aria-hidden={expanded}>{title}</span>
@@ -42,7 +41,7 @@ export function SessionSearchHeader({ title, labels, expanded, onExpand, onClose
         }
       }}>
         <Tooltip label={searchLabel} side="bottom" delayMs={500} disabled={expanded} portal>
-          <button type="button" ref={button} className={section.searchButton} aria-label={searchLabel} aria-expanded={expanded}
+          <button type="button" className={section.searchButton} aria-label={searchLabel} aria-expanded={expanded}
             onClick={() => { if (expanded) field.current?.focus({ preventScroll: true }); else onExpand() }}>
             <IconSearchOutlineRegular size={expanded ? 11 : 14} />
           </button>
