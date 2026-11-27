@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import ts from "typescript"
 import { ConversationPageLoader } from "../src/features/chat/model/conversation-page-loader.ts"
+import { transcriptRunKey } from "../src/features/chat/model/use-sidebar-read-receipt.ts"
 const deferred = () => { let resolve, reject; const promise = new Promise((a, b) => { resolve = a; reject = b }); return { promise, resolve, reject } }
 const loader = new ConversationPageLoader()
 let calls = 0
@@ -55,12 +56,13 @@ assert.deepEqual({ messages, details }, { messages: 1, details: 1 })
 // A handoff barrier must own the snapshot used by later ordinary projections.
 const beforeTerminal = deferred(), afterTerminal = deferred()
 let pageReads = 0, visibleEntries = [{ id: "old" }]
+const hydratedRuns = []
 const projectionScope = {
   ...scope, latestPageLoader: new ConversationPageLoader(),
   messageProjectionRequestRef: { current: 0 },
   historyFailureNotifiedRef: { current: null },
   getConversationMessages: () => (++pageReads === 1 ? beforeTerminal.promise : afterTerminal.promise),
-  getConversation: async () => ({}),
+  getConversation: async () => ({ id: "a", current_run: { id: "run", execution_epoch: pageReads } }),
   notifyWorkspaceOutputMessages() {}, observedWorkspaceChanges: new Set(),
   mapConversationMessagesToEntries: messages => messages,
   findLatestConversationRuntimeSelection: () => null,
@@ -75,6 +77,7 @@ const projectionScope = {
   reduceCurrentTimeline: (_current, action) => action.entries,
   displayedConversationIdRef: { current: "a" }, setDisplayedConversationId() {},
   setHydratedConversationId() {}, setOlderMessagesError() {},
+  transcriptRunKey, setHydratedTranscriptRun: key => hydratedRuns.push(key),
 }
 const sync = callback("syncLatestConversationMessagesPage", projectionScope)
 const initial = sync("a", null, "coalesce"), terminal = sync("a", { runId: "run", messageSeqEnd: 2 }), ordinary = sync("a", null, "coalesce")
@@ -84,6 +87,7 @@ for (let i = 0; i < 5; i++) await Promise.resolve()
 assert.equal(pageReads, 2)
 afterTerminal.resolve({ messages: [{ id: "canonical" }], next_seq: 2 })
 assert.equal(await terminal, true); await ordinary
+assert.deepEqual(hydratedRuns, ["a/run/2"], "only the projected page supplies evidence for acknowledging its execution epoch")
 assert.deepEqual(visibleEntries, [{ id: "canonical" }], "confirmed terminal data must reach the latest projection")
 
 // All explicit post-transition refreshes require a new snapshot, even without
