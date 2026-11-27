@@ -79,6 +79,7 @@ const projectionScope = {
   findLatestConversationRuntimeSelection: () => null,
   hasCanonicalAssistantHandoff: entries => entries.some(entry => entry.id === "canonical"),
   setConversationLastSeq() {},
+  setStatisticsSnapshot() {},
   shouldApplyConversationProjection: ({ conversationId, selectedConversationId, requestId, latestRequestId }) => conversationId === selectedConversationId && requestId === latestRequestId,
   capabilityExposureSelectionRef: { current: null }, setCapabilityExposureSelection() {}, setCapabilityExposurePolicy() {},
   capabilityExposureConfirmedRef: { current: null }, capabilityExposureConfirmedRevisionRef: { current: 0 },
@@ -101,6 +102,37 @@ afterTerminal.resolve({ messages: [canonicalMessage], next_seq: 2 })
 assert.equal(await terminal, true); await ordinary
 assert.deepEqual(hydratedRuns, ["a/run/2"], "only the projected page supplies evidence for acknowledging its execution epoch")
 assert.deepEqual(visibleEntries, [{ ...canonicalMessage, eventCoverage: 2 }], "confirmed terminal data must reach the latest projection")
+
+const abandonedPage = deferred()
+let selectionReads = 0
+const appliedWatermarks = [], appliedStatistics = []
+const selectionScope = {
+  ...projectionScope,
+  latestPageLoader: new ConversationPageLoader(),
+  currentConversationIdRef: { current: "a" },
+  messageProjectionRequestRef: { current: 0 },
+  sendViewRef: { current: { session: "fixture", generation: 0 } },
+  getConversationMessages: () => ++selectionReads === 1 ? abandonedPage.promise : Promise.resolve({
+    messages: [{ id: "current" }], next_seq: 10,
+  }),
+  getConversation: async () => ({ id: "a", statistics: { steps: selectionReads } }),
+  setConversationLastSeq: (_conversation, seq) => { appliedWatermarks.push(seq) },
+  setStatisticsSnapshot: snapshot => { appliedStatistics.push(snapshot.data.steps) },
+}
+const syncSelection = callback("syncLatestConversationMessagesPage", selectionScope)
+const abandoned = syncSelection("a", null, "coalesce")
+selectionScope.currentConversationIdRef.current = "b"
+selectionScope.sendViewRef.current.generation++
+selectionScope.currentConversationIdRef.current = "a"
+selectionScope.sendViewRef.current.generation++
+const selected = syncSelection("a", null, "coalesce")
+assert.equal(selectionReads, 2, "reselecting a conversation can load without waiting for its abandoned read")
+await selected
+abandonedPage.resolve({ messages: [{ id: "not-displayed" }], next_seq: 20 })
+await abandoned
+assert.deepEqual(visibleEntries, [{ id: "current" }])
+assert.deepEqual(appliedStatistics, [2])
+assert.deepEqual(appliedWatermarks, [10], "a discarded read must not acknowledge events it never projected")
 
 // All explicit post-transition refreshes require a new snapshot, even without
 // a terminal watermark (AwaitingHuman, failure, resume, queue mutations).
@@ -137,4 +169,4 @@ canonicalQuestion.resolve({ messages: [{ id: "question" }], next_seq: 4 })
 await awaitingRefresh
 assert.deepEqual(visibleEntries, [{ id: "question" }])
 
-console.log("Request efficiency checks passed: production callbacks, handoff freshness, auth isolation and retry")
+console.log("Request efficiency checks passed: production callbacks, handoff freshness, stale coverage, auth isolation and retry")

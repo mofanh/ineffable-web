@@ -49,7 +49,6 @@ import type { AgentUserInputResponse } from "@/features/chat/components/agent-to
 import { cn } from "@/lib/utils"
 import type { ConversationTokenReading } from "@/lib/api/api-client"
 import { RunUsageReading } from "./conversation-statistics"
-import "./chat-conversation-presentation.css"
 
 const EMPTY_DISPLAY_NAMES: Record<string, string> = {}
 

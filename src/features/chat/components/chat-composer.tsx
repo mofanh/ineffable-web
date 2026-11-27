@@ -11,7 +11,6 @@ import type { SandboxResultDeliveryHealth } from "@/lib/api/api-client"
 import { Notice } from "@/components/app/notice"
 import { sandboxDeliveryPresentation } from "@/features/chat/model/sandbox-delivery-presentation"
 import { ComposerRunSettings } from "@/features/chat/components/composer-run-settings"
-import "./chat-conversation-presentation.css"
 import * as React from "react"
 import { useTranslation } from "react-i18next"
 

@@ -1963,7 +1963,15 @@ export function GatewayChatSidebar({
               getConversationMessages(accessToken, conversationId, {
                 limit: CONVERSATION_MESSAGES_PAGE_LIMIT,
               }),
-              getConversation(accessToken, conversationId, { includeStatistics: true }).catch(e => {const kind=normalizeAppError(e).kind;if(kind==="forbidden" || kind==="not_found")window.dispatchEvent(new CustomEvent("ineffable:conversation-denied",{detail:{session,conversation:conversationId}}));return null}),
+              getConversation(accessToken, conversationId, { includeStatistics: true }).catch(error => {
+                const { kind } = normalizeAppError(error)
+                const current = sendViewRef.current
+                if ((kind === "forbidden" || kind === "not_found") && current.session === session &&
+                  current.generation === viewGeneration && current.conversation === conversationId) {
+                  window.dispatchEvent(new CustomEvent("ineffable:conversation-denied", { detail: { session, conversation: conversationId } }))
+                }
+                return null
+              }),
             ])
             return [messages, detail, exposureSnapshot]
           },
@@ -1979,7 +1987,6 @@ export function GatewayChatSidebar({
         const handoffConfirmed = handoff
           ? hasCanonicalAssistantHandoff(latestEntries, handoff)
           : true
-        setConversationLastSeq(conversationId, response.next_seq ?? 0)
         if (
           !shouldApplyConversationProjection({
             conversationId,
@@ -2055,6 +2062,8 @@ export function GatewayChatSidebar({
             handoff,
           })
         })
+        // Only the accepted timeline page can acknowledge its event coverage.
+        setConversationLastSeq(conversationId, response.next_seq ?? 0)
         displayedConversationIdRef.current = conversationId
         setDisplayedConversationId(conversationId)
         if (shouldReplaceTranscript) {

@@ -5,7 +5,6 @@ import { cn } from "@/lib/utils"
 import type { AssistantProcessGroup } from "../model/assistant-process"
 import { projectAgentReportTurns } from "../model/agent-report-turns"
 import type { ChatEntry } from "../gateway-chat-types"
-import "./chat-conversation-presentation.css"
 
 // A bounded UI preference store per mounted panel. No message bodies or business state.
 type DisclosureChoice = { expanded: boolean; autoCollapse: boolean }

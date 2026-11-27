@@ -90,6 +90,8 @@ try {
   })
   await page.addInitScript(() => {
     window.revokedImageUrls = []
+    window.deniedConversationReads = []
+    window.addEventListener("ineffable:conversation-denied", event => window.deniedConversationReads.push(event.detail.conversation))
     window.copiedMessage = ""
     Object.defineProperty(navigator, "clipboard", { value: {
       writeText: async text => { window.copiedMessage = text },
@@ -107,7 +109,7 @@ try {
     if (!heldStatisticsRequest) {
       heldStatisticsRequest = true
       await oldStatisticsResponse
-      return route.fulfill({ json: conversation })
+      return route.fulfill({ status: 404, json: { error: "conversation not found" } })
     }
     return route.fulfill({ json: { ...conversation, statistics } })
   })
@@ -124,6 +126,7 @@ try {
   const chosen = sidebar.getByRole("treeitem").filter({ hasText: conversation.title })
   const otherRow = sidebar.getByRole("treeitem").filter({ hasText: other.title })
   const stats = page.getByRole("group", { name: "Conversation statistics", exact: true })
+  const composer = page.locator('[data-slot="chat-workbench"] textarea').first()
   const firstStatisticsRead = page.waitForRequest(request => {
     const url = new URL(request.url())
     return url.pathname.endsWith("/conversations/get") && url.searchParams.get("conversation_id") === id &&
@@ -138,6 +141,7 @@ try {
     await chosen.click()
     await page.getByText("The report contains 17 lines.", { exact: true }).first().waitFor()
     await stats.getByRole("button", { name: /Execution statistics.*119 tok\/s/ }).waitFor({ timeout: 5000 })
+    await composer.fill("Keep this draft")
   } finally {
     releaseOldStatistics()
   }
@@ -151,13 +155,13 @@ try {
   await contextDetails.getByText("240,000", { exact: true }).waitFor()
   await page.keyboard.press("Escape")
   await contextDetails.waitFor({ state: "hidden" })
+  assert.deepEqual(await page.evaluate(() => window.deniedConversationReads), [], "an abandoned read cannot revoke the current resource scope")
+  assert.equal(await composer.inputValue(), "Keep this draft", "an abandoned read cannot discard the new draft")
   await page.locator('[data-chat-turn-summary]').filter({ hasText: /Completed in 4/ }).waitFor()
   assert.equal(await page.locator('[data-answer-run-usage]').count(), 1, "a completed run has one usage reading")
   assert.equal(await page.locator('[data-chat-entry-role="user"] time').getAttribute("datetime"), date)
   await page.getByRole("button", { name: "Copy message", exact: true }).click()
   assert.equal(await page.evaluate(() => window.copiedMessage), "Compare the two reports.")
-  const composer = page.locator('[data-slot="chat-workbench"] textarea').first()
-  await composer.fill("Keep this draft")
   const chatTab = page.getByRole("tab", { name: "Chat", exact: true })
   const trajectoryTab = page.getByRole("tab", { name: "Trajectory", exact: true })
   await chatTab.press("ArrowRight")

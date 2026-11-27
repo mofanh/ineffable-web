@@ -3,7 +3,6 @@ import { DatabaseIcon, GaugeIcon } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import type { ConversationTokenReading, ConversationUsageStatistics } from "@/lib/api/api-client"
-import "./chat-conversation-presentation.css"
 
 function tokens(value: number, locale: string, compact = false) {
   if (!compact || value < 1_000) return value.toLocaleString(locale)
