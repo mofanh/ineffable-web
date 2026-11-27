@@ -1,16 +1,35 @@
 import { useEffect } from "react"
-import type { Conversation } from "@/lib/api/api-client"
+import type { Conversation, ConversationMessagesResponse, ConversationRunSummary } from "@/lib/api/api-client"
 import type { SidebarAction } from "../api/conversation-sidebar"
-import type { ChatEntry } from "../gateway-chat-types"
+import { parseInputProgress } from "./input-progress"
 import { getConversationRuntimeStatus } from "./conversation-runtime-status"
 
-export function transcriptRunKey(conversation: Conversation | null) {
-  const run = conversation?.current_run
-  return conversation && run?.execution_epoch != null ? [conversation.id, run.id, run.execution_epoch].join("/") : null
+export function terminalRunKey(id: string, run: ConversationRunSummary | null | undefined) {
+  return run?.execution_epoch != null && ["completed", "failed", "cancelled"].includes(run.status)
+    ? [id, run.id, run.execution_epoch].join("/") : null
+}
+
+// next_seq is the event watermark of the message page, captured by Gateway with the canonical message bound.
+// For older runs without a lifecycle event, the read must have started after the terminal snapshot was accepted.
+export function terminalPageKey(detail: Conversation | null, page: ConversationMessagesResponse, terminalAtRequest: string | null) {
+  if (!detail?.current_run) return null
+  const run = detail.current_run
+  const key = terminalRunKey(detail.id, run)
+  if (!key) return null
+  if (run.lifecycle_seq != null && run.lifecycle_seq > 0) {
+    if ((page.next_seq ?? 0) < run.lifecycle_seq) return null
+  } else if (terminalAtRequest !== key) return null
+  const hasRunContent = page.messages.some(message => {
+    if (message.conversation_id !== detail.id || (message.role !== "user" && message.role !== "assistant")) return false
+    const progress = parseInputProgress(message.metadata_json?.input_progress)
+    if (progress?.run_id) return progress.run_id === run.id && progress.execution_epoch === run.execution_epoch
+    return message.run_id === run.id
+  })
+  return hasRunContent ? key : null
 }
 
 export function useSidebarReadReceipt(
-  conversation: Conversation | null, entries: ChatEntry[], hydratedRun: string | null, visible: boolean,
+  conversation: Conversation | null, hydratedRun: string | null, visible: boolean,
   update: (id: string, action: SidebarAction) => Promise<void>,
   refreshPage: (id: string) => Promise<boolean>,
 ) {
@@ -19,18 +38,9 @@ export function useSidebarReadReceipt(
   const id = conversation?.id
   const runId = run?.id
   const epoch = run?.execution_epoch
-  const terminalUnread = status === "failed" || status === "completed_unread"
-  const runKey = transcriptRunKey(conversation)
-  const matchingPage = hydratedRun !== null && hydratedRun === runKey
-  const showingRun = visible && terminalUnread && !!runId && entries.some(entry => {
-    // Older transcripts may lack per-input progress. Their paired detail and message page identify the viewed run.
-    if (matchingPage && (entry.role === "user" || entry.role === "assistant")) return true
-    if (entry.role !== "user" || !entry.inputProgress) return false
-    const progress = entry.inputProgress
-    return progress.run_id === runId && progress.execution_epoch === epoch &&
-      ["failed", "completed", "cancelled"].includes(progress.run_state ?? "")
-  })
-  const missingPage = visible && terminalUnread && !matchingPage && !showingRun ? runKey : null
+  const unread = visible && id && (status === "failed" || status === "completed_unread") ? terminalRunKey(id, run) : null
+  const showingRun = !!unread && hydratedRun === unread
+  const missingPage = showingRun ? null : unread
   useEffect(() => {
     if (id && missingPage) void refreshPage(id).catch(() => { /* The history loader owns its error. */ })
   }, [id, missingPage, refreshPage])

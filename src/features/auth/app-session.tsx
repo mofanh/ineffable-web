@@ -732,6 +732,7 @@ export function AppSessionProvider({
           case "restore": return { ...item, status: "active" }
         }
       }))
+      if (action.action !== "read") await refreshConversations()
     }
     // Preserve mutation order when the visible transcript and a row action both acknowledge a run.
     const request = previous ? previous.then(apply, apply) : apply()
@@ -739,7 +740,7 @@ export function AppSessionProvider({
     try { await request } finally {
       if (pendingSidebarActions.current.get(key) === request) pendingSidebarActions.current.delete(key)
     }
-  }, [accessToken])
+  }, [accessToken, refreshConversations])
 
   const renameConversation = React.useCallback(async (conversationId: string, title: string) => {
     if (!accessToken) throw new Error(i18n.t("chat.header.renameFailed"))

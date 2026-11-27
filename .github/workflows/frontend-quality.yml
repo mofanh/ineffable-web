@@ -49,6 +49,9 @@ jobs:
       - name: Shell loading and sidebar interaction
         run: npm run check:shell-performance
 
+      - name: Session sidebar interactions
+        run: npm run check:session-sidebar
+
       - name: Workbench geometry and width preferences
         run: npm run check:workbench-layout
 

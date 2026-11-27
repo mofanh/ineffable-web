@@ -8,14 +8,15 @@ const executablePath = [process.env.CHROME_PATH, "/Applications/Google Chrome.ap
 assert.ok(executablePath, "Chrome required")
 const streams = new Set()
 let mode = "approval", version = 3, epoch = 1, seq = 30, status = "awaiting_human", approved = false
-let heldStop, heldOlder, stopStarted, olderStarted
+let heldStop, heldOlder, stopStarted, olderStarted, receiptPage, releaseReceiptPage
+const seenReads = []
 let needId = "formal-need"
 const calls = []
 const need = () => ({ kind: "approval", need_id: needId, payload: { action: "FORMAL_BATCH", operations: [{call_id:"reused"}], ...(mode === "sandbox" ? {approval_id:"sandbox-id"} : {}) } })
 const conversation = id => ({id, title:"Refresh test",current_run_id:"refresh-run",current_run:{id:"refresh-run",status,version,execution_epoch:epoch,lifecycle_seq:seq,
   is_live:false,is_streaming:status === "streaming",accepts_guided_input:false,resume_mode:mode === "automatic" ? "automatic" : "none",
   pending_segments:mode === "automatic" ? [{segment_seq:2,attempt:0,status:"pending"}] : [],pending_need:status === "awaiting_human" ? need() : null}})
-const message = id => ({id:"user",conversation_id:id,role:"user",message_type:"input",message_seq:1,content:"STATE_FIXTURE",created_at:"2026-10-06T00:00:00Z",updated_at:"2026-10-06T00:00:00Z",metadata_json:{}})
+const message = id => ({id:"user",conversation_id:id,run_id:"refresh-run",role:"user",message_type:"input",message_seq:1,content:"STATE_FIXTURE",created_at:"2026-10-06T00:00:00Z",updated_at:"2026-10-06T00:00:00Z",metadata_json:{}})
 const server = await createServer({root:process.cwd(),logLevel:"error",optimizeDeps:{entries:["scripts/live-refresh-fixture.html"]},plugins:[{
   name:"canonical-run-fixture",enforce:"pre",resolveId(id){if(id === "@/features/auth/app-session" || id.endsWith("/src/features/auth/app-session")) return resolve("scripts/live-refresh-session-fixture.ts")},
   configureServer(server){server.middlewares.use((req,res,next)=>{
@@ -53,7 +54,9 @@ try {
     let body={items:[],profiles:[],environments:[],pending_inputs:[],events:[],next_seq:seq}
     if(path.endsWith("/get")) body=conversation(id)
     if(path.endsWith("/list")) body={items:[conversation("refresh-conversation")]}
+    if(path.endsWith("/sidebar")) seenReads.push(route.request().postDataJSON())
     if(path.endsWith("/messages")) {
+      if(receiptPage) await receiptPage
       if(url.searchParams.has("before") && mode === "older") {
         olderStarted?.();await new Promise(resolve=>{heldOlder=resolve})
         return route.fulfill({status:500,json:{error:{message:"STALE_OLDER_FAILURE"}}})
@@ -67,7 +70,7 @@ try {
         ...["a","b"].map((toolId,index)=>({...message(id),id:`settled-${toolId}`,run_id:"refresh-run",role:"tool",message_type:"tool_result",
           canonical_seq:3+index,timeline_seq:2,timeline_unit_id:"run:refresh-run:anchor:2",content:`Not started: ${toolId}`,
           metadata_json:{tool_call_id:toolId,tool_name:"read_file",settlement_status:"not_started",...(index===0?{blocking_need:need()}:{})}}))
-      ] : [])],next_seq:0,page:{has_older:mode === "older",before:mode === "older" ? "older-cursor" : null}}
+      ] : [])],next_seq:["completed","cancelled","failed"].includes(status) ? seq : 0,page:{has_older:mode === "older",before:mode === "older" ? "older-cursor" : null}}
     }
     if(path.endsWith("/observations/access")) body={allowed:false}
     if(path.endsWith("/approvals/approve") || path.endsWith("/approvals/reject")) calls.push({path,payload:route.request().postDataJSON()})
@@ -144,9 +147,15 @@ try {
   while(!streams.size && Date.now()<deadline) await new Promise(resolve=>setTimeout(resolve,10))
   assert.ok(streams.size)
   status="completed";version=6;seq=60
+  const beforeRead = seenReads.length
+  receiptPage = new Promise(resolve => {releaseReceiptPage=resolve})
+  const pendingPage = page.waitForRequest(r => new URL(r.url()).pathname.endsWith("/conversations/messages"))
   const viewedReceipt = page.waitForRequest(request => request.method() === "PUT" && request.url().endsWith("/refresh-conversation/sidebar"))
   for(const stream of streams) stream.write(`data: ${JSON.stringify({type:"event",event:{run_id:"refresh-run",seq:60,event:"run.completed",content:null,stream:"chat",metadata:{conversation_id:"refresh-conversation",execution_epoch:1,run_version:6}}})}\n\n`)
   await page.getByRole("button",{name:"停止",exact:true}).waitFor({state:"hidden"})
+  await pendingPage
+  assert.equal(seenReads.length, beforeRead, "terminal snapshot must wait for its visible message page")
+  releaseReceiptPage(); receiptPage = null
   assert.deepEqual((await viewedReceipt).postDataJSON(),{action:"read",run_id:"refresh-run",execution_epoch:1})
   await select(null)
   const publish=items=>page.evaluate(items=>window.dispatchEvent(new CustomEvent("fixture:conversations",{detail:items})),items)
@@ -208,4 +217,4 @@ try {
   })).catch(()=>null)
   console.error("canonical observation failure diagnostics",JSON.stringify({mode,status,version,epoch,seq,...diagnostics,fixture}))
   throw error
-} finally {heldStop?.();heldOlder?.();for(const stream of streams) stream.end();await browser?.close();await server.close()}
+} finally {releaseReceiptPage?.();heldStop?.();heldOlder?.();for(const stream of streams) stream.end();await browser?.close();await server.close()}

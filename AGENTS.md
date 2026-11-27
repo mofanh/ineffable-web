@@ -429,7 +429,7 @@ const confirmed = await confirm({
   36px 浏览标题按需展开搜索（Escape 清空关闭归还焦点），会话行 32px；不把完整文件树与会话上下分区。
   平铺列表按置顶和最近活动排列。悬停菜单、右键和 Shift+F10 操作所在行。归档可在视图选项中恢复。
   搜索先匹配当前列表的标题和 ID，输入两个字符后向 Gateway 分页查询自己的历史正文。列表之外的命中也能打开。
-  已读以当前用户在 Gateway 保存的 run/epoch 为准。只有可见会话已加载对应正文，或用户明确标记时才确认。
+  已读以当前用户在 Gateway 保存的 run/epoch 为准。对话页展示了覆盖该终态事件且属于该运行的正文，或用户明确标记时才确认。轨迹与资源专注页保留未读。
   Conversation 无 workspace_id，不能伪造绑定或过滤；/chat 不加载 directory。
   原文件树唯一 owner WorkspaceFilesNavigator 随权限、CRUD、分页、事件和引用迁到资源根；
   目录所在路径与分页游标属于资源标签。AppSidebar 不订阅 presentation context，由叶子消费，开合零无关 render。

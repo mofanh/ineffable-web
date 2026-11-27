@@ -9,7 +9,7 @@ import { IMAGE_REFERENCE_REQUEST, IMAGE_REFERENCE_TARGET_PROBE, IMAGE_REFERENCE_
 import { ImageAttachmentActions } from "@/features/chat/components/image-attachment-actions"
 import { canAnalyzeImageInput } from "./model/capability-catalog-selection";
 import { WorkspaceImagePicker } from "@/features/chat/components/workspace-image-picker"
-import { transcriptRunKey, useSidebarReadReceipt } from "./model/use-sidebar-read-receipt"
+import { terminalPageKey, terminalRunKey, useSidebarReadReceipt } from "./model/use-sidebar-read-receipt"
 import { captureConversationNavigation } from "@/routes/conversation-path"
 import { useComposerDraft } from "./model/use-composer-draft"
 import { useImageAttachments } from "@/features/chat/model/use-image-attachments"
@@ -1849,7 +1849,7 @@ export function GatewayChatSidebar({
   const [latestPageLoader] = React.useState(() => new ConversationPageLoader<[
     Awaited<ReturnType<typeof getConversationMessages>>,
     Awaited<ReturnType<typeof getConversation>> | null,
-    { revision: number; viewGeneration: number; savesPending: boolean },
+    { revision: number; viewGeneration: number; savesPending: boolean; terminalAtRequest: string | null },
   ]>())
 
   const syncLatestConversationMessagesPage = React.useCallback(
@@ -1885,6 +1885,7 @@ export function GatewayChatSidebar({
             // Tag the actual shared read, including delayed freshness barriers.
             // A caller joining an older flight must inherit that flight's fence.
             const exposureSnapshot = {
+              terminalAtRequest: terminalRunKey(conversationId, runtimeStoreRef.current.getRunProjection().getRun(conversationId)),
               revision: capabilityExposureSaveRevisionRef.current,
               viewGeneration: sendViewRef.current.generation,
               savesPending: Boolean(capabilityExposurePendingSavesRef.current.get(sendViewRef.current.generation)),
@@ -1991,7 +1992,7 @@ export function GatewayChatSidebar({
         }
         hydratedConversationIdRef.current = conversationId
         setHydratedConversationId(conversationId)
-        setHydratedTranscriptRun(transcriptRunKey(conversationDetail))
+        setHydratedTranscriptRun(handoffConfirmed ? terminalPageKey(conversationDetail, response, exposureSnapshot.terminalAtRequest) : null)
         setOlderMessagesError(null)
         return handoffConfirmed
       } catch (error) {
@@ -2031,7 +2032,7 @@ export function GatewayChatSidebar({
   )
 
   useSidebarReadReceipt(
-    selectedConversation, entries, hydratedTranscriptRun, visible && isPageActive &&
+    selectedConversation, hydratedTranscriptRun, visible && !trajectoryOpen && isPageActive &&
       displayedConversationId === currentConversationId && hydratedConversationId === currentConversationId,
     updateSidebar, syncLatestConversationMessagesPage,
   )
