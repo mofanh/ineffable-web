@@ -51,7 +51,7 @@ function SessionList({ items, selected, onSelect, onStartDirectory, onRefresh, t
   const { key: locationKey, pathname } = useLocation()
   const labels = viewLocale(i18n.language, zh, en)
   const { renameConversation, updateSidebar, workingDirectories, refreshConversations, hasMoreConversations,
-    loadMoreConversations, getConversationSelectionIdentity } = useConversationSession()
+    loadMoreConversations, getConversationSelectionIdentity, selectionVersion } = useConversationSession()
   const dock = useContext(DockActions)
   const [query, setQuery] = useState("")
   const [searching, setSearching] = useState(false)
@@ -404,7 +404,8 @@ function SessionList({ items, selected, onSelect, onStartDirectory, onRefresh, t
     <div ref={bindScrollerRef} className={section.listArea} data-sidebar-list-area="">
       <div ref={tree} data-dsh-session-list="">
         {term && <div role="tree" aria-label={listLabel} className={section.searchTree}>{results.map(renderSearchResult)}</div>}
-        {grouped ? <WorkingDirectoryGroups items={results} directories={workingDirectories} selected={selected} visible={!term} archivedOnly={archived}
+        {grouped ? <WorkingDirectoryGroups items={results} directories={workingDirectories} selected={selected} selectionVersion={selectionVersion}
+          visible={!term} archivedOnly={archived}
           tree={view === "tree"} label={listLabel} labels={labels} defaultLabel={defaultDirectory}
           ready={!history.pending} resetKey={archiveView + ":" + preferences.mode} preferences={preferences}
           onStart={onStartDirectory} onMenu={openDirectoryMenu} menu={menu}

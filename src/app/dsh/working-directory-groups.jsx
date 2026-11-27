@@ -19,10 +19,10 @@ function parentDirectories(directories) {
   return result
 }
 
-export function WorkingDirectoryGroups({ items, directories, selected, visible, archivedOnly, tree, label, labels, defaultLabel, ready, resetKey,
+export function WorkingDirectoryGroups({ items, directories, selected, selectionVersion, visible, archivedOnly, tree, label, labels, defaultLabel, ready, resetKey,
   preferences, onStart, onMenu, menu, menuButton, renderRow }) {
   const [closed, setClosed] = useState(() => new Set())
-  const [previousSelection, setPreviousSelection] = useState({ id: null, group: undefined })
+  const [previousSelection, setPreviousSelection] = useState({ id: null, group: undefined, version: -1, ancestors: "" })
   const [drag, setDrag] = useState(null)
   const parents = tree ? parentDirectories(directories) : new Map()
   const grouped = new Map([[null, []], ...directories.map(directory => [directory.id, []])])
@@ -47,8 +47,10 @@ export function WorkingDirectoryGroups({ items, directories, selected, visible, 
   const currentGroup = current ? (grouped.has(current.workingDirectoryId) ? current.workingDirectoryId : null) : undefined
   const currentAncestors = new Set()
   for (let key = parents.get(currentGroup); key !== undefined; key = parents.get(key)) currentAncestors.add(key)
-  if (visible && (selected !== previousSelection.id || currentGroup !== previousSelection.group)) {
-    setPreviousSelection({ id: selected, group: currentGroup })
+  const ancestors = [...currentAncestors].join(",")
+  if (visible && (selected !== previousSelection.id || currentGroup !== previousSelection.group ||
+      selectionVersion !== previousSelection.version || ancestors !== previousSelection.ancestors)) {
+    setPreviousSelection({ id: selected, group: currentGroup, version: selectionVersion, ancestors })
     if (closed.has(currentGroup) || [...currentAncestors].some(key => closed.has(key))) {
       setClosed(new Set([...closed].filter(key => key !== currentGroup && !currentAncestors.has(key))))
     }

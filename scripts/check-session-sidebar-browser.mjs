@@ -348,13 +348,15 @@ try {
   const long = await browser.newPage({ viewport: { width: 1280, height: 660 } })
   await installShellFixture(long, false)
   const conversations = Array.from({ length: 60 }, (_, i) => ({ id: "chat-" + i, title: "Conversation " + i, status: "active" }))
-  const older = { id: "earlier", title: "Earlier conversation", status: "active" }
+  const older = { id: "earlier", title: "Earlier conversation", status: "active",
+    current_run: { id: "earlier-run", status: "streaming", execution_epoch: 1, version: 1 } }
   await long.route("**/gateway/v1/conversations/list*", route => {
     const query = new URL(route.request().url()).searchParams
     assert.equal(query.get("limit"), "100")
     const expanded = query.get("cursor") === "previous-page"
     return route.fulfill({ json: { conversations: expanded ? [older] : conversations, has_more: !expanded,
-      next_cursor: expanded ? null : "previous-page" } })
+      next_cursor: expanded ? null : "previous-page",
+      observed_conversations: query.get("observed_ids") === older.id ? [older] : [] } })
   })
   await long.route("**/gateway/v1/conversations/search", route => route.fulfill({ json: { matches: [], next_cursor: null } }))
   await long.goto(root + "/chat/new")
@@ -390,10 +392,15 @@ try {
   await olderButton.click()
   await olderButton.waitFor({ state: "hidden" })
   await longNav.getByRole("button", { name: "Show 56 more sessions", exact: true }).waitFor()
+  older.current_run = { ...older.current_run, status: "cancelled", version: 2 }
   await longNav.getByRole("button", { name: "View options" }).click()
-  await Promise.all([long.waitForResponse(response => response.url().endsWith("?limit=100&offset=0")),
+  await Promise.all([long.waitForResponse(response => new URL(response.url()).searchParams.get("observed_ids") === older.id),
     long.getByRole("menuitem", { name: "Refresh", exact: true }).click()])
   await longNav.getByRole("button", { name: "Show 56 more sessions", exact: true }).waitFor()
+  await longNav.getByRole("button", { name: /Search conversations/i }).click()
+  await longSearch.fill(older.title)
+  await longNav.getByRole("treeitem").getByText(older.title, { exact: true }).click({ button: "right" })
+  await long.getByRole("menuitem", { name: "Mark as read", exact: true }).waitFor()
   await long.close()
 
   const grouped = await browser.newPage({ viewport: { width: 1280, height: 850 } })
@@ -505,10 +512,12 @@ try {
   const renameDirectory = grouped.getByRole("dialog", { name: "Rename working directory" })
   await renameDirectory.getByRole("textbox").fill("Source directory")
   await renameDirectory.getByRole("button", { name: /save/i }).click()
+  await grouped.getByRole("button", { name: /Sandbox.*Home machine/i }).waitFor()
   await folder("Source directory").click({ button: "right" })
   await grouped.getByRole("menuitem", { name: "Remove working directory" }).click()
   await grouped.getByRole("dialog", { name: "Remove working directory" }).getByRole("button", { name: "Remove working directory" }).click()
   await folder("Source directory").waitFor({ state: "detached" })
+  await grouped.getByRole("button", { name: /Sandbox.*Recent machine/i }).waitFor()
   await firstRow.click()
   await grouped.waitForURL(root + "/chat/project-chat")
   await folder("Project directory").hover()

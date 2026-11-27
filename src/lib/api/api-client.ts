@@ -1228,7 +1228,7 @@ export function renameConversation(accessToken: string, conversationId: string, 
 
 export function listConversations(
   accessToken: string,
-  options?: { limit?: number; offset?: number; cursor?: string }
+  options?: { limit?: number; offset?: number; cursor?: string; observedIds?: string[] }
 ) {
   const params = new URLSearchParams()
   if (options?.limit != null) {
@@ -1238,11 +1238,12 @@ export function listConversations(
     params.set("offset", String(options.offset))
   }
   if (options?.cursor) params.set("cursor", options.cursor)
+  if (options?.observedIds?.length) params.set("observed_ids", options.observedIds.join(","))
 
   const suffix = params.toString() ? `?${params.toString()}` : ""
 
   return requestApiJson<{ conversations: Conversation[]; working_directories?: ConversationWorkingDirectory[];
-    has_more?: boolean; next_cursor?: string | null }>(
+    has_more?: boolean; next_cursor?: string | null; observed_conversations?: Conversation[] }>(
     `/gateway/v1/conversations/list${suffix}`,
     {
       accessToken,

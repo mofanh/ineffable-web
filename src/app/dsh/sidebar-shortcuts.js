@@ -32,7 +32,7 @@ export function matchSidebarShortcut(event, allowed) {
     return event.code === "Key" + key && event.shiftKey === (modifier === "shift") && event.altKey === (modifier === "alt")
   })
   if (!command) return null
-  const overlays = document.querySelectorAll('[role="dialog"][aria-modal="true"], [role="dialog"][data-state="open"], [role="alertdialog"], [role="menu"]')
+  const overlays = document.querySelectorAll('[role="dialog"][aria-modal="true"], [role="dialog"][data-state="open"], [role="alertdialog"], [role="menu"], [role="listbox"]')
   if (Array.from(overlays).some(element => element.dataset.shortcutModal !== "sidebar" && element.getClientRects().length > 0)) return null
   return command
 }

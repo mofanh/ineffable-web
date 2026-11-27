@@ -216,6 +216,10 @@ export function AppSessionProvider({
   const [currentUser, setCurrentUser] = React.useState<AppUser | null>(null)
   const [workspaces, setWorkspaces] = React.useState<Workspace[]>([])
   const [conversations, setConversations] = React.useState<Conversation[]>([])
+  const conversationsRef = React.useRef(conversations)
+  React.useLayoutEffect(() => { conversationsRef.current = conversations }, [conversations])
+  const recentConversationIds = React.useRef(new Set<string>())
+  const observationOffset = React.useRef(0)
   const [workingDirectories, setWorkingDirectories] = React.useState<ConversationWorkingDirectory[]>([])
   const [hasMoreConversations, setHasMoreConversations] = React.useState(false)
   const nextConversationPageRef = React.useRef<ConversationPageLink | null>(null)
@@ -274,6 +278,8 @@ export function AppSessionProvider({
     setHasMoreConversations(false)
     nextConversationPageRef.current = null
     hasLoadedEarlierConversations.current = false
+    recentConversationIds.current.clear()
+    observationOffset.current = 0
     loadMoreRequest.current = null
     writeStorage(STORAGE_KEYS.workspaceId, null)
     writeStorage(STORAGE_KEYS.conversationId, null)
@@ -361,9 +367,16 @@ export function AppSessionProvider({
         return false
       }
 
+      const selected = conversationSelectionRef.current.conversationId
+      const earlier = hasLoadedEarlierConversations.current
+        ? conversationsRef.current.filter(row => row.id !== selected && !recentConversationIds.current.has(row.id))
+        : []
+      const start = earlier.length ? observationOffset.current % earlier.length : 0
+      const observedIds = earlier.slice(start, start + CONVERSATION_LIST_PAGE).map(row => row.id)
       const response = await listConversations(token, {
         limit: CONVERSATION_LIST_PAGE,
         offset: 0,
+        observedIds,
       })
       if (
         !isCurrentSession(generation, identity) ||
@@ -377,7 +390,6 @@ export function AppSessionProvider({
         return false
       }
 
-      const selected = conversationSelectionRef.current.conversationId
       let items = response.conversations
       const nextPage = nextConversationPage(response, 0)
       let inaccessible: string | null = null
@@ -393,9 +405,21 @@ export function AppSessionProvider({
             selectionVersionAtRequest !== conversationSelectionRef.current.version) return false
       }
       const keepEarlier = hasLoadedEarlierConversations.current
-      setConversations(previous => keepEarlier
-        ? appendUnlistedConversations(items, previous.filter(item => item.id !== inaccessible))
-        : items)
+      recentConversationIds.current = new Set(response.conversations.map(row => row.id))
+      if (response.observed_conversations) observationOffset.current = start + observedIds.length
+      setConversations(previous => {
+        if (!keepEarlier) return items
+        const headIds = new Set(items.map(row => row.id))
+        const watched = new Set(response.observed_conversations ? observedIds : [])
+        const observed = new Map(response.observed_conversations?.map(row => [row.id, row]))
+        const next = [...items]
+        for (const row of previous) {
+          if (row.id === inaccessible || headIds.has(row.id)) continue
+          const latest = watched.has(row.id) ? observed.get(row.id) : row
+          if (latest) next.push(latest)
+        }
+        return next
+      })
       setWorkingDirectories(response.working_directories ?? [])
       if (!keepEarlier && !loadMoreRequest.current) {
         nextConversationPageRef.current = nextPage
