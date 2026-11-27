@@ -1,5 +1,5 @@
 import { memo, type CSSProperties, type ReactNode } from "react"
-import { DatabaseIcon, GaugeIcon } from "lucide-react"
+import { CircleDashedIcon, DatabaseIcon, GaugeIcon } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import type { ConversationTokenReading, ConversationUsageStatistics } from "@/lib/api/api-client"
@@ -9,6 +9,14 @@ function tokens(value: number, locale: string, compact = false) {
   const scale = value < 1_000_000 ? 1_000 : 1_000_000
   const count = (value / scale).toLocaleString(locale, { maximumFractionDigits: 1 })
   return count + (scale === 1_000 ? "K" : "M")
+}
+
+function cachePercent(read: number, input: number, locale: string | undefined) {
+  const format = new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 1 })
+  const ratio = read / input
+  if (read > 0 && ratio < 0.001) return `<${format.format(0.001)}`
+  if (read < input && ratio > 0.999) return `>${format.format(0.999)}`
+  return format.format(ratio)
 }
 
 function Metric({ id, icon, label, title, children }: {
@@ -40,11 +48,20 @@ export const ConversationStatisticsDock = memo(function ConversationStatisticsDo
   const speed = typeof rate === "number" && Number.isFinite(rate) && rate >= 0
     ? t("chat.statistics.speed", { count: Math.round(rate) }) : null
   const counts = t("chat.statistics.counts", { rounds: statistics.rounds, steps: statistics.steps })
+  const cache = statistics.cache
+  const cacheHit = cache && Number.isSafeInteger(cache.read_tokens) && Number.isSafeInteger(cache.input_tokens) &&
+      cache.input_tokens > 0 && cache.read_tokens >= 0 && cache.read_tokens <= cache.input_tokens
+    ? cachePercent(cache.read_tokens, cache.input_tokens, locale) : null
   const context = statistics.context
-  const pressure = context && Number.isSafeInteger(context.input_tokens) && Number.isSafeInteger(context.window_tokens) &&
-      context.input_tokens > 0 && context.window_tokens > 0
-    ? Math.min(100, Math.round(context.input_tokens * 100 / context.window_tokens)) : null
+  const contextInput = context && Number.isSafeInteger(context.input_tokens) && context.input_tokens > 0
+    ? context.input_tokens : null
+  const windowTokens = context?.window_tokens
+  const capacity = typeof windowTokens === "number" && Number.isSafeInteger(windowTokens) && windowTokens > 0
+    ? windowTokens : null
+  const pressure = contextInput !== null && capacity !== null
+    ? Math.min(100, Math.round(contextInput * 100 / capacity)) : null
   const total = tokens(statistics.total_tokens, locale ?? "", true)
+  const usageLabel = t("chat.statistics.tokenCount", { count: statistics.estimated ? `≈${total}` : total })
   return <div role="group" aria-label={t("chat.statistics.label")} className="conversation-statistics" data-conversation-statistics>
     <Metric id="activity" icon={<GaugeIcon aria-hidden="true" />} title={t("chat.statistics.activity")}
       label={speed ? `${counts} · ${speed}` : counts}>
@@ -56,22 +73,32 @@ export const ConversationStatisticsDock = memo(function ConversationStatisticsDo
       {speed && <p className="mt-2 text-muted-foreground">{t("chat.statistics.speedHint")}</p>}
     </Metric>
     {statistics.total_tokens > 0 && <Metric id="usage" icon={<DatabaseIcon aria-hidden="true" />}
-      title={t("chat.statistics.usage")} label={t("chat.statistics.tokenCount", { count: statistics.estimated ? `≈${total}` : total })}>
+      title={t("chat.statistics.usage")}
+      label={cacheHit === null ? usageLabel : `${usageLabel} · ${t("chat.statistics.cacheHit", { percent: cacheHit })}`}>
       <dl className="conversation-stat-details">
         <dt>{t("chat.statistics.input")}</dt><dd>{tokens(statistics.input_tokens, locale ?? "")}</dd>
         <dt>{t("chat.statistics.output")}</dt><dd>{tokens(statistics.output_tokens, locale ?? "")}</dd>
         <dt>{t("chat.statistics.total")}</dt><dd>{tokens(statistics.total_tokens, locale ?? "")}</dd>
+        {cacheHit !== null && cache && <>
+          <dt>{t("chat.statistics.cacheRead")}</dt><dd>{tokens(cache.read_tokens, locale ?? "")}</dd>
+          <dt>{t("chat.statistics.cacheSampleInput")}</dt><dd>{tokens(cache.input_tokens, locale ?? "")}</dd>
+        </>}
       </dl>
+      {cacheHit === null && <p className="mt-2 text-muted-foreground">{t("chat.statistics.cacheUnavailable")}</p>}
+      {cacheHit !== null && cache?.partial && <p className="mt-2 text-muted-foreground">{t("chat.statistics.cachePartial")}</p>}
       {statistics.estimated && <p className="mt-2 text-muted-foreground">{t("chat.statistics.estimated")}</p>}
       {statistics.partial && <p className="mt-2 text-muted-foreground">{t("chat.statistics.partial")}</p>}
     </Metric>}
-    {pressure !== null && context && <Metric id="context"
-      icon={<span aria-hidden="true" className="conversation-context-ring"
-        style={{ "--context-used": `${pressure}%` } as CSSProperties} />}
-      title={t("chat.statistics.context")} label={`${pressure}%`}>
+    {contextInput !== null && <Metric id="context"
+      icon={pressure === null ? <CircleDashedIcon aria-hidden="true" /> :
+        <span aria-hidden="true" className="conversation-context-ring"
+          style={{ "--context-used": `${pressure}%` } as CSSProperties} />}
+      title={t("chat.statistics.context")}
+      label={pressure === null ? t("chat.statistics.contextTokens", { count: tokens(contextInput, locale ?? "", true) }) : `${pressure}%`}>
       <dl className="conversation-stat-details">
-        <dt>{t("chat.statistics.input")}</dt><dd>{tokens(context.input_tokens, locale ?? "")}</dd>
-        <dt>{t("chat.statistics.capacity")}</dt><dd>{tokens(context.window_tokens, locale ?? "")}</dd>
+        <dt>{t("chat.statistics.input")}</dt><dd>{tokens(contextInput, locale ?? "")}</dd>
+        <dt>{t("chat.statistics.capacity")}</dt>
+        <dd>{capacity === null ? t("chat.statistics.capacityUnavailable") : tokens(capacity, locale ?? "")}</dd>
       </dl>
       <p className="mt-2 text-muted-foreground">{t("chat.statistics.contextHint")}</p>
     </Metric>}

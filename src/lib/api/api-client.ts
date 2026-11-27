@@ -153,7 +153,8 @@ export type ConversationUsageStatistics = ConversationTokenReading & {
   input_tokens: number
   output_tokens: number
   average_output_tokens_per_second: number | null
-  context: { input_tokens: number; window_tokens: number } | null
+  cache?: { read_tokens: number; input_tokens: number; partial: boolean } | null
+  context: { input_tokens: number; window_tokens: number | null } | null
   recent_runs: Record<string, ConversationTokenReading>
 }
 

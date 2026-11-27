@@ -36,6 +36,7 @@ try {
   const statistics = {
     ...usage, rounds: 1, steps: 3, input_tokens: 25_000, output_tokens: 400,
     average_output_tokens_per_second: 119, context: { input_tokens: 24_000, window_tokens: 240_000 },
+    cache: { read_tokens: 19_800, input_tokens: 25_000, partial: true },
     recent_runs: { [run]: usage },
   }
   const other = { id: "a0000000-0000-4000-8000-000000000002", title: "Independent review", updated_at: date }
@@ -145,9 +146,11 @@ try {
   } finally {
     releaseOldStatistics()
   }
-  await stats.getByRole("button", { name: /Conversation usage.*25\.4K tok/ }).click()
+  await stats.getByRole("button", { name: /Conversation usage.*25\.4K tok.*Cache hit 79\.2%/ }).click()
   const usageDetails = page.getByRole("dialog", { name: "Conversation usage", exact: true })
   await usageDetails.getByText("25,400", { exact: true }).waitFor()
+  await usageDetails.getByText("19,800", { exact: true }).waitFor()
+  await usageDetails.getByText("The hit rate covers requests with cache reporting.", { exact: true }).waitFor()
   await page.keyboard.press("Escape")
   await usageDetails.waitFor({ state: "hidden" })
   await stats.getByRole("button", { name: "Context occupancy 10%", exact: true }).click()
@@ -375,6 +378,17 @@ try {
   assert.equal(await earlierAnswer.locator("time").getAttribute("datetime"), earlierAnswerTime)
   assert.equal(await earlierAnswer.locator("[data-chat-turn-summary]").filter({ hasText: /Completed in / }).count(), 0)
   assert.equal(await page.locator("[data-answer-run-usage]").count(), 1)
+  statistics.cache = { read_tokens: 0, input_tokens: 25_000, partial: false }
+  statistics.context = { input_tokens: 2501, window_tokens: null }
+  await page.reload()
+  await stats.getByRole("button", { name: /Conversation usage.*Cache hit 0%/ }).waitFor()
+  await stats.getByRole("button", { name: /Context occupancy.*2\.5K tok/ }).click()
+  await contextDetails.getByText("2,501", { exact: true }).waitFor()
+  await contextDetails.getByText("Unrecorded", { exact: true }).waitFor()
+  delete statistics.cache
+  await page.reload()
+  await stats.getByRole("button", { name: "Conversation usage 25.4K tok", exact: true }).click()
+  await usageDetails.getByText("No cache-read counts were reported.", { exact: true }).waitFor()
   assert.deepEqual(observedWrites, [])
   assert.deepEqual(fixture.errors, [])
   console.log("DSH trajectory, reading position, exact versions, session statistics, and the mobile session panel passed.")
