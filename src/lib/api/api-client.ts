@@ -133,7 +133,16 @@ export type WorkspaceObjectContentResponse = {
   content: string
 }
 
+export type ConversationWorkingDirectory = {
+  id: string
+  environment_id: string
+  path: string
+  title: string
+  created_at: string
+}
+
 export type Conversation = {
+  working_directory_id?: string | null
   sidebar_pinned?: boolean
   read_run_id?: string | null
   read_execution_epoch?: number | null
@@ -1191,7 +1200,7 @@ export function tickDueAutomations(accessToken: string) {
 
 export function createConversation(
   accessToken: string,
-  payload: { title: string }
+  payload: { title: string; working_directory_id?: string }
 ) {
   return requestApiJson<Conversation>("/gateway/v1/conversations/create", {
     method: "POST",
@@ -1231,7 +1240,7 @@ export function listConversations(
 
   const suffix = params.toString() ? `?${params.toString()}` : ""
 
-  return requestApiJson<{ conversations: Conversation[] }>(
+  return requestApiJson<{ conversations: Conversation[]; working_directories?: ConversationWorkingDirectory[]; has_more?: boolean }>(
     `/gateway/v1/conversations/list${suffix}`,
     {
       accessToken,

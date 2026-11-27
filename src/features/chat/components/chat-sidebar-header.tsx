@@ -16,6 +16,7 @@ import { SidebarHeader } from "@/components/ui/sidebar"
 import { cn } from "@/lib/utils"
 import { i18n } from "@/lib/i18n/i18n"
 import type { ConversationRuntimeStatus } from "@/features/chat/model/conversation-runtime-status"
+import type { ConversationWorkingDirectory } from "@/lib/api/api-client"
 import {
   CheckIcon,
   ChevronDownIcon,
@@ -52,6 +53,7 @@ type ConversationListItem = {
   id: string
   title: string
   updatedAt?: string | null
+  workingDirectoryId?: string | null
   runtimeStatus?: ConversationRuntimeStatus | null
 }
 
@@ -158,9 +160,11 @@ function runtimeStatusBadge(status: ConversationRuntimeStatus) {
 
 // Presentation only: selection and status remain owned by the single chat runtime.
 export function ConversationNavigation({
-  selectedConversationId, conversations, onSelectConversation, onRefreshConversations,
-}: Pick<ChatSidebarHeaderProps, "selectedConversationId" | "conversations" | "onSelectConversation" | "onRefreshConversations">) {
-  return <React.Suspense fallback={null}><DshSessionList selected={selectedConversationId} items={conversations} onSelect={onSelectConversation} onRefresh={onRefreshConversations} /></React.Suspense>
+  selectedConversationId, conversations, onSelectConversation, onRefreshConversations, onStartDirectory,
+}: Pick<ChatSidebarHeaderProps, "selectedConversationId" | "conversations" | "onSelectConversation" | "onRefreshConversations">
+  & { onStartDirectory?(directory: ConversationWorkingDirectory | null): Promise<void> }) {
+  return <React.Suspense fallback={null}><DshSessionList selected={selectedConversationId} items={conversations} onSelect={onSelectConversation}
+    onRefresh={onRefreshConversations} onStartDirectory={onStartDirectory} /></React.Suspense>
 }
 
 export function ChatSidebarHeader({

@@ -132,6 +132,7 @@ try {
     updates.push([id, action])
     const item = all.find(it => it.id === id)
     if (action.action === "read") Object.assign(item, { read_run_id: action.run_id, read_execution_epoch: action.execution_epoch })
+    if (action.action === "unread") Object.assign(item, { read_run_id: null, read_execution_epoch: null })
     if (action.action === "pin") item.sidebar_pinned = action.pinned
     if (action.action === "restore") item.status = "active"
     return route.fulfill({ json: { ok: true } })
@@ -200,10 +201,12 @@ try {
   assert.equal(new URL(page.url()).pathname,"/chat/alpha","renaming a background title keeps the current conversation")
   await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click()
   await betaRow().hover()
+  await betaRow().getByRole("button", { name: "Pin session", exact: true }).waitFor()
+  await betaRow().getByRole("button", { name: "Archive session", exact: true }).waitFor()
   await betaRow().getByRole("button", { name: /actions/i }).click()
   const betaElement = await betaRow().elementHandle()
   await menuAction("Pin session")
-  await page.waitForFunction(() => document.querySelector('[data-dsh-session-list] [role=treeitem]')?.textContent.includes("Beta chat"))
+  await page.waitForFunction(() => document.querySelector('[data-dsh-session-list] [data-row-key^="session:"]')?.textContent.includes("Beta chat"))
   await page.waitForFunction(() => window.sidebarMotion.moves.includes("session:beta"))
   assert.equal(await betaRow().evaluate((row, original) => row === original, betaElement), true, "reordering preserves the row's DOM")
   assert.equal(new URL(page.url()).pathname,"/chat/alpha")
@@ -227,10 +230,16 @@ try {
   const triggerBounds = await viewOptions.boundingBox()
   const menuBounds = await page.getByRole("menu").boundingBox()
   assert.ok(menuBounds && Math.abs(menuBounds.x + menuBounds.width - triggerBounds.x - triggerBounds.width) < 2,
-    "the options menu aligns with the trigger instead of projecting into the chat")
+    "the options menu aligns with the trigger " + JSON.stringify({ menuBounds, triggerBounds }))
   assert.deepEqual(await typography(page.getByRole("menuitem", { name: "Archived only", exact: true })), {
     ...titleType, fontSize: "13px",
   }, "the portaled menu uses the workbench font")
+  await menuAction("Show archived")
+  await betaRow().waitFor()
+  await item(alpha.title).waitFor()
+  await betaRow().click()
+  assert.equal(new URL(page.url()).pathname, "/chat/alpha", "archived rows stay read-only")
+  await viewOptions.click()
   await menuAction("Archived only")
   await nav.getByRole("button", { name: /Search conversations/i }).click()
   await nav.getByRole("searchbox").fill("excerpt")
@@ -291,6 +300,15 @@ try {
   const fromDialogue = page.waitForRequest(r => r.url().endsWith("/beta/sidebar") && r.postDataJSON().execution_epoch === 5)
   await page.getByRole("tab", { name: /^(Dialogue|Conversation|Chat)$/ }).click()
   await fromDialogue
+  await rightClick()
+  await Promise.all([
+    page.waitForResponse(response => response.url().endsWith("/beta/sidebar") && response.request().postDataJSON().action === "unread"),
+    menuAction("Mark as unread"),
+  ])
+  await rightClick()
+  await page.getByRole("menuitem", { name: "Mark as read" }).waitFor()
+  assert.deepEqual(updates.at(-1), ["beta", { action: "unread", run_id: "beta-run", execution_epoch: 5 }])
+  await page.keyboard.press("Escape")
   await page.emulateMedia({ reducedMotion: "reduce" })
   const beforeReduced = await page.evaluate(() => structuredClone(window.sidebarMotion))
   await searchButton.click()
@@ -308,11 +326,15 @@ try {
   const long = await browser.newPage({ viewport: { width: 1280, height: 660 } })
   await installShellFixture(long, false)
   const conversations = Array.from({ length: 60 }, (_, i) => ({ id: "chat-" + i, title: "Conversation " + i, status: "active" }))
-  await long.route("**/gateway/v1/conversations/list*", route => route.fulfill({ json: { conversations } }))
+  const older = { id: "earlier", title: "Earlier conversation", status: "active" }
+  await long.route("**/gateway/v1/conversations/list*", route => {
+    const expanded = Number(new URL(route.request().url()).searchParams.get("limit")) > 100
+    return route.fulfill({ json: { conversations: expanded ? [...conversations, older] : conversations, has_more: !expanded } })
+  })
   await long.route("**/gateway/v1/conversations/search", route => route.fulfill({ json: { matches: [], next_cursor: null } }))
   await long.goto(root + "/chat/new")
   const longNav = long.getByRole("navigation", { name: "Conversations", exact: true })
-  const longRows = longNav.getByRole("treeitem")
+  const longRows = longNav.locator('[data-row-key^="session:"]')
   const more = longNav.getByRole("button", { name: /^Show \d+ more sessions$/ })
   await longNav.getByRole("button", { name: "Show 55 more sessions", exact: true }).waitFor()
   assert.equal(await longRows.count(), 5)
@@ -322,7 +344,7 @@ try {
   await longNav.getByRole("button", { name: /Search conversations/i }).click()
   const longSearch = longNav.getByRole("searchbox")
   await longSearch.fill("Conversation 59")
-  await longRows.getByText("Conversation 59", { exact: true }).waitFor()
+  await longNav.getByRole("treeitem").getByText("Conversation 59", { exact: true }).waitFor()
   await longSearch.press("Escape")
   assert.equal(await longRows.count(), 10, "search sees folded rows and preserves the browsing expansion")
   for (let count = 10; count < conversations.length; count += 5) await more.click()
@@ -339,7 +361,110 @@ try {
   await checkScrollHandoff(long, longNav)
   await less.click()
   assert.equal(await longRows.count(), 5)
+  const olderButton = longNav.getByRole("button", { name: "Load more conversations", exact: true })
+  await olderButton.click()
+  await olderButton.waitFor({ state: "hidden" })
+  await longNav.getByRole("button", { name: "Show 56 more sessions", exact: true }).waitFor()
   await long.close()
+
+  const grouped = await browser.newPage({ viewport: { width: 1280, height: 850 } })
+  const directoryFixture = await installShellFixture(grouped, false)
+  const rootDirectory = { id: "root", environment_id: "machine", path: ".", title: "Home machine" }
+  const projectDirectory = { id: "project", environment_id: "machine", path: "project", title: "Project directory" }
+  const directories = [rootDirectory, projectDirectory]
+  const directoryConversations = [
+    { id: "project-chat", title: "Project conversation", status: "active", working_directory_id: "project" },
+    { id: "follow-up-chat", title: "Follow-up", status: "active", working_directory_id: "project" },
+  ]
+  await grouped.route("**/gateway/v1/conversations/list*", route =>
+    route.fulfill({ json: { conversations: directoryConversations, working_directories: directories } }))
+  await grouped.route("**/gateway/v1/sandbox/environments*", route => route.fulfill({ json: {
+    environments: [{ environment_id: "machine", provider_id: "provider", status: "ready", environment_type: "local" }],
+    providers: [{ provider_id: "provider", display_name: "Home machine", status: "online" }],
+  } }))
+  const paths = new Map()
+  await grouped.route("**/gateway/v1/sandbox/execution-requests/file", route => {
+    const { environment_id, operation } = route.request().postDataJSON()
+    assert.equal(environment_id, "machine")
+    assert.equal(operation.operation, "list_dir")
+    const execution_session_id = "folder-" + paths.size
+    paths.set(execution_session_id, operation.path)
+    return route.fulfill({ json: { environment_id, execution_session_id } })
+  })
+  await grouped.route("**/gateway/v1/sandbox/execution-sessions/folder-*", route => {
+    const execution_session_id = new URL(route.request().url()).pathname.split("/").at(-1)
+    const path = paths.get(execution_session_id)
+    const entries = path === "." ? [{ path: "/home/fixture/src", name: "src", is_dir: true, size_bytes: 0 }] : []
+    return route.fulfill({ json: {
+      environment_id: "machine", execution_session_id, status: "completed",
+      metadata_json: { result: { kind: "list_dir", entries } },
+    } })
+  })
+  await grouped.route("**/gateway/v1/conversations/working-directories", route => {
+    assert.deepEqual(route.request().postDataJSON(), { environment_id: "machine", path: "src", title: "src" })
+    const directory = { id: "src", ...route.request().postDataJSON() }
+    directories.push(directory)
+    return route.fulfill({ json: directory })
+  })
+  await grouped.route("**/gateway/v1/conversations/working-directories/src", route => {
+    if (route.request().method() === "PATCH") {
+      directories.at(-1).title = route.request().postDataJSON().title
+      return route.fulfill({ json: directories.at(-1) })
+    }
+    directories.pop()
+    return route.fulfill({ json: { ok: true } })
+  })
+  await grouped.goto(root + "/chat/new")
+  const groups = grouped.getByRole("navigation", { name: "Conversations", exact: true })
+  const folder = name => groups.getByRole("treeitem", { name, exact: true })
+  await folder("Project directory").waitFor()
+  await groups.getByRole("button", { name: "View options" }).click()
+  await grouped.getByRole("menuitem", { name: "By directory tree", exact: true }).click()
+  await folder("Home machine").press("ArrowLeft")
+  assert.equal(await folder("Project directory").count(), 0, "folding a directory hides its descendants")
+  await folder("Home machine").press("ArrowRight")
+  await groups.getByText("Project conversation", { exact: true }).waitFor()
+  const platformModifier = await grouped.evaluate(() => /Mac|iPhone|iPad/.test(navigator.platform) ? "Meta" : "Control")
+  await grouped.keyboard.press(platformModifier + "+Alt+K")
+  const groupSearch = groups.getByRole("searchbox")
+  await groupSearch.waitFor()
+  await grouped.waitForFunction(field => document.activeElement === field, await groupSearch.elementHandle())
+  await groupSearch.press("Escape")
+  await groups.getByRole("button", { name: "View options" }).click()
+  await grouped.getByRole("menuitem", { name: "Manual", exact: true }).click()
+  const firstRow = groups.locator('[data-row-key="session:project-chat"]')
+  const secondRow = groups.locator('[data-row-key="session:follow-up-chat"]')
+  await secondRow.dragTo(firstRow, { targetPosition: { x: 40, y: 3 } })
+  const manualOrder = () => Array.from(document.querySelectorAll('[data-row-key^="session:"]'), row => row.dataset.rowKey).join() ===
+    "session:follow-up-chat,session:project-chat"
+  await grouped.waitForFunction(manualOrder)
+  await grouped.reload()
+  await grouped.waitForFunction(manualOrder)
+  await groups.getByRole("button", { name: "Add working directory", exact: true }).click()
+  const picker = grouped.getByRole("dialog", { name: "Add working directory" })
+  await picker.getByRole("button", { name: "src", exact: true }).click({ timeout: 10000 }).catch(async error => {
+    throw new Error(JSON.stringify({
+      picker: await picker.count() ? await picker.innerText() : await grouped.locator("body").innerText(),
+      requests: directoryFixture.requests.slice(-12).map(request => request.path),
+      errors: directoryFixture.errors,
+    }), { cause: error })
+  })
+  await picker.getByRole("button", { name: "Add current directory" }).click()
+  await picker.waitFor({ state: "hidden" })
+  await folder("src").waitFor()
+  await folder("src").click({ button: "right" })
+  await grouped.getByRole("menuitem", { name: "Rename", exact: true }).click({ timeout: 10000 }).catch(async error => {
+    throw new Error(JSON.stringify({ body: await grouped.locator("body").innerText(), errors: directoryFixture.errors }), { cause: error })
+  })
+  const renameDirectory = grouped.getByRole("dialog", { name: "Rename working directory" })
+  await renameDirectory.getByRole("textbox").fill("Source directory")
+  await renameDirectory.getByRole("button", { name: /save/i }).click()
+  await folder("Source directory").click({ button: "right" })
+  await grouped.getByRole("menuitem", { name: "Remove working directory" }).click()
+  await grouped.getByRole("dialog", { name: "Remove working directory" }).getByRole("button", { name: "Remove working directory" }).click()
+  await folder("Source directory").waitFor({ state: "detached" })
+  assert.deepEqual(directoryFixture.errors, [])
+  await grouped.close()
 
   const touch = await browser.newPage({ hasTouch: true, viewport: { width: 390, height: 850 } })
   await installShellFixture(touch, false)
@@ -363,4 +488,5 @@ try {
   assert.deepEqual(fixture.errors, [])
   console.log("Sidebar: hover, keyboard, unread epoch, pin, rename, archive/restore, paged body search, stale query and old-session navigation passed")
   console.log("Sidebar: in-place search, keyboard focus, row motion, reduced motion and long-list scroll handoff passed")
+  console.log("Sidebar: working-directory picker, directory tree, keyboard search, persisted drag order and older page passed")
 } finally { await browser?.close(); await server.close() }

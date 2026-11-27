@@ -8,8 +8,9 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { normalizeAppError } from "@/lib/app/api-errors"
 
-export function ConversationTitleEditor({ title, onSave, onDismiss }: {
+export function ConversationTitleEditor({ title, onSave, onDismiss, dialogTitle }: {
   title: string
+  dialogTitle?: string
   onDismiss?: () => void
   onSave: (title: string) => Promise<void>
 }) {
@@ -54,7 +55,7 @@ export function ConversationTitleEditor({ title, onSave, onDismiss }: {
     {!onDismiss && <Button type="button" variant="ghost" size="icon" className="size-8 rounded-md text-muted-foreground" title={t("chat.header.rename")} aria-label={t("chat.header.rename")} onClick={() => changeOpen(true)}>
       <PencilIcon className="size-3.5" />
     </Button>}
-    <AppDialog open={open} onOpenChange={changeOpen} title={t("chat.header.rename")} maxWidth="lg">
+    <AppDialog open={open} onOpenChange={changeOpen} title={dialogTitle ?? t("chat.header.rename")} maxWidth="lg">
       <form onSubmit={(event) => void save(event)} className="space-y-4">
         <FormField label={t("chat.header.titleLabel")} htmlFor={fieldId}>
           <FormControl><Input id={fieldId} autoFocus value={draft} disabled={saving} onChange={(event) => setDraft(event.target.value)} /></FormControl>

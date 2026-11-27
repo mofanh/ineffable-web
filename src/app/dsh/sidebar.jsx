@@ -1,12 +1,14 @@
-import { useCallback, useMemo, useSyncExternalStore } from "react"
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useSyncExternalStore } from "react"
 import { useLocation, useNavigate } from "react-router-dom"
 import { useTranslation } from "react-i18next"
-import { IconClockOutlineRegular, IconPinOutlineRegular, IconPluginPinwheelOutlineRegular, IconSettingsOutlineRegular } from "@deepseek-ai/dsh-client-ui-primitives/src/icons/index.tsx"
+import { IconClockOutlineRegular, IconPinOutlineRegular, IconPluginPinwheelOutlineRegular, IconSearchOutlineRegular, IconSettingsOutlineRegular } from "@deepseek-ai/dsh-client-ui-primitives/src/icons/index.tsx"
 import { SidebarRoot } from "@deepseek-ai/dsh-client-ui-sidebar/src/client/SidebarRoot.tsx"
 import { createPanelPins } from "@deepseek-ai/dsh-client-ui-sidebar/src/client/panel-pins.ts"
 import { en, zh } from "@deepseek-ai/dsh-client-ui-sidebar/src/client/locales.ts"
 import sidebar from "@deepseek-ai/dsh-client-ui-sidebar/src/client/SidebarRoot.module.css"
 import { MenuItemButton } from "@deepseek-ai/dsh-client-ui-primitives/src/Menu.tsx"
+import { Tooltip } from "@deepseek-ai/dsh-client-ui-primitives/src/Tooltip.tsx"
+import section from "@deepseek-ai/dsh-client-ui-workspace/src/client/rows/WorkspaceBrowser.module.css"
 import "@deepseek-ai/dsh-client-ui-theme/src/styles/design-platform.css"
 import "@deepseek-ai/dsh-client-ui-theme/src/styles/gradient-shadow-text.css"
 import { IneffableLogo } from "@/components/ineffable-logo"
@@ -15,6 +17,7 @@ import { useAuthSession } from "@/features/auth/app-session"
 import { useSettingsOverlay } from "@/app/shell/settings-overlay-context"
 import { viewLocale } from "./view-locale"
 import styles from "./sidebar.module.css"
+import { matchSidebarShortcut, sidebarShortcut } from "./sidebar-shortcuts"
 
 const noAction = () => {}
 const paths = { plugins: "/plugins", schedules: "/automation" }
@@ -39,11 +42,34 @@ export function DshSidebar({ onNavigationSeat, collapsed, drawer, width, startSe
   const { openSettings } = useSettingsOverlay()
   const { pathname } = useLocation()
   const navigate = useNavigate()
+  const shortcutTimer = useRef(null)
   const pins = useMemo(createPanelPins, [currentSessionId])
   const unpinned = useSyncExternalStore(pins.unpinned.subscribe, pins.unpinned.getSnapshot)
   const panels = [{ id: "plugins", label: t("builtin.title") }, { id: "schedules", label: t("sidebar.navigation.automation") }]
   const activePanelId = panels.find(panel => pathname.startsWith(paths[panel.id]))?.id
   const labels = viewLocale(i18n.language, zh, en)
+  function requestNavigation(command) {
+    if (collapsed) toggleSidebar()
+    clearTimeout(shortcutTimer.current)
+    shortcutTimer.current = setTimeout(() => window.dispatchEvent(new CustomEvent("ineffable:sidebar-command", {
+      detail: { session: currentSessionId, command },
+    })), collapsed ? 300 : 0)
+  }
+  const onShortcut = useEffectEvent(event => {
+    if (!currentUser) return
+    const command = matchSidebarShortcut(event, ["sidebar.left.toggle", "session.new", "session.search", "workspace.add"])
+    if (!command) return
+    event.preventDefault()
+    if (command === "sidebar.left.toggle") toggleSidebar()
+    else if (command === "session.new") startSession()
+    else requestNavigation(command)
+  })
+  useEffect(() => {
+    const keydown = event => onShortcut(event)
+    window.addEventListener("keydown", keydown)
+    return () => window.removeEventListener("keydown", keydown)
+  }, [])
+  useEffect(() => () => clearTimeout(shortcutTimer.current), [currentSessionId])
   const selectPanel = id => {
     if (!paths[id]) return
     if (drawer && !collapsed) toggleSidebar()
@@ -53,7 +79,17 @@ export function DshSidebar({ onNavigationSeat, collapsed, drawer, width, startSe
     switch (name) {
       case "sidebar.brand.mark": return <IneffableLogo showText={false} className="size-6" alt="" />
       case "sidebar.brand.name": return <span className={sidebar.fallbackBrandName}>Ineffable</span>
-      case "sidebar.workspaces": return <ConversationSlot wide={props.wide} useSectionScroller={options.hookContext.useSectionScroller} onSeat={onNavigationSeat} />
+      case "sidebar.workspaces": return <>
+        <ConversationSlot wide={props.wide} useSectionScroller={options.hookContext.useSectionScroller} onSeat={onNavigationSeat} />
+        {!props.wide && currentUser && <div className={section.rail}>
+          <Tooltip label={t("chat.header.search")} portal shortcutKeys={sidebarShortcut("session.search").keys}>
+            <button type="button" className={section.searchButton} aria-label={t("chat.header.search")}
+              aria-keyshortcuts={sidebarShortcut("session.search").aria} onClick={() => requestNavigation("session.search")}>
+              <IconSearchOutlineRegular size={18} />
+            </button>
+          </Tooltip>
+        </div>}
+      </>
       case "sidebar.settings": return <SidebarAccountMenu wide={props.wide} closeDrawer={() => { if (drawer && !collapsed) toggleSidebar() }} />
       case "sidebar.panellist.actions": return <>
         {props.entries.filter(entry => !entry.pinned).map(entry => <div key={entry.id} className="flex items-center">
@@ -68,7 +104,7 @@ export function DshSidebar({ onNavigationSeat, collapsed, drawer, width, startSe
   return <SidebarRoot width={width} collapsed={collapsed} drawer={drawer} startSession={startSession} toggleSidebar={toggleSidebar}
     useRemoteAccess={() => !!currentUser} usePanels={select => select(panels)} usePanelInfo={select => select({ activePanelId })}
     useEntryActions={select => select(true)} useEntryPins={select => select(unpinned)} setPinned={pins.setPinned}
-    useShortcuts={select => select([])} trackEntryClick={noAction} selectPanel={selectPanel}
+    useShortcuts={select => select(["sidebar.left.toggle", "session.new"].map(sidebarShortcut))} trackEntryClick={noAction} selectPanel={selectPanel}
     t={labels} renderSlot={renderSlot} renderFactorySlot={panelIcon} />
 }
 

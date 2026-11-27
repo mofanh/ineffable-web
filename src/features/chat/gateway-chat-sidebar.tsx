@@ -141,6 +141,7 @@ import {
 } from "@/features/chat/runtime/visual-update-scheduler"
 import { mergeAssistantDeltaEvents } from "@/features/chat/runtime/assistant-event-coalescing"
 import { useAppSession } from "@/features/auth/app-session"
+import type { ConversationWorkingDirectory } from "@/lib/api/api-client"
 import {
   approveSandboxApproval,
   clearPendingInputs,
@@ -358,6 +359,8 @@ export function GatewayChatSidebar({
     currentSessionId,
     workspaces,
     conversations,
+    workingDirectories,
+    manuallyUnreadRun,
     currentConversationId,
     createConversation,
     getConversationSelectionIdentity,
@@ -372,6 +375,7 @@ export function GatewayChatSidebar({
   const attachmentWorkspace = workspaces.find(space => space.workspace_type === "personal") ?? null
 
   const [newDraftGeneration, setNewDraftGeneration] = React.useState(0)
+  const draftWorkingDirectory = React.useRef<{ sessionId: string | null; directory: ConversationWorkingDirectory } | null>(null)
   const [composerDomHandoff, setComposerDomHandoff] = React.useState<{ conversationId: string; identity: string } | null>(null)
   const reservedDraft = React.useRef<{
     key: string; conversation: Promise<{ id: string }>; input?: { key: string; id: string }
@@ -664,6 +668,7 @@ export function GatewayChatSidebar({
 
   const selectConversationTarget = React.useCallback(
     (conversationId: string | null, replaceDraft?: boolean) => {
+      draftWorkingDirectory.current = null
       setIsSubmittingInput(false)
       sendViewRef.current = { ...sendViewRef.current, generation: sendViewRef.current.generation + 1, conversation: conversationId }
       if (conversationId === null) setNewDraftGeneration((generation) => generation + 1)
@@ -1374,11 +1379,13 @@ export function GatewayChatSidebar({
     void getConversationPreferences(accessToken).then(({ defaults_json: defaults }) => {
       if (cancelled || currentConversationIdRef.current !== conversationId || runtimePreferenceRevisionRef.current !== revision) return
       if (defaults.model_profile_id) setSelectedModelProfileId(defaults.model_profile_id)
-      if (Object.hasOwn(defaults, "sandbox")) setSelectedSandboxEnvironmentId(defaults.sandbox?.environment_id ?? "")
+      if (Object.hasOwn(defaults, "sandbox") && (conversationId || draftWorkingDirectory.current?.sessionId !== currentSessionId)) {
+        setSelectedSandboxEnvironmentId(defaults.sandbox?.environment_id ?? "")
+      }
       if (defaults.capability_exposure && !capabilityExposureDraftDirtyRef.current) setCapabilityExposureSelection(defaults.capability_exposure)
     }).catch(() => { /* Existing catalog and explicit choices remain usable. */ })
     return () => { cancelled = true }
-  }, [accessToken, currentConversationId, selectedConversation?.last_message_at])
+  }, [accessToken, currentConversationId, currentSessionId, selectedConversation?.last_message_at])
 
   const selectedLiveRun = React.useMemo(
     () => getLiveConversationRun(selectedConversation),
@@ -1449,7 +1456,10 @@ export function GatewayChatSidebar({
         runtimeStatus: getConversationRuntimeStatus(conversation),
         pinned: conversation.sidebar_pinned === true,
         archived: conversation.status === "archived",
+        workingDirectoryId: conversation.working_directory_id,
+        hasHistory: !!conversation.last_message_at,
         runId: conversation.current_run?.id,
+        runStatus: conversation.current_run?.status,
         epoch: conversation.current_run?.execution_epoch,
         pendingNeed: conversation.current_run?.pending_need?.kind,
       })),
@@ -2033,6 +2043,7 @@ export function GatewayChatSidebar({
 
   useSidebarReadReceipt(
     selectedConversation, hydratedTranscriptRun, visible && !trajectoryOpen && isPageActive &&
+      (!manuallyUnreadRun || manuallyUnreadRun !== terminalRunKey(currentConversationId ?? "", selectedConversation?.current_run)) &&
       displayedConversationId === currentConversationId && hydratedConversationId === currentConversationId,
     updateSidebar, syncLatestConversationMessagesPage,
   )
@@ -3292,8 +3303,12 @@ export function GatewayChatSidebar({
     return () => { newSessionAction.current = null }
   })
 
-  async function startNewChat() {
+  async function startNewChat(directory?: ConversationWorkingDirectory | null) {
     const identity = getConversationSelectionIdentity()
+    const preferredDirectory = directory === undefined
+      ? workingDirectories.find(item => item.id === selectedConversation?.working_directory_id) ??
+        (draftWorkingDirectory.current?.sessionId === identity.sessionId ? draftWorkingDirectory.current?.directory : null)
+      : directory
     const result = onNewChat?.()
     if (result instanceof Promise ? await result === false : result === false) return
     const current = getConversationSelectionIdentity()
@@ -3313,6 +3328,11 @@ export function GatewayChatSidebar({
     runtimeControllerRef.current.disconnectAll()
     updateStreamStatus("idle")
     clearConversation()
+    if (preferredDirectory) {
+      draftWorkingDirectory.current = { sessionId: identity.sessionId, directory: preferredDirectory }
+      runtimePreferenceRevisionRef.current += 1
+      setSelectedSandboxEnvironmentId(preferredDirectory.environment_id)
+    }
   }
 
   async function handleStop() {
@@ -3654,7 +3674,10 @@ export function GatewayChatSidebar({
     if (!targetConversationId) {
       const key = JSON.stringify([currentSessionId, resourceDraft.draft ?? newDraftGeneration])
       if (reservedDraft.current?.key !== key) {
-        reservedDraft.current = { key, conversation: createConversation(buildConversationTitle(content), { select: false }) }
+        const workingDirectoryId = draftWorkingDirectory.current?.sessionId === currentSessionId
+          ? draftWorkingDirectory.current?.directory.id : undefined
+        reservedDraft.current = { key,
+          conversation: createConversation(buildConversationTitle(content), { select: false, workingDirectoryId }) }
       }
       reservation = reservedDraft.current
       try {
@@ -4219,6 +4242,7 @@ export function GatewayChatSidebar({
           conversations={headerConversations}
           onSelectConversation={(id) => { selectConversationTarget(id); onReveal?.(id) }}
           onRefreshConversations={handleRefreshConversationList}
+          onStartDirectory={startNewChat}
         />,
         navigationTarget,
       ) : null}

@@ -8,7 +8,7 @@ import styles from "./sidebar.module.css"
 const PAGE_SIZE = 5
 const AUTOMATIC_LIMIT = 50
 
-export function SessionRows({ items, selected, labels, label, ready, resetKey, collapse, filtering, renderRow }) {
+export function SessionRows({ items, selected, labels, label, ready, resetKey, collapse, filtering, renderRow, role = "tree" }) {
   const [revealed, setRevealed] = useState(PAGE_SIZE)
   const [userChanges, setUserChanges] = useState(0)
   if (filtering) return null
@@ -34,7 +34,7 @@ export function SessionRows({ items, selected, labels, label, ready, resetKey, c
 
   return <HoverCardGroup className={clsx(section.treeBody, section.wide)}>
     <AnimatedRows className={clsx(section.list, section.flatList, canToggle && styles.sessionRows)}
-      role="tree" label={label} rowKeys={rows.map(item => "session:" + item.id)}
+      role={role} label={label} rowKeys={rows.map(item => "session:" + item.id)}
       ready={ready} resetKey={resetKey + ":" + userChanges}>
       {rows.map(renderRow)}
     </AnimatedRows>
