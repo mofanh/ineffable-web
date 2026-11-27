@@ -459,6 +459,9 @@ const confirmed = await confirm({
 - 消息/输入卡共用扣除相同 scrollbar/gutter 的可用宽 A：B=clamp(680,columnWidth*.64,880)，
   M=min(B,A-64)，C=M+32（最大 912）。窄屏仍保持实际 32px 宽差、同一中心轴，不能分别夹取成等宽。
   聊天 scroll/window owner 唯一；sticky composer 与消息共用原滚动区，阅读历史不因 delta/resize 拉尾。
+  会话统计随选中会话的详情读取与正式消息对账更新，使用 Gateway 已结算的用量账本。
+  输入框下方预留指标行，只有收到相应数据才展示指标。最近运行用量按 run ID 绑定到最后一条答复。
+  结束耗时依据已确认的终态和覆盖完整的正文，展开过程仍由原来的披露控制管理。
 - 关闭导航内容须退出 Tab 顺序和可访问树；rail 可见操作仍可聚焦。焦点仍在已隐藏内容时归还
   可见入口，不干扰已经移到外部的焦点。导航动画尊重 reduced-motion，不依赖 transitionend。
   关闭的临时弹层保持稳定回调与 Radix 子树；Tooltip 只订阅实际可见 icon 模式，避免开合时

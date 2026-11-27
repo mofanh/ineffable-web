@@ -1,10 +1,11 @@
 import * as React from "react"
-import { ChevronRightIcon } from "lucide-react"
+import { ChevronDownIcon } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { cn } from "@/lib/utils"
 import type { AssistantProcessGroup } from "../model/assistant-process"
 import { projectAgentReportTurns } from "../model/agent-report-turns"
 import type { ChatEntry } from "../gateway-chat-types"
+import "./chat-conversation-presentation.css"
 
 // A bounded UI preference store per mounted panel. No message bodies or business state.
 type DisclosureChoice = { expanded: boolean; autoCollapse: boolean }
@@ -149,18 +150,27 @@ export function useChatProcessDisclosures(groups: readonly AssistantProcessGroup
   return { isExpanded, toggle }
 }
 
-export function ChatProcessButton({ expanded, disabled, duration, controls, onToggle }: {
+export function ChatTurnSummary({ duration }: { duration: string }) {
+  const { t } = useTranslation()
+  return <div className="chat-turn-summary" data-chat-turn-summary>
+    {t("presentation.processDuration", { duration })}
+  </div>
+}
+
+export function ChatProcessButton({ expanded, disabled, completed, duration, controls, onToggle }: {
   expanded: boolean
   disabled: boolean
+  completed: boolean
   duration?: string | null
   controls: string
   onToggle: (event: React.MouseEvent<HTMLButtonElement>) => void
 }) {
   const { t } = useTranslation()
   return <button type="button" aria-expanded={expanded} aria-controls={controls}
-    disabled={disabled} onClick={onToggle} data-chat-process-toggle
-    className="flex max-w-full items-center gap-1.5 rounded-sm py-1 text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default">
-    <ChevronRightIcon aria-hidden="true" className={cn("size-3.5 shrink-0 motion-safe:transition-transform", expanded && "rotate-90")} />
-    <span>{duration ? t("presentation.processDuration", { duration }) : t("presentation.process")}</span>
+    disabled={disabled} onClick={onToggle} data-chat-process-toggle data-chat-turn-summary={completed || undefined}
+    className={cn("flex max-w-full items-center gap-1.5 rounded-sm text-left text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default",
+      completed ? "chat-turn-summary" : "py-1 text-xs")}>
+    <span>{duration ? t("presentation.processDuration", { duration }) : t(completed ? "presentation.processCompleted" : "presentation.process")}</span>
+    <ChevronDownIcon aria-hidden="true" className={cn("size-3.5 shrink-0 motion-safe:transition-transform", expanded && "rotate-180")} />
   </button>
 }

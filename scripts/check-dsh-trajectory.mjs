@@ -31,7 +31,13 @@ try {
   })
   await page.route(url => url.hostname === previewHost, route => route.fulfill({ contentType: "text/html", body: "<h1>Home preview</h1>" }))
   const date = "2026-11-24T06:10:00Z"
+  const usage = { total_tokens: 25_400, estimated: false, partial: false }
   const conversation = { id, title: "Review the workspace report", updated_at: date }
+  const statistics = {
+    ...usage, rounds: 1, steps: 3, input_tokens: 25_000, output_tokens: 400,
+    average_output_tokens_per_second: 119, context: { input_tokens: 24_000, window_tokens: 240_000 },
+    recent_runs: { [run]: usage },
+  }
   const other = { id: "a0000000-0000-4000-8000-000000000002", title: "Independent review", updated_at: date }
   const row = (seq, role, type, content, meta = {}) => ({
     id: "message-" + seq, conversation_id: id, role, content, message_type: type, run_id: role === "user" ? null : run,
@@ -75,14 +81,21 @@ try {
   })
   await page.addInitScript(() => {
     window.revokedImageUrls = []
+    window.copiedMessage = ""
+    Object.defineProperty(navigator, "clipboard", { value: {
+      writeText: async text => { window.copiedMessage = text },
+    } })
     const revoke = URL.revokeObjectURL.bind(URL)
     URL.revokeObjectURL = url => { window.revokedImageUrls.push(url); revoke(url) }
   })
   const observedWrites = []
   page.on("request", req => { if (req.method() === "POST" && /\/session\/prompt|\/conversations\/send/.test(req.url())) observedWrites.push(req.url()) })
   await page.route("**/gateway/v1/conversations/list*", route => route.fulfill({ json: { conversations: [conversation, other] } }))
-  await page.route("**/gateway/v1/conversations/get?*", route =>
-    route.fulfill({ json: new URL(route.request().url()).searchParams.get("conversation_id") === other.id ? other : conversation }))
+  await page.route("**/gateway/v1/conversations/get?*", route => {
+    const params = new URL(route.request().url()).searchParams
+    if (params.get("conversation_id") === other.id) return route.fulfill({ json: other })
+    return route.fulfill({ json: params.get("include_statistics") === "true" ? { ...conversation, statistics } : conversation })
+  })
   await page.route(url => ["/workbench/v1/session/history","/gateway/v1/conversations/messages"].includes(url.pathname), route => {
     const requested = new URL(route.request().url()).searchParams.get("conversation_id")
     return route.fulfill({ json: { messages: requested === other.id ? olderConversationMessages : messages, page: { has_older: false } } })
@@ -96,6 +109,23 @@ try {
   const chosen = sidebar.getByRole("treeitem").filter({ hasText: conversation.title })
   await chosen.click()
   await page.getByText("The report contains 17 lines.", { exact: true }).first().waitFor()
+  const stats = page.getByRole("group", { name: "Conversation statistics", exact: true })
+  await stats.getByRole("button", { name: /Execution statistics.*119 tok\/s/ }).waitFor()
+  await stats.getByRole("button", { name: /Conversation usage.*25\.4K tok/ }).click()
+  const usageDetails = page.getByRole("dialog", { name: "Conversation usage", exact: true })
+  await usageDetails.getByText("25,400", { exact: true }).waitFor()
+  await page.keyboard.press("Escape")
+  await usageDetails.waitFor({ state: "hidden" })
+  await stats.getByRole("button", { name: "Context occupancy 10%", exact: true }).click()
+  const contextDetails = page.getByRole("dialog", { name: "Context occupancy", exact: true })
+  await contextDetails.getByText("240,000", { exact: true }).waitFor()
+  await page.keyboard.press("Escape")
+  await contextDetails.waitFor({ state: "hidden" })
+  await page.locator('[data-chat-turn-summary]').filter({ hasText: /Completed in 4/ }).waitFor()
+  assert.equal(await page.locator('[data-answer-run-usage]').count(), 1, "a completed run has one usage reading")
+  assert.equal(await page.locator('[data-chat-entry-role="user"] time').getAttribute("datetime"), date)
+  await page.getByRole("button", { name: "Copy message", exact: true }).click()
+  assert.equal(await page.evaluate(() => window.copiedMessage), "Compare the two reports.")
   const composer = page.locator('[data-slot="chat-workbench"] textarea').first()
   await composer.fill("Keep this draft")
   const chatTab = page.getByRole("tab", { name: "Chat", exact: true })
@@ -107,6 +137,7 @@ try {
   await otherRow.click()
   await page.waitForURL(origin + "/chat/" + other.id)
   assert.equal(await chatTab.getAttribute("aria-selected"), "true")
+  assert.equal(await stats.count(), 0, "the next conversation has no borrowed statistics")
   const scroller = page.locator("[data-chat-scroll-region]")
   const scrollport = await scroller.elementHandle()
   await page.waitForFunction(node => node.scrollHeight > 2000 &&
@@ -264,6 +295,7 @@ try {
   for (const message of messages) if (message.run_id) message.run_status = "failed"
   messages.find(message => message.role === "tool").metadata_json.settlement_status = "not_started"
   await page.reload()
+  await stats.getByRole("button", { name: /Conversation usage.*25\.4K tok/ }).waitFor()
   await page.getByRole("tab", { name: "Trajectory", exact: true }).click()
   await ledger.locator('tr[data-kind="message"]').last().click()
   await ledger.getByRole("tab", { name: "Summary", exact: true }).click()

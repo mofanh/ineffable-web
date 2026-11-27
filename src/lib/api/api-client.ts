@@ -141,6 +141,22 @@ export type ConversationWorkingDirectory = {
   created_at: string
 }
 
+export type ConversationTokenReading = {
+  total_tokens: number
+  estimated: boolean
+  partial: boolean
+}
+
+export type ConversationUsageStatistics = ConversationTokenReading & {
+  rounds: number
+  steps: number
+  input_tokens: number
+  output_tokens: number
+  average_output_tokens_per_second: number | null
+  context: { input_tokens: number; window_tokens: number } | null
+  recent_runs: Record<string, ConversationTokenReading>
+}
+
 export type Conversation = {
   working_directory_id?: string | null
   sidebar_pinned?: boolean
@@ -155,6 +171,7 @@ export type Conversation = {
   last_message_at?: string | null
   current_run_id?: string | null
   current_run?: ConversationRunSummary | null
+  statistics?: ConversationUsageStatistics
   capability_exposure_selection?: CapabilityExposureSelection
   capability_exposure_policy?: ResolvedCapabilityExposurePolicy
   created_at: string
@@ -1253,11 +1270,13 @@ export function listConversations(
 
 export function getConversation(
   accessToken: string,
-  conversationId: string
+  conversationId: string,
+  options?: { includeStatistics?: boolean },
 ) {
   const params = new URLSearchParams({
     conversation_id: conversationId,
   })
+  if (options?.includeStatistics) params.set("include_statistics", "true")
 
   return requestApiJson<Conversation>(
     `/gateway/v1/conversations/get?${params.toString()}`,

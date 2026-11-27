@@ -552,6 +552,7 @@ export function mapConversationMessagesToEntries(
         entries.push({
           id: message.timeline_unit_id || message.id,
           role: "user",
+          createdAt: message.created_at,
           images: imageReferences(message.metadata_json?.images),
           inputRequestId: typeof message.metadata_json?.input_request_id === "string" ? message.metadata_json.input_request_id : undefined,
           inputProgress: parseInputProgress(message.metadata_json?.input_progress),

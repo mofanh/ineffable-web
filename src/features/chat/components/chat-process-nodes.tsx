@@ -1,8 +1,8 @@
 import * as React from "react"
 import type { AssistantEntry } from "../gateway-chat-types"
 import type { WebNodeView } from "../web-node"
-import { projectAssistantProcessLayout, type AssistantProcessGroup } from "../model/assistant-process"
-import { ChatProcessButton, useChatProcessDisclosures, useProcessConsolidation } from "./chat-process"
+import { canAutoCollapseAssistantProcess, projectAssistantProcessLayout, type AssistantProcessGroup } from "../model/assistant-process"
+import { ChatProcessButton, ChatTurnSummary, useChatProcessDisclosures, useProcessConsolidation } from "./chat-process"
 import { ChatRowWindow } from "./chat-row-window"
 
 type Row = { key: string; node: WebNodeView; branch: boolean } | { key: string; group: AssistantProcessGroup }
@@ -53,6 +53,8 @@ export function ChatProcessNodes({ entry, nodes, eligible, forceOpen, duration, 
       setFocusedRow(row?.getAttribute("data-chat-row-key") ?? null)
     }}
     onBlurCapture={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocusedRow(null) }}>
+    {(!layout.consolidated || layout.groups.length === 0) && duration &&
+      canAutoCollapseAssistantProcess(entry) && <ChatTurnSummary duration={duration} />}
     <div id={controls}>
       <ChatRowWindow nested items={rows} getKey={rowKey} estimateSize={estimateRow} gap={4} pinnedKeys={pinned}>
         {(row, index) => {
@@ -75,7 +77,7 @@ export function ChatProcessNodes({ entry, nodes, eligible, forceOpen, duration, 
               data-tree-before={before} data-tree-after={after}>
               {"node" in row ? children(row.node) : (
                 <div data-chat-row-key={row.key} data-process-group={row.key}>
-                  <ChatProcessButton expanded={isExpanded(row.group)} disabled={forceOpen} controls={controls}
+                  <ChatProcessButton expanded={isExpanded(row.group)} disabled={forceOpen} completed={layout.consolidated} controls={controls}
                     duration={layout.consolidated ? duration : null} onToggle={event => toggle(row.group, event.currentTarget)} />
                 </div>
               )}

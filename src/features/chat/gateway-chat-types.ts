@@ -4,6 +4,7 @@ import type { AgentPaneState } from "@/features/chat/chat-pane-state"
 export type StreamStatus = "idle" | "streaming" | "recovering" | "completed" | "error"
 
 export type UserEntry = {
+  createdAt?: string | null
   awaitingReportSource?: boolean
   inputRequestId?: string
   images?: import("@/lib/api/images").ImageReference[]

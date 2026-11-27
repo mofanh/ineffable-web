@@ -47,6 +47,8 @@ import { AgentReportStep } from "./agent-report-step"
 import { isAgentReportInput, needsReportSource } from "../model/agent-report-turns"
 import type { AgentUserInputResponse } from "@/features/chat/components/agent-tool-renderers"
 import { cn } from "@/lib/utils"
+import type { ConversationTokenReading } from "@/lib/api/api-client"
+import { RunUsageReading } from "./conversation-statistics"
 import "./chat-conversation-presentation.css"
 
 const EMPTY_DISPLAY_NAMES: Record<string, string> = {}
@@ -101,6 +103,7 @@ type ChatMessageListProps = {
   onImageReference?: (image: ImageReference) => void
   onInspectRun?: (runId: string, rowKey: string, call?: string) => void
   entries: ChatEntry[]
+  runUsage?: Readonly<Record<string, ConversationTokenReading>>
   modelDisplayNames?: Record<string, string>
   sandboxDisplayNames?: Record<string, string>
   hasOlderEntries: boolean
@@ -130,14 +133,18 @@ function formatRunDuration(durationMs: number | null | undefined) {
   if (!Number.isFinite(durationMs) || durationMs == null || durationMs < 0) {
     return null
   }
-  if (durationMs < 1_000) return `${durationMs} ms`
+  const locale = getCurrentLocale()
+  const format = (value: number, unit: string) => new Intl.NumberFormat(locale, {
+    style: "unit", unit, unitDisplay: "short", maximumFractionDigits: 1,
+  }).format(value)
+  if (durationMs < 1_000) return format(durationMs, "millisecond")
   if (durationMs < 60_000) {
     const seconds = durationMs / 1_000
-    return `${seconds >= 10 ? seconds.toFixed(0) : seconds.toFixed(1)} s`
+    return format(seconds >= 10 ? Math.round(seconds) : seconds, "second")
   }
   const minutes = Math.floor(durationMs / 60_000)
   const seconds = Math.floor((durationMs % 60_000) / 1_000)
-  return `${minutes}m ${seconds}s`
+  return `${format(minutes, "minute")} ${format(seconds, "second")}`
 }
 
 function formatCompletionTime(value: string | null | undefined) {
@@ -150,6 +157,14 @@ function formatCompletionTime(value: string | null | undefined) {
     hour: "2-digit",
     minute: "2-digit",
   }).format(completedAt)
+}
+
+function MessageTime({ value }: { value?: string | null }) {
+  if (!value) return null
+  const title = formatCompletionTime(value)
+  if (!title) return null
+  const time = new Date(value).toLocaleTimeString(getCurrentLocale(), { hour: "2-digit", minute: "2-digit" })
+  return <time className="whitespace-nowrap text-xs" dateTime={value} title={title}>{time}</time>
 }
 
 const RunActivity = React.memo(function RunActivity({ compacting = false }: { compacting?: boolean }) {
@@ -217,6 +232,7 @@ export const ChatMessageList = React.memo(function ChatMessageList({
   compactingRunId,
   accessToken, onImageReference,
   entries,
+  runUsage,
   modelDisplayNames = EMPTY_DISPLAY_NAMES,
   sandboxDisplayNames = EMPTY_DISPLAY_NAMES,
   hasOlderEntries,
@@ -240,6 +256,19 @@ export const ChatMessageList = React.memo(function ChatMessageList({
   const messageContentRef = React.useRef<HTMLDivElement | null>(null)
   const hasEntries = entries.length > 0
   const lastEntry = entries.at(-1)
+  const usageRows = React.useMemo(() => {
+    const rows = new Map<string, string>()
+    if (!runUsage) return rows
+    const runCount = Object.keys(runUsage).length
+    for (let index = entries.length - 1; index >= 0 && rows.size < runCount; index--) {
+      const entry = entries[index]
+      if (entry.role === "assistant" && entry.runStatus === "completed" && entry.status === "done" &&
+          entry.runId && !rows.has(entry.runId) && Object.hasOwn(runUsage, entry.runId) && assistantAnswerText(entry)) {
+        rows.set(entry.runId, entryKey(entry))
+      }
+    }
+    return rows
+  }, [entries, runUsage])
   const showThinkingPlaceholder =
     isAwaitingResponse &&
     !(lastEntry?.role === "user" && isWaitingGuidedInput(lastEntry)) &&
@@ -326,6 +355,7 @@ export const ChatMessageList = React.memo(function ChatMessageList({
         <ChatRowWindow items={entries} getKey={entryKey} estimateSize={estimateEntry} gap={28} windowRef={rowWindowRef}
           pinnedKeys={activeHumanRunId ? entries.filter((entry) => entry.role === "assistant" && entry.runId === activeHumanRunId && Object.values(entry.pane.tools).some((tool) => (tool.needId ?? tool.protocolId) === activeHumanNeedId)).map(entryKey) : []}>
           {(entry, index) => <ChatMessageRow entry={entry} isLast={index === entries.length - 1}
+            usage={entry.role === "assistant" && entry.runId && usageRows.get(entry.runId) === entryKey(entry) ? runUsage?.[entry.runId] : undefined}
             trialVerdict={trialVerdict} compactingRunId={compactingRunId} accessToken={accessToken}
             onImageReference={onImageReference} modelDisplayNames={modelDisplayNames} sandboxDisplayNames={sandboxDisplayNames}
             onOpenConversation={onOpenConversation} onInspectRun={onInspectRun} onApproveApproval={onApproveApproval}
@@ -340,14 +370,14 @@ export const ChatMessageList = React.memo(function ChatMessageList({
 
 const estimateEntry = (entry: ChatEntry) => entry.role === "assistant" ? 320 : 88
 const ChatMessageRow = React.memo(function ChatMessageRow({
-  entry, isLast, trialVerdict, compactingRunId, accessToken, onImageReference,
+  entry, isLast, usage, trialVerdict, compactingRunId, accessToken, onImageReference,
   modelDisplayNames = EMPTY_DISPLAY_NAMES, sandboxDisplayNames = EMPTY_DISPLAY_NAMES, onOpenConversation, onInspectRun,
   onApproveApproval, onRejectApproval, activeHumanRunId, activeHumanNeedId, activeHumanNeedKind,
   onSubmitUserInput, prefersReducedMotion,
 }: Pick<ChatMessageListProps, "trialVerdict" | "compactingRunId" | "accessToken" | "onImageReference" |
   "modelDisplayNames" | "sandboxDisplayNames" | "onOpenConversation" | "onInspectRun" |
   "onApproveApproval" | "onRejectApproval" | "activeHumanRunId" | "activeHumanNeedId" | "activeHumanNeedKind" | "onSubmitUserInput"> & {
-    entry: ChatEntry; isLast: boolean; prefersReducedMotion: boolean
+    entry: ChatEntry; isLast: boolean; prefersReducedMotion: boolean; usage?: ConversationTokenReading
   }) {
   const { t } = useTranslation()
           const showStreamingTail =
@@ -365,6 +395,7 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
             entry.role === "assistant" &&
             entry.status === "done" &&
             Boolean(answerText)
+          const duration = entry.role === "assistant" ? formatRunDuration(entry.runDurationMs) : null
 
           if (needsReportSource(entry)) return null
           if (isAgentReportInput(entry)) {
@@ -406,7 +437,13 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
                       <WorkspaceFileTags references={fileDraft.references.filter(ref => !entry.images?.some(image => image.version_id === ref.versionId))} />
                     </div> : null}
                   </div>
-                  {progressLabel ? <InputStatusIcon label={progressLabel} phase={entry.inputProgress?.phase ?? entry.deliveryStatus} /> : null}
+                  <div className="chat-answer-footer flex items-center gap-1.5 pt-1">
+                    <MessageTime value={entry.createdAt} />
+                    {progressLabel && <InputStatusIcon label={progressLabel} phase={entry.inputProgress?.phase ?? entry.deliveryStatus} />}
+                    {entry.content.trim() && <Button type="button" variant="ghost" size="icon-xs"
+                      aria-label={t("presentation.copyMessage")} title={t("presentation.copyMessage")}
+                      onClick={() => { void copyTextToClipboard(entry.content) }}><CopyIcon aria-hidden="true" className="size-3.5" /></Button>}
+                  </div>
                 </div>
               </div>
             )
@@ -523,7 +560,7 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
                 <WebNodeList
                       accessToken={accessToken} onImageReference={onImageReference}
                   pane={entry.pane}
-                  process={{ entry, forceOpen: entry.status === "error" || ["failed", "cancelled", "awaiting_human", "suspended"].includes(entry.runStatus ?? "") || Boolean(activeHumanRunId && entry.runId === activeHumanRunId), duration: formatRunDuration(entry.runDurationMs) }}
+                  process={{ entry, forceOpen: entry.status === "error" || ["failed", "cancelled", "awaiting_human", "suspended"].includes(entry.runStatus ?? "") || Boolean(activeHumanRunId && entry.runId === activeHumanRunId), duration }}
                   isStreaming={showStreamingTail}
                   prefersReducedMotion={prefersReducedMotion}
                   canRespondToUserInput={
@@ -601,6 +638,8 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
                       ) : null}
                     </div>
 
+                    {usage && <RunUsageReading reading={usage} />}
+                    <MessageTime value={entry.runCompletedAt ?? entry.createdAt} />
                     {entry.modelProfileId && <span className="inline-flex min-w-0 max-w-48 items-center gap-1 text-xs" title={modelDisplayNames[entry.modelProfileId] ?? entry.modelProfileId}><CpuIcon className="size-3 shrink-0" /><span className="truncate">{modelDisplayNames[entry.modelProfileId] ?? entry.modelProfileId}</span></span>}
                     {entry.modelProfileId ||
                     entry.sandboxEnvironmentId ||
@@ -672,10 +711,10 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
                                 })}
                               </span>
                             ) : null}
-                            {formatRunDuration(entry.runDurationMs) ? (
+                            {duration ? (
                               <span className="inline-flex items-center gap-1" title={t("presentation.duration")}>
                                 <TimerIcon className="size-3" />
-                                {formatRunDuration(entry.runDurationMs)}
+                                {duration}
                               </span>
                             ) : null}
                             {formatCompletionTime(entry.runCompletedAt) ? (

@@ -46,6 +46,7 @@ import {
 } from "@/features/chat/components/chat-composer"
 import { ChatMessageList } from "@/features/chat/components/chat-message-list"
 import { ChatScrollBody } from "@/features/chat/components/chat-scroll-body"
+import { ConversationStatisticsDock } from "@/features/chat/components/conversation-statistics"
 import { ConversationHeading, ConversationNavigation } from "@/app/dsh/conversation-header"
 import { ConversationTabs } from "@/features/chat/components/conversation-tabs"
 import {
@@ -141,7 +142,7 @@ import {
 } from "@/features/chat/runtime/visual-update-scheduler"
 import { mergeAssistantDeltaEvents } from "@/features/chat/runtime/assistant-event-coalescing"
 import { useAppSession } from "@/features/auth/app-session"
-import type { ConversationWorkingDirectory } from "@/lib/api/api-client"
+import type { ConversationUsageStatistics, ConversationWorkingDirectory } from "@/lib/api/api-client"
 import {
   approveSandboxApproval,
   clearPendingInputs,
@@ -391,6 +392,13 @@ export function GatewayChatSidebar({
     return () => { submissionLifecycleRef.current += 1 }
   }, [])
   const sendViewRef = React.useRef({ generation: 0, session: currentSessionId, workspace: attachmentWorkspace?.id, conversation: currentConversationId })
+  const [statisticsSnapshot, setStatisticsSnapshot] = React.useState<{
+    session: typeof currentSessionId
+    conversation: string
+    data: ConversationUsageStatistics | null
+  } | null>(null)
+  const statistics = statisticsSnapshot?.session === currentSessionId &&
+    statisticsSnapshot?.conversation === currentConversationId ? statisticsSnapshot.data : null
   const observedSendViewRef = React.useRef({ session: currentSessionId, workspace: attachmentWorkspace?.id, conversation: currentConversationId })
   if (observedSendViewRef.current.session !== currentSessionId || observedSendViewRef.current.workspace !== attachmentWorkspace?.id || observedSendViewRef.current.conversation !== currentConversationId) {
     // A synchronous selection already fenced the old view. Its ensuing React
@@ -1955,7 +1963,7 @@ export function GatewayChatSidebar({
               getConversationMessages(accessToken, conversationId, {
                 limit: CONVERSATION_MESSAGES_PAGE_LIMIT,
               }),
-              getConversation(accessToken, conversationId).catch(e => {const kind=normalizeAppError(e).kind;if(kind==="forbidden" || kind==="not_found")window.dispatchEvent(new CustomEvent("ineffable:conversation-denied",{detail:{session,conversation:conversationId}}));return null}),
+              getConversation(accessToken, conversationId, { includeStatistics: true }).catch(e => {const kind=normalizeAppError(e).kind;if(kind==="forbidden" || kind==="not_found")window.dispatchEvent(new CustomEvent("ineffable:conversation-denied",{detail:{session,conversation:conversationId}}));return null}),
             ])
             return [messages, detail, exposureSnapshot]
           },
@@ -1983,6 +1991,10 @@ export function GatewayChatSidebar({
           return handoffConfirmed
         }
         historyFailureNotifiedRef.current = null
+        if (exposureSnapshot.viewGeneration === sendViewRef.current.generation) {
+          const data = conversationDetail?.id === conversationId ? conversationDetail.statistics ?? null : null
+          setStatisticsSnapshot({ session, conversation: conversationId, data })
+        }
         const hydratedCapabilityExposure =
           conversationDetail?.capability_exposure_selection ?? null
         // A history refresh must not replace a newer optimistic draft.
@@ -4436,6 +4448,8 @@ export function GatewayChatSidebar({
                   void handleClearPreInputQueue()
                 }}
               />
+              {currentConversationId && <ConversationStatisticsDock
+                key={`${currentConversationId}:${visible && !trajectoryOpen}`} statistics={statistics} />}
             </>
           }
         >
@@ -4450,6 +4464,7 @@ export function GatewayChatSidebar({
               openTrajectory(currentConversationId, { row, call })
             } : undefined}
             entries={renderedEntries}
+            runUsage={statistics?.recent_runs}
             modelDisplayNames={modelDisplayNames}
             sandboxDisplayNames={sandboxDisplayNames}
             hasOlderEntries={hasOlderEntries}
