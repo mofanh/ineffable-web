@@ -1,5 +1,9 @@
 /* Layout and view accents adapted from DeepSeek Harness ConversationRoot.
  * Copyright (c) 2026 DeepSeek, MIT. See third-party-notices.txt. */
+[data-slot="chat-workbench"] {
+  --conversation-header-inset: 28px;
+}
+
 .conversation-header {
   display: flex;
   align-items: center;
@@ -7,7 +11,7 @@
   flex: none;
   min-width: 0;
   height: 40px;
-  padding: 10px 14px 0 20px;
+  padding: 10px 14px 0 var(--conversation-header-inset);
   color: var(--dsw-alias-label-primary);
 }
 
@@ -18,9 +22,9 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 15px;
+  font-size: 14px;
   line-height: 20px;
-  font-weight: 650;
+  font-weight: 500;
 }
 
 .conversation-header-action {
@@ -48,15 +52,18 @@
   display: flex;
   flex: none;
   align-items: stretch;
-  gap: 28px;
+  gap: 32px;
   height: 36px;
-  padding-inline: 20px;
+  padding-inline: var(--conversation-header-inset);
   border-bottom: 1px solid var(--dsw-alias-border-l3);
 }
 
 .conversation-view-tab {
+  --tab-hit-inset: 10px;
+
   position: relative;
-  padding: 5px 0 3px;
+  margin-inline: calc(-1 * var(--tab-hit-inset));
+  padding: 5px var(--tab-hit-inset) 3px;
   border: 0;
   background: transparent;
   color: var(--dsw-alias-label-tertiary);
@@ -64,6 +71,7 @@
   line-height: 16px;
   font-weight: 500;
   cursor: pointer;
+  transition: color 100ms ease;
 }
 
 .conversation-view-tab[aria-selected="true"] {
@@ -72,13 +80,18 @@
 
 .conversation-view-tab[aria-selected="true"]::after {
   position: absolute;
-  right: 0;
   bottom: -1px;
-  left: 0;
+  inset-inline: var(--tab-hit-inset);
   height: 2px;
   border-radius: 2px;
   background: currentColor;
   content: "";
+}
+
+@media (hover: hover) {
+  .conversation-view-tab[aria-selected="false"]:hover {
+    color: var(--dsw-alias-label-primary);
+  }
 }
 
 .conversation-header-action:focus-visible,
@@ -88,9 +101,10 @@
 }
 
 @media (max-width: 767px) {
-  .conversation-header, .conversation-view-tabs { padding-inline: 12px; }
+  [data-slot="chat-workbench"] { --conversation-header-inset: 12px; }
+  .conversation-header { padding-inline-end: 12px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .conversation-header-action { transition: none; }
+  .conversation-header-action, .conversation-view-tab { transition: none; }
 }
