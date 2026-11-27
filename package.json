@@ -38,6 +38,7 @@
     "check:chunk-recovery": "node --experimental-strip-types scripts/check-chunk-load-recovery.mjs",
     "check:shell-performance": "node scripts/check-shell-performance-browser.mjs",
     "check:conversation-workbench": "node scripts/check-conversation-workbench.mjs",
+    "check:session-sidebar": "node scripts/check-session-sidebar-browser.mjs",
     "check:workbench-layout": "node scripts/check-workbench-layout-browser.mjs",
     "check:workbench-structure": "node scripts/check-workbench-structure-browser.mjs",
     "check:resource-toolbar": "node scripts/check-resource-toolbar-browser.mjs",

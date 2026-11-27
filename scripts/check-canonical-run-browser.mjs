@@ -144,8 +144,10 @@ try {
   while(!streams.size && Date.now()<deadline) await new Promise(resolve=>setTimeout(resolve,10))
   assert.ok(streams.size)
   status="completed";version=6;seq=60
+  const viewedReceipt = page.waitForRequest(request => request.method() === "PUT" && request.url().endsWith("/refresh-conversation/sidebar"))
   for(const stream of streams) stream.write(`data: ${JSON.stringify({type:"event",event:{run_id:"refresh-run",seq:60,event:"run.completed",content:null,stream:"chat",metadata:{conversation_id:"refresh-conversation",execution_epoch:1,run_version:6}}})}\n\n`)
   await page.getByRole("button",{name:"停止",exact:true}).waitFor({state:"hidden"})
+  assert.deepEqual((await viewedReceipt).postDataJSON(),{action:"read",run_id:"refresh-run",execution_epoch:1})
   await select(null)
   const publish=items=>page.evaluate(items=>window.dispatchEvent(new CustomEvent("fixture:conversations",{detail:items})),items)
   const terminalSummary=conversation("refresh-conversation")

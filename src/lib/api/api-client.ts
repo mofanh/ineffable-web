@@ -134,6 +134,9 @@ export type WorkspaceObjectContentResponse = {
 }
 
 export type Conversation = {
+  sidebar_pinned?: boolean
+  read_run_id?: string | null
+  read_execution_epoch?: number | null
   admission?: ConversationAdmissionSummary | null
   id: string
   created_by: string

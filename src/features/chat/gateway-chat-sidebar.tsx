@@ -9,6 +9,7 @@ import { IMAGE_REFERENCE_REQUEST, IMAGE_REFERENCE_TARGET_PROBE, IMAGE_REFERENCE_
 import { ImageAttachmentActions } from "@/features/chat/components/image-attachment-actions"
 import { canAnalyzeImageInput } from "./model/capability-catalog-selection";
 import { WorkspaceImagePicker } from "@/features/chat/components/workspace-image-picker"
+import { transcriptRunKey, useSidebarReadReceipt } from "./model/use-sidebar-read-receipt"
 import { captureConversationNavigation } from "@/routes/conversation-path"
 import { useComposerDraft } from "./model/use-composer-draft"
 import { useImageAttachments } from "@/features/chat/model/use-image-attachments"
@@ -99,12 +100,9 @@ import {
   writeConversationResumeState,
 } from "@/features/chat/model/conversation-resume"
 import {
-  findNewlyTerminalConversationIds,
   getConversationRunLifecycle,
   getConversationRuntimeStatus,
   getLiveRunResumeCursor,
-  observeConversationRuns,
-  type ConversationRunObservation,
 } from "@/features/chat/model/conversation-runtime-status"
 import {
   eventBelongsToConversation,
@@ -297,6 +295,7 @@ function findToolInEntries(entries: ChatEntry[], toolId: string, runId: string) 
 }
 
 type GatewayChatSidebarProps = {
+  visible?: boolean
   workbench?: boolean
   headerTarget?: HTMLElement | null
   navigationTarget?: HTMLElement | null
@@ -344,6 +343,7 @@ function mergeAssistantVisualUpdate(
 
 export function GatewayChatSidebar({
   workbench = false,
+  visible = true,
   headerTarget,
   navigationTarget,
   onReveal,
@@ -365,6 +365,7 @@ export function GatewayChatSidebar({
     selectConversation,
     refreshConversations,
     renameConversation,
+    updateSidebar,
   } = useAppSession()
 
   // Storage for uploads is independent of the Agent's user-scoped Workspace access.
@@ -428,6 +429,7 @@ export function GatewayChatSidebar({
   const [olderMessagesCursor, setOlderMessagesCursor] = React.useState<string | null>(null)
   const [hasOlderMessages, setHasOlderMessages] = React.useState(false)
   const [hydratedConversationId, setHydratedConversationId] = React.useState<string | null>(null)
+  const [hydratedTranscriptRun, setHydratedTranscriptRun] = React.useState<string | null>(null)
   const [displayedConversationId, setDisplayedConversationId] = React.useState<
     string | null
   >(null)
@@ -618,10 +620,6 @@ export function GatewayChatSidebar({
   const olderMessagesInFlightCursorRef = React.useRef<string | null>(null)
   const olderLoadResetTimerRef = React.useRef<number | null>(null)
   const backgroundRefreshInFlightRef = React.useRef(false)
-  const previousRunObservationsRef = React.useRef<Record<
-    string,
-    ConversationRunObservation
-  > | null>(null)
   const [showScrollToBottom, setShowScrollToBottom] = React.useState(false)
   const pendingInputProjectionRef = React.useRef<{ conversationId: string; inputs: QueuedInputIdentity[] } | null>(null)
   const pendingInputRequestRef = React.useRef(0)
@@ -640,15 +638,12 @@ export function GatewayChatSidebar({
   >("idle")
   const [isSubmittingInput, setIsSubmittingInput] = React.useState(false)
   React.useEffect(() => { setIsSubmittingInput(false) }, [currentSessionId, attachmentWorkspace?.id])
-  const [unreadConversationIds, setUnreadConversationIds] = React.useState(
-    () => new Set<string>()
-  )
-
   const applyConversationWindow = React.useCallback(
     (
       conversationId: string | null,
       snapshot: ConversationWindowSnapshot | null
     ) => {
+      setHydratedTranscriptRun(null)
       const nextEntries = snapshot?.entries ?? []
       entriesRef.current = nextEntries
       displayedConversationIdRef.current = conversationId
@@ -1312,39 +1307,6 @@ export function GatewayChatSidebar({
     streamStatusRef.current = streamStatus
   }, [streamStatus])
 
-  React.useEffect(() => {
-    const previous = previousRunObservationsRef.current
-    if (previous) {
-      const newlyTerminal = findNewlyTerminalConversationIds(
-        previous,
-        projectedConversations,
-        currentConversationIdRef.current
-      )
-      if (newlyTerminal.length > 0) {
-        setUnreadConversationIds((current) => {
-          const next = new Set(current)
-          newlyTerminal.forEach((conversationId) => next.add(conversationId))
-          return next
-        })
-      }
-    }
-    previousRunObservationsRef.current = observeConversationRuns(projectedConversations)
-  }, [projectedConversations])
-
-  React.useEffect(() => {
-    if (!currentConversationId) {
-      return
-    }
-    setUnreadConversationIds((current) => {
-      if (!current.has(currentConversationId)) {
-        return current
-      }
-      const next = new Set(current)
-      next.delete(currentConversationId)
-      return next
-    })
-  }, [currentConversationId])
-
   const hasUnfinishedConversation = projectedConversations.some(
     (conversation) => ["active", "awaiting_human", "suspended"].includes(getConversationRunLifecycle(conversation)) ||
       hasUnsettledConversationInput(conversation.admission)
@@ -1484,12 +1446,14 @@ export function GatewayChatSidebar({
         id: conversation.id,
         title: conversation.title || i18n.t("chat.gateway.unnamed"),
         updatedAt: conversation.updated_at ?? conversation.last_message_at ?? null,
-        runtimeStatus: getConversationRuntimeStatus(
-          conversation,
-          unreadConversationIds.has(conversation.id)
-        ),
+        runtimeStatus: getConversationRuntimeStatus(conversation),
+        pinned: conversation.sidebar_pinned === true,
+        archived: conversation.status === "archived",
+        runId: conversation.current_run?.id,
+        epoch: conversation.current_run?.execution_epoch,
+        pendingNeed: conversation.current_run?.pending_need?.kind,
       })),
-    [projectedConversations, unreadConversationIds]
+    [projectedConversations]
   )
   const handleRefreshConversationList = React.useCallback(() => {
     void refreshConversations()
@@ -2027,6 +1991,7 @@ export function GatewayChatSidebar({
         }
         hydratedConversationIdRef.current = conversationId
         setHydratedConversationId(conversationId)
+        setHydratedTranscriptRun(transcriptRunKey(conversationDetail))
         setOlderMessagesError(null)
         return handoffConfirmed
       } catch (error) {
@@ -2063,6 +2028,12 @@ export function GatewayChatSidebar({
       }
     },
     [accessToken, setConversationLastSeq, reduceCurrentTimeline, latestPageLoader, reportChatError, observedWorkspaceChanges]
+  )
+
+  useSidebarReadReceipt(
+    selectedConversation, entries, hydratedTranscriptRun, visible && isPageActive &&
+      displayedConversationId === currentConversationId && hydratedConversationId === currentConversationId,
+    updateSidebar, syncLatestConversationMessagesPage,
   )
 
   React.useEffect(() => {

@@ -1,4 +1,5 @@
 import * as React from "react"
+import { saveSidebarAction, type SidebarAction } from "@/features/chat/api/conversation-sidebar"
 import { renameConversation as persistConversationTitle } from "@/lib/api/api-client"
 import { Navigate, useLocation } from "react-router-dom"
 
@@ -72,6 +73,7 @@ type ConversationSessionContextValue = {
   currentConversationId: string | null
   selectionVersion: number
   refreshConversations: () => Promise<void>
+  updateSidebar: (conversationId: string, action: SidebarAction) => Promise<void>
   renameConversation: (conversationId: string, title: string) => Promise<void>
   createConversation: (title: string, options?: { select?: boolean }) => Promise<Conversation>
   getConversationSelectionIdentity: () => { sessionId: string | null; version: number }
@@ -222,6 +224,7 @@ export function AppSessionProvider({
     setSelection(next)
   }, [])
   const conversationRefreshRequestRef = React.useRef(0)
+  const pendingSidebarActions = React.useRef(new Map<string, Promise<void>>())
   const sessionGenerationRef = React.useRef(0)
   const sessionIdentityRef = React.useRef(currentSessionId)
 
@@ -710,6 +713,34 @@ export function AppSessionProvider({
     [currentWorkspaceId, selectWorkspace, workspaces],
   )
 
+  const updateSidebar = React.useCallback(async (id: string, action: SidebarAction) => {
+    if (!accessToken) throw new Error(i18n.t("error.unauthorized"))
+    const generation = sessionGenerationRef.current
+    const key = generation + "/" + id
+    const previous = pendingSidebarActions.current.get(key)
+    const apply = async () => {
+      if (generation !== sessionGenerationRef.current) return
+      await saveSidebarAction(accessToken, id, action)
+      if (generation !== sessionGenerationRef.current) return
+      conversationRefreshRequestRef.current += 1
+      setConversations(items => items.map(item => {
+        if (item.id !== id) return item
+        switch (action.action) {
+          case "read": return { ...item, read_run_id: action.run_id, read_execution_epoch: action.execution_epoch }
+          case "pin": return { ...item, sidebar_pinned: action.pinned }
+          case "archive": return { ...item, status: "archived" }
+          case "restore": return { ...item, status: "active" }
+        }
+      }))
+    }
+    // Preserve mutation order when the visible transcript and a row action both acknowledge a run.
+    const request = previous ? previous.then(apply, apply) : apply()
+    pendingSidebarActions.current.set(key, request)
+    try { await request } finally {
+      if (pendingSidebarActions.current.get(key) === request) pendingSidebarActions.current.delete(key)
+    }
+  }, [accessToken])
+
   const renameConversation = React.useCallback(async (conversationId: string, title: string) => {
     if (!accessToken) throw new Error(i18n.t("chat.header.renameFailed"))
     const generation = sessionGenerationRef.current
@@ -734,6 +765,7 @@ export function AppSessionProvider({
       selectionVersion,
       refreshConversations: refreshConversationList,
       renameConversation,
+      updateSidebar,
       createConversation: createConversationForWorkspace,
       selectConversation,
       getConversationSelectionIdentity,
@@ -746,6 +778,7 @@ export function AppSessionProvider({
       selectionVersion,
       refreshConversationList,
       renameConversation,
+      updateSidebar,
       selectConversation,
       getConversationSelectionIdentity,
       restoreConversation,

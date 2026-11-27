@@ -12,7 +12,7 @@ const checks = [
   ["check:admin-capability-families"], ["check:admin-usage-timeseries"],
   ["check:auth-session"], ["check:auth-isolation"], ["check:password-change"],
   ["check:api-resource"], ["check:request-efficiency"], ["check:polling"],
-  ["check:responsive-layout"], ["check:workbench-layout"],
+  ["check:responsive-layout"], ["check:session-sidebar"], ["check:workbench-layout"],
   ["check:workbench-layout", "--production"],
   ["check:workbench-structure"], ["check:workbench-structure", "--production"],
   ["check:resource-toolbar"],

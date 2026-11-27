@@ -6,6 +6,7 @@ import { createDeferredModule } from "@/lib/app/deferred-module"
 const chatModule = createDeferredModule(() => import("@/features/chat/gateway-chat-sidebar"))
 
 type ChatWorkbenchProps = {
+  visible: boolean
   headerTarget: HTMLElement | null
   navigationTarget: HTMLElement | null
   onReveal: (id?: string | null) => void

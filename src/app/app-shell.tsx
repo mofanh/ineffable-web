@@ -138,7 +138,7 @@ function WorkbenchContent({ frame, dock, geometry }: {
               <SessionPanel navigation={dock} />
               <Button variant="ghost" size="icon-sm" onClick={openResource} aria-label={t("workbench.resources")} title={t("workbench.resources")} aria-pressed={showResource}><FolderOpenIcon /></Button>
             </header>
-            <ChatWorkbench headerTarget={headerTarget} navigationTarget={navigationTarget} onReveal={revealChat} onNewChat={revealNewChat} />
+            <ChatWorkbench visible={showChat} headerTarget={headerTarget} navigationTarget={navigationTarget} onReveal={revealChat} onNewChat={revealNewChat} />
           </section>)
   const resource = (<section aria-label={t("workbench.resources")} data-slot="resource-workbench" onPointerDownCapture={() => setCompactChat(null)} onFocusCapture={() => setCompactChat(null)} className={cn(
             "relative min-h-0 min-w-0 flex-col overflow-hidden bg-background",
