@@ -51,13 +51,13 @@ try {
     assert.ok(await model.getAttribute("title"), "the complete model name remains available")
     assert.ok(await sandbox.locator("span").last().evaluate(node => node.getBoundingClientRect().width > 0), "Sandbox retains visible label space")
     if (width === 768) {
-      const compact = await page.locator("[data-composer-primary-actions]").evaluate(row => {
-        const buttons = [...row.querySelectorAll("button")].map(button => button.getBoundingClientRect())
-        const sandbox = buttons[2]
-        const settings = buttons[3]
-        return { sandboxWidth: sandbox.width, settingsGap: settings.left - sandbox.right, sendGap: buttons.at(-1).left - settings.right }
-      })
-      assert.ok(compact.sandboxWidth < 140 && compact.settingsGap <= 5 && compact.sendGap > 50, `left controls keep content width; spare room precedes Send: ${JSON.stringify(compact)}`)
+      const [sandboxBox, settingsBox, modelBox, sendBox] = await Promise.all(
+        [sandbox, settings, model, send].map(control => control.boundingBox())
+      )
+      assert.ok(sandboxBox.width < 140 && settingsBox.x - (sandboxBox.x + sandboxBox.width) <= 5,
+        "Sandbox and run settings keep their content width on the left")
+      assert.ok(modelBox.x - (settingsBox.x + settingsBox.width) > 50 && sendBox.x - (modelBox.x + modelBox.width) <= 5,
+        "the model selector sits beside Send at the right")
     }
     await page.screenshot({ path: join(output, `${language}-${theme}-${width}-composer.png`), fullPage: true })
     await input.fill("KEEP_MY_DRAFT")

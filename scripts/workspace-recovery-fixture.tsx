@@ -30,7 +30,7 @@ function Harness() {
       <aside style={{ width: 280 }}>{access && <WorkspaceFilesNavigator workspace={access.workspace} canWrite={access.can_write} />}</aside>
       <main style={{ width: 500 }}><header>{headerContent?.leading}{headerContent?.trailing}</header>
         {doc.editor}
-      </main><div style={{ width: 550 }}><GatewayChatSidebar isFullScreen onFullScreenChange={() => {}} /></div>
+      </main><div style={{ width: 550 }}><GatewayChatSidebar isFullScreen /></div>
     </TooltipProvider></SidebarProvider></>
 }
 const router = createMemoryRouter([{ path: "*", element:

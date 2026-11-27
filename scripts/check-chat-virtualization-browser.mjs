@@ -48,8 +48,12 @@ try {
       body: JSON.stringify(rejectRename ? { error: "title save failed" } : { id: body.conversation_id, title: body.title }),
     })
   })
-  const editTitle = page.getByRole("button", { name: "编辑对话标题", exact: true })
-  await editTitle.click()
+  const titleActions = page.getByRole("button", { name: "会话操作", exact: true })
+  const editTitle = async () => {
+    await titleActions.click()
+    await page.getByRole("menuitem", { name: "编辑对话标题", exact: true }).click()
+  }
+  await editTitle()
   const titleInput = page.getByRole("textbox", { name: "对话标题", exact: true })
   await titleInput.fill("   ")
   assert.equal(await page.getByRole("button", { name: "保存", exact: true }).isDisabled(), true)
@@ -57,9 +61,9 @@ try {
   await titleInput.press("Enter")
   await page.getByRole("dialog").waitFor({ state: "hidden" })
   assert.deepEqual(renameRequests, [{ conversation_id: "fixture", title: "Renamed history" }])
-  assert.equal(await page.locator('[data-sidebar="header"] button[title="Renamed history"]').count(), 1)
+  await page.locator('[data-terminal-header] h1[title="Renamed history"]').waitFor()
   rejectRename = true
-  await editTitle.click()
+  await editTitle()
   await titleInput.fill("Retry title")
   await titleInput.press("Enter")
   await page.getByRole("alert").waitFor()
@@ -72,7 +76,7 @@ try {
   while (!releaseRename && Date.now() < renameDeadline) await new Promise((resolve) => setTimeout(resolve, 10))
   assert.ok(releaseRename, "rename request must reach the API")
   await page.getByRole("button", { name: "取消", exact: true }).click()
-  await editTitle.click()
+  await editTitle()
   await titleInput.fill("New editor draft")
   await titleInput.press("Enter")
   await page.waitForTimeout(100)
@@ -80,12 +84,12 @@ try {
   holdRename = false
   releaseRename()
   await page.getByRole("dialog").waitFor({ state: "hidden" })
-  await page.locator('[data-sidebar="header"] button[title="New editor draft"]').waitFor()
+  await page.locator('[data-terminal-header] h1[title="New editor draft"]').waitFor()
   assert.equal(renameRequests[3].title, "New editor draft", "latest title must be the final persisted write")
   for (const width of [900, 390]) {
     await page.setViewportSize({ width, height: 700 })
     const layout = await page.locator('[data-terminal-chat]').evaluate((root) => {
-      const header = root.querySelector('[data-sidebar="header"]')
+      const header = root.querySelector('[data-terminal-header]')
       const viewport = root.querySelector('[data-chat-scroll-region]')
       const content = root.querySelector('[data-chat-scroll-content]')
       return {

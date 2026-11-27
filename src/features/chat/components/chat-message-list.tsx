@@ -47,6 +47,7 @@ import { AgentReportStep } from "./agent-report-step"
 import { isAgentReportInput, needsReportSource } from "../model/agent-report-turns"
 import type { AgentUserInputResponse } from "@/features/chat/components/agent-tool-renderers"
 import { cn } from "@/lib/utils"
+import "./chat-conversation-presentation.css"
 
 const EMPTY_DISPLAY_NAMES: Record<string, string> = {}
 
@@ -386,7 +387,7 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
                   <div data-input-waiting={isWaitingGuidedInput(entry) || undefined}
                     className={cn("flex min-w-0 max-w-full flex-col items-end gap-2 transition-opacity", isWaitingGuidedInput(entry) && "opacity-50")}>
                     <ImageGallery images={entry.images ?? []} accessToken={accessToken} onReference={onImageReference} userMessage />
-                    {entry.content ? <div data-user-message-text className="min-w-0 max-w-full rounded-2xl rounded-br-md bg-primary/8 px-4 py-3 text-[14px] leading-7 text-foreground">
+                    {entry.content ? <div data-user-message-text className="chat-user-bubble">
                       {entry.inputProgress?.automation_source ? <><details className="group" data-automation-instruction>
                         <summary className="cursor-pointer list-none space-y-1 rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                           <span className="block text-xs text-muted-foreground">{t("presentation.automation")}</span>
@@ -543,7 +544,7 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
                 {!showAnswerFooter && entry.runId && onInspectRun && <div className="pt-1"><Button type="button" size="sm" variant="ghost" className="text-muted-foreground" onClick={() => onInspectRun(entry.runId!, entryKey(entry))}><ListTreeIcon className="size-4" />{t("workbench.inspectTrajectory")}</Button></div>}
                 {showAnswerFooter ? (
                   <div
-                    className="flex min-w-0 flex-wrap items-center gap-2 pt-1 text-muted-foreground"
+                    className="chat-answer-footer flex min-w-0 flex-wrap items-center gap-1.5 pt-1"
                     data-assistant-answer-footer
                     data-agent-trial-verdict={showTrialVerdict || undefined}
                   >
@@ -600,7 +601,7 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
                       ) : null}
                     </div>
 
-                    {entry.modelProfileId && <span className="inline-flex min-w-0 max-w-48 items-center gap-1 text-[11px] text-foreground/45" title={modelDisplayNames[entry.modelProfileId] ?? entry.modelProfileId}><CpuIcon className="size-3 shrink-0" /><span className="truncate">{modelDisplayNames[entry.modelProfileId] ?? entry.modelProfileId}</span></span>}
+                    {entry.modelProfileId && <span className="inline-flex min-w-0 max-w-48 items-center gap-1 text-xs" title={modelDisplayNames[entry.modelProfileId] ?? entry.modelProfileId}><CpuIcon className="size-3 shrink-0" /><span className="truncate">{modelDisplayNames[entry.modelProfileId] ?? entry.modelProfileId}</span></span>}
                     {entry.modelProfileId ||
                     entry.sandboxEnvironmentId ||
                     entry.agentId ||

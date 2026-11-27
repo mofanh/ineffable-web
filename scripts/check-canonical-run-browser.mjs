@@ -85,8 +85,9 @@ try {
     }
     await route.fulfill({json:body})
   })
-  const url=`http://127.0.0.1:${server.httpServer.address().port}/scripts/live-refresh-fixture.html`
+  const url=`http://127.0.0.1:${server.httpServer.address().port}/scripts/live-refresh-fixture.html?navigation`
   const select=id=>page.evaluate(id=>window.dispatchEvent(new CustomEvent("fixture:select",{detail:id})),id)
+  const sidebarRow = page.locator('[data-row-key="session:refresh-conversation"]')
   for(const kind of ["approval","sandbox"]) {
     mode=kind;status="awaiting_human";version=3;epoch=1;seq=30;calls.length=0
     console.log("Checking approval",kind)
@@ -162,15 +163,10 @@ try {
   const terminalSummary=conversation("refresh-conversation")
   status="streaming";version=3;seq=30
   await publish([conversation("refresh-conversation")])
-  await page.getByRole("button",{name:"新对话",exact:true}).first().click()
-  let menuRow=page.getByRole("button").filter({hasText:"Refresh test"}).last()
-  await menuRow.waitFor();assert.equal(await menuRow.getByText("运行中",{exact:true}).count(),0)
-  await page.keyboard.press("Escape")
+  await sidebarRow.waitFor()
+  assert.equal(await sidebarRow.getByText("进行中",{exact:true}).count(),0)
   await publish([terminalSummary])
-  await page.getByRole("button",{name:"新对话",exact:true}).first().click()
-  menuRow=page.getByRole("button").filter({hasText:"Refresh test"}).last()
-  assert.equal(await menuRow.getByText("已完成",{exact:true}).count(),0,"late terminal list must not recreate viewed unread completion")
-  await page.keyboard.press("Escape")
+  assert.equal(await sidebarRow.getByText("未读",{exact:true}).count(),0,"late terminal list must not recreate viewed unread completion")
   // With a new draft selected, unfinished background work stays polled even
   // without a live lease. Its actual completion produces one unread badge.
   for(const kind of ["non-live","automatic","awaiting-human","manual-suspended"]) {
@@ -188,19 +184,13 @@ try {
     if(kind === "awaiting-human") {
       status="streaming";version=4;epoch++;seq=45
       await page.waitForTimeout(5500)
-      await page.getByRole("button",{name:"新对话",exact:true}).first().click()
-      menuRow=page.getByRole("button").filter({hasText:"Refresh test"}).last()
-      await menuRow.getByText("运行中",{exact:true}).waitFor({timeout:12000})
-      assert.equal(await menuRow.getByText("运行中",{exact:true}).count(),1,"another client's answer is observed from a draft")
-      await page.keyboard.press("Escape")
+      await sidebarRow.getByText("进行中",{exact:true}).waitFor({timeout:12000})
+      assert.equal(await sidebarRow.getByText("进行中",{exact:true}).count(),1,"another client's answer is observed from a draft")
     }
     status=kind === "manual-suspended" ? "cancelled" : "completed";version=6;seq=60
     await page.waitForTimeout(5500)
-    await page.getByRole("button",{name:"新对话",exact:true}).first().click()
-    menuRow=page.getByRole("button").filter({hasText:"Refresh test"}).last()
-    await menuRow.getByText("已完成",{exact:true}).waitFor({timeout:12000})
-    assert.equal(await menuRow.getByText("已完成",{exact:true}).count(),1)
-    await page.keyboard.press("Escape")
+    await sidebarRow.getByText("未读",{exact:true}).waitFor({timeout:12000})
+    assert.equal(await sidebarRow.getByText("未读",{exact:true}).count(),1)
     const finished=await observeRefresh()
     assertObserverOwner(finished,observerOwner)
     await page.waitForTimeout(5500)

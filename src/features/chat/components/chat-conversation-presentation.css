@@ -1,0 +1,94 @@
+/* Adapted from DeepSeek Harness InputBar and UserMessageBubble.
+ * Copyright (c) 2026 DeepSeek, MIT. See third-party-notices.txt. */
+.chat-composer-card {
+  --dsw-elevation-stroke-color: var(--dsw-alias-border-l2, var(--border));
+  padding-top: 8px;
+  border: 0;
+  border-radius: var(--dsw-radius-panel, 24px);
+  background: var(--dsw-specific-input-major, var(--background));
+  box-shadow: var(--dsw-elevation-soft, 0 0 0 1px var(--border), 0 4px 16px rgb(0 0 0 / 0.06));
+  transition: box-shadow 100ms ease;
+}
+
+.chat-composer-card:focus-within {
+  --dsw-elevation-stroke-color: var(--dsw-alias-border-l4, var(--ring));
+}
+
+.chat-composer-card:has(> textarea:focus-visible) {
+  outline: 1px solid var(--dsw-alias-border-l4, var(--ring));
+}
+
+.chat-composer-input {
+  min-height: 36px;
+  max-height: min(336px, 40dvh);
+  padding: 4px 12px 0 14px;
+  overflow-y: auto;
+  font-size: var(--dsh-content-font-size, 14px);
+  line-height: calc(24px + var(--dsh-content-font-delta, 0px));
+  color: var(--dsw-alias-label-primary, var(--foreground));
+  caret-color: var(--dsw-alias-state-business-primary, var(--foreground));
+}
+
+.chat-composer-input::placeholder {
+  color: var(--dsw-alias-label-tertiary, var(--muted-foreground));
+  opacity: 1;
+}
+
+.chat-scroll-body[data-empty="true"] .chat-composer-input {
+  min-height: 52px;
+}
+
+.chat-composer-send {
+  background: var(--dsw-alias-button-info-fill, #3865da);
+  color: var(--dsw-alias-label-on-color, white);
+  transition: background-color 100ms ease, transform 100ms ease;
+}
+
+.chat-composer-send:hover:not(:disabled) {
+  background: var(--dsw-alias-button-info-hover, #4778df);
+  color: var(--dsw-alias-label-on-color, white);
+}
+
+.chat-composer-send[data-queueing]:not(:disabled) {
+  background: #a65c13;
+}
+
+.chat-composer-send[data-queueing]:hover:not(:disabled) {
+  background: #87480c;
+}
+
+.chat-composer-send:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.chat-composer-send:disabled {
+  opacity: 0.4;
+}
+
+.chat-composer-send[data-submitting]:disabled {
+  opacity: 1;
+}
+
+.chat-user-bubble {
+  min-width: 0;
+  max-width: 100%;
+  padding: 10px 16px;
+  border-radius: var(--dsw-radius-xl, 16px);
+  background: var(--dsw-specific-bubble, var(--muted));
+  color: var(--dsw-alias-label-primary, var(--foreground));
+  font-size: var(--dsh-content-font-size, 14px);
+  line-height: calc(22px + var(--dsh-content-font-delta, 0px));
+}
+
+.chat-answer-footer {
+  color: var(--dsw-alias-label-secondary, var(--muted-foreground));
+}
+
+@media (pointer: coarse) {
+  .chat-composer-input { font-size: max(16px, var(--dsh-content-font-size, 14px)); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-composer-card, .chat-composer-send { transition: none; }
+  .chat-composer-send:active:not(:disabled) { transform: none; }
+}

@@ -27,7 +27,7 @@ const refresh = async () => {
   publish()
 }
 let session = {
-  accessToken: "fixture", currentWorkspace: null, workspaces: [], conversations: [conversation],
+  accessToken: "fixture", currentWorkspace: null, workspaces: [], workingDirectories: [], conversations: [conversation],
   currentConversationId: conversation.id as string | null, refreshConversations: refresh,
   getConversationSelectionIdentity: () => ({sessionId: undefined, version: 0}),
   updateSidebar, createConversation: async () => conversation, selectConversation: select, renameConversation: async () => {},

@@ -6,7 +6,7 @@ import { Menu } from "@deepseek-ai/dsh-client-ui-primitives/src/Menu.tsx"
 import { ConversationTitleEditor } from "@/features/chat/components/conversation-title-editor"
 import { copyTextToClipboard } from "@/lib/app/clipboard"
 
-const DshSessionList = lazy(() => import("./sidebar").then(module => ({ default: module.DshSessionList })))
+const DshSessionList = lazy(() => import("./session-list").then(module => ({ default: module.DshSessionList })))
 
 export function ConversationNavigation({ selectedConversationId, conversations, onSelectConversation, onRefreshConversations, onStartDirectory }) {
   return <Suspense fallback={null}><DshSessionList selected={selectedConversationId} items={conversations}

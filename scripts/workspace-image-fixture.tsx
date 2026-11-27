@@ -24,7 +24,7 @@ function Harness() {
     <button onClick={() => doc.select(imageObjectId)}>Open image</button>
     <div className="grid grid-cols-2"><main><header>{headerContent?.leading}{headerContent?.trailing}</header>
       {doc.editor}
-    </main><SidebarProvider><TooltipProvider><GatewayChatSidebar isFullScreen onFullScreenChange={() => {}} /></TooltipProvider></SidebarProvider></div></>
+    </main><SidebarProvider><TooltipProvider><GatewayChatSidebar isFullScreen /></TooltipProvider></SidebarProvider></div></>
 }
 await i18n.changeLanguage(new URLSearchParams(location.search).get("lang") || "en")
 const router = createMemoryRouter([{path: "*", element:

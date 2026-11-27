@@ -9,9 +9,11 @@ import { createRoot } from "react-dom/client"
 import { WebNodeList } from "../src/features/chat/components/agent-pane"
 import { ChatMessageList } from "../src/features/chat/components/chat-message-list"
 import { ChatScrollBody } from "../src/features/chat/components/chat-scroll-body"
-import { ChatSidebarHeader } from "../src/features/chat/components/chat-sidebar-header"
+import { ConversationHeading } from "../src/app/dsh/conversation-header"
+import { ConversationTabs } from "../src/features/chat/components/conversation-tabs"
 import { reduceConversationTimeline } from "../src/features/chat/model/conversation-entry-reconciliation"
 import "../src/index.css"
+import "../src/app/dsh/conversation-chrome.css"
 import { renameConversation } from "../src/lib/api/api-client"
 
 const pane = {
@@ -96,6 +98,7 @@ function afterLayout() {
 
 function Fixture() {
   const [conversationTitle, setConversationTitle] = React.useState("Conversation history")
+  const [headerTarget, setHeaderTarget] = React.useState<HTMLDivElement | null>(null)
   const viewportRef = React.useRef<HTMLDivElement | null>(null)
   const terminalViewportRef = React.useRef<HTMLDivElement | null>(null)
   const pendingPrependRef = React.useRef<{
@@ -295,22 +298,18 @@ function Fixture() {
           <WebNodeList pane={pane} />
         </div>
       </div>
-      <div data-terminal-chat className="relative flex flex-col [--chat-header-height:2.75rem]" style={{ height: 600 }}>
-        <ChatSidebarHeader
-          bindStatus=""
-          selectedConversationId="fixture"
-          selectedConversationTitle={conversationTitle}
-          onRenameConversation={async (conversationId, title) => {
+      <div data-terminal-chat className="relative flex flex-col" style={{ height: 600 }}>
+        <div data-terminal-header className="shrink-0">
+          <header className="conversation-header">
+            <div ref={setHeaderTarget} className="flex min-w-0 flex-1 items-center gap-1" />
+          </header>
+          <ConversationTabs active="chat" select={() => {}} />
+        </div>
+        <ConversationHeading target={headerTarget} conversationId="fixture" title={conversationTitle}
+          rename={async (conversationId, title) => {
             const saved = await renameConversation("fixture-token", conversationId, title)
             setConversationTitle(saved.title)
           }}
-          conversations={[]}
-          onSelectConversation={() => {}}
-          onRefreshConversations={() => {}}
-          onStartNewChat={() => {}}
-          isFullScreen
-          onFullScreenChange={() => {}}
-          onCollapseSidebar={() => {}}
         />
         <div className="chat-conversation flex h-full min-h-0 flex-1 flex-col">
       <ChatScrollBody empty={false} composer={null} scrollViewportRef={terminalViewportRef}

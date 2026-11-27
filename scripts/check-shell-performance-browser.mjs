@@ -36,7 +36,11 @@ const measurementPlugin = {
     // Only expose the real selection command in this test build; it still updates
     // the production identity/version used by both sender and receiver.
     if (path === "src/features/auth/app-session.tsx") code = code.replace("<AuthSessionContext.Provider value={authValue}>", "<AuthSessionContext.Provider value={authValue}>{(window.__shellSelectConversation = selectConversation, window.__shellSelection = getConversationSelectionIdentity, window.__shellRefreshConversations = refreshConversationList, null)}")
-    if (path === "src/features/chat/gateway-chat-sidebar.tsx") code = code.replace("onStartNewChat={startNewChat}", "onStartNewChat={(window.__shellStartNewChat = startNewChat)}")
+    if (!production && path === "src/features/chat/gateway-chat-sidebar.tsx") {
+      const marker = "newSessionAction.current = startNewChat"
+      assert.ok(code.includes(marker), "instrument the real sidebar's new-session command")
+      code = code.replace(marker, "newSessionAction.current = window.__shellStartNewChat = startNewChat")
+    }
     return { code, map: null }
   },
 }

@@ -920,7 +920,7 @@ export const resources = {
           add: "添加",
           messageLabel: "对话消息",
           queuedPlaceholder: "继续输入，消息将在当前任务完成后发送…",
-          placeholder: "描述任务，或输入 @ 引用文件…",
+          placeholder: "描述任务，或用 @ 引用文件和会话…",
           model: "模型",
           noModelSelected: "未选择模型",
           noModel: "无可使用的模型",
@@ -2903,7 +2903,7 @@ export const resources = {
           messageLabel: "Conversation message",
           queuedPlaceholder:
             "Keep typing. The message will be sent after the current task finishes…",
-          placeholder: "Describe a task, or type @ to reference a file…",
+          placeholder: "Describe a task, or use @ to reference files and conversations…",
           model: "Model",
           noModelSelected: "No model selected",
           noModel: "No model available",

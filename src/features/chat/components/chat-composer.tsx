@@ -11,6 +11,7 @@ import type { SandboxResultDeliveryHealth } from "@/lib/api/api-client"
 import { Notice } from "@/components/app/notice"
 import { sandboxDeliveryPresentation } from "@/features/chat/model/sandbox-delivery-presentation"
 import { ComposerRunSettings } from "@/features/chat/components/composer-run-settings"
+import "./chat-conversation-presentation.css"
 import * as React from "react"
 import { useTranslation } from "react-i18next"
 
@@ -32,7 +33,6 @@ import type {
   CapabilityExposureSelection,
   CapabilityCatalogEntry, CapabilityCatalogSkill,
 } from "@/lib/api/api-client"
-import { cn } from "@/lib/utils"
 import {
   ArrowUpIcon,
   BotIcon,
@@ -446,9 +446,7 @@ export function ChatComposer({
         }} />}
         {showFileMenu && referenceSource === "files" && <WorkspaceFileMenu key={scope} ref={menuRef} accessToken={accessToken!} workspaces={workspaces} currentWorkspaceId={currentWorkspaceId} query={trigger?.query ?? ""} onSelect={selectReference} />}
 
-        <InputGroup
-          className="h-auto overflow-hidden rounded-2xl border border-border/60 bg-muted/35 shadow-sm transition-[border-color,box-shadow] focus-within:border-foreground/25 focus-within:shadow-md dark:bg-muted/50"
-        >
+        <InputGroup className="chat-composer-card h-auto">
           {imageCount > 0 ? <InputGroupAddon align="block-start" className="min-w-0 px-3 pt-3 pb-0">{imageAttachments}</InputGroupAddon> : null}
           {visibleFileReferences.length > 0 && <InputGroupAddon align="block-start" className="min-w-0 px-3 pt-3 pb-0"><WorkspaceFileTags references={visibleFileReferences} onRemove={editable ? uri => onComposerChange(joinFileReferences(draft.text, draft.references.filter(ref => referenceUri(ref) !== uri))) : undefined} /></InputGroupAddon>}
           <InputGroupTextarea
@@ -456,7 +454,7 @@ export function ChatComposer({
             ref={textareaRef}
             aria-label={t("chat.composer.messageLabel")}
             placeholder={t("chat.composer.placeholder")}
-            rows={2}
+            rows={1}
             value={draft.text}
             onChange={(event) => updateText(event.target.value, event.target.selectionStart)}
             onSelect={event => setCursor(event.currentTarget.selectionStart)}
@@ -466,33 +464,14 @@ export function ChatComposer({
             onKeyDown={handleComposerKeyDown}
             readOnly={isSubmittingInput || Boolean(inputDisabledReason)}
             aria-busy={isSubmittingInput}
-            className="min-h-14 max-h-[min(336px,40dvh)] overflow-y-auto border-0 bg-transparent px-4 py-3 text-[15px] leading-6 shadow-none placeholder:text-muted-foreground/65 focus-visible:ring-0"
+            className="chat-composer-input"
           />
           <InputGroupAddon
             align="block-end"
-            className="cursor-default px-2 pb-2 pt-1"
+            className="cursor-default px-2 py-2"
           >
             <div className="flex w-full min-w-0 items-center gap-0.5 @[480px]/chat-composer:gap-1" data-composer-primary-actions>
               {imageActions}
-              <div className="min-w-14 max-w-64 flex-initial">
-                <ComposerSingleSelect
-                  value={selectedModelProfileId}
-                  options={modelPickerOptions}
-                  icon={<BotIcon className="size-3.5 shrink-0 text-muted-foreground" />}
-                  label={t("chat.composer.modelPickerLabel")}
-                  placeholder={t(isModelCatalogLoaded ? "chat.composer.noModelSelected" : "chat.composer.model")}
-                  emptyLabel={t("chat.composer.noMatchingModels")}
-                  searchPlaceholder={t("chat.composer.modelSearch")}
-                  loading={isModelCatalogLoading}
-                  loadingLabel={t("chat.composer.catalogLoading")}
-                  error={modelCatalogError}
-                  onRetry={onModelCatalogRefresh}
-                  retryLabel={t("common.retry")}
-                  onOpenChange={open => { if (open) onModelCatalogRefresh() }}
-                  onValueChange={onModelProfileChange}
-                  className="px-1 @[480px]/chat-composer:px-2"
-                />
-              </div>
               <div className="min-w-14 max-w-48 flex-initial">
                 <ComposerSingleSelect
                   key={scope}
@@ -529,7 +508,26 @@ export function ChatComposer({
                 agentIterationUnavailableReason={agentIterationUnavailableReason}
                 onAgentIterationChange={onAgentIterationChange}
               />
-              <div className="ml-auto flex shrink-0 items-center gap-1">
+              <div className="ms-auto min-w-14 max-w-64 flex-initial">
+                <ComposerSingleSelect
+                  value={selectedModelProfileId}
+                  options={modelPickerOptions}
+                  icon={<BotIcon className="size-3.5 shrink-0 text-muted-foreground" />}
+                  label={t("chat.composer.modelPickerLabel")}
+                  placeholder={t(isModelCatalogLoaded ? "chat.composer.noModelSelected" : "chat.composer.model")}
+                  emptyLabel={t("chat.composer.noMatchingModels")}
+                  searchPlaceholder={t("chat.composer.modelSearch")}
+                  loading={isModelCatalogLoading}
+                  loadingLabel={t("chat.composer.catalogLoading")}
+                  error={modelCatalogError}
+                  onRetry={onModelCatalogRefresh}
+                  retryLabel={t("common.retry")}
+                  onOpenChange={open => { if (open) onModelCatalogRefresh() }}
+                  onValueChange={onModelProfileChange}
+                  className="px-1 @[480px]/chat-composer:px-2"
+                />
+              </div>
+              <div className="flex shrink-0 items-center gap-1">
                 {canStop ? (
                   <Button
                     size="icon"
@@ -547,10 +545,9 @@ export function ChatComposer({
                 <InputGroupButton
                   type="submit"
                   size="icon-sm"
-                  className={cn(
-                    "size-10 rounded-full bg-foreground text-background transition-[color,background-color,transform] hover:bg-foreground/85 active:scale-95 disabled:bg-muted disabled:text-muted-foreground",
-                    isSending && "bg-amber-500 text-white hover:bg-amber-600"
-                  )}
+                  className="chat-composer-send rounded-full"
+                  data-queueing={isSending || undefined}
+                  data-submitting={isSubmittingInput || undefined}
                   disabled={Boolean(inputDisabledReason) || (!composer.trim() && imageCount === 0) || !imagesReady || isSubmittingInput || (imageCount > 0 && !modelOptions.some((model) => model.id === selectedModelProfileId && (model.supportsVision || model.supportsAuxiliaryVision)))}
                   title={
                     isSubmittingInput
@@ -561,7 +558,7 @@ export function ChatComposer({
                   }
                 >
                   {isSubmittingInput ? (
-                    <LoaderCircleIcon className="animate-spin" />
+                    <LoaderCircleIcon className="motion-safe:animate-spin" />
                   ) : (
                     <ArrowUpIcon />
                   )}
