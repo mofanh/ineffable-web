@@ -530,16 +530,17 @@ export function GatewayChatSidebar({
     const jump = pendingJump.current
     if (!jump) return
     if (jump.conversation !== currentConversationId) { pendingJump.current = null; return }
-    if (trajectoryOpen) return
+    if (trajectoryOpen || !visible) return
     pendingJump.current = null
     const raf = requestAnimationFrame(() => {
       const selection = getConversationSelectionIdentity()
       if (selection.sessionId === jump.selection.sessionId && selection.version === jump.selection.version) {
         rowWindowRef.current?.restoreAnchor(jump.key, 0)
+        document.getElementById("workbench-chat-tab")?.focus({ preventScroll: true })
       }
     })
     return () => cancelAnimationFrame(raf)
-  }, [trajectoryOpen, currentConversationId, getConversationSelectionIdentity])
+  }, [trajectoryOpen, visible, currentConversationId, getConversationSelectionIdentity])
   const [inspectedRun, setInspectedRun] = React.useState<{ conversationId: string; runId: string } | null>(null)
   if (inspectedRun && inspectedRun.conversationId !== currentConversationId) setInspectedRun(null)
   const [agentEvolution, setAgentEvolution] = React.useState<AgentEvolutionProjection | null>(null)
@@ -665,7 +666,6 @@ export function GatewayChatSidebar({
   const autoStickToBottomRef = React.useRef(true)
   const userScrollDirectionRef = React.useRef<"up" | "down" | null>(null)
   const lastViewportScrollTopRef = React.useRef(0)
-  const pendingInitialBottomScrollRef = React.useRef(false)
   const pendingScrollRestoreRef = React.useRef<
     ConversationWindowSnapshot["scrollAnchor"] | null
   >(null)
@@ -712,7 +712,12 @@ export function GatewayChatSidebar({
       )
       setOlderMessagesCursor(snapshot?.olderMessagesCursor ?? null)
       setHasOlderMessages(snapshot?.hasOlderMessages ?? false)
-      pendingScrollRestoreRef.current = snapshot?.scrollAnchor ?? null
+      const scrollAnchor = snapshot?.scrollAnchor ?? null
+      pendingScrollRestoreRef.current = scrollAnchor
+      autoStickToBottomRef.current = scrollAnchor?.atBottom ?? true
+      lastViewportScrollTopRef.current = scrollAnchor?.scrollTop ?? 0
+      userScrollDirectionRef.current = null
+      setShowScrollToBottom(scrollAnchor?.atBottom === false)
       setIsLoadingMessages(Boolean(conversationId && !snapshot))
     },
     []
@@ -740,7 +745,8 @@ export function GatewayChatSidebar({
         displayedConversationIdRef.current === currentId &&
         entriesRef.current.length > 0
       ) {
-        const viewport = scrollViewportRef.current
+        const pendingAnchor = pendingScrollRestoreRef.current
+        const viewport = pendingAnchor ? null : scrollViewportRef.current
         const distanceToBottom = viewport
           ? viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight
           : 0
@@ -757,7 +763,7 @@ export function GatewayChatSidebar({
           renderedEntryLimit,
           olderMessagesCursor,
           hasOlderMessages,
-          scrollAnchor: {
+          scrollAnchor: pendingAnchor ?? {
             atBottom: !viewport || distanceToBottom < 48,
             scrollTop: viewport?.scrollTop ?? 0,
             rowKey: anchorElement?.dataset.chatRowKey,
@@ -1652,7 +1658,7 @@ export function GatewayChatSidebar({
 
   React.useLayoutEffect(() => {
     const viewport = scrollViewportRef.current
-    if (!viewport) {
+    if (!viewport || trajectoryOpen || !visible) {
       return
     }
 
@@ -1670,16 +1676,12 @@ export function GatewayChatSidebar({
       }
       lastViewportScrollTopRef.current = viewport.scrollTop
       setShowScrollToBottom(!restore.atBottom)
-      pendingInitialBottomScrollRef.current = false
       return
     }
     if (!autoStickToBottomRef.current) return
 
     scrollToBottom("auto")
-    if (renderedEntryCount > 0) {
-      pendingInitialBottomScrollRef.current = false
-    }
-  }, [currentConversationId, renderedEntryCount, scrollToBottom, streamStatus])
+  }, [currentConversationId, renderedEntryCount, scrollToBottom, streamStatus, trajectoryOpen, visible])
 
   React.useLayoutEffect(() => {
     const metrics = pendingOlderLoadMetricsRef.current
@@ -2126,15 +2128,14 @@ export function GatewayChatSidebar({
     recoveryInFlightRef.current = false
     updateStreamStatus("idle")
     assistantEntryIdRef.current = null
-    setShowScrollToBottom(false)
-    autoStickToBottomRef.current = true
-    lastViewportScrollTopRef.current = 0
-    userScrollDirectionRef.current = null
-    pendingInitialBottomScrollRef.current = true
-    const cachedWindow = currentConversationId
-      ? conversationWindowCacheRef.current.get(currentConversationId)
-      : null
-    applyConversationWindow(currentConversationId, cachedWindow)
+    // An explicit sidebar selection already applied the cached reading window.
+    // Only route-driven selections need to restore it here.
+    if (displayedConversationIdRef.current !== currentConversationId) {
+      const cachedWindow = currentConversationId
+        ? conversationWindowCacheRef.current.get(currentConversationId)
+        : null
+      applyConversationWindow(currentConversationId, cachedWindow)
+    }
     hydratedConversationIdRef.current = null
     if (currentConversationId) {
       capabilityExposureConfirmedRef.current = null
@@ -4293,15 +4294,16 @@ export function GatewayChatSidebar({
         />,
         navigationTarget,
       ) : null}
-      <ConversationHeading target={headerTarget} conversationId={currentConversationId} title={selectedConversationTitle}
-        rename={accessToken ? renameConversation : undefined} />
-      {currentConversationId && <>
+      {visible && <ConversationHeading target={headerTarget} conversationId={currentConversationId} title={selectedConversationTitle}
+        rename={accessToken ? renameConversation : undefined} />}
+      {currentConversationId &&
         <ConversationTabs active={trajectoryOpen ? "trajectory" : "chat"} select={view => {
           if (view === "trajectory") openTrajectory(currentConversationId)
           else openDialogue()
-        }} />
-        <div id="workbench-trajectory-view" role="tabpanel" aria-labelledby="workbench-trajectory-tab"
-          hidden={!trajectoryOpen} className={trajectoryOpen ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
+        }} />}
+      <div className="relative min-h-0 flex-1">
+        {currentConversationId && <div id="workbench-trajectory-view" role="tabpanel" aria-labelledby="workbench-trajectory-tab"
+          hidden={!trajectoryOpen} className={trajectoryOpen ? "absolute inset-0 flex flex-col" : "hidden"}>
           {trajectoryOpen && <ConversationView id="trajectory">
             {childView?.conversation === currentConversationId && <div className="max-h-[40%] overflow-auto border-b">
               <button type="button" className="float-right m-2" aria-label={i18n.t("common.close")} onClick={() => setChildView(null)}>×</button>
@@ -4318,17 +4320,18 @@ export function GatewayChatSidebar({
                 accessToken={accessToken} conversation={currentConversationId} inspect={canInspectRun} selectedRun={inspectedRun?.runId}
                 selectRun={id => setInspectedRun(id ? { conversationId: currentConversationId, runId: id } : null)}
                 returnTo={key => {
-                  handleViewportScrollIntent("up")
+                  const viewport = scrollViewportRef.current
+                  if (viewport && viewport.scrollHeight > viewport.clientHeight) handleViewportScrollIntent("up")
                   pendingJump.current = { conversation: currentConversationId, key, selection: getConversationSelectionIdentity() }
                   openDialogue()
                 }} />
             </React.Suspense>
           </ConversationView>}
-        </div>
-      </>}
+        </div>}
       <ConversationView id="chat"><div id="workbench-chat-view" role={currentConversationId ? "tabpanel" : undefined}
         aria-labelledby={currentConversationId ? "workbench-chat-tab" : undefined}
-        hidden={trajectoryOpen} className={trajectoryOpen ? "hidden" : "flex min-h-0 flex-1 flex-col"}>
+        inert={trajectoryOpen} aria-hidden={trajectoryOpen || undefined}
+        className={trajectoryOpen ? "invisible absolute inset-0 flex flex-col" : "absolute inset-0 flex flex-col"}>
       <SidebarContent className="overflow-hidden bg-background">
         <ChatScrollBody
           empty={renderedEntries.length === 0 && !isAwaitingVisibleResponse && !isLoadingMessages}
@@ -4477,6 +4480,7 @@ export function GatewayChatSidebar({
           />
         </ChatScrollBody>
       </SidebarContent></div></ConversationView>
+      </div>
 
     </div>
   )

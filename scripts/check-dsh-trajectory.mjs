@@ -50,6 +50,14 @@ try {
     row(5, "tool", "tool_result", "second invocation result", { ...segment(2), tool_call_id: "read-42", tool_name: "workspace.read", settlement_status: "succeeded" }),
     row(6, "assistant", "output", "The report contains 17 lines.\n\n[Home service](http://" + previewHost + "/)", segment(3)),
   ]
+  const olderConversationMessages = Array.from({ length: 35 }, (_, index) => {
+    const seq = index + 1
+    const id = `history-${seq}`
+    return {
+      ...row(seq, "user", "input", `Historical request ${seq}\n\nSecond paragraph for the reading anchor.\n\nThird paragraph for scrolling.`),
+      id, conversation_id: other.id, timeline_seq: seq, timeline_unit_id: "message:" + id,
+    }
+  })
   let denyOriginal = false
   await page.route("**/gateway/v1/workspace-invitations/incoming*", route => route.fulfill({ json: { invitations: [
     { invitation: { status: "pending" } }, { invitation: { status: "accepted" } },
@@ -77,7 +85,7 @@ try {
     route.fulfill({ json: new URL(route.request().url()).searchParams.get("conversation_id") === other.id ? other : conversation }))
   await page.route(url => ["/workbench/v1/session/history","/gateway/v1/conversations/messages"].includes(url.pathname), route => {
     const requested = new URL(route.request().url()).searchParams.get("conversation_id")
-    return route.fulfill({ json: { messages: requested === other.id ? [] : messages, page: { has_older: false } } })
+    return route.fulfill({ json: { messages: requested === other.id ? olderConversationMessages : messages, page: { has_older: false } } })
   })
   await page.route("**/gateway/v1/conversations/run-observations/access*", route => route.fulfill({ json: { allowed: false } }))
   await page.route("**/gateway/v1/plugins/agent-evolution?*", route => route.fulfill({ json: { eligible: false, iteration_requested: false, candidates: [] } }))
@@ -99,6 +107,51 @@ try {
   await otherRow.click()
   await page.waitForURL(origin + "/chat/" + other.id)
   assert.equal(await chatTab.getAttribute("aria-selected"), "true")
+  const scroller = page.locator("[data-chat-scroll-region]")
+  const scrollport = await scroller.elementHandle()
+  await page.waitForFunction(node => node.scrollHeight > 2000 &&
+    node.scrollHeight - node.scrollTop - node.clientHeight < 20, scrollport)
+  await scroller.hover()
+  await page.mouse.wheel(0, -1400)
+  await page.waitForFunction(node => node.scrollTop > 0 &&
+    node.scrollHeight - node.scrollTop - node.clientHeight > 500, scrollport)
+  const anchor = await scrollport.evaluate(node => {
+    const top = node.getBoundingClientRect().top
+    const row = [...node.querySelectorAll("[data-chat-entry-role='user']")].find(item => item.getBoundingClientRect().bottom > top + 1)
+    return { key: row.dataset.chatRowKey, offset: row.getBoundingClientRect().top - top }
+  })
+  async function assertReadingPosition() {
+    await scroller.waitFor()
+    assert.equal(await scrollport.evaluate(node => node === document.querySelector("[data-chat-scroll-region]")), true)
+    await page.waitForFunction(({ key, offset }) => {
+      const node = document.querySelector("[data-chat-scroll-region]")
+      const row = [...node.querySelectorAll("[data-chat-row-key]")].find(item => item.dataset.chatRowKey === key)
+      return row && Math.abs(row.getBoundingClientRect().top - node.getBoundingClientRect().top - offset) <= 2
+    }, anchor, { timeout: 5000 }).catch(async error => {
+      const actual = await scrollport.evaluate((node, key) => {
+        const top = node.getBoundingClientRect().top
+        const history = [...node.querySelectorAll("[data-chat-entry-role='user']")]
+        const expected = history.find(item => item.dataset.chatRowKey === key)
+        return { scrollTop: node.scrollTop, firstVisible: history.find(item => item.getBoundingClientRect().bottom > top + 1)?.dataset.chatRowKey,
+          offset: expected ? expected.getBoundingClientRect().top - top : null }
+      }, anchor.key)
+      throw new Error(`Reading anchor ${JSON.stringify(anchor)}, observed ${JSON.stringify(actual)}`, { cause: error })
+    })
+  }
+  await trajectoryTab.click()
+  await scroller.waitFor({ state: "hidden" })
+  await chatTab.click()
+  await assertReadingPosition()
+  await trajectoryTab.click()
+  await chosen.click()
+  await page.waitForURL(origin + "/chat/" + conversation.id)
+  assert.equal(await trajectoryTab.getAttribute("aria-selected"), "true")
+  await otherRow.click()
+  await page.waitForURL(origin + "/chat/" + other.id)
+  assert.equal(await trajectoryTab.getAttribute("aria-selected"), "true")
+  await chatTab.click()
+  await assertReadingPosition()
+  await scrollport.dispose()
   await trajectoryTab.click()
   await chosen.click()
   await page.waitForURL(origin + "/chat/" + conversation.id)
@@ -127,7 +180,8 @@ try {
   await ledger.getByRole("tab", { name: "Payload", exact: true }).click()
   await ledger.getByRole("tabpanel").getByText("comparison.md", { exact: false }).waitFor()
   if (process.env.WORKBENCH_TRAJECTORY_SCREENSHOT) await page.screenshot({ path: process.env.WORKBENCH_TRAJECTORY_SCREENSHOT })
-  await ledger.locator("[data-trajectory-actions] button").first().click()
+  await ledger.locator("[data-trajectory-actions] button").first().press("Enter")
+  await page.waitForFunction(node => document.activeElement === node, await chatTab.elementHandle())
   assert.equal(await composer.inputValue(), "Keep this draft")
   assert.equal(await ledger.count(), 0)
   const assistant = page.locator('[data-chat-entry-role="assistant"]').last()
@@ -203,9 +257,30 @@ try {
   await ledger.getByRole("tab", { name: "Summary", exact: true }).click()
   await ledger.getByRole("tabpanel").getByText("Not started", { exact: true }).waitFor()
   assert.notEqual(await tool.first().getAttribute("data-error"), "true", "a settled unstarted call is not a failed tool")
+  const agent = "f0000000-0000-4000-8000-000000000005"
+  await page.route("**/gateway/v1/conversations/activity?*", route => {
+    const params = new URL(route.request().url()).searchParams
+    const child = params.get("group") === "children"
+    return route.fulfill({ json: {
+      items: child ? [{ id: agent, run_id: run, title: "Review source notes", status: "completed", started_at: date, updated_at: date, result: "Child review is available." }] : [],
+      total: child ? 1 : 0, next: null, environment: null,
+    } })
+  })
+  if (await page.locator('[data-slot="resource-workbench"]').isVisible()) {
+    await page.getByRole("button", { name: "Hide resource", exact: true }).click()
+  }
+  await page.setViewportSize({ width: 300, height: 844 })
+  await page.getByRole("button", { name: "Session panel", exact: true }).click()
+  const panel = page.locator("[data-session-panel]")
+  await panel.getByText("Review source notes", { exact: true }).waitFor()
+  const panelBounds = await panel.locator("xpath=ancestor::*[@data-slot='popover-content']").boundingBox()
+  assert.ok(panelBounds.x >= -1 && panelBounds.x + panelBounds.width <= 301, "session panel fits a narrow phone")
+  await panel.getByRole("button", { name: "Open in sidebar", exact: true }).click()
+  await page.locator('[data-slot="resource-workbench"]').getByText("Child review is available.").waitFor()
+  assert.equal(page.url(), conversationUrl)
   assert.deepEqual(observedWrites, [])
   assert.deepEqual(fixture.errors, [])
-  console.log("DSH sidebar, repeated calls, draft return, exact-version image denial and restored run status passed.")
+  console.log("DSH trajectory, reading position, keyboard return, exact versions, and the mobile session panel passed.")
 } finally {
   await browser.close()
   if (development) await server.close()

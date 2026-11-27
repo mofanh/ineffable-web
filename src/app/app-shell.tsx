@@ -136,7 +136,7 @@ function WorkbenchContent({ frame, dock, geometry }: {
             <header data-slot="workbench-conversation-header" className="conversation-header">
               {drawer ? <SidebarTrigger data-sidebar-opener="" aria-label={t("shell.sidebar.toggle")} title={t("shell.sidebar.toggle")} /> : null}
               <div ref={setHeaderTarget} data-slot="conversation-header-content" className="flex min-w-0 flex-1 items-center gap-1" />
-              {currentConversationId && <SessionPanel navigation={dock} />}
+              {showChat && currentConversationId && <SessionPanel openResource={actions.openResource} />}
               <button type="button" className="conversation-header-action" onClick={openResource}
                 aria-label={t("workbench.resources")} title={t("workbench.resources")} aria-pressed={showResource}>
                 <PanelRightIcon size={17} aria-hidden="true" />

@@ -5,7 +5,6 @@ import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Contribution } from "@/app/dsh/frame-seats"
 import { type FileTarget } from "@/app/dsh/resource-address"
-import type { ResourceNavigation } from "@/app/dsh/use-resource-navigation"
 import { useAuthSession, useConversationSession } from "@/features/auth/app-session"
 import { requestApiJson } from "@/lib/api/base-client"
 import { normalizeAppError } from "@/lib/app/api-errors"
@@ -79,11 +78,11 @@ export function ChildDocument({ conversation, agent }: { conversation: string; a
 }
 function Contents({
   conversation,
-  navigation,
+  openResource,
   close,
 }: {
   conversation: string
-  navigation: ResourceNavigation
+  openResource(target: FileTarget): void
   close(): void
 }) {
   const { accessToken } = useAuthSession()
@@ -125,7 +124,7 @@ function Contents({
     }
   }, [accessToken, conversation, expanded])
   function open(target: FileTarget) {
-    navigation.openResource(target)
+    openResource(target)
     close()
   }
   async function more(group: Group) {
@@ -202,8 +201,8 @@ function Contents({
         <Contribution name="conversation.session.panel.section" id="environment">
           <section>
             <h3 className="text-xs text-muted-foreground">{t("sessionPanel.lastEnvironment")}</h3>
-            <div className="flex items-center justify-between py-1 text-sm">
-              {env.name}
+            <div className="flex items-center justify-between gap-2 py-1 text-sm">
+              <span className="min-w-0 truncate" title={env.name}>{env.name}</span>
               <Button
                 size="icon-sm"
                 variant="ghost"
@@ -324,7 +323,7 @@ function Contents({
     </div>
   )
 }
-export function SessionPanel({ navigation }: { navigation: ResourceNavigation }) {
+export function SessionPanel({ openResource }: { openResource(target: FileTarget): void }) {
   const { currentConversationId } = useConversationSession()
   const [owner, setOwner] = useState<string | null>(null)
   const { t } = useTranslation()
@@ -349,12 +348,12 @@ export function SessionPanel({ navigation }: { navigation: ResourceNavigation })
           <List />
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-80">
+      <PopoverContent align="end" className="w-[min(20rem,calc(100dvw-1rem))]">
         {currentConversationId && (
           <Contents
             key={currentConversationId}
             conversation={currentConversationId}
-            navigation={navigation}
+            openResource={openResource}
             close={() => setOwner(null)}
           />
         )}
