@@ -1945,19 +1945,19 @@ export function GatewayChatSidebar({
         setIsLoadingMessages(true)
       }
 
-      const session = sendViewRef.current.session
-      const failureKey = JSON.stringify([session, conversationId, sendViewRef.current.generation])
+      const { session, generation: viewGeneration } = sendViewRef.current
+      const failureKey = JSON.stringify([session, conversationId, viewGeneration])
       try {
         const [response, conversationDetail, exposureSnapshot] = await latestPageLoader.load(
-          JSON.stringify([accessToken, conversationId]),
+          JSON.stringify([accessToken, conversationId, viewGeneration]),
           async () => {
             // Tag the actual shared read, including delayed freshness barriers.
             // A caller joining an older flight must inherit that flight's fence.
             const exposureSnapshot = {
               terminalAtRequest: terminalRunKey(conversationId, runtimeStoreRef.current.getRunProjection().getRun(conversationId)),
               revision: capabilityExposureSaveRevisionRef.current,
-              viewGeneration: sendViewRef.current.generation,
-              savesPending: Boolean(capabilityExposurePendingSavesRef.current.get(sendViewRef.current.generation)),
+              viewGeneration,
+              savesPending: Boolean(capabilityExposurePendingSavesRef.current.get(viewGeneration)),
             }
             const [messages, detail] = await Promise.all([
               getConversationMessages(accessToken, conversationId, {
@@ -1991,10 +1991,8 @@ export function GatewayChatSidebar({
           return handoffConfirmed
         }
         historyFailureNotifiedRef.current = null
-        if (exposureSnapshot.viewGeneration === sendViewRef.current.generation) {
-          const data = conversationDetail?.id === conversationId ? conversationDetail.statistics ?? null : null
-          setStatisticsSnapshot({ session, conversation: conversationId, data })
-        }
+        const data = conversationDetail?.id === conversationId ? conversationDetail.statistics ?? null : null
+        setStatisticsSnapshot({ session, conversation: conversationId, data })
         const hydratedCapabilityExposure =
           conversationDetail?.capability_exposure_selection ?? null
         // A history refresh must not replace a newer optimistic draft.

@@ -150,10 +150,10 @@ export function useChatProcessDisclosures(groups: readonly AssistantProcessGroup
   return { isExpanded, toggle }
 }
 
-export function ChatTurnSummary({ duration }: { duration: string }) {
+export function ChatTurnSummary({ duration }: { duration: string | null }) {
   const { t } = useTranslation()
   return <div className="chat-turn-summary" data-chat-turn-summary>
-    {t("presentation.processDuration", { duration })}
+    {duration ? t("presentation.processDuration", { duration }) : t("presentation.processCompleted")}
   </div>
 }
 

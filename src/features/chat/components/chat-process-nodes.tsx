@@ -53,7 +53,7 @@ export function ChatProcessNodes({ entry, nodes, eligible, forceOpen, duration, 
       setFocusedRow(row?.getAttribute("data-chat-row-key") ?? null)
     }}
     onBlurCapture={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocusedRow(null) }}>
-    {(!layout.consolidated || layout.groups.length === 0) && duration &&
+    {(!layout.consolidated || layout.groups.length === 0) &&
       canAutoCollapseAssistantProcess(entry) && <ChatTurnSummary duration={duration} />}
     <div id={controls}>
       <ChatRowWindow nested items={rows} getKey={rowKey} estimateSize={estimateRow} gap={4} pinnedKeys={pinned}>

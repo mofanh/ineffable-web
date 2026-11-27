@@ -64,6 +64,15 @@ try {
       id, conversation_id: other.id, timeline_seq: seq, timeline_unit_id: "message:" + id,
     }
   })
+  const historicalRun = "d0000000-0000-4000-8000-000000000006"
+  olderConversationMessages.push({
+    ...row(36, "assistant", "output", "Historical answer without timing."),
+    conversation_id: other.id, timeline_seq: 36, timeline_unit_id: "run:" + historicalRun + ":anchor:35",
+    run_id: historicalRun, run_started_at: null, run_completed_at: null, run_duration_ms: null,
+  })
+  let heldStatisticsRequest = false
+  let releaseOldStatistics
+  const oldStatisticsResponse = new Promise(resolve => { releaseOldStatistics = resolve })
   let denyOriginal = false
   await page.route("**/gateway/v1/workspace-invitations/incoming*", route => route.fulfill({ json: { invitations: [
     { invitation: { status: "pending" } }, { invitation: { status: "accepted" } },
@@ -91,10 +100,16 @@ try {
   const observedWrites = []
   page.on("request", req => { if (req.method() === "POST" && /\/session\/prompt|\/conversations\/send/.test(req.url())) observedWrites.push(req.url()) })
   await page.route("**/gateway/v1/conversations/list*", route => route.fulfill({ json: { conversations: [conversation, other] } }))
-  await page.route("**/gateway/v1/conversations/get?*", route => {
+  await page.route("**/gateway/v1/conversations/get?*", async route => {
     const params = new URL(route.request().url()).searchParams
     if (params.get("conversation_id") === other.id) return route.fulfill({ json: other })
-    return route.fulfill({ json: params.get("include_statistics") === "true" ? { ...conversation, statistics } : conversation })
+    if (params.get("include_statistics") !== "true") return route.fulfill({ json: conversation })
+    if (!heldStatisticsRequest) {
+      heldStatisticsRequest = true
+      await oldStatisticsResponse
+      return route.fulfill({ json: conversation })
+    }
+    return route.fulfill({ json: { ...conversation, statistics } })
   })
   await page.route(url => ["/workbench/v1/session/history","/gateway/v1/conversations/messages"].includes(url.pathname), route => {
     const requested = new URL(route.request().url()).searchParams.get("conversation_id")
@@ -107,10 +122,25 @@ try {
   assert.ok(await page.locator('svg[data-dsh-icon-sprite] symbol#dsw-icon-panel-left-outline-regular').count())
   const sidebar = page.getByRole("navigation", { name: "Conversations", exact: true })
   const chosen = sidebar.getByRole("treeitem").filter({ hasText: conversation.title })
-  await chosen.click()
-  await page.getByText("The report contains 17 lines.", { exact: true }).first().waitFor()
+  const otherRow = sidebar.getByRole("treeitem").filter({ hasText: other.title })
   const stats = page.getByRole("group", { name: "Conversation statistics", exact: true })
-  await stats.getByRole("button", { name: /Execution statistics.*119 tok\/s/ }).waitFor()
+  const firstStatisticsRead = page.waitForRequest(request => {
+    const url = new URL(request.url())
+    return url.pathname.endsWith("/conversations/get") && url.searchParams.get("conversation_id") === id &&
+      url.searchParams.get("include_statistics") === "true"
+  })
+  try {
+    await chosen.click()
+    await firstStatisticsRead
+    await otherRow.click()
+    await page.getByText("Historical answer without timing.", { exact: true }).waitFor()
+    await page.locator("[data-chat-turn-summary]").filter({ hasText: /^Completed$/ }).waitFor()
+    await chosen.click()
+    await page.getByText("The report contains 17 lines.", { exact: true }).first().waitFor()
+    await stats.getByRole("button", { name: /Execution statistics.*119 tok\/s/ }).waitFor({ timeout: 5000 })
+  } finally {
+    releaseOldStatistics()
+  }
   await stats.getByRole("button", { name: /Conversation usage.*25\.4K tok/ }).click()
   const usageDetails = page.getByRole("dialog", { name: "Conversation usage", exact: true })
   await usageDetails.getByText("25,400", { exact: true }).waitFor()
@@ -133,7 +163,6 @@ try {
   await chatTab.press("ArrowRight")
   assert.equal(await trajectoryTab.getAttribute("aria-selected"), "true")
   assert.equal(await trajectoryTab.evaluate(button => document.activeElement === button), true)
-  const otherRow = sidebar.getByRole("treeitem").filter({ hasText: other.title })
   await otherRow.click()
   await page.waitForURL(origin + "/chat/" + other.id)
   assert.equal(await chatTab.getAttribute("aria-selected"), "true")
@@ -325,9 +354,26 @@ try {
   await panel.getByRole("button", { name: "Open in sidebar", exact: true }).click()
   await page.locator('[data-slot="resource-workbench"]').getByText("Child review is available.").waitFor()
   assert.equal(page.url(), conversationUrl)
+  const earlierAnswerTime = "2026-11-24T06:10:02Z"
+  messages[5].created_at = earlierAnswerTime
+  messages.push(
+    { ...row(7, "user", "guided_input", "Please include a conclusion."), timeline_seq: 7, timeline_unit_id: "message:guided" },
+    { ...row(8, "assistant", "output", "Review complete.", segment(4)), timeline_seq: 8, timeline_unit_id: "run:" + run + ":anchor:7" },
+  )
+  for (const message of messages) if (message.run_id) message.run_status = "completed"
+  await page.setViewportSize({ width: 1512, height: 914 })
+  await page.reload()
+  const earlierAnswer = page.locator('[data-chat-entry-role="assistant"]').filter({ hasText: "The report contains 17 lines." })
+  const lastAnswer = page.locator('[data-chat-entry-role="assistant"]').filter({ hasText: "Review complete." })
+  await lastAnswer.locator("[data-answer-run-usage]").waitFor()
+  await lastAnswer.locator("[data-chat-turn-summary]").filter({ hasText: /Completed in 4/ }).waitFor()
+  await earlierAnswer.locator("time").waitFor()
+  assert.equal(await earlierAnswer.locator("time").getAttribute("datetime"), earlierAnswerTime)
+  assert.equal(await earlierAnswer.locator("[data-chat-turn-summary]").filter({ hasText: /Completed in / }).count(), 0)
+  assert.equal(await page.locator("[data-answer-run-usage]").count(), 1)
   assert.deepEqual(observedWrites, [])
   assert.deepEqual(fixture.errors, [])
-  console.log("DSH trajectory, reading position, keyboard return, exact versions, and the mobile session panel passed.")
+  console.log("DSH trajectory, reading position, exact versions, session statistics, and the mobile session panel passed.")
 } finally {
   await browser.close()
   if (development) await server.close()

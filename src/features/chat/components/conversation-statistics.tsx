@@ -38,7 +38,7 @@ export const ConversationStatisticsDock = memo(function ConversationStatisticsDo
 
   const locale = i18n.resolvedLanguage
   const rate = statistics.average_output_tokens_per_second
-  const speed = typeof rate === "number" && Number.isFinite(rate) && rate > 0
+  const speed = typeof rate === "number" && Number.isFinite(rate) && rate >= 0
     ? t("chat.statistics.speed", { count: Math.round(rate) }) : null
   const counts = t("chat.statistics.counts", { rounds: statistics.rounds, steps: statistics.steps })
   const context = statistics.context

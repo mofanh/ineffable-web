@@ -1,5 +1,5 @@
 import { ToolTrajectoryLink } from "./tool-trajectory-link"
-import { assistantAnswerText } from "../model/assistant-process"
+import { assistantAnswerText, canAutoCollapseAssistantProcess } from "../model/assistant-process"
 import { ChatProcessDisclosureProvider } from "./chat-process"
 import { splitFileReferences } from "@/lib/workspace-file-reference"
 import { ConversationReferenceText } from "./conversation-references"
@@ -256,19 +256,16 @@ export const ChatMessageList = React.memo(function ChatMessageList({
   const messageContentRef = React.useRef<HTMLDivElement | null>(null)
   const hasEntries = entries.length > 0
   const lastEntry = entries.at(-1)
-  const usageRows = React.useMemo(() => {
+  const completionRows = React.useMemo(() => {
     const rows = new Map<string, string>()
-    if (!runUsage) return rows
-    const runCount = Object.keys(runUsage).length
-    for (let index = entries.length - 1; index >= 0 && rows.size < runCount; index--) {
+    for (let index = entries.length - 1; index >= 0; index--) {
       const entry = entries[index]
-      if (entry.role === "assistant" && entry.runStatus === "completed" && entry.status === "done" &&
-          entry.runId && !rows.has(entry.runId) && Object.hasOwn(runUsage, entry.runId) && assistantAnswerText(entry)) {
+      if (entry.role === "assistant" && entry.runId && !rows.has(entry.runId) && canAutoCollapseAssistantProcess(entry)) {
         rows.set(entry.runId, entryKey(entry))
       }
     }
     return rows
-  }, [entries, runUsage])
+  }, [entries])
   const showThinkingPlaceholder =
     isAwaitingResponse &&
     !(lastEntry?.role === "user" && isWaitingGuidedInput(lastEntry)) &&
@@ -355,7 +352,8 @@ export const ChatMessageList = React.memo(function ChatMessageList({
         <ChatRowWindow items={entries} getKey={entryKey} estimateSize={estimateEntry} gap={28} windowRef={rowWindowRef}
           pinnedKeys={activeHumanRunId ? entries.filter((entry) => entry.role === "assistant" && entry.runId === activeHumanRunId && Object.values(entry.pane.tools).some((tool) => (tool.needId ?? tool.protocolId) === activeHumanNeedId)).map(entryKey) : []}>
           {(entry, index) => <ChatMessageRow entry={entry} isLast={index === entries.length - 1}
-            usage={entry.role === "assistant" && entry.runId && usageRows.get(entry.runId) === entryKey(entry) ? runUsage?.[entry.runId] : undefined}
+            completesRun={entry.role === "assistant" && (!entry.runId || completionRows.get(entry.runId) === entryKey(entry))}
+            usage={entry.role === "assistant" && entry.runId && completionRows.get(entry.runId) === entryKey(entry) ? runUsage?.[entry.runId] : undefined}
             trialVerdict={trialVerdict} compactingRunId={compactingRunId} accessToken={accessToken}
             onImageReference={onImageReference} modelDisplayNames={modelDisplayNames} sandboxDisplayNames={sandboxDisplayNames}
             onOpenConversation={onOpenConversation} onInspectRun={onInspectRun} onApproveApproval={onApproveApproval}
@@ -370,14 +368,14 @@ export const ChatMessageList = React.memo(function ChatMessageList({
 
 const estimateEntry = (entry: ChatEntry) => entry.role === "assistant" ? 320 : 88
 const ChatMessageRow = React.memo(function ChatMessageRow({
-  entry, isLast, usage, trialVerdict, compactingRunId, accessToken, onImageReference,
+  entry, isLast, completesRun, usage, trialVerdict, compactingRunId, accessToken, onImageReference,
   modelDisplayNames = EMPTY_DISPLAY_NAMES, sandboxDisplayNames = EMPTY_DISPLAY_NAMES, onOpenConversation, onInspectRun,
   onApproveApproval, onRejectApproval, activeHumanRunId, activeHumanNeedId, activeHumanNeedKind,
   onSubmitUserInput, prefersReducedMotion,
 }: Pick<ChatMessageListProps, "trialVerdict" | "compactingRunId" | "accessToken" | "onImageReference" |
   "modelDisplayNames" | "sandboxDisplayNames" | "onOpenConversation" | "onInspectRun" |
   "onApproveApproval" | "onRejectApproval" | "activeHumanRunId" | "activeHumanNeedId" | "activeHumanNeedKind" | "onSubmitUserInput"> & {
-    entry: ChatEntry; isLast: boolean; prefersReducedMotion: boolean; usage?: ConversationTokenReading
+    entry: ChatEntry; isLast: boolean; completesRun: boolean; prefersReducedMotion: boolean; usage?: ConversationTokenReading
   }) {
   const { t } = useTranslation()
           const showStreamingTail =
@@ -560,7 +558,7 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
                 <WebNodeList
                       accessToken={accessToken} onImageReference={onImageReference}
                   pane={entry.pane}
-                  process={{ entry, forceOpen: entry.status === "error" || ["failed", "cancelled", "awaiting_human", "suspended"].includes(entry.runStatus ?? "") || Boolean(activeHumanRunId && entry.runId === activeHumanRunId), duration }}
+                  process={{ entry, forceOpen: entry.status === "error" || ["failed", "cancelled", "awaiting_human", "suspended"].includes(entry.runStatus ?? "") || Boolean(activeHumanRunId && entry.runId === activeHumanRunId), duration: completesRun ? duration : null }}
                   isStreaming={showStreamingTail}
                   prefersReducedMotion={prefersReducedMotion}
                   canRespondToUserInput={
@@ -639,7 +637,7 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
                     </div>
 
                     {usage && <RunUsageReading reading={usage} />}
-                    <MessageTime value={entry.runCompletedAt ?? entry.createdAt} />
+                    <MessageTime value={entry.createdAt ?? entry.runCompletedAt} />
                     {entry.modelProfileId && <span className="inline-flex min-w-0 max-w-48 items-center gap-1 text-xs" title={modelDisplayNames[entry.modelProfileId] ?? entry.modelProfileId}><CpuIcon className="size-3 shrink-0" /><span className="truncate">{modelDisplayNames[entry.modelProfileId] ?? entry.modelProfileId}</span></span>}
                     {entry.modelProfileId ||
                     entry.sandboxEnvironmentId ||
