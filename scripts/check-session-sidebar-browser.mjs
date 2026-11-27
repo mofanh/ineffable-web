@@ -84,6 +84,13 @@ async function checkScrollHandoff(page, nav) {
   })
 }
 
+function typography(locator) {
+  return locator.evaluate(element => {
+    const { fontFamily, fontSize, fontWeight, lineHeight } = getComputedStyle(element)
+    return { fontFamily, fontSize, fontWeight, lineHeight }
+  })
+}
+
 let browser
 try {
   await server.listen()
@@ -153,6 +160,9 @@ try {
   const menuAction = name => page.getByRole("menuitem", { name, exact: true }).click()
   const rightClick = async () => { await betaRow().click({ button: "right" }); await page.getByRole("menu").waitFor() }
   await betaRow().waitFor()
+  const titleType = await typography(item(beta.title).getByText(beta.title, { exact: true }))
+  assert.match(titleType.fontFamily, /^-apple-system,.*PingFang SC.*Microsoft YaHei/, "the workbench inherits DSH's platform font stack")
+  assert.deepEqual([titleType.fontSize, titleType.lineHeight, titleType.fontWeight], ["14px", "20px", "400"])
   const searchButton = nav.getByRole("button", { name: /Search conversations/i })
   const searchField = nav.locator('input[role="searchbox"]')
   const fieldBefore = await searchField.elementHandle()
@@ -161,6 +171,7 @@ try {
   await searchButton.click()
   await page.waitForFunction(() => window.sidebarMotion.searches.length === 1)
   assert.equal(await searchField.evaluate((field, original) => field === original && document.activeElement === field, fieldBefore), true)
+  assert.deepEqual(await typography(searchField), { ...titleType, fontSize: "13px", lineHeight: "18px" })
   assert.equal(await nav.getByRole("button", { name: "View options" }).count(), 0)
   await searchField.dispatchEvent("keydown", { key: "Escape", isComposing: true, bubbles: true })
   assert.equal(await searchField.isEnabled(), true, "Escape in an IME session preserves the search")
@@ -215,6 +226,9 @@ try {
   const menuBounds = await page.getByRole("menu").boundingBox()
   assert.ok(menuBounds && Math.abs(menuBounds.x + menuBounds.width - triggerBounds.x - triggerBounds.width) < 2,
     "the options menu aligns with the trigger instead of projecting into the chat")
+  assert.deepEqual(await typography(page.getByRole("menuitem", { name: "Archived only", exact: true })), {
+    ...titleType, fontSize: "13px",
+  }, "the portaled menu uses the workbench font")
   await menuAction("Archived only")
   await nav.getByRole("button", { name: /Search conversations/i }).click()
   await nav.getByRole("searchbox").fill("excerpt")

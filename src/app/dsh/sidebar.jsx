@@ -7,7 +7,6 @@ import { createPanelPins } from "@deepseek-ai/dsh-client-ui-sidebar/src/client/p
 import { en, zh } from "@deepseek-ai/dsh-client-ui-sidebar/src/client/locales.ts"
 import sidebar from "@deepseek-ai/dsh-client-ui-sidebar/src/client/SidebarRoot.module.css"
 import { MenuItemButton } from "@deepseek-ai/dsh-client-ui-primitives/src/Menu.tsx"
-import "@deepseek-ai/dsh-client-ui-theme/src/styles/base.css"
 import "@deepseek-ai/dsh-client-ui-theme/src/styles/design-platform.css"
 import "@deepseek-ai/dsh-client-ui-theme/src/styles/gradient-shadow-text.css"
 import { IneffableLogo } from "@/components/ineffable-logo"

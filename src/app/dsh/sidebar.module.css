@@ -16,6 +16,10 @@
   margin-inline-end: calc(2px - var(--dsh-sidebar-inline-padding));
 }
 
+.conversationNavigation :global([data-dsh-session-list]) {
+  text-autospace: normal;
+}
+
 .conversationNavigation :global([data-sidebar-list-area])::-webkit-scrollbar {
   width: var(--dsh-scrollbar-width);
   background: transparent;
