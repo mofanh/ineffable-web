@@ -32,6 +32,7 @@ try {
   await page.route(url => url.hostname === previewHost, route => route.fulfill({ contentType: "text/html", body: "<h1>Home preview</h1>" }))
   const date = "2026-11-24T06:10:00Z"
   const conversation = { id, title: "Review the workspace report", updated_at: date }
+  const other = { id: "a0000000-0000-4000-8000-000000000002", title: "Independent review", updated_at: date }
   const row = (seq, role, type, content, meta = {}) => ({
     id: "message-" + seq, conversation_id: id, role, content, message_type: type, run_id: role === "user" ? null : run,
     created_at: date, updated_at: date, message_seq: seq, canonical_seq: seq, timeline_seq: role === "user" ? 1 : 2,
@@ -71,9 +72,13 @@ try {
   })
   const observedWrites = []
   page.on("request", req => { if (req.method() === "POST" && /\/session\/prompt|\/conversations\/send/.test(req.url())) observedWrites.push(req.url()) })
-  await page.route("**/gateway/v1/conversations/list*", route => route.fulfill({ json: { conversations: [conversation] } }))
-  await page.route("**/gateway/v1/conversations/get?*", route => route.fulfill({ json: conversation }))
-  await page.route(url => ["/workbench/v1/session/history","/gateway/v1/conversations/messages"].includes(url.pathname), route => route.fulfill({ json: { messages, page: { has_older: false } } }))
+  await page.route("**/gateway/v1/conversations/list*", route => route.fulfill({ json: { conversations: [conversation, other] } }))
+  await page.route("**/gateway/v1/conversations/get?*", route =>
+    route.fulfill({ json: new URL(route.request().url()).searchParams.get("conversation_id") === other.id ? other : conversation }))
+  await page.route(url => ["/workbench/v1/session/history","/gateway/v1/conversations/messages"].includes(url.pathname), route => {
+    const requested = new URL(route.request().url()).searchParams.get("conversation_id")
+    return route.fulfill({ json: { messages: requested === other.id ? [] : messages, page: { has_older: false } } })
+  })
   await page.route("**/gateway/v1/conversations/run-observations/access*", route => route.fulfill({ json: { allowed: false } }))
   await page.route("**/gateway/v1/plugins/agent-evolution?*", route => route.fulfill({ json: { eligible: false, iteration_requested: false, candidates: [] } }))
   await page.goto(origin + "/chat")
@@ -85,7 +90,19 @@ try {
   await page.getByText("The report contains 17 lines.", { exact: true }).first().waitFor()
   const composer = page.locator('[data-slot="chat-workbench"] textarea').first()
   await composer.fill("Keep this draft")
-  await page.getByRole("tab", { name: "Trajectory", exact: true }).click()
+  const chatTab = page.getByRole("tab", { name: "Chat", exact: true })
+  const trajectoryTab = page.getByRole("tab", { name: "Trajectory", exact: true })
+  await chatTab.press("ArrowRight")
+  assert.equal(await trajectoryTab.getAttribute("aria-selected"), "true")
+  assert.equal(await trajectoryTab.evaluate(button => document.activeElement === button), true)
+  const otherRow = sidebar.getByRole("treeitem").filter({ hasText: other.title })
+  await otherRow.click()
+  await page.waitForURL(origin + "/chat/" + other.id)
+  assert.equal(await chatTab.getAttribute("aria-selected"), "true")
+  await trajectoryTab.click()
+  await chosen.click()
+  await page.waitForURL(origin + "/chat/" + conversation.id)
+  assert.equal(await trajectoryTab.getAttribute("aria-selected"), "true")
   const ledger = page.locator("[data-slot=conversation-trajectory]")
   await ledger.getByRole("toolbar", { name: "Trajectory toolbar" }).waitFor()
   const tool = ledger.locator('tr[data-kind="tool"]')

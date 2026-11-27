@@ -5,7 +5,7 @@ import type { BreadcrumbEntry } from "@/routes/navigation"
 import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from "@/components/ui/breadcrumb"
 import { Link, Outlet, useLocation, useNavigate } from "react-router-dom"
 import { useTranslation } from "react-i18next"
-import { FolderOpenIcon, Maximize2Icon, Minimize2Icon, MessageSquareTextIcon, XIcon } from "lucide-react"
+import { Maximize2Icon, Minimize2Icon, MessageSquareTextIcon, PanelRightIcon, XIcon } from "lucide-react"
 import "@deepseek-ai/dsh-client-ui-theme/src/styles/base.css"
 
 import { ChatWorkbench } from "@/components/chat-workbench"
@@ -27,6 +27,7 @@ import { SessionPanel } from "@/features/chat/components/session-panel"
 import { ResourceDock } from "@/app/dsh/resource-dock"
 import { useResourceNavigation, type ResourceNavigation } from "@/app/dsh/use-resource-navigation"
 import type { ProductFrame } from "@/app/dsh/client-profile.js"
+import "@/app/dsh/conversation-chrome.css"
 
 type Geometry = { width: number; drawer: boolean; columns: { sidebar: number; right: number }; navigationExpanded: boolean }
 
@@ -132,11 +133,14 @@ function WorkbenchContent({ frame, dock, geometry }: {
     frame.showRightbar(showResource && !global, resourceFocused)
   }, [frame, showResource, global, resourceFocused])
   const chat = (<section aria-label={t("workbench.conversations")} data-slot="chat-workbench" onPointerDownCapture={() => setCompactChat(navigationKey)} onFocusCapture={() => setCompactChat(navigationKey)} className={cn("min-h-0 min-w-0 flex-1 flex-col", showChat ? "flex" : "hidden")}>
-            <header data-slot="workbench-conversation-header" className="flex h-12 shrink-0 items-center gap-1 border-b pr-3 pl-5">
+            <header data-slot="workbench-conversation-header" className="conversation-header">
               {drawer ? <SidebarTrigger data-sidebar-opener="" aria-label={t("shell.sidebar.toggle")} title={t("shell.sidebar.toggle")} /> : null}
-              <div ref={setHeaderTarget} data-slot="conversation-header-content" className="flex min-w-0 flex-1 items-center" />
-              <SessionPanel navigation={dock} />
-              <Button variant="ghost" size="icon-sm" onClick={openResource} aria-label={t("workbench.resources")} title={t("workbench.resources")} aria-pressed={showResource}><FolderOpenIcon /></Button>
+              <div ref={setHeaderTarget} data-slot="conversation-header-content" className="flex min-w-0 flex-1 items-center gap-1" />
+              {currentConversationId && <SessionPanel navigation={dock} />}
+              <button type="button" className="conversation-header-action" onClick={openResource}
+                aria-label={t("workbench.resources")} title={t("workbench.resources")} aria-pressed={showResource}>
+                <PanelRightIcon size={17} aria-hidden="true" />
+              </button>
             </header>
             <ConversationListScroller.Provider value={navigationSeat?.bindScrollerRef ?? null}>
               <ChatWorkbench visible={showChat} headerTarget={headerTarget} navigationTarget={navigationSeat?.target ?? null} onReveal={revealChat} onNewChat={revealNewChat} />

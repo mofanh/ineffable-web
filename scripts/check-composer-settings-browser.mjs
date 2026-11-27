@@ -138,15 +138,36 @@ try {
     await page.close()
   }
   // Persistent central composer: portal interaction and responsive round trips.
-  for (const width of [320, 900]) for (const variant of ["settings", "sandbox", "capability", "model", "history", "attachments"]) {
+  for (const width of [320, 900]) for (const variant of ["settings", "sandbox", "capability", "model", "session-actions", "attachments"]) {
     const page = await browser.newPage({ viewport: { width, height: 900 }, locale: "en-US", hasTouch: true })
     const fixture = await installShellFixture(page, false, { leftOpen: false })
     const policy = { allowed_modes: ["smart", "full"], exposure_budget: { max_count: 12 } }
     await page.route("**/gateway/v1/conversations/capability-exposure/policy*", route => route.fulfill({ json: { selection: { mode: "smart" }, capability_exposure_policy: { policy } } }))
     await page.route("**/gateway/v1/sandbox/environments*", route => route.fulfill({ json: { providers: [{ provider_id: "remote-b", display_name: "Remote B", status: "online" }], environments: [{ environment_id: "b", provider_id: "remote-b", status: "ready" }] } }))
-    await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/channels`)
-    const opener = page.getByRole("button", { name: "Conversations", exact: true })
-    await opener.click()
+    const origin = `http://127.0.0.1:${server.httpServer.address().port}`
+    if (variant === "session-actions") {
+      const session = { id: "header-fixture", title: "Review the workbench", status: "active", current_run: null,
+        capability_exposure_policy: { policy }, capability_exposure_selection: { mode: "smart" } }
+      await page.route("**/gateway/v1/conversations/list*", route => route.fulfill({ json: { conversations: [session] } }))
+      await page.route("**/gateway/v1/conversations/get?*", route => route.fulfill({ json: session }))
+      await page.route("**/gateway/v1/conversations/capability-exposure", route => {
+        const { conversation_id, selection } = route.request().postDataJSON()
+        assert.equal(conversation_id, session.id)
+        session.capability_exposure_selection = selection
+        return route.fulfill({ json: { selection } })
+      })
+      await page.route("**/gateway/v1/conversations/messages?*", route => route.fulfill({ json: { messages: [], page: { has_older: false } } }))
+      await page.route("**/gateway/v1/conversations/events?*", route => route.fulfill({ json: { events: [], next_seq: 0 } }))
+      await page.route("**/gateway/v1/conversations/*/pending-inputs*", route => route.fulfill({ json: { pending_inputs: [] } }))
+      await page.route("**/gateway/v1/conversations/run-observations/access*", route => route.fulfill({ json: { allowed: false } }))
+      await page.route("**/gateway/v1/plugins/agent-evolution?*", route => route.fulfill({ json: {
+        conversation_id: session.id, requested: false, effective_mode: "disabled", policy: {}, definitions: [], actions: [],
+      } }))
+      await page.goto(origin + "/chat/" + session.id)
+    } else {
+      await page.goto(origin + "/channels")
+      await page.getByRole("button", { name: "Conversations", exact: true }).click()
+    }
     // Modal menus may aria-hide the underlying composer without unmounting it.
     const input = page.locator('[data-slot="chat-workbench"] textarea')
     const settings = page.getByRole("button", { name: "Run settings", exact: true })
@@ -154,9 +175,9 @@ try {
     const sandbox = page.getByRole("button", { name: /^Choose a Sandbox environment:/ })
     const capability = page.getByRole("button", { name: /^Capability exposure:/ })
     const model = page.getByRole("button", { name: /^Choose a model:/, includeHidden: true })
-    const history = page.locator('[data-slot="conversation-header-content"] [data-slot="dropdown-menu-trigger"]').first()
+    const sessionActions = page.getByRole("button", { name: "Conversation actions", exact: true })
     const attachments = page.getByRole("button", { name: "Add images", exact: true })
-    const temporaryLayers = page.locator('[data-slot="popover-content"], [data-slot="dropdown-menu-content"]')
+    const temporaryLayers = page.locator('[data-slot="popover-content"], [role="menu"]')
     await input.fill("KEEP_CENTRAL_DRAFT")
     const originalInput = await input.elementHandle()
     await model.tap()
@@ -171,11 +192,11 @@ try {
     await settingsDialog.waitFor({ state: "hidden" })
 
     const nested = variant === "capability"
-    const trigger = variant === "sandbox" ? sandbox : variant === "model" ? model : variant === "history" ? history : variant === "attachments" ? attachments : settings
+    const trigger = variant === "sandbox" ? sandbox : variant === "model" ? model : variant === "session-actions" ? sessionActions : variant === "attachments" ? attachments : settings
     const deepestTrigger = variant === "sandbox" ? sandbox : variant === "capability" ? capability : trigger
     const layer = variant === "sandbox" || variant === "model"
       ? page.locator('[data-slot="popover-content"]').filter({ has: page.getByRole("listbox") })
-      : variant === "capability" || variant === "history" || variant === "attachments"
+      : variant === "capability" || variant === "session-actions" || variant === "attachments"
         ? page.getByRole("menu")
         : settingsDialog
 

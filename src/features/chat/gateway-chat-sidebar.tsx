@@ -10,13 +10,12 @@ import { ImageAttachmentActions } from "@/features/chat/components/image-attachm
 import { canAnalyzeImageInput } from "./model/capability-catalog-selection";
 import { WorkspaceImagePicker } from "@/features/chat/components/workspace-image-picker"
 import { terminalPageKey, terminalRunKey, useSidebarReadReceipt } from "./model/use-sidebar-read-receipt"
-import { captureConversationNavigation } from "@/routes/conversation-path"
+import { captureConversationNavigation, conversationIdFromPath } from "@/routes/conversation-path"
 import { useComposerDraft } from "./model/use-composer-draft"
 import { useImageAttachments } from "@/features/chat/model/use-image-attachments"
 import { ImageAttachments } from "@/features/chat/components/image-attachments"
 import type { ImageReference } from "@/lib/api/images"
 import { useRunObservationAccess } from "@/features/chat/use-run-observation-access"
-import { RunObservationPanel } from "@/features/chat/components/run-observation-panel"
 import { ConversationPageLoader } from "@/features/chat/model/conversation-page-loader"
 import { useApiResource } from "@/lib/app/use-api-resource"
 import type { ConversationTimelineAction, QueuedInputIdentity } from "@/features/chat/model/conversation-entry-reconciliation"
@@ -47,7 +46,8 @@ import {
 } from "@/features/chat/components/chat-composer"
 import { ChatMessageList } from "@/features/chat/components/chat-message-list"
 import { ChatScrollBody } from "@/features/chat/components/chat-scroll-body"
-import { ChatSidebarHeader, ConversationNavigation } from "@/features/chat/components/chat-sidebar-header"
+import { ConversationHeading, ConversationNavigation } from "@/app/dsh/conversation-header"
+import { ConversationTabs } from "@/features/chat/components/conversation-tabs"
 import {
   createEmptySubagent,
   createMessageId,
@@ -297,13 +297,11 @@ function findToolInEntries(entries: ChatEntry[], toolId: string, runId: string) 
 
 type GatewayChatSidebarProps = {
   visible?: boolean
-  workbench?: boolean
   headerTarget?: HTMLElement | null
   navigationTarget?: HTMLElement | null
   onReveal?: (id?: string | null) => void
   onNewChat?: () => boolean | void | Promise<false | void>
   isFullScreen: boolean
-  onFullScreenChange: (isFullScreen: boolean) => void
 }
 
 type AssistantEntryUpdater = (
@@ -343,17 +341,15 @@ function mergeAssistantVisualUpdate(
 }
 
 export function GatewayChatSidebar({
-  workbench = false,
   visible = true,
   headerTarget,
   navigationTarget,
   onReveal,
   onNewChat,
   isFullScreen,
-  onFullScreenChange,
 }: GatewayChatSidebarProps) {
   useTranslation()
-  const { toggleSidebar, setOpen } = useSidebar()
+  const { setOpen } = useSidebar()
   const {
     accessToken,
     currentSessionId,
@@ -483,22 +479,67 @@ export function GatewayChatSidebar({
     Promise.resolve()
   )
   const canInspectRun = useRunObservationAccess(accessToken,currentConversationId)
-  const [trajectoryFor, setTrajectoryFor] = React.useState<string | null>(() => new URLSearchParams(window.location.search).get("view") === "trajectory" ? currentConversationId : null)
-  const [trajectoryFocus, setTrajectoryFocus] = React.useState<{ conversation: string | null; row: string; call?: string } | null>(null)
-  const trajectoryOpen = workbench && !!currentConversationId && trajectoryFor === currentConversationId
+  type TrajectoryFocus = { row: string; call?: string }
+  const [trajectoryViews, setTrajectoryViews] = React.useState(() => {
+    const selected = new Map<string, { focus?: TrajectoryFocus }>()
+    const requested = conversationIdFromPath(window.location.pathname)
+    if (requested && new URLSearchParams(window.location.search).get("view") === "trajectory") selected.set(requested, {})
+    return selected
+  })
+  const trajectoryView = currentConversationId ? trajectoryViews.get(currentConversationId) : undefined
+  const trajectoryOpen = trajectoryView !== undefined
+  const openTrajectory = React.useCallback((id: string, focus?: TrajectoryFocus) => {
+    setTrajectoryViews(current => {
+      if (!focus && current.has(id)) return current
+      const next = new Map(current)
+      next.delete(id)
+      next.set(id, { focus })
+      if (next.size > 128) {
+        const first = next.keys().next()
+        if (!first.done) next.delete(first.value)
+      }
+      return next
+    })
+    window.dispatchEvent(new Event("ineffable:trajectory-open"))
+  }, [])
+  const openDialogue = () => {
+    if (!currentConversationId) return
+    setTrajectoryViews(current => {
+      if (!current.has(currentConversationId)) return current
+      const next = new Map(current)
+      next.delete(currentConversationId)
+      return next
+    })
+  }
   const [childView,setChildView]=React.useState<{conversation:string;agent:string}|null>(null)
   React.useEffect(()=>{
-    const show=(event:Event)=>{const target=(event as CustomEvent<{conversation:string;agent:string}>).detail;if(workbench && target.conversation===currentConversationId){setChildView(target);setTrajectoryFor(currentConversationId)}}
+    const show = (event: Event) => {
+      const target = (event as CustomEvent<{ conversation: string; agent: string }>).detail
+      if (target.conversation !== currentConversationId) return
+      setChildView(target)
+      openTrajectory(target.conversation)
+    }
     window.addEventListener("ineffable:inspect-child",show);return ()=>window.removeEventListener("ineffable:inspect-child",show)
-  },[currentConversationId,workbench])
-  const pendingJump = React.useRef<string | null>(null)
+  }, [currentConversationId, openTrajectory])
+  const pendingJump = React.useRef<{
+    conversation: string
+    key: string
+    selection: ReturnType<typeof getConversationSelectionIdentity>
+  } | null>(null)
   React.useLayoutEffect(() => {
-    if (trajectoryOpen || !pendingJump.current) return
-    const key = pendingJump.current
+    const jump = pendingJump.current
+    if (!jump) return
+    if (jump.conversation !== currentConversationId) { pendingJump.current = null; return }
+    if (trajectoryOpen) return
     pendingJump.current = null
-    const raf = requestAnimationFrame(() => rowWindowRef.current?.restoreAnchor(key, 0))
+    const raf = requestAnimationFrame(() => {
+      const selection = getConversationSelectionIdentity()
+      if (selection.sessionId === jump.selection.sessionId && selection.version === jump.selection.version) {
+        rowWindowRef.current?.restoreAnchor(jump.key, 0)
+      }
+    })
     return () => cancelAnimationFrame(raf)
-  }, [trajectoryOpen])
+  }, [trajectoryOpen, currentConversationId, getConversationSelectionIdentity])
   const [inspectedRun, setInspectedRun] = React.useState<{ conversationId: string; runId: string } | null>(null)
   if (inspectedRun && inspectedRun.conversationId !== currentConversationId) setInspectedRun(null)
   const [agentEvolution, setAgentEvolution] = React.useState<AgentEvolutionProjection | null>(null)
@@ -1449,9 +1490,6 @@ export function GatewayChatSidebar({
     [sandboxOptions]
   )
 
-  const bindStatus = currentConversationId
-    ? i18n.t("chat.gateway.bound")
-    : i18n.t("chat.gateway.unbound")
   const isSending = Boolean(selectedLiveRun)
   const canStop = isSending || hasUnsettledConversationInput(selectedRuntime?.admission)
   // Admission and transport activity never imply that the Agent is executing.
@@ -4255,37 +4293,43 @@ export function GatewayChatSidebar({
         />,
         navigationTarget,
       ) : null}
-      <ChatSidebarHeader
-        headerTarget={headerTarget}
-        workbench={workbench}
-        empty={renderedEntries.length === 0 && !isAwaitingVisibleResponse && !isLoadingMessages}
-        bindStatus={bindStatus}
-        selectedConversationTitle={selectedConversationTitle}
-        selectedConversationId={currentConversationId}
-        conversations={headerConversations}
-        onSelectConversation={selectConversationTarget}
-        onRefreshConversations={handleRefreshConversationList}
-        onRenameConversation={accessToken ? renameConversation : undefined}
-        onStartNewChat={startNewChat}
-        isFullScreen={isFullScreen}
-        onFullScreenChange={onFullScreenChange}
-        onCollapseSidebar={toggleSidebar}
-      />
-
-      {workbench && <div role="tablist" aria-label={i18n.t("workbench.conversations")} className="flex h-9 shrink-0 items-end gap-5 border-b px-5 text-sm">
-        <button role="tab" aria-selected={!trajectoryOpen} className="h-full aria-selected:border-b-2 aria-selected:border-primary" onClick={() => setTrajectoryFor(null)}>{i18n.t("workbench.dialogue")}</button>
-        <button role="tab" disabled={!currentConversationId} aria-selected={trajectoryOpen} className="h-full aria-selected:border-b-2 aria-selected:border-primary" onClick={() => { setTrajectoryFor(currentConversationId); window.dispatchEvent(new Event("ineffable:trajectory-open")) }}>{i18n.t("workbench.trajectory")}</button>
-      </div>}
-      {trajectoryOpen && <ConversationView id="trajectory">{childView && childView.conversation===currentConversationId && <div className="max-h-[40%] overflow-auto border-b"><button type="button" className="float-right m-2" aria-label={i18n.t("common.close")} onClick={()=>setChildView(null)}>×</button><ChildDocument conversation={childView.conversation} agent={childView.agent} /></div>}<React.Suspense fallback={<p role="status">{i18n.t("common.loading")}</p>}><ConversationTrajectory key={currentConversationId ?? "draft"} initialLoading={isLoadingMessages && !renderedEntries.length} entries={renderedEntries} focus={trajectoryFocus?.conversation === currentConversationId ? trajectoryFocus ?? undefined : undefined} hasOlder={hasOlderEntries} loading={isLoadingOlderEntries} loadOlder={() => {
-          if (!hasHiddenLoadedEntries) return loadOlderConversationMessagesPage()
-          setRenderedEntryLimit(n => n + RENDERED_ENTRY_INCREMENT)
-          return true
-        }}
-        accessToken={accessToken} conversation={currentConversationId} inspect={canInspectRun} selectedRun={inspectedRun?.runId}
-        selectRun={id => setInspectedRun(id && currentConversationId ? { conversationId: currentConversationId, runId: id } : null)}
-        returnTo={key => { pendingJump.current = key; setTrajectoryFor(null) }} /></React.Suspense></ConversationView>}
-      <ConversationView id="chat"><div hidden={trajectoryOpen} className={trajectoryOpen ? "hidden" : "flex min-h-0 flex-1 flex-col"}>
-      <SidebarContent className={workbench ? "overflow-hidden bg-background" : "overflow-hidden bg-sidebar/50"}>
+      <ConversationHeading target={headerTarget} conversationId={currentConversationId} title={selectedConversationTitle}
+        rename={accessToken ? renameConversation : undefined} />
+      {currentConversationId && <>
+        <ConversationTabs active={trajectoryOpen ? "trajectory" : "chat"} select={view => {
+          if (view === "trajectory") openTrajectory(currentConversationId)
+          else openDialogue()
+        }} />
+        <div id="workbench-trajectory-view" role="tabpanel" aria-labelledby="workbench-trajectory-tab"
+          hidden={!trajectoryOpen} className={trajectoryOpen ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
+          {trajectoryOpen && <ConversationView id="trajectory">
+            {childView?.conversation === currentConversationId && <div className="max-h-[40%] overflow-auto border-b">
+              <button type="button" className="float-right m-2" aria-label={i18n.t("common.close")} onClick={() => setChildView(null)}>×</button>
+              <ChildDocument conversation={childView.conversation} agent={childView.agent} />
+            </div>}
+            <React.Suspense fallback={<p role="status" className="p-5 text-sm text-muted-foreground">{i18n.t("common.loading")}</p>}>
+              <ConversationTrajectory key={currentConversationId} initialLoading={isLoadingMessages && !renderedEntries.length}
+                entries={renderedEntries} focus={trajectoryView?.focus} hasOlder={hasOlderEntries} loading={isLoadingOlderEntries}
+                loadOlder={() => {
+                  if (!hasHiddenLoadedEntries) return loadOlderConversationMessagesPage()
+                  setRenderedEntryLimit(n => n + RENDERED_ENTRY_INCREMENT)
+                  return true
+                }}
+                accessToken={accessToken} conversation={currentConversationId} inspect={canInspectRun} selectedRun={inspectedRun?.runId}
+                selectRun={id => setInspectedRun(id ? { conversationId: currentConversationId, runId: id } : null)}
+                returnTo={key => {
+                  handleViewportScrollIntent("up")
+                  pendingJump.current = { conversation: currentConversationId, key, selection: getConversationSelectionIdentity() }
+                  openDialogue()
+                }} />
+            </React.Suspense>
+          </ConversationView>}
+        </div>
+      </>}
+      <ConversationView id="chat"><div id="workbench-chat-view" role={currentConversationId ? "tabpanel" : undefined}
+        aria-labelledby={currentConversationId ? "workbench-chat-tab" : undefined}
+        hidden={trajectoryOpen} className={trajectoryOpen ? "hidden" : "flex min-h-0 flex-1 flex-col"}>
+      <SidebarContent className="overflow-hidden bg-background">
         <ChatScrollBody
           empty={renderedEntries.length === 0 && !isAwaitingVisibleResponse && !isLoadingMessages}
           scrollViewportRef={scrollViewportRef}
@@ -4397,9 +4441,8 @@ export function GatewayChatSidebar({
             compactingRunId={compactingRunId}
             accessToken={accessToken}
             onImageReference={imageDraft.addReference}
-            onInspectRun={workbench || canInspectRun ? (runId, row, call) => {
-              if (workbench) { setTrajectoryFocus({conversation: currentConversationId, row, call}); setTrajectoryFor(currentConversationId); window.dispatchEvent(new Event("ineffable:trajectory-open")); return }
-              if (currentConversationId) setInspectedRun({ conversationId: currentConversationId, runId })
+            onInspectRun={currentConversationId ? (_runId, row, call) => {
+              openTrajectory(currentConversationId, { row, call })
             } : undefined}
             entries={renderedEntries}
             modelDisplayNames={modelDisplayNames}
@@ -4435,9 +4478,6 @@ export function GatewayChatSidebar({
         </ChatScrollBody>
       </SidebarContent></div></ConversationView>
 
-      {!workbench && accessToken && inspectedRun && inspectedRun.conversationId === currentConversationId && canInspectRun && (
-        <RunObservationPanel accessToken={accessToken} conversationId={inspectedRun.conversationId} runId={inspectedRun.runId} onClose={() => setInspectedRun(null)} />
-      )}
     </div>
   )
 }

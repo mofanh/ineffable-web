@@ -13,8 +13,6 @@ type ChatWorkbenchProps = {
   onNewChat: () => false | void | Promise<false | void>
 }
 
-const ignoreFullScreenChange = () => {}
-
 // Keep the deferred runtime at one stable tree position for the entire auth session.
 export const ChatWorkbench = memo(function ChatWorkbench(props: ChatWorkbenchProps) {
   const { t } = useTranslation()
@@ -30,5 +28,5 @@ export const ChatWorkbench = memo(function ChatWorkbench(props: ChatWorkbenchPro
     )
   }
   const GatewayChatSidebar = module.GatewayChatSidebar
-  return <GatewayChatSidebar {...props} workbench isFullScreen onFullScreenChange={ignoreFullScreenChange} />
+  return <GatewayChatSidebar {...props} isFullScreen />
 })

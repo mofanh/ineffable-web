@@ -19,7 +19,7 @@ const inputGroup = source("src/components/ui/input-group.tsx")
 const composerSingleSelect = source(
   "src/features/chat/components/composer-single-select.tsx"
 )
-const chatHeader = source("src/features/chat/components/chat-sidebar-header.tsx")
+const chatHeader = source("src/app/dsh/conversation-header.jsx")
 const agentNodePage = source("src/pages/agent-node-management-page.tsx")
 const agentNodeView = source(
   "src/features/chat/components/agent-evolution-panel.tsx"

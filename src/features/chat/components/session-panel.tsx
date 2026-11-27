@@ -344,6 +344,7 @@ export function SessionPanel({ navigation }: { navigation: ResourceNavigation })
           size="icon-sm"
           disabled={!currentConversationId}
           aria-label={t("sessionPanel.title")}
+          className="conversation-header-action"
         >
           <List />
         </Button>

@@ -840,6 +840,8 @@ export const resources = {
           search: "搜索规则文件…",
         },
         header: {
+          actions: "会话操作",
+          copyConversationId: "复制会话 ID",
           older: "更早",
           today: "今天",
           last7Days: "最近 7 天",
@@ -2818,6 +2820,8 @@ export const resources = {
           search: "Search rule files…",
         },
         header: {
+          actions: "Conversation actions",
+          copyConversationId: "Copy conversation ID",
           older: "Earlier",
           today: "Today",
           last7Days: "Last 7 days",
