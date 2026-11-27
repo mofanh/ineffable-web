@@ -48,16 +48,19 @@ export const ConversationStatisticsDock = memo(function ConversationStatisticsDo
   const speed = typeof rate === "number" && Number.isFinite(rate) && rate >= 0
     ? t("chat.statistics.speed", { count: Math.round(rate) }) : null
   const counts = t("chat.statistics.counts", { rounds: statistics.rounds, steps: statistics.steps })
-  const cache = statistics.cache
-  const cacheHit = cache && Number.isSafeInteger(cache.read_tokens) && Number.isSafeInteger(cache.input_tokens) &&
-      cache.input_tokens > 0 && cache.read_tokens >= 0 && cache.read_tokens <= cache.input_tokens
-    ? cachePercent(cache.read_tokens, cache.input_tokens, locale) : null
+  const reportedCache = statistics.cache
+  const cache = reportedCache && Number.isSafeInteger(reportedCache.read_tokens) &&
+      Number.isSafeInteger(reportedCache.input_tokens) &&
+      reportedCache.read_tokens >= 0 && reportedCache.read_tokens <= reportedCache.input_tokens
+    ? reportedCache : null
+  const cacheHit = cache && cache.input_tokens > 0 ? cachePercent(cache.read_tokens, cache.input_tokens, locale) : null
   const context = statistics.context
   const contextInput = context && Number.isSafeInteger(context.input_tokens) && context.input_tokens > 0
     ? context.input_tokens : null
   const windowTokens = context?.window_tokens
   const capacity = typeof windowTokens === "number" && Number.isSafeInteger(windowTokens) && windowTokens > 0
     ? windowTokens : null
+  const exceedsWindow = contextInput !== null && capacity !== null && contextInput > capacity
   const pressure = contextInput !== null && capacity !== null
     ? Math.min(100, Math.round(contextInput * 100 / capacity)) : null
   const total = tokens(statistics.total_tokens, locale ?? "", true)
@@ -72,19 +75,20 @@ export const ConversationStatisticsDock = memo(function ConversationStatisticsDo
       </dl>
       {speed && <p className="mt-2 text-muted-foreground">{t("chat.statistics.speedHint")}</p>}
     </Metric>
-    {statistics.total_tokens > 0 && <Metric id="usage" icon={<DatabaseIcon aria-hidden="true" />}
+    {(statistics.total_tokens > 0 || cache) && <Metric id="usage" icon={<DatabaseIcon aria-hidden="true" />}
       title={t("chat.statistics.usage")}
       label={cacheHit === null ? usageLabel : `${usageLabel} · ${t("chat.statistics.cacheHit", { percent: cacheHit })}`}>
       <dl className="conversation-stat-details">
         <dt>{t("chat.statistics.input")}</dt><dd>{tokens(statistics.input_tokens, locale ?? "")}</dd>
         <dt>{t("chat.statistics.output")}</dt><dd>{tokens(statistics.output_tokens, locale ?? "")}</dd>
         <dt>{t("chat.statistics.total")}</dt><dd>{tokens(statistics.total_tokens, locale ?? "")}</dd>
-        {cacheHit !== null && cache && <>
+        {cache && <>
           <dt>{t("chat.statistics.cacheRead")}</dt><dd>{tokens(cache.read_tokens, locale ?? "")}</dd>
           <dt>{t("chat.statistics.cacheSampleInput")}</dt><dd>{tokens(cache.input_tokens, locale ?? "")}</dd>
         </>}
       </dl>
-      {cacheHit === null && <p className="mt-2 text-muted-foreground">{t("chat.statistics.cacheUnavailable")}</p>}
+      {!cache && <p className="mt-2 text-muted-foreground">{t("chat.statistics.cacheUnavailable")}</p>}
+      {cache?.input_tokens === 0 && <p className="mt-2 text-muted-foreground">{t("chat.statistics.cacheZeroInput")}</p>}
       {cacheHit !== null && cache?.partial && <p className="mt-2 text-muted-foreground">{t("chat.statistics.cachePartial")}</p>}
       {statistics.estimated && <p className="mt-2 text-muted-foreground">{t("chat.statistics.estimated")}</p>}
       {statistics.partial && <p className="mt-2 text-muted-foreground">{t("chat.statistics.partial")}</p>}
@@ -94,7 +98,9 @@ export const ConversationStatisticsDock = memo(function ConversationStatisticsDo
         <span aria-hidden="true" className="conversation-context-ring"
           style={{ "--context-used": `${pressure}%` } as CSSProperties} />}
       title={t("chat.statistics.context")}
-      label={pressure === null ? t("chat.statistics.contextTokens", { count: tokens(contextInput, locale ?? "", true) }) : `${pressure}%`}>
+      label={pressure === null
+        ? t("chat.statistics.contextTokens", { count: tokens(contextInput, locale ?? "", true) })
+        : exceedsWindow ? ">100%" : `${pressure}%`}>
       <dl className="conversation-stat-details">
         <dt>{t("chat.statistics.input")}</dt><dd>{tokens(contextInput, locale ?? "")}</dd>
         <dt>{t("chat.statistics.capacity")}</dt>

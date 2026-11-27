@@ -388,7 +388,20 @@ try {
   delete statistics.cache
   await page.reload()
   await stats.getByRole("button", { name: "Conversation usage 25.4K tok", exact: true }).click()
-  await usageDetails.getByText("No cache-read counts were reported.", { exact: true }).waitFor()
+  await usageDetails.getByText("No cache-read counts are recorded.", { exact: true }).waitFor()
+  statistics.cache = { read_tokens: 0, input_tokens: 0, partial: true }
+  statistics.context = { input_tokens: 2501, window_tokens: 2000 }
+  await page.setViewportSize({ width: 300, height: 844 })
+  await page.reload()
+  await page.locator('[data-slot="resource-workbench"]').getByRole("button", { name: "Conversations", exact: true }).click()
+  await stats.getByRole("button", { name: "Context occupancy >100%", exact: true }).waitFor()
+  for (const button of await stats.getByRole("button").all()) {
+    const bounds = await button.boundingBox()
+    assert.ok(bounds && bounds.x >= 0 && bounds.x + bounds.width <= 301, "statistics fit the narrow viewport")
+  }
+  await stats.getByRole("button", { name: "Conversation usage 25.4K tok", exact: true }).click()
+  await usageDetails.getByText("A hit rate requires a positive reported input count.", { exact: true }).waitFor()
+  assert.equal(await usageDetails.getByText("0", { exact: true }).count(), 2)
   assert.deepEqual(observedWrites, [])
   assert.deepEqual(fixture.errors, [])
   console.log("DSH trajectory, reading position, exact versions, session statistics, and the mobile session panel passed.")
