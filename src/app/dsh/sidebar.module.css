@@ -20,6 +20,10 @@
   text-autospace: normal;
 }
 
+.conversationNavigation .sessionRows {
+  padding-bottom: 0;
+}
+
 .conversationNavigation :global([data-sidebar-list-area])::-webkit-scrollbar {
   width: var(--dsh-scrollbar-width);
   background: transparent;

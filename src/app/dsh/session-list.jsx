@@ -1,9 +1,6 @@
 import { useCallback, useContext, useEffect, useRef, useState } from "react"
-import { clsx } from "clsx"
 import { useLocation } from "react-router-dom"
 import { useTranslation } from "react-i18next"
-import { AnimatedRows } from "@deepseek-ai/dsh-client-ui-primitives/src/AnimatedRows.tsx"
-import { HoverCardGroup } from "@deepseek-ai/dsh-client-ui-primitives/src/HoverCardGroup.tsx"
 import {
   IconArchiveOutlineRegular, IconCopyOutlineRegular, IconEditOutlineRegular, IconEllipsisOutlineRegular,
   IconMailReadOutlineRegular, IconPinFillRegular, IconPinOutlineRegular, IconUnarchiveOutlineRegular,
@@ -25,6 +22,7 @@ import { notify } from "@/lib/app/notifications"
 import { viewLocale } from "./view-locale"
 import { ConversationListScroller } from "./frame-seats"
 import { SessionSearchHeader } from "./session-search-header"
+import { SessionRows } from "./session-rows"
 
 export function DshSessionList(props) {
   const { currentSessionId, accessToken } = useAuthSession()
@@ -203,13 +201,9 @@ function SessionList({ items, selected, onSelect, onRefresh, token, session }) {
       archived={archived} onViewChange={setArchived} onRefresh={() => { onRefresh(); setRevision(value => value + 1) }} />
     <div ref={bindScrollerRef} className={section.listArea} data-sidebar-list-area="">
       <div ref={tree} data-dsh-session-list="">
-        {term ? <div role="tree" aria-label={listLabel} className={section.searchTree}>{results.map(renderSearchResult)}</div> :
-          <HoverCardGroup className={clsx(section.treeBody, section.wide)}>
-            <AnimatedRows className={clsx(section.list, section.flatList)} role="tree" label={listLabel}
-              rowKeys={results.map(item => "session:" + item.id)} ready={!history.pending} resetKey={archived ? "archived" : "active"}>
-              {results.map(renderRow)}
-            </AnimatedRows>
-          </HoverCardGroup>}
+        {term && <div role="tree" aria-label={listLabel} className={section.searchTree}>{results.map(renderSearchResult)}</div>}
+        <SessionRows key={archived ? "archived" : "active"} items={results} selected={selected} labels={labels} label={listLabel}
+          ready={!history.pending} resetKey={archived ? "archived" : "active"} collapse={!archived} filtering={!!term} renderRow={renderRow} />
       </div>
       {history.pending && <div role="status" className={section.searchStatus}>{labels("search.pending")}</div>}
       {history.error && <div role="alert" className={section.searchStatus}>{history.error} <button type="button" onClick={history.load}>{t("common.retry")}</button></div>}
