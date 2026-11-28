@@ -68,6 +68,15 @@ try {
   const current = "30000000-0000-4000-8000-000000000089"
   const delivered = "30000000-0000-4000-8000-000000000088"
   const object = { id: objectId, workspace_id: team, current_version_id: current, name: "weekly.md", path: "reports/weekly.md", kind: "file", mime_type: "text/markdown" }
+  const reports = {
+    id: "20000000-0000-4000-8000-000000000087",
+    workspace_id: team, name: "reports", path: "reports", kind: "folder", parent_id: null,
+  }
+  await page.route(`**/gateway/v1/workspaces/${team}/directory?*`, route => {
+    const path = new URL(route.request().url()).searchParams.get("path")
+    const objects = path === "reports" ? [{ ...object, parent_id: reports.id }] : [reports]
+    return route.fulfill({ json: { objects, next_cursor: null } })
+  })
   const paragraphs = Array.from({ length: 65 }, (_, index) => "## Section " + (index + 1) + "\n\nReview notes for this section.").join("\n\n")
   const jumpLink = "[Jump to delivered section](workspace://" + team + "/" + objectId + "/" + delivered + "#section-15)"
   const markdown = id => (id === delivered ? "# Delivered report" : "# Current report\n\n" + jumpLink) + "\n\n" + paragraphs
@@ -156,18 +165,19 @@ try {
   await assertPaneFocus()
   assert.equal(await startTab.count(), 1, "the other pane keeps its own Start page")
   await startTab.click()
-  const personalInInactivePane = fromPane.getByRole("button", { name: "Personal", exact: true })
-  await personalInInactivePane.press("Enter")
+  await fromPane.getByRole("button", { name: "Team", exact: true }).press("Enter")
   await fromPane.locator('[data-slot="workspace-files-navigation"]').waitFor()
   assert.equal(await startTab.count(), 1, "opening a directory replaces the file locations in its own pane")
-  const sample = fromPane.getByRole("button", { name: "sample.png", exact: true })
-  await sample.waitFor()
+  await fromPane.getByRole("button", { name: "reports", exact: true }).click()
+  const weekly = fromPane.getByRole("button", { name: "weekly.md", exact: true })
+  await weekly.waitFor()
   await startTab.click()
-  await sample.press("Enter")
-  await fromPane.getByRole("tab", { name: /^sample.png/ }).waitFor()
+  await weekly.press("Enter")
+  await fromPane.getByRole("heading", { name: "Current report", exact: true }).waitFor()
   assert.equal(await startTab.count(), 1, "a file opens beside its directory tab in the originating pane")
-  await fromPane.getByRole("tab", { name: /^sample.png/ }).hover()
-  await fromPane.getByRole("tab", { name: /^sample.png/ }).locator("[data-dockkit-tab-close]").click()
+  const previewTab = fromPane.getByRole("tab", { name: /^weekly\.md/ })
+  await previewTab.hover()
+  await previewTab.locator("[data-dockkit-tab-close]").click()
   await fromPane.locator("[data-dockkit-tab]").hover()
   await fromPane.locator("[data-dockkit-tab-close]").click()
   await fromPane.waitFor({ state: "detached" })
