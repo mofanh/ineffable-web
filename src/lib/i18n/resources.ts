@@ -701,7 +701,8 @@ export const resources = {
         },
         preview: {
           htmlTitle: "HTML 预览",
-          emptyFile: "这个文件还是空的。点击右上角编辑按钮开始写入内容。",
+          copiedCode: "已复制代码",
+          emptyFile: "文件为空",
           selectFile: "请从左侧工作区选择一个文件。",
           loadingFile: "正在加载文件…",
           loadingEditor: "正在加载编辑器…",
@@ -2759,8 +2760,8 @@ export const resources = {
         },
         preview: {
           htmlTitle: "HTML preview",
-          emptyFile:
-            "This file is empty. Use the edit button in the top-right corner to add content.",
+          copiedCode: "Code copied",
+          emptyFile: "This file is empty.",
           selectFile: "Select a file from the workspace sidebar.",
           loadingFile: "Loading file…",
           loadingEditor: "Loading editor…",

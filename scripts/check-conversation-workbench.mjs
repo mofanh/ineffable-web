@@ -24,7 +24,7 @@ const checks = [
   ["check:workspace-directory"], ["check:workspace-delete"], ["check:workspace-lifecycle"], ["check:workspace-navigation"],
   ["check:logic-invariants"], ["check:sandbox-delivery"], ["check:sandbox-delivery-browser"],
   ["check:admin-mobile"], ["check:admin-editor"], ["check:automation-runtime"],
-  ["check:dsh-resource-dock"], ["check:dsh-host"],
+  ["check:dsh-resource-dock"], ["check:code-preview"], ["check:dsh-host"],
   ["check:channels"], ["check:toast"], ["check:telemetry"], ["check:chunk-recovery"],
   // chat-browser already includes tool-actions/composer-catalog/chat-stream-layout/
   // chat-admission. file-references includes request-efficiency-browser; no duplicate browsers.

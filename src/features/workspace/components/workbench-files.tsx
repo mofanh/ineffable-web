@@ -14,6 +14,7 @@ import { type FileTarget } from "@/app/dsh/resource-address"
 import { OpenResource } from "@/app/dsh/resource-actions"
 import { useWorkbenchTerminal } from "../hooks/use-workbench-terminal"
 import { MachineMarkdown } from "./machine-markdown"
+import { SourceDocumentPreview } from "./source-document-preview"
 import { readMachinePage, type MachineFileOperation, type MachineFilePage } from "../api/sandbox-file-browser"
 import { FileBrowserMessage, FileEntryIcon, FileRefreshButton } from "./file-browser-ui"
 import styles from "./file-browser.module.css"
@@ -248,10 +249,12 @@ export function MachineFiles({ target, depth = 0 }: { target: Machine; depth?: n
       )}
       {page?.kind === "read_file" && (
         <>
-          {/\.(md|markdown)$/i.test(target.path) ? (
+          {page.content.includes("\0") ? (
+            <FileBrowserMessage>{t("fileReferences.previewUnavailable")}</FileBrowserMessage>
+          ) : /\.(md|markdown)$/i.test(target.path) ? (
             <MachineMarkdown environment={target.environment} path={target.path} content={page.content} />
           ) : (
-            <pre className="whitespace-pre-wrap break-words px-3 py-2 font-mono text-sm">{page.content}</pre>
+            <SourceDocumentPreview path={target.path} content={page.content} startLine={page.startLine} />
           )}
           {page.next && (
             <Button

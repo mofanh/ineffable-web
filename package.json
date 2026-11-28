@@ -72,6 +72,7 @@
     "check:sandbox-preview-embeds-live": "node scripts/check-sandbox-preview-embeds-live.mjs",
     "check:dsh-workbench-live": "node scripts/check-dsh-workbench-live.mjs",
     "check:dsh-host": "npm run build:workbench-host && node --experimental-strip-types scripts/check-workbench-host.mjs",
+    "check:code-preview": "node scripts/check-code-preview-browser.mjs",
     "check:dsh-resource-dock": "node scripts/check-dsh-resource-dock.mjs && node scripts/check-dsh-trajectory.mjs && node scripts/check-dsh-trajectory.mjs --development"
   },
   "dependencies": {

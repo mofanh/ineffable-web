@@ -9,7 +9,7 @@ export type MachineFileOperation =
   | ({ operation: "read_file"; path: string; limit: number } & ReadCursor)
 export type MachineFilePage =
   | { kind: "list_dir"; entries: DirectoryEntry[]; next_cursor?: string }
-  | { kind: "read_file"; content: string; next?: ReadCursor }
+  | { kind: "read_file"; content: string; startLine: number; next?: ReadCursor }
   | { kind: "pending"; handle: string }
 
 const record = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null
@@ -21,13 +21,15 @@ function decode(value: unknown, operation: MachineFileOperation): MachineFilePag
       (value.next_cursor == null || typeof value.next_cursor === "string")) {
     return { kind: "list_dir", entries: value.entries as DirectoryEntry[], next_cursor: value.next_cursor || undefined }
   }
-  if (value.kind === "read_file" && typeof value.content === "string" && new TextEncoder().encode(value.content).byteLength <= 1024 * 1024) {
+  if (operation.operation === "read_file" && value.kind === "read_file" && typeof value.content === "string" &&
+      new TextEncoder().encode(value.content).byteLength <= 1024 * 1024) {
+    const page = { kind: "read_file" as const, content: value.content, startLine: operation.offset }
     const m = value.metadata
     if (record(m) && m.truncated) {
       if (typeof m.next_offset !== "number" || !Number.isSafeInteger(m.next_offset) || m.next_offset < 1) throw invalid()
-      return { kind: "read_file", content: value.content, next: { offset: m.next_offset, line_byte_offset: typeof m.next_line_byte_offset === "number" ? m.next_line_byte_offset : undefined } }
+      return { ...page, next: { offset: m.next_offset, line_byte_offset: typeof m.next_line_byte_offset === "number" ? m.next_line_byte_offset : undefined } }
     }
-    return { kind: "read_file", content: value.content }
+    return page
   }
   throw invalid()
 }

@@ -5,7 +5,8 @@ import { WorkspaceImagePreview } from "@/features/workspace/components/workspace
 import { statWorkspacePath } from "@/features/workspace/api/workspace-api"
 import * as React from "react"
 import { WorkspaceDocumentPreview } from "@/features/workspace/components/workspace-document-preview"
-import { workspaceFileCapabilities } from "@/features/workspace/model/file-capabilities"
+import { canPreviewWorkspaceText, workspaceFileCapabilities } from "@/features/workspace/model/file-capabilities"
+import { readWorkspaceVersionText } from "@/features/workspace/api/workspace-version-document"
 import {
   CopyPlusIcon,
   DownloadIcon,
@@ -281,6 +282,7 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
   const [version, setVersion] = useEditorField(editor, "version")
   const [content, setContent] = useEditorField(editor, "content")
   const [savedBaseline, setSavedContent] = useEditorField(editor, "baseline")
+  const [unpreviewableTextVersion, setUnpreviewableTextVersion] = useEditorField(editor, "unpreviewableTextVersion")
   const savedContent = savedBaseline ?? ""
   const [isLoading, setIsLoading] = React.useState(Boolean(objectId))
   const [isSaving, setIsSaving] = useEditorField(editor, "saving")
@@ -311,7 +313,9 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
 
   const workspace = access?.workspace
   useDocumentTitle(readable ? object?.name || (!objectId && workspace?.name) || undefined : undefined)
-  const inlineText = !!object && workspaceFileCapabilities(object).text && !!version && version.size_bytes <= 1024 * 1024
+  const textPreviewAvailable = !!object && !!version && canPreviewWorkspaceText(object, version.size_bytes)
+    && version.id !== unpreviewableTextVersion
+  const inlineText = textPreviewAvailable && !!object && workspaceFileCapabilities(object).text
   const isDirty = savedBaseline === null || content !== savedBaseline
   const displayedVersion = React.useRef<string | null | undefined>(null)
   displayedVersion.current = version?.id ?? object?.current_version_id
@@ -516,21 +520,18 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
       }
       const selectedObject = head ? { ...entry, mime_type: head.mime_type } : entry
       let content = ""
-      if (head && head.size_bytes <= 1024 * 1024 && workspaceFileCapabilities(selectedObject).text) {
+      let unavailableVersion: string | null = null
+      if (head && canPreviewWorkspaceText(selectedObject, head.size_bytes)) {
         bodyVersion = head.id
         liveBodyRead.current = { request: requestId, version: head.id }
-        const body = await getWorkspaceObjectVersionContent(accessToken, workspaceId, head.id)
+        const body = await readWorkspaceVersionText(accessToken, { workspaceId, objectId, versionId: head.id })
         if (!ownsRead()) return
-        if (body.object.workspace_id !== workspaceId || body.object.id !== objectId ||
-            body.version?.id !== head.id || body.version.object_id !== objectId) {
-          showUnavailableFile(true)
-          return
-        }
-        if (deletionCovers(entry.path) || deletionCovers(body.object.path)) {
+        if (deletionCovers(entry.path) || deletionCovers(body?.object.path)) {
           await openRemainingFile()
           return
         }
-        content = body.content
+        if (body) content = body.content
+        else unavailableVersion = head.id
       }
       setVerified(route)
       // A sibling pane may have saved, typed, or undone an edit since this read began.
@@ -540,6 +541,7 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
         if (!editor.snapshot.object) {
           setObject(selectedObject)
           setVersion(head)
+          setUnpreviewableTextVersion(unavailableVersion)
           setSavedContent(content)
         }
         if (editor.dirty && draftVersionId && head?.id !== draftVersionId) {
@@ -552,6 +554,7 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
       setSaveState("idle")
       setObject(selectedObject)
       setVersion(head)
+      setUnpreviewableTextVersion(unavailableVersion)
       setContent(content)
       setSavedContent(content)
       if (!revalidate) {
@@ -606,7 +609,7 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
         setIsLoading(false)
       }
     }
-  }, [accessToken, book, currentSessionId, editor, objectId, openRemainingFile, reportActionError, setContent, setError, setObject, setSavedContent, setSaveState, setVersion, showUnavailableFile, t, workspaceId])
+  }, [accessToken, book, currentSessionId, editor, objectId, openRemainingFile, reportActionError, setContent, setError, setObject, setSavedContent, setSaveState, setUnpreviewableTextVersion, setVersion, showUnavailableFile, t, workspaceId])
 
   React.useEffect(() => {
     if (loadedScopeRef.current !== contentScope) {
@@ -699,7 +702,7 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
 
   const previewHistoricalVersion = React.useCallback(
     async (targetVersion: WorkspaceObjectVersion) => {
-      if (!accessToken || !workspaceId || !objectId) {
+      if (!accessToken || !workspaceId || !objectId || !object) {
         return
       }
 
@@ -708,8 +711,7 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
       setPreviewContent(null)
       previewVersionIdRef.current = targetVersion.id
       setPreviewVersion(targetVersion)
-      if (!workspaceFileCapabilities({ kind: "file", mime_type: targetVersion.mime_type }).text ||
-          targetVersion.size_bytes > 1024 * 1024) {
+      if (!canPreviewWorkspaceText({ ...object, mime_type: targetVersion.mime_type }, targetVersion.size_bytes)) {
         setIsPreviewLoading(false)
         setPreviewContent(t("fileReferences.previewUnavailable"))
         return
@@ -717,14 +719,9 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
       setIsPreviewLoading(true)
       setError(null)
       try {
-        const response = await getWorkspaceObjectVersionContent(accessToken, workspaceId, targetVersion.id)
+        const response = await readWorkspaceVersionText(accessToken, { workspaceId, objectId, versionId: targetVersion.id })
         if (!isCurrent() || request !== previewRequestRef.current) return
-        if (response.object.id !== objectId || response.object.workspace_id !== workspaceId ||
-            response.version.id !== targetVersion.id || response.version.object_id !== objectId) {
-          showUnavailableFile(true)
-          return
-        }
-        setPreviewContent(response.content)
+        setPreviewContent(response?.content ?? t("fileReferences.previewUnavailable"))
       } catch (previewError) {
         if (!isCurrent() || request !== previewRequestRef.current) return
         const status = normalizeAppError(previewError).status
@@ -744,7 +741,7 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
         if (isCurrent() && request === previewRequestRef.current) setIsPreviewLoading(false)
       }
     },
-    [accessToken, book, captureScope, objectId, reportActionError, setError, showUnavailableFile, t, workspaceId]
+    [accessToken, book, captureScope, object, objectId, reportActionError, setError, t, workspaceId]
   )
 
   const restoreHistoricalVersion = React.useCallback(
@@ -1301,7 +1298,7 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
           />
         ) : isWorkspaceImage(object.mime_type) ? (
           <WorkspaceImagePreview key={`${accessToken}:${object.id}:${object.current_version_id}`} object={object} onReadError={handleImageReadError} />
-        ) : object && !inlineText ? <p className="p-4">{t("fileReferences.previewUnavailable")} <Button variant="link" onClick={exportObject}>{t("workspaceLifecycle.download")}</Button></p> : isEditing && canWrite ? (
+        ) : object && !textPreviewAvailable ? <p className="p-4">{t("fileReferences.previewUnavailable")} <Button variant="link" onClick={exportObject}>{t("workspaceLifecycle.download")}</Button></p> : isEditing && canWrite && inlineText ? (
           <React.Suspense
             fallback={
               <div

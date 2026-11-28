@@ -9,13 +9,14 @@ type EditorState = {
   version: WorkspaceObjectVersion | null
   content: string
   baseline: string | null
+  unpreviewableTextVersion: string | null
   editing: boolean
   saving: boolean
   createUncertain: boolean
   result: "idle" | "saved" | "conflict" | "uncertain"
   error: string | null
 }
-const fresh = (): EditorState => ({ object: null, version: null, content: "", baseline: "", editing: false, saving: false, createUncertain: false, result: "idle", error: null })
+const fresh = (): EditorState => ({ object: null, version: null, content: "", baseline: "", unpreviewableTextVersion: null, editing: false, saving: false, createUncertain: false, result: "idle", error: null })
 
 export class DocumentEditor {
   private state = fresh()

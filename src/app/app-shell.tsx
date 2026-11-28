@@ -7,6 +7,7 @@ import { Link, Outlet, useLocation, useNavigate } from "react-router-dom"
 import { useTranslation } from "react-i18next"
 import { MaximizeIcon, MinimizeIcon, MessageSquareTextIcon, PanelRightIcon } from "lucide-react"
 import "@deepseek-ai/dsh-client-ui-theme/src/styles/base.css"
+import "@deepseek-ai/dsh-client-ui-theme/src/styles/shiki.css"
 
 import { ChatWorkbench } from "@/components/chat-workbench"
 import { RouteLoading } from "@/components/app/route-loading"

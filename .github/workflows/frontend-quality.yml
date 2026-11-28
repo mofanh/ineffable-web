@@ -111,6 +111,9 @@ jobs:
       - name: Production workbench geometry and width preferences
         run: npm run check:workbench-layout -- --production
 
+      - name: Production source file previews
+        run: npm run check:code-preview
+
       - name: Production chunk recovery
         run: npm run check:chunk-recovery -- --production
 

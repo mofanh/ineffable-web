@@ -7,6 +7,7 @@ export { modalSelector } from "@deepseek-ai/dsh-client-ui-primitives/src/useModa
 export { IconCloseFillRegular, IconCloseOutlineRegular, IconPanelLeftOutlineRegular, IconPlusOutlineRegular } from "@deepseek-ai/dsh-client-ui-primitives/src/icons/index.tsx"
 export { Button } from "@deepseek-ai/dsh-client-ui-primitives/src/Button.tsx"
 export { CodeBlock } from "@deepseek-ai/dsh-client-ui-primitives/src/markdown/CodeBlock.tsx"
+export { languageForPath } from "@deepseek-ai/dsh-util-code-language"
 export { MarkdownText } from "@deepseek-ai/dsh-client-ui-primitives/src/markdown/MarkdownText.tsx"
 export { extractMarkdownPlainText } from "@deepseek-ai/dsh-client-ui-primitives/src/markdown/plain-text.ts"
 export { FileTypeIcon, fileExtension } from "@deepseek-ai/dsh-client-ui-primitives/src/FileTypeIcon.tsx"

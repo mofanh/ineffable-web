@@ -1,0 +1,18 @@
+.source .block {
+  --dsl-code-block-border-radius: 0px;
+  --dsl-code-block-background: transparent;
+  margin: 0;
+  min-width: 0;
+}
+
+.paged [data-line-numbers] :where(pre) code {
+  counter-reset: source-line var(--source-line-offset);
+}
+
+.paged [data-line-numbers] :where(pre) code > :global(.line) {
+  padding-inline-start: calc(var(--source-line-gutter) + 12px);
+}
+
+.paged [data-line-numbers] :where(pre) code > :global(.line)::before {
+  width: var(--source-line-gutter);
+}
