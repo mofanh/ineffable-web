@@ -25,8 +25,7 @@ export function installWorkspaceTabs(ctx) {
     } })
   }
   const handle = createSidebarRightStore(() => ({ kind: GUIDE_KIND, title: start() }))
-  // A mounted document subscribes to resources.source. A tab retained only as a descriptor
-  // must not keep a stream, file contents, an image URL or a revalidation timer alive.
+  // File tabs get their resource subscriptions when their bodies are first shown.
   const right = createSidebarRightController(types, () => {}, {
     autoFullscreen: () => window.innerWidth < 700,
     openWithFocus: (session, open) => openWithPaneFocus(document, session, open),
@@ -89,7 +88,7 @@ export function installWorkspaceTabs(ctx) {
     })
   }
   return {
-    select, active, getSnapshot: () => snapshot,
+    select, active, getSnapshot: (scope = held?.key) => scope === held?.key ? snapshot : null,
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener) },
     open(address, { focus, ...placement } = {}) {
       const open = () => {

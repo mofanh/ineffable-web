@@ -118,21 +118,22 @@ try {
   await openWorkspaceRoot(page)
   const dock = page.locator('[data-slot="resource-dock"]')
   const rootTab = dock.getByRole("tab", { name: /^Personal(?: Close tab)?$/ })
-  const tree = dock.locator('[data-slot="workspace-files-navigation"]')
+  const tree = dock.locator('[data-slot="workspace-files-navigation"]').filter({ visible: true })
   const openFile = async name => {
     if (!await tree.isVisible()) await rootTab.click()
     await tree.getByRole("button", { name, exact: true }).click()
   }
   const openMachineRoot = async () => {
-    await dock.locator("[data-resource-pathbar]").getByRole("button", { name: "Files", exact: true }).click()
+    await dock.getByRole("button", { name: "Files", exact: true }).click()
     await dock.getByRole("button", { name: "Source machine Ready", exact: true }).click()
   }
   const highlighted = async (lang, source) => {
     const selector = `[data-document-source="${lang}"]`
-    const preview = dock.locator(selector)
+    const preview = dock.locator(selector).filter({ visible: true })
     // Grammar loading and switching to a new page can both finish after the click.
     await page.waitForFunction(({ selector, source }) => {
-      const code = document.querySelector(`[data-slot="resource-dock"] ${selector} pre.shiki`)
+      const code = [...document.querySelectorAll(`[data-slot="resource-dock"] ${selector} pre.shiki`)]
+        .find(node => node.getClientRects().length > 0)
       if (code?.textContent !== source) return false
       const colors = [...code.querySelectorAll(".line span[style]")].map(span => getComputedStyle(span).color)
       return new Set(colors).size > 1
@@ -162,10 +163,15 @@ try {
   await openFile(jsx.object.name)
   await highlighted("typescript", jsx.content)
   assert.equal(await dock.getByRole("button", { name: "Edit file", exact: true }).count(), 1)
+  const tsReadCount = reads.filter(id => id === ts.version.id).length
+  await dock.getByRole("tab", { name: /^report\.ts(?: Close tab)?$/ }).click()
+  await highlighted("typescript", ts.content)
+  assert.equal(await tsView.locator("[data-code-wrap]").getAttribute("data-code-wrap"), "false", "returning to code keeps its wrap preference")
+  assert.equal(reads.filter(id => id === ts.version.id).length, tsReadCount)
   await openFile(json.object.name)
   await highlighted("json", json.content)
   await openFile(plain.object.name)
-  const plainSource = dock.locator('[data-document-source="text"] pre')
+  const plainSource = dock.locator('[data-document-source="text"] pre').filter({ visible: true })
   await plainSource.waitFor()
   assert.equal(await plainSource.textContent(), plain.content)
 
@@ -180,14 +186,14 @@ try {
   await openFile(binary.object.name)
   await dock.getByRole("button", { name: "Download file", exact: true }).waitFor()
   assert.ok(reads.includes(binary.version.id))
-  assert.equal(await dock.locator("[data-document-source]").count(), 0)
+  assert.equal(await dock.locator("[data-document-source]").filter({ visible: true }).count(), 0)
   assert.equal(await dock.getByRole("button", { name: "Edit file", exact: true }).count(), 0)
   await openFile(large.object.name)
   await dock.getByRole("button", { name: "Download file", exact: true }).waitFor()
   assert.equal(reads.includes(large.version.id), false, "oversized text gets no body request")
   await openFile(dense.object.name)
-  await dock.locator('[data-document-source="text"] pre').waitFor()
-  assert.equal(await dock.locator("[data-line-numbers]").count(), 0, "dense text avoids one DOM element per source line")
+  await plainSource.waitFor()
+  assert.equal(await dock.locator("[data-line-numbers]").filter({ visible: true }).count(), 0, "dense text avoids one DOM element per source line")
   await openFile(upload.object.name)
   await dock.getByRole("button", { name: "Download file", exact: true }).waitFor()
   assert.equal(reads.includes(upload.version.id), false, "unknown binary uploads have no inline read")
@@ -213,7 +219,7 @@ try {
   const oldStatResponse = await oldStatRequest.response()
   await oldStatResponse.finished()
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
-  assert.equal(await dock.locator('[data-document-source="rust"] pre').textContent(), upload.content.trimEnd())
+  assert.equal(await dock.locator('[data-document-source="rust"] pre').filter({ visible: true }).textContent(), upload.content.trimEnd())
   assert.ok(reads.includes(upload.version.id), "rename reuses the version identity and fetches its body")
 
   await openMachineRoot()
@@ -228,12 +234,13 @@ try {
   ])
   await openMachineRoot()
   await dock.getByRole("button", { name: "generated.ts", exact: true }).click()
-  const bundledSource = dock.locator('[data-document-source="typescript"] pre')
+  const bundledSource = dock.locator('[data-document-source="typescript"] pre').filter({ visible: true })
   await bundledSource.waitFor()
   assert.equal(await bundledSource.textContent(), comment + generated.slice(0, firstByteCursor))
   for (const fragment of [generated.slice(firstByteCursor, secondByteCursor), generated.slice(secondByteCursor)]) {
     await dock.getByRole("button", { name: "Load more", exact: true }).click()
-    await page.waitForFunction(source => document.querySelector('[data-document-source="typescript"] pre')?.textContent === source, fragment)
+    await page.waitForFunction(source => [...document.querySelectorAll('[data-document-source="typescript"] pre')]
+      .some(node => node.getClientRects().length > 0 && node.textContent === source), fragment)
     assert.equal(await bundledSource.locator("code").evaluate(node => getComputedStyle(node).counterReset), "source-line 1")
   }
   assert.deepEqual([...operations.values()].filter(operation => operation.path === generatedPath), [

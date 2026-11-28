@@ -25,7 +25,7 @@ export interface ProductFrame {
 export interface WorkspaceTabs {
   select(scope: string, draft: boolean): void
   subscribe(listener: () => void): () => void
-  getSnapshot(): import("@deepseek-ai/dsh-client-ui-dockkit").LayoutState | null
+  getSnapshot(scope?: string): import("@deepseek-ai/dsh-client-ui-dockkit").LayoutState | null
   active(): import("@deepseek-ai/dsh-client-ui-dockkit").TabRecord | undefined
   activeDock(): string | undefined
   open(address: string, options?: {paneId?: string; preferNewPane?: boolean; revealIfOpened?: boolean; destination?: "sidebar" | "float"; replaceTab?: string; focus?: boolean}): void

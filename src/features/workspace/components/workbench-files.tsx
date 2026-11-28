@@ -176,25 +176,30 @@ export function MachineFiles({ target, depth = 0 }: { target: Machine; depth?: n
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const previousToken = useRef(accessToken)
-  const refresh = useCallback(() => setRequest({ operation: initial }), [initial])
+  const previousOperation = useRef(request.operation)
+  const refresh = useCallback(() => {
+    setRequest(current => ({ operation: initial.operation === "list_dir" ? initial : current.operation }))
+  }, [initial])
   const pathLabel = target.path === "." ? t("sidebarDirectory.root") : target.path
 
   useLayoutEffect(() => {
     if (depth !== 0) return
     setHeaderContent({
       leading: <PathLabel path={pathLabel} />,
-      trailing: target.directory && <FileRefreshButton onRefresh={refresh} disabled={loading || !!handle} />,
+      trailing: <FileRefreshButton onRefresh={refresh} disabled={loading || !!handle} />,
     })
     return () => setHeaderContent(null)
-  }, [setHeaderContent, depth, pathLabel, target.directory, refresh, loading, handle])
+  }, [setHeaderContent, depth, pathLabel, refresh, loading, handle])
 
   useEffect(() => {
     const controller = new AbortController()
     setLoading(true)
     setHandle(null)
     setError(null)
-    if (!target.directory || previousToken.current !== accessToken) setPage(null)
+    if (previousToken.current !== accessToken ||
+        (!target.directory && previousOperation.current !== request.operation)) setPage(null)
     previousToken.current = accessToken
+    previousOperation.current = request.operation
     if (accessToken) {
       void readMachinePage(accessToken, target.environment, request.operation, controller.signal, request.handle)
         .then(result => {
@@ -259,6 +264,7 @@ export function MachineFiles({ target, depth = 0 }: { target: Machine; depth?: n
           {page.next && (
             <Button
               variant="outline"
+              disabled={loading || !!handle}
               onClick={() =>
                 setRequest({
                   operation: { operation: "read_file", path: target.path, limit: 200, ...page.next! },

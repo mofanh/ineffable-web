@@ -82,19 +82,24 @@ try {
   const markdown = id => (id === delivered ? "# Delivered report" : "# Current report\n\n" + jumpLink) + "\n\n" + paragraphs
   const version = id => ({ id, object_id: objectId, version_no: id === current ? 2 : 1, size_bytes: Buffer.byteLength(markdown(id)), mime_type: "text/markdown" })
   const lookedUp = []
+  const bodies = []
+  let deliveredForbidden = false
   await page.route(url => url.pathname === "/gateway/v1/workspace-objects/" + objectId || (url.pathname === "/workbench/v1/workspace/stat" && url.searchParams.get("object_id") === objectId), route => {
     const id = new URL(route.request().url()).searchParams.get("version_id") || current
     lookedUp.push(id)
+    if (deliveredForbidden && id === delivered) return route.fulfill({ status: 403, json: { error: "Access denied" } })
     return route.fulfill({ json: { object, version: version(id) } })
   })
   await page.route(url => url.pathname.startsWith("/gateway/v1/workspace-object-versions/") || url.pathname === "/workbench/v1/workspace/content", route => {
     const url = new URL(route.request().url())
     const id = url.searchParams.get("version_id") ?? url.pathname.split("/").at(-2)
+    bodies.push(id)
     return route.fulfill({ json: { object, version: version(id), content: markdown(id) } })
   })
   let reads = 0
   const handles = new Map()
   const machineFile = "/test/projects/repo/notes/report.md"
+  let machineContent = "Machine content"
   await page.route("**/gateway/v1/sandbox/execution-requests/file", async route => {
     const { operation } = route.request().postDataJSON()
     const id = "s-" + ++reads
@@ -108,15 +113,15 @@ try {
       ? { kind: "list_dir", entries: op.path === workingDirectory.path
         ? [{ name: "notes", path: "/test/projects/repo/notes", is_dir: true, size_bytes: 0 }]
         : [{ name: "report.md", path: machineFile, is_dir: false, size_bytes: 12 }] }
-      : { kind: "read_file", content: "Machine content", metadata: { truncated: false } }
+      : { kind: "read_file", content: machineContent, metadata: { truncated: false } }
     return route.fulfill({ json: { execution_session_id: id, environment_id: environment, status: "completed", metadata_json: { result } } })
   })
   await page.goto(server.resolvedUrls.local[0] + "chat")
   const openByText = text => page.getByText(text, { exact: true }).first().click()
   const opener = page.locator('[data-slot="workbench-conversation-header"]').getByRole("button", { name: "Resources", exact: true })
   const dock = page.locator('[data-slot="resource-dock"]')
-  const locations = dock.locator("[data-file-locations]")
-  const pathbar = dock.locator("[data-resource-pathbar]")
+  const locations = dock.locator("[data-file-locations]").filter({ visible: true })
+  const pathbar = dock.locator("[data-resource-pathbar]").filter({ visible: true })
   const guide = dock.locator("[data-sidebar-right-guide]")
   const strip = page.locator("[data-dockkit-strip]")
   const startTab = dock.getByRole("tab", { name: /^Start(?: Close tab)?$/ })
@@ -168,16 +173,27 @@ try {
   await fromPane.getByRole("button", { name: "Team", exact: true }).press("Enter")
   await fromPane.locator('[data-slot="workspace-files-navigation"]').waitFor()
   assert.equal(await startTab.count(), 1, "opening a directory replaces the file locations in its own pane")
-  await fromPane.getByRole("button", { name: "reports", exact: true }).click()
+  const reportsFolder = fromPane.getByRole("button", { name: "reports", exact: true })
+  await reportsFolder.click()
   const weekly = fromPane.getByRole("button", { name: "weekly.md", exact: true })
   await weekly.waitFor()
+  const expandedTeamTree = await weekly.elementHandle()
+  const directoryTab = fromPane.getByRole("tab", { name: /^Team(?: Close tab)?$/ })
   await startTab.click()
   await weekly.press("Enter")
   await fromPane.getByRole("heading", { name: "Current report", exact: true }).waitFor()
   assert.equal(await startTab.count(), 1, "a file opens beside its directory tab in the originating pane")
   const previewTab = fromPane.getByRole("tab", { name: /^weekly\.md/ })
+  await directoryTab.click()
+  await reportsFolder.waitFor()
+  assert.equal(await reportsFolder.getAttribute("aria-expanded"), "true")
+  await weekly.waitFor()
+  assert.ok(await expandedTeamTree.evaluate(node => node.isConnected), "returning to the directory preserves the expanded branch")
+  await previewTab.click()
+  const closedReader = await fromPane.locator("[data-resource-scroll]").filter({ visible: true }).elementHandle()
   await previewTab.hover()
   await previewTab.locator("[data-dockkit-tab-close]").click()
+  assert.equal(await closedReader.evaluate(node => node.isConnected), false, "closing the tab releases its retained reader")
   await fromPane.locator("[data-dockkit-tab]").hover()
   await fromPane.locator("[data-dockkit-tab-close]").click()
   await fromPane.waitFor({ state: "detached" })
@@ -227,12 +243,11 @@ try {
   assert.equal(await page.locator('[data-slot="workspace-navigation"]').count(), 0)
   await openVersion(page, team, objectId, delivered)
   await dock.getByRole("heading", { name: "Delivered report" }).waitFor()
-  const reader = dock.locator("[data-resource-scroll]")
+  const reader = dock.locator("[data-resource-scroll]").filter({ visible: true })
   const deliveredTab = dock.locator("[data-dockkit-tab]").getByText("weekly.md · v1", { exact: true })
   const position = 640
-  const assertReadingPosition = async offset => page.waitForFunction(expected => (
-    document.querySelector("[data-resource-scroll]")?.scrollTop === expected
-  ), offset)
+  const assertReadingPosition = async offset => page.waitForFunction(expected =>
+    [...document.querySelectorAll("[data-resource-scroll]")].some(node => node.clientHeight > 0 && node.scrollTop === expected), offset)
   assert.equal(await pathbar.locator("[data-path-label]").getAttribute("title"), object.path)
   assert.equal(await pathbar.getByRole("button", { name: "Edit file", exact: true }).count(), 0)
   const pathbarTop = (await pathbar.boundingBox()).y
@@ -240,6 +255,9 @@ try {
   assert.equal((await pathbar.boundingBox()).height, 38)
   await reader.evaluate((node, offset) => { node.scrollTop = offset }, position)
   await assertReadingPosition(position)
+  const deliveredReader = await reader.elementHandle()
+  const deliveredReads = () => [lookedUp.filter(id => id === delivered).length, bodies.filter(id => id === delivered).length]
+  const readOnce = deliveredReads()
   assert.equal((await pathbar.boundingBox()).y, pathbarTop, "only the document scrolls under its fixed pathbar")
   await dock.getByRole("button", { name: /open current/i }).click()
   await dock.getByRole("heading", { name: "Current report" }).waitFor()
@@ -248,13 +266,36 @@ try {
   await deliveredTab.click()
   await dock.getByRole("heading", { name: "Delivered report" }).waitFor()
   await assertReadingPosition(position)
+  assert.ok(await deliveredReader.evaluate(node => node.isConnected), "returning from the current version preserves the same preview body")
+  assert.deepEqual(deliveredReads(), readOnce, "switching versions does not request the retained document again")
+  await hide.click()
+  await dock.waitFor({ state: "hidden" })
+  await opener.click()
+  await assertReadingPosition(position)
+  assert.ok(await deliveredReader.evaluate(node => node.isConnected), "hiding the sidebar preserves its visited document bodies")
+  assert.deepEqual(deliveredReads(), readOnce, "opening the sidebar keeps the retained file without a new read")
+  const chipRect = await deliveredTab.boundingBox()
+  await page.mouse.move(chipRect.x + chipRect.width / 2, chipRect.y + chipRect.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(420, 330, { steps: 12 })
+  await page.mouse.up()
+  const floatingDoc = dock.locator("[data-dockkit-float]")
+  await floatingDoc.getByRole("heading", { name: "Delivered report" }).waitFor()
+  assert.ok(await deliveredReader.evaluate((node, offset) => node.closest("[data-dockkit-float]") && node.scrollTop === offset, position))
+  await floatingDoc.getByRole("button", { name: "Dock", exact: true }).click()
+  await floatingDoc.waitFor({ state: "detached" })
+  await deliveredTab.click()
+  await assertReadingPosition(position)
+  assert.ok(await deliveredReader.evaluate(node => node.isConnected), "docking the float keeps the original reader")
+  assert.deepEqual(deliveredReads(), readOnce, "moving a tab between a pane and a float does not reload it")
 
   const currentTab = dock.locator("[data-dockkit-tab]").getByText("weekly.md", { exact: true })
+  const currentTabId = await dock.getByRole("tab", { name: /^weekly\.md(?: Close tab)?$/ }).getAttribute("data-dockkit-tab")
   await currentTab.click()
   await dock.getByRole("button", { name: "Jump to delivered section" }).click()
   await dock.getByRole("heading", { name: "Delivered report" }).waitFor()
   await page.waitForFunction(() => {
-    const body = document.querySelector("[data-resource-scroll]")
+    const body = [...document.querySelectorAll("[data-resource-scroll]")].find(node => node.clientHeight > 0)
     const heading = body?.querySelector('[data-anchor="section-15"]')
     return heading && Math.abs(heading.getBoundingClientRect().top - body.getBoundingClientRect().top) <= 1
   })
@@ -275,9 +316,11 @@ try {
     return key
   }, { version: delivered, offset: laterPosition })
   assert.ok(positionKey, "a reading offset belongs to the selected version and tab")
+  const currentLookups = lookedUp.filter(id => id === current).length
   await page.reload()
   await dock.getByRole("heading", { name: "Delivered report" }).waitFor()
   await assertReadingPosition(laterPosition)
+  assert.equal(lookedUp.filter(id => id === current).length, currentLookups, "an unvisited restored tab stays unloaded")
   assert.equal(await page.evaluate(key => JSON.parse(localStorage.getItem(key)).offset, positionKey), laterPosition)
   const refreshedPosition = 1450
   await Promise.all([
@@ -293,6 +336,22 @@ try {
   const requestedVersion = page.waitForRequest(request => new URL(request.url()).searchParams.get("version_id") === delivered)
   await pathbar.getByRole("button", { name: "Refresh", exact: true }).click()
   await requestedVersion
+  await assertReadingPosition(refreshedPosition)
+  const deliveredTabId = await dock.getByRole("tab", { name: /^weekly\.md · v1/ }).getAttribute("data-dockkit-tab")
+  await dock.locator(`[data-dockkit-tab="${currentTabId}"]`).click()
+  await dock.getByRole("heading", { name: "Current report" }).waitFor()
+  deliveredForbidden = true
+  const denied = page.waitForResponse(response => new URL(response.url()).searchParams.get("version_id") === delivered && response.status() === 403)
+  await page.evaluate(address => {
+    window.dispatchEvent(new CustomEvent("ineffable:workspace-document:refresh", { detail: address }))
+  }, "dsh-resource://workspace-file/" + team + "/" + objectId + "/" + delivered)
+  await denied
+  await dock.getByText("Delivered report", { exact: true }).waitFor({ state: "detached" })
+  await dock.locator(`[data-dockkit-tab="${deliveredTabId}"]`).click()
+  await dock.getByRole("status").filter({ hasText: "File reference is unavailable or access was denied" }).waitFor()
+  deliveredForbidden = false
+  await dock.getByRole("button", { name: "Retry", exact: true }).click()
+  await dock.getByRole("heading", { name: "Delivered report" }).waitFor()
   await assertReadingPosition(refreshedPosition)
   assert.ok(lookedUp.includes(delivered) && lookedUp.includes(current))
   assert.equal(await page.evaluate(() => history.length), historyLength)
@@ -333,6 +392,13 @@ try {
   assert.equal(await pathbar.locator("[data-path-label]").getAttribute("title"), machineFile)
   assert.equal(await reader.locator("[data-document-markdown]").count(), 1)
   assert.equal(await dock.getByRole("tab", { name: /^Files/ }).count(), 1, "opening a file keeps its directory tab")
+  const machineReader = await reader.elementHandle()
+  await dock.getByRole("tab", { name: /^Files/ }).click()
+  await report.waitFor()
+  assert.equal(await notes.getAttribute("aria-expanded"), "true", "the opened Sandbox directory retains its expanded folders")
+  await dock.getByRole("tab", { name: /^report\.md(?: Close tab)?$/ }).click()
+  await dock.getByText("Machine content", { exact: true }).waitFor({ state: "visible" })
+  assert.ok(await machineReader.evaluate(node => node.isConnected), "the Sandbox file keeps its existing read window")
   assert.deepEqual([...handles.values()].map(op => [op.operation, op.path]), [
     ["list_dir", workingDirectory.path],
     ["list_dir", workingDirectory.path],
@@ -340,21 +406,28 @@ try {
     ["list_dir", "/test/projects/repo/notes"],
     ["read_file", machineFile],
   ])
+  machineContent = "Machine content after refresh"
+  const rereadMachine = page.waitForRequest("**/gateway/v1/sandbox/execution-requests/file")
+  await pathbar.getByRole("button", { name: "Refresh", exact: true }).click()
+  assert.deepEqual((await rereadMachine).postDataJSON().operation, {
+    operation: "read_file", path: machineFile, offset: 1, limit: 200,
+  })
+  await dock.getByText(machineContent, { exact: true }).waitFor()
   assert.equal(new URL(page.url()).pathname, "/chat/" + ids[0])
   assert.equal(await page.evaluate(() => history.length), historyLength)
   await openByText(conversations[1].title)
   await page.waitForURL("**/chat/" + ids[1])
-  assert.equal(await page.getByText("Machine content").count(), 0)
+  assert.equal(await page.getByText(machineContent, { exact: true }).count(), 0)
   await page.goBack()
   await page.waitForURL("**/chat/" + ids[0])
-  await dock.getByText("Machine content", { exact: true }).waitFor()
+  await dock.getByText(machineContent, { exact: true }).waitFor()
   await page.goForward()
   await page.waitForURL("**/chat/" + ids[1])
   await page.goBack()
   await page.waitForURL("**/chat/" + ids[0])
   await page.evaluate(id => localStorage.setItem("ineffable.chat.conversation_id", id), ids[1])
   await page.reload()
-  await dock.getByText("Machine content", { exact: true }).waitFor()
+  await dock.getByText(machineContent, { exact: true }).waitFor()
   await openVersion(page, team, objectId, delivered)
   await dock.getByRole("heading", { name: "Delivered report" }).waitFor()
   await assertReadingPosition(refreshedPosition)

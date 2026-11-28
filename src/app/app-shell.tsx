@@ -217,10 +217,10 @@ function WorkbenchContent({ frame, dock, geometry }: {
             <div className="min-h-0 min-w-0 flex-1 overflow-auto">
               <Suspense fallback={<RouteLoading />}><Outlet /></Suspense>
             </div>
-            </> : <ResourceDock navigation={dock} chrome={resourceChrome} />}
+            </> : <ResourceDock navigation={dock} chrome={resourceChrome} visible={showResource} />}
           </section>)
   return <DockActions.Provider value={actions}><NewSessionAction.Provider value={newSessionAction}><FrameSeats.Provider value={{ sidebar: (geometry: SidebarGeometry) =>
-    <Suspense fallback={null}><DshSidebar {...geometry} onNavigationSeat={setNavigationSeat} toggleSidebar={frame.toggleSidebar} startSession={() => newSessionAction.current?.()} /></Suspense>, main: <>{chat}{global && resource}</>, rightbar: global || !hasResource ? null : resource, fullscreen: resourceFocused, visible: showResource && !global }}>
+    <Suspense fallback={null}><DshSidebar {...geometry} onNavigationSeat={setNavigationSeat} toggleSidebar={frame.toggleSidebar} startSession={() => newSessionAction.current?.()} /></Suspense>, main: <>{chat}{global && resource}</>, rightbar: global ? null : resource, fullscreen: resourceFocused, visible: showResource && !global }}>
     <div data-slot="dsh-workbench" className="isolate h-full min-h-0 w-full min-w-0">{frame.root}</div>
   </FrameSeats.Provider></NewSessionAction.Provider></DockActions.Provider>
 }

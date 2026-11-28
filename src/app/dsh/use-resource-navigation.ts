@@ -20,7 +20,9 @@ export function useResourceNavigation(tabs: WorkspaceTabs) {
   const prefix = "ineffable." + encodeURIComponent(currentUser!.id) + "."
   const [draft, setDraft] = useState(() => createIdempotencyKey("draft"))
   const scope = prefix + (currentConversationId ? "conversation." + currentConversationId : "draft." + draft)
-  const layout = useSyncExternalStore(tabs.subscribe, tabs.getSnapshot)
+  // The layout belongs to the selected scope, including before tabs.select commits it.
+  const readLayout = useCallback(() => tabs.getSnapshot(scope), [tabs, scope])
+  const layout = useSyncExternalStore(tabs.subscribe, readLayout)
   const activeScope = useRef("")
   useLayoutEffect(() => {
     activeScope.current = scope

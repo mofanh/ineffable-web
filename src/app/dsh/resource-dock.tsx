@@ -4,7 +4,7 @@ import { FolderOpenIcon } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { PreviewDocument } from "@/features/sandbox-preview/preview-document"
 import { DockActions, DocumentAnchor, OpenResource, type ResourceActions } from "./resource-actions"
-import { DockSurface, FloatLayer, dockPaneIds, getPane, type DockIntents, type DockLabels, type TabRecord } from "@deepseek-ai/dsh-client-ui-dockkit"
+import { DockLayout, dockPaneIds, getPane, type DockIntents, type DockLabels, type TabRecord } from "@deepseek-ai/dsh-client-ui-dockkit"
 import { AppDialog } from "@/components/app"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
@@ -25,6 +25,10 @@ const AutomationDocument = lazy(async () => ({ default: (await import("@/feature
 const TerminalDocument = lazy(async () => ({default:(await import("@/features/workspace/components/sandbox-terminal")).SandboxTerminal}))
 const ChildDocument = lazy(async () => ({default:(await import("@/features/chat/components/session-panel")).ChildDocument}))
 const LiveDocument = lazy(async () => ({ default: (await import("@/pages/workspace-object-editor-page")).LiveWorkspaceObjectEditor }))
+
+function retainFileTab(tab: TabRecord) {
+  return tab.kind === "files" || tab.kind === "workspace-file" || tab.kind === "sandbox-file"
+}
 
 function ResourceBreadcrumbs({ crumbs }: { crumbs: BreadcrumbEntry[] }) {
   const { t } = useTranslation()
@@ -103,48 +107,50 @@ function DocumentPane({ tab, scope, navigationAnchor, consumeAnchor, registerRea
     let saved = position
     let restoring = position > 0 && !followed.current?.moved
     let maySave = true
-    const stopRestore = () => {
-      restoring = false
-      observer.disconnect()
-    }
-    const restore = () => {
-      if (!restoring || node.clientHeight === 0 || node.scrollHeight - node.clientHeight < position) return
-      node.scrollTop = position
-      stopRestore()
-    }
-    const observer = new ResizeObserver(restore)
-    cancelRestore.current = stopRestore
-    const unregister = registerReader(scope, () => {
-      maySave = false
-      stopRestore()
-    })
-    if (restoring) {
-      observer.observe(node)
-      if (node.firstElementChild) observer.observe(node.firstElementChild)
-      restore()
-    }
-    const rememberPosition = () => {
-      if (!maySave || restoring || node.clientHeight === 0) return
-      const offset = node.scrollTop
-      if (offset === saved) return
+    const savePosition = (offset: number) => {
+      if (!maySave || saved === offset) return
+      saved = offset
       try {
         localStorage.setItem(positionKey, JSON.stringify({ address: tab.contentId, offset }))
-        saved = offset
       } catch { /* storage unavailable */ }
     }
-    node.addEventListener("wheel", stopRestore, { passive: true })
-    node.addEventListener("pointerdown", stopRestore)
-    node.addEventListener("keydown", stopRestore)
+    const restore = () => {
+      if (!maySave || node.clientHeight === 0) return
+      const bottom = node.scrollHeight - node.clientHeight
+      if (saved > bottom && node.scrollTop >= bottom - 1) restoring = true
+      if (!restoring) return
+      node.scrollTop = Math.min(saved, bottom)
+      restoring = saved > bottom
+    }
+    const observer = new ResizeObserver(restore)
+    const saveAnchorPosition = () => {
+      restoring = false
+      if (node.clientHeight > 0) savePosition(node.scrollTop)
+    }
+    cancelRestore.current = saveAnchorPosition
+    const unregister = registerReader(scope, () => {
+      maySave = false
+      observer.disconnect()
+    })
+    if (followed.current?.moved) saveAnchorPosition()
+    observer.observe(node)
+    if (node.firstElementChild) observer.observe(node.firstElementChild)
+    restore()
+    const rememberPosition = () => {
+      if (!maySave || node.clientHeight === 0) return
+      const offset = node.scrollTop
+      // A short loading/error body can clamp scrolling without changing the reader's position.
+      if (offset < saved && offset >= node.scrollHeight - node.clientHeight - 1) return
+      restoring = false
+      savePosition(offset)
+    }
     node.addEventListener("scrollend", rememberPosition)
     window.addEventListener("pagehide", rememberPosition)
     return () => {
       rememberPosition()
-      stopRestore()
+      observer.disconnect()
       cancelRestore.current = null
       unregister()
-      node.removeEventListener("wheel", stopRestore)
-      node.removeEventListener("pointerdown", stopRestore)
-      node.removeEventListener("keydown", stopRestore)
       node.removeEventListener("scrollend", rememberPosition)
       window.removeEventListener("pagehide", rememberPosition)
     }
@@ -181,7 +187,7 @@ function DocumentPane({ tab, scope, navigationAnchor, consumeAnchor, registerRea
   </DockActions.Provider>
 }
 
-export function ResourceDock({ navigation, chrome }: { navigation: ResourceNavigation; chrome: ReactNode }) {
+export function ResourceDock({ navigation, chrome, visible }: { navigation: ResourceNavigation; chrome: ReactNode; visible: boolean }) {
   const { t } = useTranslation()
   const { tabs, layout, scope, anchor, consumeAnchor, registerReader } = navigation
   const book = useDocumentBook()
@@ -279,9 +285,9 @@ export function ResourceDock({ navigation, chrome }: { navigation: ResourceNavig
           }
         }}>{t("workspace.actions.save")}</Button></div>
     </AppDialog>
-    <DockSurface state={layout} intents={intents} labels={labels} canSplit={dockPaneIds(layout).length < 2} dropZones="horizontal" chrome={chrome}
+    <DockLayout key={scope} state={layout} active={visible} keepMounted={retainFileTab}
+      intents={intents} labels={labels} canSplit={dockPaneIds(layout).length < 2} dropZones="horizontal" chrome={chrome}
       canAddTab={pane => !getPane(layout, pane).tabs.some(id => layout.tabs[id]?.kind === "guide")} canCloseTab={tabs.canClose}
       renderTab={renderTab} renderTabTitle={renderTabTitle} onRoom={fits => tabs.measure(pane => fits.get(pane)?.row ?? true)} />
-    <FloatLayer state={layout} intents={intents} labels={labels} canCloseTab={tabs.canClose} renderTab={renderTab} renderTabTitle={renderTabTitle} />
   </div>
 }
