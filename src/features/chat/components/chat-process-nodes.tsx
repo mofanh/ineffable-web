@@ -1,9 +1,12 @@
 import * as React from "react"
+import { useTranslation } from "react-i18next"
+import type { ConversationModelAttempt } from "@/lib/api/api-client"
 import type { AssistantEntry } from "../gateway-chat-types"
 import type { WebNodeView } from "../web-node"
 import { canAutoCollapseAssistantProcess, projectAssistantProcessLayout, type AssistantProcessGroup } from "../model/assistant-process"
 import { ChatProcessButton, ChatTurnSummary, useChatProcessDisclosures, useProcessConsolidation } from "./chat-process"
 import { ChatRowWindow } from "./chat-row-window"
+import { ModelAttempts } from "./model-attempts"
 
 type Row = { key: string; node: WebNodeView; branch: boolean } | { key: string; group: AssistantProcessGroup }
 const rowKey = (row: Row) => row.key
@@ -11,16 +14,19 @@ const estimateRow = (row: Row) => "group" in row ? 32 : 120
 
 /** One ordered window for nodes and their disclosure controls. Expanding keeps
  * original node identity/order and never remounts a second renderer hierarchy. */
-export function ChatProcessNodes({ entry, nodes, eligible, forceOpen, duration, pinnedKeys, activeNeedId, children }: {
+export function ChatProcessNodes({ entry, nodes, eligible, forceOpen, duration, lastInRun, retries, pinnedKeys, activeNeedId, children }: {
   entry: AssistantEntry
   nodes: WebNodeView[]
   eligible: (node: WebNodeView) => boolean
   forceOpen: boolean
   duration: string | null
+  lastInRun: boolean
+  retries?: readonly (readonly ConversationModelAttempt[])[]
   pinnedKeys: string[]
   activeNeedId?: string | null
   children: (node: WebNodeView) => React.ReactNode
 }) {
+  const { t } = useTranslation()
   const requested = React.useMemo(() => projectAssistantProcessLayout(entry, nodes, eligible, activeNeedId), [entry, nodes, eligible, activeNeedId])
   const rootRef = React.useRef<HTMLDivElement>(null)
   const consolidate = useProcessConsolidation(requested.consolidated, rootRef)
@@ -45,6 +51,8 @@ export function ChatProcessNodes({ entry, nodes, eligible, forceOpen, duration, 
     })
   }
   const pinned = focusedRow ? [...pinnedKeys, focusedRow] : pinnedKeys
+  const terminal = entry.runStatus ?? (entry.status === "error" ? "failed" : undefined)
+  const explicitStatus = lastInRun && terminal && ["failed", "cancelled", "awaiting_human", "suspended"].includes(terminal)
   return <div ref={rootRef} className="text-sm"
     data-chat-process-mode={layout.consolidated ? "completed" : "stages"}
     data-chat-process-expanded={layout.groups.length ? layout.groups.some(isExpanded) : undefined}
@@ -55,6 +63,10 @@ export function ChatProcessNodes({ entry, nodes, eligible, forceOpen, duration, 
     onBlurCapture={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocusedRow(null) }}>
     {(!layout.consolidated || layout.groups.length === 0) &&
       canAutoCollapseAssistantProcess(entry) && <ChatTurnSummary duration={duration} />}
+    {explicitStatus && <div className="chat-turn-summary" data-chat-turn-state={terminal}>
+      {t(`chat.turnState.${terminal}`)}
+    </div>}
+    {retries?.map(attempts => <ModelAttempts key={attempts[0]?.request_id} attempts={attempts} />)}
     <div id={controls}>
       <ChatRowWindow nested items={rows} getKey={rowKey} estimateSize={estimateRow} gap={4} pinnedKeys={pinned}>
         {(row, index) => {

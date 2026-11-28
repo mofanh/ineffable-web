@@ -32,6 +32,10 @@ const STANDARD_MODEL_FAILURES: Record<string, ModelFailureTranslationKey> = {
   model_protocol: "protocol",
 }
 
+export function modelFailureTranslationKey(category: string | null): ModelFailureTranslationKey | null {
+  return category && Object.hasOwn(STANDARD_MODEL_FAILURES, category) ? STANDARD_MODEL_FAILURES[category] : null
+}
+
 function recordValue(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -71,7 +75,7 @@ export function modelFailurePresentationFromEvent(
   const category = safeText(failure?.category, 128)
   const retryAfter = modelFailure?.retry_after_ms
   return {
-    translationKey: category ? STANDARD_MODEL_FAILURES[category] ?? null : null,
+    translationKey: modelFailureTranslationKey(category),
     fallbackMessage:
       safeText(event.content, 4096) ?? safeText(failure?.cause, 4096) ?? "Gateway stream failed",
     retryAfterMs:

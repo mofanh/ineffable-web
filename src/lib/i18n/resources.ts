@@ -883,6 +883,12 @@ export const resources = {
             failed: "失败",
           },
         },
+        turnState: { failed: "本轮运行失败", cancelled: "已停止", awaiting_human: "等待你的回复", suspended: "已暂停" },
+        modelAttempts: {
+          title: "模型请求", retried: "已重试模型请求（{{count}} 次）",
+          attempt: "第 {{number}} 次", completed: "完成", failed: "失败", cancelled: "已取消",
+        },
+        turnRail: { label: "轮次导航", earlier: "加载更早的轮次", jump: "跳到已加载的第 {{number}} 轮" },
         statistics: {
           label: "会话统计",
           activity: "会话统计",
@@ -1087,6 +1093,8 @@ export const resources = {
           copyCode: "复制代码",
           unsupportedPluginView: "无法显示插件内容",
           workspaceArtifacts: "Workspace 产物",
+          workspaceChanges: "{{count}} 项文件变更",
+          workspaceChange: { create_folder: "新建目录", rename_move: "移动或重命名", delete: "删除" },
           currentVersion: "当前版本",
           openCurrentVersion: "打开当前版",
           openReferencedVersion: "打开引用的版本",
@@ -2907,6 +2915,12 @@ export const resources = {
             failed: "Failed",
           },
         },
+        turnState: { failed: "Run failed", cancelled: "Stopped", awaiting_human: "Waiting for your response", suspended: "Paused" },
+        modelAttempts: {
+          title: "Model request", retried: "Model request retried ({{count}})",
+          attempt: "Attempt {{number}}", completed: "Completed", failed: "Failed", cancelled: "Cancelled",
+        },
+        turnRail: { label: "Turn navigation", earlier: "Load earlier turns", jump: "Jump to loaded turn {{number}}" },
         statistics: {
           label: "Conversation statistics",
           activity: "Session statistics",
@@ -3117,6 +3131,8 @@ export const resources = {
           copyCode: "Copy code",
           unsupportedPluginView: "Unable to display plugin content",
           workspaceArtifacts: "Workspace artifacts",
+          workspaceChanges: "{{count}} file changes",
+          workspaceChange: { create_folder: "Created folder", rename_move: "Moved or renamed", delete: "Deleted" },
           currentVersion: "current",
           openCurrentVersion: "Open current version",
           openReferencedVersion: "Open referenced version",

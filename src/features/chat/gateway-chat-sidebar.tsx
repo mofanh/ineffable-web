@@ -47,6 +47,8 @@ import {
 import { ChatMessageList } from "@/features/chat/components/chat-message-list"
 import { ChatScrollBody } from "@/features/chat/components/chat-scroll-body"
 import { ConversationStatisticsDock } from "@/features/chat/components/conversation-statistics"
+import { ConversationTurnRail } from "@/features/chat/components/conversation-turn-rail"
+import { indexModelAttempts } from "@/features/chat/model/conversation-model-measurements"
 import { ConversationHeading, ConversationNavigation } from "@/app/dsh/conversation-header"
 import { useWorkbenchProfile } from "@/app/dsh/workbench-profile"
 import { DockActions } from "@/app/dsh/resource-actions"
@@ -409,6 +411,7 @@ export function GatewayChatSidebar({
   } | null>(null)
   const statistics = statisticsSnapshot?.session === currentSessionId &&
     statisticsSnapshot?.conversation === currentConversationId ? statisticsSnapshot.data : null
+  const modelAttempts = React.useMemo(() => indexModelAttempts(statistics?.recent_model_attempts), [statistics?.recent_model_attempts])
   const observedSendViewRef = React.useRef({ session: currentSessionId, workspace: attachmentWorkspace?.id, conversation: currentConversationId })
   if (observedSendViewRef.current.session !== currentSessionId || observedSendViewRef.current.workspace !== attachmentWorkspace?.id || observedSendViewRef.current.conversation !== currentConversationId) {
     // A synchronous selection already fenced the old view. Its ensuing React
@@ -1674,6 +1677,19 @@ export function GatewayChatSidebar({
       setShowScrollToBottom(true)
     }
   }, [])
+
+  const returnToChatRow = (key: string) => {
+    if (!currentConversationId || currentConversationIdRef.current !== currentConversationId) return
+    pendingScrollRestoreRef.current = null
+    const viewport = scrollViewportRef.current
+    if (viewport && viewport.scrollHeight > viewport.clientHeight) handleViewportScrollIntent("up")
+    if (readingDialogue) {
+      rowWindowRef.current?.restoreAnchor(key, 0)
+    } else {
+      pendingJump.current = { conversation: currentConversationId, key, selection: getConversationSelectionIdentity() }
+      openDialogue()
+    }
+  }
 
   React.useLayoutEffect(() => {
     const viewport = scrollViewportRef.current
@@ -4347,6 +4363,7 @@ export function GatewayChatSidebar({
             </div>}
             <React.Suspense fallback={<p role="status" className="p-5 text-sm text-muted-foreground">{i18n.t("common.loading")}</p>}>
               <ConversationTrajectory key={currentConversationId} initialLoading={isLoadingMessages && !renderedEntries.length}
+                attempts={modelAttempts}
                 entries={renderedEntries} focus={selectedView?.focus} hasOlder={hasOlderEntries} loading={isLoadingOlderEntries}
                 loadOlder={() => {
                   if (!hasHiddenLoadedEntries) return loadOlderConversationMessagesPage()
@@ -4355,14 +4372,7 @@ export function GatewayChatSidebar({
                 }}
                 accessToken={accessToken} conversation={currentConversationId} inspect={canInspectRun} selectedRun={inspectedRun?.runId}
                 selectRun={id => setInspectedRun(id ? { conversationId: currentConversationId, runId: id } : null)}
-                returnTo={key => {
-                  if (currentConversationIdRef.current !== currentConversationId) return
-                  pendingScrollRestoreRef.current = null
-                  const viewport = scrollViewportRef.current
-                  if (viewport && viewport.scrollHeight > viewport.clientHeight) handleViewportScrollIntent("up")
-                  pendingJump.current = { conversation: currentConversationId, key, selection: getConversationSelectionIdentity() }
-                  openDialogue()
-                }} />
+                returnTo={returnToChatRow} />
             </React.Suspense>
           </ConversationView>}
         </div>}
@@ -4370,6 +4380,10 @@ export function GatewayChatSidebar({
         <ConversationView id={extensionView.id} />
       </section>}
       <SidebarContent className={`absolute inset-0 flex flex-col overflow-hidden ${readingDialogue ? "bg-background" : "pointer-events-none"}`}>
+        {visible && readingDialogue && currentConversationId && <ConversationTurnRail
+          key={currentConversationId} entries={renderedEntries} viewport={scrollViewportRef}
+          hasEarlier={hasOlderEntries} loading={isLoadingOlderEntries}
+          onEarlier={loadOlderConversationMessagesPage} onJump={returnToChatRow} />}
         <ChatScrollBody
           reading={readingDialogue}
           labelled={!!currentConversationId}
@@ -4491,6 +4505,7 @@ export function GatewayChatSidebar({
             } : undefined}
             entries={renderedEntries}
             runUsage={statistics?.recent_runs}
+            modelAttempts={modelAttempts}
             modelDisplayNames={modelDisplayNames}
             sandboxDisplayNames={sandboxDisplayNames}
             hasOlderEntries={hasOlderEntries}

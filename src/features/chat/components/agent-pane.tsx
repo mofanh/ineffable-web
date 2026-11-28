@@ -11,6 +11,7 @@ import { copyTextToClipboard } from "@/lib/app/clipboard"
 import { ImageGallery } from "@/components/app/image-gallery"
 import type { ImageReference } from "@/lib/image-reference"
 import * as React from "react"
+import type { ConversationModelAttempt } from "@/lib/api/api-client"
 import { useTranslation } from "react-i18next"
 import MarkdownIt from "markdown-it"
 
@@ -143,15 +144,15 @@ const WorkspaceArtifactCard = React.memo(function WorkspaceArtifactCard({
   const title = artifact.path.split("/").filter(Boolean).at(-1) ?? artifact.path
   const size = formatArtifactSize(artifact.sizeBytes)
   return (
-    <div data-workspace-artifact={artifact.objectId} data-workspace-version={artifact.versionId} className="flex min-w-0 items-center gap-1">
+    <div data-workspace-artifact={artifact.objectId} data-workspace-version={artifact.versionId} className="chat-artifact-card flex min-w-0 items-center">
       <OpenResource
         target={documentTarget(artifact)}
-        className="group flex flex-1 min-w-0 items-center gap-2.5 rounded-lg border border-border/65 bg-muted/20 px-2.5 py-2 transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="group flex flex-1 min-w-0 items-center gap-2.5 rounded-lg px-2.5 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
-        <FileIcon className="size-4 flex-none text-foreground/45" />
+        <span className="chat-artifact-icon"><FileIcon className="size-4" /></span>
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-xs font-medium text-foreground/80">{title}</span>
-          <span className="block truncate text-[10px] text-foreground/45">
+          <span className="block truncate text-sm font-medium" title={artifact.path}>{title}</span>
+          <span className="block truncate text-xs text-muted-foreground">
             {artifact.mimeType === "text/markdown" ? i18n.t("presentation.markdown") : artifact.mimeType?.startsWith("text/") ? i18n.t("presentation.text") : title.includes(".") ? title.split(".").at(-1)?.toUpperCase() : i18n.t("presentation.file")}
             {size ? ` · ${size}` : ""}
             {!artifact.versionId && ` · ${i18n.t("chat.agent.openCurrentVersion")}`}
@@ -159,7 +160,7 @@ const WorkspaceArtifactCard = React.memo(function WorkspaceArtifactCard({
         </span>
         <ExternalLinkIcon className="size-3.5 flex-none text-foreground/35 group-hover:text-foreground/60" />
       </OpenResource>
-      <Popover><PopoverTrigger asChild><Button variant="ghost" size="icon-sm" aria-label={`${i18n.t("presentation.fileDetails")}: ${title}`}><InfoIcon className="size-3.5" /></Button></PopoverTrigger>
+      <Popover><PopoverTrigger asChild><Button variant="ghost" size="icon-sm" className="mr-2 shrink-0" aria-label={`${i18n.t("presentation.fileDetails")}: ${title}`}><InfoIcon className="size-3.5" /></Button></PopoverTrigger>
         <PopoverContent align="end" className="w-72 max-w-[calc(100vw-2rem)] space-y-2 p-3 text-xs wrap-anywhere">
           <p>{i18n.t("presentation.fileType")}: {artifact.mimeType}</p>
           <p>{i18n.t("presentation.fileVersion")}: {artifact.versionId ?? i18n.t("chat.agent.currentVersion")}</p>
@@ -208,11 +209,14 @@ const WorkspaceArtifactOverflow = React.memo(function WorkspaceArtifactOverflow(
 const WorkspaceArtifactsRenderer: WebNodeRenderer<WorkspaceArtifactsWebNodePayload> = ({
   node,
 }) => {
+  const { t } = useTranslation()
   const visible = node.payload.artifacts.slice(0, 4)
   const overflow = node.payload.artifacts.slice(4)
+  const changes = node.payload.changes ?? []
+  const [showChanges, setShowChanges] = React.useState(false)
   return (
-    <section className="space-y-1.5" aria-label={node.fallback.title}>
-      <div className="grid min-w-0 gap-1.5 sm:grid-cols-2">
+    <section className="space-y-1.5" aria-label={t("chat.agent.workspaceArtifacts")}>
+      <div className={cn("grid min-w-0 gap-1.5", visible.length > 1 && "@[640px]/chat-conversation:grid-cols-2")}>
         {visible.map((artifact) => (
           <WorkspaceArtifactCard key={artifact.artifactId} artifact={artifact} />
         ))}
@@ -220,6 +224,15 @@ const WorkspaceArtifactsRenderer: WebNodeRenderer<WorkspaceArtifactsWebNodePaylo
       {overflow.length ? (
         <WorkspaceArtifactOverflow artifacts={overflow} />
       ) : null}
+      {changes.length > 0 && <details className="chat-model-attempts" onToggle={event => setShowChanges(event.currentTarget.open)}>
+        <summary>{t("chat.agent.workspaceChanges", { count: changes.length })}</summary>
+        {showChanges && <ul className="space-y-1.5 py-2">
+          {changes.map(change => <li key={JSON.stringify([change.workspaceId, change.objectId, change.action, change.path])}
+            className="flex flex-wrap gap-x-2">
+            <span>{t(`chat.agent.workspaceChange.${change.action}`)}</span><span className="wrap-anywhere font-mono">{change.path}</span>
+          </li>)}
+        </ul>}
+      </details>}
     </section>
   )
 }
@@ -1080,6 +1093,11 @@ DEFAULT_WEB_NODE_REGISTRY.register<WorkspaceArtifactsWebNodePayload>(
     return Boolean(
       value &&
         Array.isArray(value.artifacts) &&
+        (value.changes == null || (Array.isArray(value.changes) && value.changes.every(item => {
+          const change = objectValue(item)
+          return typeof change?.path === "string" && typeof change.workspaceId === "string" &&
+            typeof change.objectId === "string" && ["create_folder", "rename_move", "delete"].includes(String(change.action))
+        }))) &&
         value.artifacts.every((item) => {
           const artifact = objectValue(item)
           return Boolean(
@@ -1147,7 +1165,7 @@ export const WebNodeList = React.memo(function WebNodeList({
   onSubmitUserInput?: (response: AgentUserInputResponse) => Promise<void>
   subagentOrder?: string[]
   subagents?: Record<string, SubagentView>
-  process?: { entry: AssistantEntry; forceOpen: boolean; duration: string | null }
+  process?: { entry: AssistantEntry; forceOpen: boolean; duration: string | null; lastInRun: boolean; retries?: readonly (readonly ConversationModelAttempt[])[] }
 }) {
   const [projectionCache] = React.useState(() => new WebNodeProjectionCache())
   const nodes = React.useMemo(
@@ -1179,7 +1197,8 @@ export const WebNodeList = React.memo(function WebNodeList({
   const eligible = React.useCallback((node: (typeof nodes)[number]) =>
     !projectionCache.isDeclaredNode(pane, node) && DEFAULT_WEB_NODE_REGISTRY.resolve(node) !== null, [pane, projectionCache])
   if (process) return <ChatProcessNodes entry={process.entry} nodes={nodes} eligible={eligible}
-    forceOpen={process.forceOpen} duration={process.duration} pinnedKeys={pinnedKeys} activeNeedId={activeHumanNeedId}>
+    forceOpen={process.forceOpen} duration={process.duration} lastInRun={process.lastInRun} retries={process.retries}
+    pinnedKeys={pinnedKeys} activeNeedId={activeHumanNeedId}>
     {node => <WebNodeItem node={node} context={context} />}
   </ChatProcessNodes>
   return <div className="text-sm"><ChatRowWindow nested items={nodes} getKey={webNodeKey} estimateSize={estimateWebNode} gap={12} pinnedKeys={pinnedKeys}>

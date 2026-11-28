@@ -6,6 +6,7 @@ import type {
 } from "../chat-pane-state.ts"
 import { hasAgentPaneContent, isRenderablePaneBlock } from "../chat-pane-state.ts"
 import type { AssistantEntry, SubagentView } from "../gateway-chat-types.ts"
+import type { CommittedWorkspaceChange } from "../model/workspace-mutations.ts"
 import { reportSectionNodeId } from "../model/agent-report-turns"
 import {
   WEB_NODE_SCHEMA_VERSION,
@@ -42,6 +43,7 @@ export type ToolWebNodePayload = {
 
 export type WorkspaceArtifactsWebNodePayload = {
   artifacts: WorkspaceArtifactReference[]
+  changes?: CommittedWorkspaceChange[]
 }
 
 export type SubagentWebNodePayload = {
@@ -125,28 +127,36 @@ export class WebNodeProjectionCache {
       if (!liveNodeIds.has(nodeId)) this.cache.delete(nodeId)
     }
     const artifactsById = new Map<string, WorkspaceArtifactReference>()
+    const changesByPath = new Map<string, CommittedWorkspaceChange>()
     for (const blockId of pane.blockOrder) {
       const block = pane.blocks[blockId]
       if (block?.type !== "tool") continue
       const tool = pane.tools[block.toolId]
-      if (tool) for (const artifact of extractWorkspaceArtifacts(tool)) artifactsById.set(artifact.artifactId, artifact)
+      if (!tool || tool.status !== "succeeded") continue
+      for (const artifact of extractWorkspaceArtifacts(tool)) artifactsById.set(artifact.artifactId, artifact)
+      for (const change of tool.workspaceChanges ?? []) {
+        if (change.action !== "write_file" && change.path) {
+          changesByPath.set(JSON.stringify([change.workspaceId, change.objectId, change.action, change.path]), change)
+        }
+      }
     }
     const artifacts = [...artifactsById.values()]
-    const artifactSignature = JSON.stringify(artifacts)
+    const changes = [...changesByPath.values()]
+    const artifactSignature = JSON.stringify([artifacts, changes])
     if (artifactSignature !== this.artifactSignature) {
       this.artifactSignature = artifactSignature
-      this.artifactNode = artifacts.length
+      this.artifactNode = artifacts.length || changes.length
         ? {
             schemaVersion: WEB_NODE_SCHEMA_VERSION,
             pluginId: WORKSPACE_WEB_PLUGIN_ID,
             renderer: "artifact-stack",
-            nodeId: `workspace-artifacts-${artifacts[0].artifactId}`,
+            nodeId: `workspace-artifacts-${artifacts[0]?.artifactId ?? changesByPath.keys().next().value}`,
             status: "settled",
-            payload: { artifacts },
+            payload: { artifacts, changes },
             fallback: {
               title: "Workspace artifacts",
               localizationKey: "workspaceArtifacts",
-              summary: artifacts.map((artifact) => artifact.path).join(", "),
+              summary: [...artifacts, ...changes].map((item) => item.path).join(", "),
             },
           }
         : null
@@ -172,8 +182,8 @@ export class WebNodeProjectionCache {
     }
     const current = [
       ...nodes,
-      ...(this.artifactNode ? [this.artifactNode] : []),
       ...projectedSubagents,
+      ...(this.artifactNode ? [this.artifactNode] : []),
     ]
     if (!reportTurn) return current
     let answerIndex = reportTurn.length - 1

@@ -12,7 +12,17 @@
    if (record.cell.isError) return 'error'
    if (record.cell.kind === 'compacted' && record.cell.timeSeconds === null) return 'running'
    if (record.cell.assistantMetrics?.completedTime === null) return 'running'
-@@ -3339,7 +3340,7 @@
+@@ -1012,6 +1013,9 @@
+       ...(record.cell.messageSource === undefined
+         ? []
+         : [{ id: 'source', labelKey: 'tab.source' } as const]),
++      ...(record.cell.assistantMetrics === undefined
++        ? []
++        : [{ id: 'timing', labelKey: 'tab.timing' } as const]),
+     ]
+   }
+   return [
+@@ -3339,7 +3343,7 @@
                    <div>
                      <dt>{t('details.status')}</dt>
                      <dd className={selectedState === 'error' ? css.error : undefined}>
@@ -21,7 +31,7 @@
                      </dd>
                    </div>
                    <div>
-@@ -3456,7 +3457,7 @@
+@@ -3456,7 +3460,7 @@
                    <div>
                      <dt>{t('details.status')}</dt>
                      <dd className={selectedState === 'error' ? css.error : undefined}>
@@ -30,6 +40,18 @@
                      </dd>
                    </div>
                    {selected.cell.kind === 'message' && (
+@@ -3524,7 +3528,10 @@
+                       <RecordTiming record={selected} preview t={t} />
+                     </OverviewSection>
+                   )}
+-                  {(selected.cell.kind === 'tool' || selected.cell.kind === 'subtool') && (
++                  {(selected.cell.kind === 'tool' || selected.cell.kind === 'subtool' || (
++                    selectedAssistantRequestTarget === undefined && selected.cell.kind === 'message'
++                    && selected.cell.assistantMetrics !== undefined
++                  )) && (
+                     <OverviewSection label={t('tab.timing')} onOpen={() => { activateTab('timing') }}>
+                       <RecordTiming record={selected} preview t={t} />
+                     </OverviewSection>
 --- packages/client/ui-trajectory/src/client/trajectory-record.ts
 +++ packages/client/ui-trajectory/src/client/trajectory-record.ts
 @@ -82,6 +82,8 @@

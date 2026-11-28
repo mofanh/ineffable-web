@@ -43,6 +43,13 @@ try {
       input_estimate: { system_tokens: 1_600, tool_tokens: 3_200, message_tokens: 12_000 } },
     cache: { ...usage.cache, partial: true },
     recent_runs: { [run]: usage },
+    recent_model_attempts: [
+      { run_id: run, epoch: 1, turn: 1, request_id: run + ":1:model:1", attempt: 1,
+        status: "failed", latency_ms: 650, error_code: "model_rate_limited", metrics: null, output_tokens: null },
+      { run_id: run, epoch: 1, turn: 1, request_id: run + ":1:model:1", attempt: 2,
+        status: "completed", latency_ms: 3400, error_code: null, output_tokens: 68,
+        metrics: { turn: 1, started_at_ms: Date.parse(date), elapsed_ms: 4800, first_token_ms: 1400 } },
+    ],
   }
   const other = { id: "a0000000-0000-4000-8000-000000000002", title: "Independent review", updated_at: date }
   const row = (seq, role, type, content, meta = {}) => ({
@@ -57,7 +64,7 @@ try {
   const messages = [
     row(1, "user", "input", "Compare the two reports.", { images: [image, nextImage] }),
     row(2, "assistant", "tool_call", "", { ...segment(1), tool_calls: [{ id: "read-42", name: "workspace.read", input: { path: "report.md" } }] }),
-    row(3, "tool", "tool_result", '{"lines":17,"marker":"ledger-result"}', { ...segment(1), tool_call_id: "read-42", tool_name: "workspace.read", settlement_status: "succeeded" }),
+    row(3, "tool", "tool_result", '{"lines":17,"marker":"ledger-result"}', { ...segment(1), tool_call_id: "read-42", tool_name: "workspace.read", settlement_status: "succeeded", duration_ms: 2750 }),
     row(4, "assistant", "tool_call", "", { ...segment(2), tool_calls: [{ id: "read-42", name: "workspace.read", input: { path: "comparison.md" } }] }),
     row(5, "tool", "tool_result", "second invocation result", { ...segment(2), tool_call_id: "read-42", tool_name: "workspace.read", settlement_status: "succeeded" }),
     row(6, "assistant", "output", "The report contains 17 lines.\n\n[Home service](http://" + previewHost + "/)", segment(3)),
@@ -183,6 +190,10 @@ try {
   assert.deepEqual(await page.evaluate(() => window.deniedConversationReads), [], "an abandoned read cannot revoke the current resource scope")
   assert.equal(await composer.inputValue(), "Keep this draft", "an abandoned read cannot discard the new draft")
   await page.locator('[data-chat-turn-summary]').filter({ hasText: /Completed in 4/ }).waitFor()
+  const retry = page.locator("[data-model-attempts] summary")
+  await retry.filter({ hasText: /Model request retried \(1\)/ }).click()
+  await page.getByText("The model service is rate limited. Try again later.", { exact: true }).waitFor()
+  await retry.click()
   assert.equal(await page.locator('[data-answer-run-usage]').count(), 1, "a completed run has one usage reading")
   await page.locator("[data-answer-run-usage]").click()
   const runUsage = page.getByRole("dialog", { name: "Run token usage", exact: true })
@@ -272,6 +283,14 @@ try {
     const row = node.querySelector('[data-chat-row-key="message:history-9"]')
     return row && Math.abs(row.getBoundingClientRect().top - node.getBoundingClientRect().top) < 2
   }, scrollport)
+  const navigation = page.getByRole("navigation", { name: "Turn navigation", exact: true })
+  const turn12 = navigation.getByRole("button", { name: /Historical request 12 / })
+  await turn12.press("Enter")
+  await page.waitForFunction(node => {
+    const row = node.querySelector('[data-chat-row-key="message:history-12"]')
+    return row && Math.abs(row.getBoundingClientRect().top - node.getBoundingClientRect().top) < 2
+  }, scrollport)
+  await turn12.and(navigation.locator('button[aria-current="location"]')).waitFor()
   await scrollport.dispose()
   await trajectoryTab.click()
   await chosen.click()
@@ -282,6 +301,10 @@ try {
   const tool = ledger.locator('tr[data-kind="tool"]')
   await tool.first().waitFor()
   assert.equal(await tool.count(), 2, "two execution steps may reuse one protocol call ID")
+  await ledger.locator('tr[data-kind="message"]').first().click()
+  await ledger.getByRole("tab", { name: "Summary", exact: true }).click()
+  await ledger.getByText("20.0 tok/s", { exact: true }).waitFor()
+  await ledger.getByText("TTFT", { exact: true }).waitFor()
   await ledger.getByRole("button", { name: "Collapse calls" }).click()
   await tool.first().waitFor({ state: "hidden" })
   await ledger.getByRole("button", { name: "Expand calls" }).click()

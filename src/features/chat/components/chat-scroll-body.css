@@ -5,6 +5,7 @@
  * distributed third-party-notices.txt for the complete license. */
 .chat-conversation {
   container-type: inline-size;
+  container-name: chat-conversation;
 }
 
 .conversation-secondary-view {
@@ -161,4 +162,54 @@
   transform: translateY(-100%);
   pointer-events: none;
   z-index: 8;
+}
+
+.conversation-turn-rail {
+  position: absolute;
+  z-index: 2;
+  inset-inline-start: 8px;
+  top: calc((100% - var(--chat-composer-height, 136px)) / 2);
+  transform: translateY(-50%);
+  display: flex;
+  flex-direction: column;
+  width: 21px;
+  max-height: max(0px, calc(100% - var(--chat-composer-height, 136px) - 20px));
+  overflow: auto;
+  scrollbar-width: none;
+}
+.conversation-turn-mark, .conversation-turn-earlier {
+  flex: none;
+  width: 100%;
+  color: var(--muted-foreground);
+}
+.conversation-turn-earlier {
+  display: grid;
+  height: 20px;
+  place-items: center;
+}
+.conversation-turn-mark {
+  display: flex;
+  height: 12px;
+  align-items: center;
+  padding-inline: 3px;
+}
+.conversation-turn-mark::before {
+  content: "";
+  width: 9px;
+  height: 2px;
+  border-radius: 2px;
+  background: currentColor;
+  opacity: 0.32;
+}
+.conversation-turn-mark:is(:hover, :focus-visible, [aria-current])::before {
+  width: 15px;
+  opacity: 1;
+}
+.conversation-turn-mark[aria-current] {
+  color: var(--foreground);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .conversation-turn-mark::before {
+    transition: width 140ms ease, opacity 140ms ease;
+  }
 }

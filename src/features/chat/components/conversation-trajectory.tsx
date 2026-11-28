@@ -9,6 +9,8 @@ import { requestApiJson } from "@/lib/api/base-client"
 import { useApiResource } from "@/lib/app/use-api-resource"
 import { createEmptyAgentPane } from "../chat-pane-state"
 import { RunObservationContent } from "./run-observation-panel"
+import { ModelAttempts } from "./model-attempts"
+import type { ModelAttemptsByStep } from "../model/conversation-model-measurements"
 
 const emptyPane = createEmptyAgentPane()
 function FrozenSettings({token, conversation, run}:{token:string; conversation:string; run:string}) {
@@ -24,15 +26,17 @@ type Props = {
   entries: ChatEntry[]; hasOlder: boolean; loadOlder(): boolean | Promise<boolean>; loading: boolean; initialLoading: boolean
   accessToken: string | null; conversation: string | null; selectedRun?: string; inspect: boolean
   focus?: { row: string; call?: string }; selectRun(run?: string): void; returnTo(key: string): void
+  attempts: ModelAttemptsByStep
 }
 
-export function ConversationTrajectory({ entries, hasOlder, loadOlder, loading, initialLoading, accessToken, conversation, selectedRun, focus, selectRun, inspect, returnTo }: Props) {
+export function ConversationTrajectory({ entries, hasOlder, loadOlder, loading, initialLoading, accessToken, conversation, selectedRun, focus, selectRun, inspect, returnTo, attempts }: Props) {
   const { t, i18n } = useTranslation()
   const [selection, setSelection] = useState<TraceRecord | null>(null)
-  const turns = useMemo(() => trajectoryTurns(entries, n => t("workbench.trajectoryStep", { n }), status => t(`trajectory.statuses.${status}`, { defaultValue: status })), [entries, t])
+  const turns = useMemo(() => trajectoryTurns(entries, n => t("workbench.trajectoryStep", { n }), status => t(`trajectory.statuses.${status}`, { defaultValue: status }), attempts), [entries, t, attempts])
   const rows = useMemo(() => new Map(entries.map(entry => [chatEntryIdentity(entry), entry])), [entries])
   const selected = selection && rows.get(selection.row)
   const assistant = selected?.role === "assistant" ? selected : null
+  const selectedAttempts = selection?.modelStep ? attempts.get(selection.modelStep) : undefined
   const earlier = async () => { if (!hasOlder || loading) return false; return loadOlder() }
   return <section data-slot="conversation-trajectory" className="flex min-h-0 flex-1 flex-col">
     <div className="min-h-0 flex-1"><TrajectoryLedger turns={turns} language={i18n.language} accessToken={accessToken} hasOlder={hasOlder}
@@ -45,6 +49,7 @@ export function ConversationTrajectory({ entries, hasOlder, loadOlder, loading, 
         {inspect && <Button size="sm" variant="ghost" onClick={() => selectRun(selectedRun === assistant.runId ? undefined : assistant.runId!)}>{t("workbench.modelObservation")}</Button>}
       </>}
     </div>}
+    {selectedAttempts && <div className="max-h-36 shrink-0 overflow-auto border-t px-3"><ModelAttempts key={selection?.modelStep} attempts={selectedAttempts} /></div>}
     {assistant && assistant.subagentOrder.length > 0 && <div className="max-h-40 overflow-auto"><WebNodeList pane={emptyPane} accessToken={accessToken} subagentOrder={assistant.subagentOrder} subagents={assistant.subagents} /></div>}
     {inspect && selectedRun && selectedRun === assistant?.runId && accessToken && conversation && <section data-slot="trajectory-model" className="max-h-[45%] overflow-auto border-t">
       <RunObservationContent key={conversation + selectedRun} accessToken={accessToken} conversationId={conversation} runId={selectedRun} /></section>}

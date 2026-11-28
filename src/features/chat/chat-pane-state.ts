@@ -21,6 +21,7 @@ export type ToolCallStatus =
 export type ToolCallView = {
   workspaceChanges?: CommittedWorkspaceChange[]
   settlementStatus?: string
+  durationMs?: number
   operation?: { model?: { profileId: string; displayName: string }; executionIdentity?: string; status: string; replayable: boolean }
   images?: ImageReference[]
   id: string
@@ -707,6 +708,10 @@ export function buildToolView(
     const settlementStatus = toolSettlementStatus(event.metadata)
     nextTool.status = toolCallStatus(settlementStatus, getMetadataBoolean(event.metadata, "success"))
     nextTool.settlementStatus = settlementStatus || existing.settlementStatus
+    const duration = event.metadata?.duration_ms
+    if (settlementStatus !== "not_started" && typeof duration === "number" && Number.isSafeInteger(duration) && duration >= 0) {
+      nextTool.durationMs = duration
+    }
     const operation = event.metadata?.tool_operation
     if (operation && typeof operation === "object" && !Array.isArray(operation)) {
       const value = operation as Record<string, unknown>

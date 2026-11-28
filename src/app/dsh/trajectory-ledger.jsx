@@ -40,12 +40,15 @@ export function TrajectoryLedger({ turns, language, accessToken, hasOlder, loadi
   const [range, setRange] = useState(null)
   const [selection, setSelection] = useState(null)
   const [hover, setHover] = useState(null)
-  const [selectedIndex, setSelectedIndex] = useState(null)
+  const [selectedId, setSelectedId] = useState(null)
   const [searchIndex] = useState(() => new TrajectorySearchIndex())
   const appliedFocus = useRef(null)
   const mode = duration ? (actual ? "actual" : "duration") : (actual ? "time" : "sequence")
   const records = useMemo(() => turns.flatMap(turn => turn.groups.flatMap(group => group.cells)), [turns])
   const indexes = useMemo(() => new Map(records.map(cell => [cell.index, cell])), [records])
+  const selectedRecord = records.find(cell => cell.recordId === selectedId) ?? null
+  const selectedIndex = selectedRecord?.index ?? null
+  const captureSelection = useCallback(index => setSelectedId(indexes.get(index)?.recordId ?? null), [indexes])
   const turnFolds = useFolds(turns.filter(turn => turn.turn !== null && turn.groups.reduce((n, g) => n + g.cells.length, 0) > 1).map(turn => turn.anchor))
   const foldedNumbers = new Set(turns.filter(turn => turnFolds.folds.has(turn.anchor)).map(turn => turn.turn))
   const callFolds = useFolds(records.filter((cell,i) => cell.kind === "message" && records[i + 1]?.kind === "tool").map(cell => cell.recordId))
@@ -79,7 +82,7 @@ export function TrajectoryLedger({ turns, language, accessToken, hasOlder, loadi
     const target = records.find(cell => cell.row === focus.row && (!focus.call || cell.nodeId === focus.call))
     if (target) { appliedFocus.current = focus; select(target.index) }
   })
-  useEffect(() => { onSelected(indexes.get(selectedIndex) ?? null) }, [onSelected, indexes, selectedIndex])
+  useEffect(() => { onSelected(selectedRecord) }, [onSelected, selectedRecord])
   const renderSlot = useCallback((name, props) => name === "conversation.trajectory.images" && accessToken
     ? <ImageGallery images={props.images.map(ref => ref.attachment.image).filter(Boolean)} accessToken={accessToken} /> : null, [accessToken])
   return <div className={css.root} style={{ "--dsh-composer-height": "0px" }}>
@@ -93,7 +96,7 @@ export function TrajectoryLedger({ turns, language, accessToken, hasOlder, loadi
       onRecordSelect={select} onRecordFocus={index => setHover({ index })} />
     <div className={css.ledger}><TrajectoryTable t={t} turns={turns} renderSlot={renderSlot} historyLoading={initialLoading}
       olderHistoryLoading={loading} hasOlderRecords={hasOlder} onLoadOlder={loadOlder}
-      historyStartSeq={records[0]?.sourceSeq} recordSelection={selection} recordFocus={hover} onSelectedIndexChange={setSelectedIndex}
+      historyStartSeq={records[0]?.sourceSeq} recordSelection={selection} recordFocus={hover} onSelectedIndexChange={captureSelection}
       timelineFocusIndexes={rangeHits} searchMatchIndexes={hits} onClearSelection={() => setRange(null)}
       onRecordSelect={index => { if (rangeHits && !rangeHits.has(index)) setRange(null) }}
       collapsedTurns={foldedNumbers} onToggleTurn={number => { const turn = turns.find(item => item.turn === number); if (turn) turnFolds.toggle(turn.anchor) }} collapsedAssistants={callFolds.folds} onToggleAssistant={callFolds.toggle}

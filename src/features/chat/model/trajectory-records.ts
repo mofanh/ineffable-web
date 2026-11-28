@@ -3,17 +3,19 @@ import { isAgentReportInput, needsReportSource, reportSectionNodeId } from "./ag
 import type { ImageReference } from "@/lib/image-reference"
 import { chatEntryIdentity, type AssistantEntry, type ChatEntry } from "../gateway-chat-types"
 import type { ToolCallView } from "../chat-pane-state"
+import { opensConversationTurn } from "./conversation-turns"
+import { assistantStepKey, type ModelAttemptsByStep } from "./conversation-model-measurements"
 
 type SourceBlock = { type: string; content: string; callId?: string; toolName?: string; attachment?: { id: string; name: string; mimeType: string; width: number; height: number; bytes: number; image: ImageReference } }
 type RecordState = "complete" | "running" | "error" | "waiting" | "cancelled" | "not_started"
 export type TraceRecord = {
   index: number; recordId: string; row: string; callId?: string; protocolId?: string; nodeId?: string; toolName?: string
   kind: "user" | "context" | "message" | "tool" | "subtool"; text: string
-  timeSeconds: number | null; sourceSeq?: number; startedAt?: number; opensTurn?: boolean
+  timeSeconds: number | null; sourceSeq?: number; startedAt?: number; opensTurn?: boolean; modelStep?: string
   status?: { state: RecordState; label: string }
   previewMarkdown?: string; inputDetail?: string; outputDetail?: string; thinkingDetail?: string
   result?: string; resultPreviewMarkdown?: string; sourceBlocks?: SourceBlock[]; outputBlocks?: SourceBlock[]
-  assistantMetrics?: { timingRecorded: boolean; stepStartTime: number | null; firstTokenTime: null; completedTime: number | null; usageProvided: false; outputTokens: null }
+  assistantMetrics?: { timingRecorded: boolean; stepStartTime: number | null; firstTokenTime: number | null; completedTime: number | null; usageProvided: boolean; outputTokens: number | null }
   isError?: boolean
 }
 export type TraceTurn = { anchor: string; turn: number | null; groups: { title: string; cells: TraceRecord[] }[] }
@@ -55,7 +57,7 @@ function assistantBlocks(entry: AssistantEntry, recordId: string, section: Assis
   return { blocks, calls }
 }
 
-export function trajectoryTurns(entries: ChatEntry[], stepLabel: (step: number) => string, statusLabel: (status: string) => string): TraceTurn[] {
+export function trajectoryTurns(entries: ChatEntry[], stepLabel: (step: number) => string, statusLabel: (status: string) => string, attempts?: ModelAttemptsByStep): TraceTurn[] {
   const turns: TraceTurn[] = []
   let exchange: TraceTurn | undefined
   const timedRuns = new Set<string>()
@@ -69,7 +71,7 @@ export function trajectoryTurns(entries: ChatEntry[], stepLabel: (step: number) 
     if (needsReportSource(entry)) continue
     const row = chatEntryIdentity(entry)
     const report = isAgentReportInput(entry) ? entry.inputProgress.agent_report : null
-    const starts = entry.role === "user" && !report && (entry.inputProgress?.kind ?? entry.inputMode) !== "guided" && !entry.humanInputResponse
+    const starts = opensConversationTurn(entry)
     if (!exchange || starts) {
       if (starts) number++
       exchange = { anchor: row, turn: number || null, groups: [] }
@@ -100,19 +102,28 @@ export function trajectoryTurns(entries: ChatEntry[], stepLabel: (step: number) 
         const message = blocks.filter(b => b.type === "text").map(b => b.content).join("\n")
         const thought = blocks.filter(b => b.type === "reasoning").map(b => b.content).join("\n")
         const last = segment === segments.at(-1) && partIndex === lastAssistant
-        const runStatus = last ? section.runStatus ?? (section.status === "error" ? "failed" : section.status === "streaming" ? "streaming" : undefined) : undefined
+        const modelStep = assistantStepKey(segment)
+        const outcome = modelStep ? attempts?.get(modelStep)?.at(-1) : undefined
+        const runStatus = (last ? section.runStatus ?? (section.status === "error" ? "failed" : section.status === "streaming" ? "streaming" : undefined) : undefined) ?? outcome?.status
         const state = runStatus && runStates[runStatus]
         const status = runStatus && state ? { state, label: statusLabel(runStatus) } : undefined
-        const timed = !!section.runId && sections.length === 1 && segments.length === 1 && !timedRuns.has(section.runId)
+        const measurement = outcome?.metrics
+        const timed = !outcome && !!section.runId && sections.length === 1 && segments.length === 1 && !timedRuns.has(section.runId)
         if (timed) timedRuns.add(section.runId!)
-        const start = timed ? recorded(section.runStartedAt) : undefined
-        const end = timed ? recorded(section.runCompletedAt) : undefined
-        const cells: TraceRecord[] = [{ index: ++index, recordId, row, kind: "message", text: message || thought ? "" : status?.label ?? "",
+        const start = measurement?.started_at_ms ?? (timed ? recorded(section.runStartedAt) : undefined)
+        const end = measurement ? measurement.started_at_ms + measurement.elapsed_ms : timed ? recorded(section.runCompletedAt) : undefined
+        const first = measurement?.first_token_ms != null ? measurement.started_at_ms + measurement.first_token_ms : null
+        const output = outcome?.output_tokens ?? null
+        const duration = measurement?.elapsed_ms ?? (timed ? section.runDurationMs : null)
+        const cells: TraceRecord[] = [{ index: ++index, recordId, row, kind: "message", modelStep: modelStep ?? undefined,
+          text: message || thought ? "" : status?.label ?? "",
           previewMarkdown: message || thought, outputDetail: message || undefined, thinkingDetail: thought || undefined, sourceBlocks: blocks, status,
-          startedAt: start, timeSeconds: timed && section.runDurationMs != null ? section.runDurationMs / 1000 : null,
+          startedAt: start, timeSeconds: duration != null ? duration / 1000 : null,
           sourceSeq: segment.timelineSeq ?? section.timelineSeq ?? undefined, isError: state === "error",
-          ...(state === "running" || end !== undefined ? { assistantMetrics: { timingRecorded: start !== undefined, stepStartTime: start ?? null,
-            firstTokenTime: null, completedTime: state === "running" ? null : end!, usageProvided: false, outputTokens: null } } : {}) }]
+          ...(state === "running" || end !== undefined || output !== null ? { assistantMetrics: {
+            timingRecorded: start !== undefined, stepStartTime: start ?? null, firstTokenTime: first,
+            completedTime: end ?? null, usageProvided: output !== null, outputTokens: output,
+          } } : {}) }]
         for (const [callId, { tool, nodeId }] of calls) {
           const settled = !!tool.settlementStatus || ["succeeded", "failed", "cancelled"].includes(tool.status)
           const result = tool.settlementStatus ?? tool.status
@@ -121,7 +132,8 @@ export function trajectoryTurns(entries: ChatEntry[], stepLabel: (step: number) 
             callId, protocolId: tool.protocolId || tool.id, nodeId, inputDetail: tool.input, result, resultPreviewMarkdown: tool.output || undefined,
             outputDetail: settled ? tool.output : undefined, outputBlocks: [{ type: "text", content: tool.output }, ...images(tool.images)],
             status: notStarted ? { state: "not_started", label: statusLabel(result) } : undefined,
-            isError: settled && !notStarted && result !== "succeeded", timeSeconds: null })
+            isError: settled && !notStarted && result !== "succeeded",
+            timeSeconds: !notStarted && tool.durationMs != null ? tool.durationMs / 1000 : null })
         }
         exchange.groups.push({ title: segment.segmentIdentity ? stepLabel(segment.segmentIdentity.turn) : "", cells })
       }
