@@ -302,6 +302,8 @@ try {
     return row && Math.abs(row.getBoundingClientRect().top - node.getBoundingClientRect().top) < 2
   }, scrollport)
   await turn12.and(navigation.locator('button[aria-current="location"]')).waitFor()
+  await turn12.press("End")
+  assert.match(await page.locator(":focus").getAttribute("aria-label"), /Historical request 35 /)
   await scrollport.dispose()
   await trajectoryTab.click()
   await chosen.click()

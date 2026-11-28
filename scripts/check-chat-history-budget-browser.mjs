@@ -177,6 +177,7 @@ try {
       loaded = expected;
       iterations++;
       assert.ok(await page.locator("[data-chat-entry-role]").count() <= 80, `mounted entry budget at ${scenario}/${loaded}`);
+      assert.ok(await page.locator("[data-turn-mark]").count() <= 120, `mounted turn mark budget at ${scenario}/${loaded}`);
       if (iterations % 25 === 0) console.log(JSON.stringify({ progress: scenario, loaded, elapsedMs: performance.now() - expandStart }));
       if (checkpoints.includes(loaded)) {
         stats.snapshots.push(await snapshot(page, cdp, `expanded_${loaded}`));

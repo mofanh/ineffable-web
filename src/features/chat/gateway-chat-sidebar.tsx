@@ -529,9 +529,9 @@ export function GatewayChatSidebar({
   const openTrajectory = React.useCallback((id: string, focus?: TrajectoryFocus) => {
     selectView(id, "trajectory", focus)
   }, [selectView])
-  const openDialogue = () => {
+  const openDialogue = React.useCallback(() => {
     if (currentConversationId) selectView(currentConversationId, "chat")
-  }
+  }, [currentConversationId, selectView])
   const [childView,setChildView]=React.useState<{conversation:string;agent:string}|null>(null)
   React.useEffect(()=>{
     const show = (event: Event) => {
@@ -1680,7 +1680,7 @@ export function GatewayChatSidebar({
     }
   }, [])
 
-  const returnToChatRow = (key: string) => {
+  const returnToChatRow = React.useCallback((key: string) => {
     if (!currentConversationId || currentConversationIdRef.current !== currentConversationId) return
     pendingScrollRestoreRef.current = null
     const viewport = scrollViewportRef.current
@@ -1691,7 +1691,7 @@ export function GatewayChatSidebar({
       pendingJump.current = { conversation: currentConversationId, key, selection: getConversationSelectionIdentity() }
       openDialogue()
     }
-  }
+  }, [currentConversationId, getConversationSelectionIdentity, handleViewportScrollIntent, openDialogue, readingDialogue])
 
   React.useLayoutEffect(() => {
     const viewport = scrollViewportRef.current

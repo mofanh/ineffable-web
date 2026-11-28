@@ -174,8 +174,13 @@
   flex-direction: column;
   width: 21px;
   max-height: max(0px, calc(100% - var(--chat-composer-height, 136px) - 20px));
+  overflow: hidden;
+}
+.conversation-turn-marks {
+  min-height: 0;
   overflow: auto;
   scrollbar-width: none;
+  overscroll-behavior: contain;
 }
 .conversation-turn-mark, .conversation-turn-earlier {
   flex: none;
@@ -188,6 +193,8 @@
   place-items: center;
 }
 .conversation-turn-mark {
+  position: absolute;
+  inset-inline-start: 0;
   display: flex;
   height: 12px;
   align-items: center;
