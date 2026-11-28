@@ -1070,6 +1070,7 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
   }, [object, accessToken, captureScope, reportActionError, t])
 
   React.useEffect(() => {
+    if (!objectId) return
     if (!readable || !workspaceId || !access) {
       setHeaderContent(null)
       return
@@ -1228,18 +1229,10 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
     <Button variant="ghost" onClick={() => void loadContent(true)}>{t("common.retry")}</Button>
   </div>
   if (!objectId) {
-    return (
-      <section className="space-y-4 px-4 py-6 sm:px-8">
-        {directoryParams.has("path") || directoryParams.has("cursor") ? (
-          <WorkspaceDirectory workspaceId={workspaceId} directoryParams={directoryParams} notice={!canWrite && <Notice>{t(access.workspace.status === "archived" ? "workspaceLifecycle.readOnly" : "interaction.readOnly")}</Notice>} />
-        ) : (
-          <>
-            {!canWrite && <Notice>{t(access.workspace.status === "archived" ? "workspaceLifecycle.readOnly" : "interaction.readOnly")}</Notice>}
-            <WorkspaceFilesNavigator key={workspaceId} workspace={access.workspace} canWrite={canWrite} />
-          </>
-        )}
-      </section>
-    )
+    const notice = canWrite ? null : <Notice>{t(access.workspace.status === "archived" ? "workspaceLifecycle.readOnly" : "interaction.readOnly")}</Notice>
+    return directoryParams.has("path") || directoryParams.has("cursor")
+      ? <WorkspaceDirectory workspaceId={workspaceId} directoryParams={directoryParams} notice={notice} breadcrumbs={breadcrumbParts} />
+      : <WorkspaceFilesNavigator key={workspaceId} workspace={access.workspace} canWrite={canWrite} notice={notice} breadcrumbs={breadcrumbParts} />
   }
 
   return (

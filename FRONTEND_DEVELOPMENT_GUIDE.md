@@ -382,4 +382,6 @@ Dockerfile.workbench 的 web 与 host 两个构建目标分别部署为 Web 和 
 
 若要验收 Sandbox 的聊天交付卡，在测试环境绑定已注册的 daemon，通过会话将同一机器文件发布两次。第二次使用首次提交的 `expected_version_id`，每次按实际调用完成审批。将发生覆盖的会话 ID 设为 `WORKBENCH_SMOKE_PUBLICATION_CONVERSATION`。脚本从左栏打开该会话，用卡片分别访问前版和提交版，再与 Gateway 返回的对应原件逐字节比对。图片另核对实际渲染的预览像素。
 
-DSH 的 Files 入口按已登录用户列出可浏览的线上空间和 Sandbox 环境。机器目录和文本读取复用 Gateway 执行句柄；继续观察使用原句柄。会话内的文件身份区分来源、对象和版本。右栏使用锁定的 DSH DockSurface 和 FloatLayer，正式标签布局按用户及会话保存，新草稿留在内存。运行 `npm run build:workbench` 后用 `npm run check:dsh-resource-dock` 检查浏览器切换和刷新。
+「开始 → 工作区文件」进入右栏文件来源页。线上空间列出当前用户的个人和团队空间，机器目录按所选范围显示 Sandbox 环境。当前会话登记的工作目录随所属环境显示，可以直接进入。目录里采用紧凑行和文件类型图标，路径、刷新及空间的创建和管理操作在顶栏。文件打开为同一会话的独立预览标签，原目录可继续访问。
+
+机器目录和文本读取复用 Gateway 执行句柄，继续观察使用原句柄。会话内的文件身份区分来源、对象和版本。右栏使用锁定的 DSH DockSurface 和 FloatLayer，正式标签布局按用户及会话保存，新草稿留在内存。运行 `npm run build:workbench` 后用 `npm run check:dsh-resource-dock` 检查来源、目录切换和文件预览，使用 `npm run check:workspace-navigation` 检查空间目录的刷新、写操作和访问限制。

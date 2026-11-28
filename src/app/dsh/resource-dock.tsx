@@ -16,7 +16,7 @@ import { RouteLoading } from "@/components/app/route-loading"
 import { FileLocations, MachineFiles } from "@/features/workspace/components/workbench-files"
 import { PinnedWorkspaceDocumentView } from "@/features/workspace/components/pinned-workspace-document"
 import { targetOf } from "./resource-address"
-import { CompassGlyph, PathLabel } from "./document-primitives.js"
+import { CompassGlyph, FileTypeIcon, PathLabel } from "./document-primitives.js"
 import type { ResourceAnchor, ResourceNavigation } from "./use-resource-navigation"
 import type { BreadcrumbEntry } from "@/routes/navigation"
 import { ResourceGuide } from "./resource-guide"
@@ -151,10 +151,11 @@ function DocumentPane({ tab, scope, navigationAnchor, consumeAnchor, registerRea
   else if (pinned) body = <PinnedWorkspaceDocumentView file={pinned} />
   else body = <LiveDocument tabId={tab.id} workspaceId={target.workspace} objectId={target.kind === "document" ? target.object : undefined} directoryParams={directory} />
   return <div className="flex h-full min-h-0 min-w-0 flex-col">
-    {(headerContent || target.kind === "workspace" || target.kind === "document" || target.kind === "machine") && <header data-resource-pathbar className="flex min-h-[38px] shrink-0 flex-wrap items-center gap-x-2 border-b px-2">
-      <OpenResource className="shrink-0 rounded px-1 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground" target={{ kind: "locations" }}>{t("workbench.files")}</OpenResource>
+    {(headerContent || target.kind === "locations" || target.kind === "workspace" || target.kind === "document" || target.kind === "machine") && <header data-resource-pathbar className="flex min-h-[38px] shrink-0 flex-wrap items-center gap-x-2 border-b px-2">
+      {target.kind !== "locations" && <OpenResource className="shrink-0 rounded px-1 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground" target={{ kind: "locations" }}>{t("workbench.files")}</OpenResource>}
       <nav className="flex min-w-0 flex-1 basis-28 items-center gap-1" aria-label={t("workbench.files")}>
-        {headerContent?.leading ?? (headerContent?.breadcrumbs && <ResourceBreadcrumbs crumbs={headerContent.breadcrumbs} />)}
+        {target.kind === "locations" ? <PathLabel path={t("fileBrowser.locations")} className="pl-2" />
+          : headerContent?.leading ?? (headerContent?.breadcrumbs && <ResourceBreadcrumbs crumbs={headerContent.breadcrumbs} />)}
       </nav>
       {headerContent?.trailing}
     </header>}
@@ -232,6 +233,10 @@ export function ResourceDock({ navigation, chrome }: { navigation: ResourceNavig
     if (tab.kind === "guide") return <>
       <CompassGlyph className="shrink-0 text-muted-foreground" />
       {t("resourceGuide.start")}
+    </>
+    if (tab.kind === "files") return <>
+      <FileTypeIcon kind="folder" size={16} className="shrink-0" aria-hidden="true" />
+      {tab.title}
     </>
     const target = targetOf(tab.contentId)
     if (target.kind === "document" && tab.title === t("workbench.files")) return <span title={tab.contentId}>{target.object.slice(0, 8)}{target.version && " · " + target.version.slice(0, 6)}</span>

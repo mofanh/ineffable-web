@@ -1,4 +1,5 @@
 import { DockActions } from "@/app/dsh/resource-actions"
+import { useAppHeader } from "@/app/shell/app-header-context"
 import { useWorkspaceLifecycle } from "../hooks/use-workspace-lifecycle"
 import { useActionScope } from "@/lib/app/use-action-scope"
 import { referenceMarkdown } from "@/lib/workspace-file-reference"
@@ -13,22 +14,13 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import {
-  SidebarGroup,
-  SidebarGroupContent,
-  SidebarGroupLabel,
-  SidebarMenu,
-  SidebarMenuAction,
-  SidebarMenuButton,
-  SidebarMenuItem,
-} from "@/components/ui/sidebar"
 import { useWorkspaceAccess } from "@/features/workspace/hooks/use-workspace-access"
-import { Link, useLocation, useNavigate } from "react-router-dom"
+import { Link, useLocation } from "react-router-dom"
 import { useTranslation } from "react-i18next"
 import {
   useAuthSession,
-  useWorkspaceSession,
 } from "@/features/auth/app-session"
+import type { BreadcrumbEntry } from "@/routes/navigation"
 import {
   createWorkspaceFile,
   createWorkspaceFolder,
@@ -60,13 +52,9 @@ import { normalizeAppError } from "@/lib/app/api-errors"
 import { confirm } from "@/lib/app/confirm"
 import { notify } from "@/lib/app/notifications"
 import {
-  ChevronDownIcon,
-  ChevronRightIcon,
   CopyIcon,
   DownloadIcon,
-  FileCodeIcon,
   FilePlusIcon,
-  FileTextIcon,
   FolderInputIcon,
   FolderPlusIcon,
   LinkIcon,
@@ -77,30 +65,8 @@ import {
   UserPlusIcon,
   UsersIcon,
 } from "lucide-react"
-
-function EntryIcon({ item }: { item: SidebarEntry }) {
-  if (item.accent === "team") {
-    return (
-      <span className="flex size-5 items-center justify-center rounded-md bg-indigo-500 text-xs font-medium text-white">
-        T
-      </span>
-    )
-  }
-
-  if (item.kind === "folder") {
-    return item.expanded ? (
-      <ChevronDownIcon className="text-sidebar-foreground/60" />
-    ) : (
-      <ChevronRightIcon className="text-sidebar-foreground/60" />
-    )
-  }
-
-  if (item.kind === "html") {
-    return <FileCodeIcon className="text-orange-500" />
-  }
-
-  return <FileTextIcon className="text-sky-500" />
-}
+import { FileBrowserMessage, FileEntryIcon, FileRefreshButton } from "./file-browser-ui"
+import styles from "./file-browser.module.css"
 
 type WorkspaceObjectAction =
   | "open-folder"
@@ -112,18 +78,6 @@ type WorkspaceObjectAction =
   | "move"
   | "export"
   | "delete"
-
-type SpaceSectionAction =
-  | "create-team"
-  | "invite-members"
-  | "manage-members"
-  | "rename"
-  | "export"
-  | "delete"
-
-type TeamWorkspaceAction =
-  | "invite-members"
-  | "manage-members"
 
 function WorkspaceObjectMenu({
   item,
@@ -140,17 +94,15 @@ function WorkspaceObjectMenu({
   return (
     <DropdownMenu open={open} onOpenChange={setOpen}>
       <DropdownMenuTrigger asChild>
-        <SidebarMenuAction
-          showOnHover
+        <button
+          type="button"
+          className={styles.toolbarButton + " " + styles.rowTool}
           aria-label={t("sidebar.actions.itemActions", { name: item.title })}
-          onClick={(event) => {
-            event.stopPropagation()
-          }}
         >
-          <MoreHorizontalIcon />
-        </SidebarMenuAction>
+          <MoreHorizontalIcon size={16} aria-hidden="true" />
+        </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent side="right" align="start" className="w-56">
+      <DropdownMenuContent align="end" className="w-56">
         {item.object?.kind === "folder" && <DropdownMenuItem onClick={() => onAction("open-folder", item)}>{t("workspace.actions.openFolder")}</DropdownMenuItem>}
         {item.object?.kind === "file" && <DropdownMenuItem disabled={!item.object.current_version_id} onClick={() => onAction("copy-reference", item)}>
           <LinkIcon /><span>{t("fileReferences.copy")}</span>
@@ -208,94 +160,74 @@ function WorkspaceObjectMenu({
   )
 }
 
-function TeamWorkspaceMenu({
-  item,
-  onAction,
-}: {
-  item: SidebarEntry
-  onAction: (action: TeamWorkspaceAction, item: SidebarEntry) => void
-}) {
+function TeamWorkspaceMenu({ workspace }: { workspace: Workspace }) {
   const { t } = useTranslation()
   const [open, setOpen] = React.useState(false)
   const { run, pending } = useWorkspaceLifecycle()
-  const resource = useWorkspaceAccess(item.workspaceId, open)
+  const resource = useWorkspaceAccess(workspace.id, open)
   const access = resource.access
   const lastOwner = access?.last_owner
-
+  const membersPath = `/team-spaces/${workspace.id}/members`
 
   return (
     <DropdownMenu open={open} onOpenChange={setOpen}>
       <DropdownMenuTrigger asChild>
-        <SidebarMenuAction
-          showOnHover
-          aria-label={t("sidebar.actions.itemActions", { name: item.title })}
-          onClick={(event) => {
-            event.stopPropagation()
-          }}
-        >
-          <MoreHorizontalIcon />
-        </SidebarMenuAction>
+        <button type="button" className={styles.toolbarButton}
+          aria-label={t("sidebar.actions.itemActions", { name: workspace.name })}>
+          <MoreHorizontalIcon size={16} aria-hidden="true" />
+        </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent side="right" align="start" className="w-56">
-        <DropdownMenuSeparator />
-        {access?.can_manage_members && <DropdownMenuItem onClick={() => onAction("invite-members", item)}>
-          <UserPlusIcon />
-          <span>{t("sidebar.actions.inviteMembers")}</span>
+      <DropdownMenuContent align="end" className="w-56">
+        {access?.can_manage_members && <DropdownMenuItem asChild>
+          <Link to={membersPath}><UserPlusIcon />{t("sidebar.actions.inviteMembers")}</Link>
         </DropdownMenuItem>}
-        <DropdownMenuItem onClick={() => onAction("manage-members", item)}>
-          <UsersIcon />
-          <span>{t("sidebar.actions.manageMembers")}</span>
+        <DropdownMenuItem asChild>
+          <Link to={membersPath}><UsersIcon />{t("sidebar.actions.manageMembers")}</Link>
         </DropdownMenuItem>
         <DropdownMenuSeparator />
         {resource.error && <DropdownMenuItem onSelect={event => { event.preventDefault(); void resource.reload() }}>{t("common.retry")}</DropdownMenuItem>}
-        {access?.can_archive && <DropdownMenuItem disabled={pending} onClick={() => void run(item.workspaceId!, item.title, "archive")}><Trash2Icon /><span>{t("workspaceLifecycle.archive")}</span></DropdownMenuItem>}
-        <DropdownMenuItem disabled={pending || !access?.can_leave} title={lastOwner ? t("workspaceLifecycle.lastOwner") : undefined} onClick={() => void run(item.workspaceId!, item.title, "leave")}><span>{lastOwner ? t("workspaceLifecycle.transferFirst") : t("workspaceLifecycle.leave")}</span></DropdownMenuItem>
+        {access?.can_archive && <DropdownMenuItem disabled={pending} onClick={() => void run(workspace.id, workspace.name, "archive")}><Trash2Icon /><span>{t("workspaceLifecycle.archive")}</span></DropdownMenuItem>}
+        <DropdownMenuItem disabled={pending || !access?.can_leave} title={lastOwner ? t("workspaceLifecycle.lastOwner") : undefined} onClick={() => void run(workspace.id, workspace.name, "leave")}><span>{lastOwner ? t("workspaceLifecycle.transferFirst") : t("workspaceLifecycle.leave")}</span></DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   )
 }
 
-function SidebarEntryButton({
+function WorkspaceTreeRow({
   item,
   selectedEntryId,
   onSelectEntry,
   onOpenEntry,
   onAction,
-  onTeamAction,
 }: {
   item: SidebarEntry
   selectedEntryId: string
   onSelectEntry: (entryId: string) => void
   onOpenEntry: (item: SidebarEntry) => void
   onAction: (action: WorkspaceObjectAction, item: SidebarEntry) => void
-  onTeamAction?: (action: TeamWorkspaceAction, item: SidebarEntry) => void
 }) {
   const { t } = useTranslation()
-  const depthClass =
-    item.depth === 2 ? "pl-12" : item.depth === 1 ? "pl-7" : undefined
+  const directory = item.kind === "folder"
 
   return (
     <ContextMenu><ContextMenuTrigger asChild disabled={item.object?.kind !== "file"}>
-    <SidebarMenuItem>
-      <SidebarMenuButton
+    <li className={styles.row} data-selected={selectedEntryId === item.id || undefined}>
+      <button
         type="button"
-        isActive={selectedEntryId === item.id}
-        tooltip={item.title}
-        className={depthClass}
+        aria-expanded={directory ? item.expanded : undefined}
+        title={item.more ? undefined : item.title}
+        className={styles.action + " " + styles.treeAction}
+        style={{ "--file-depth": item.depth ?? 0 } as React.CSSProperties}
         onClick={() => {
           onSelectEntry(item.id)
           onOpenEntry(item)
         }}
       >
-        <EntryIcon item={item} />
-        <span>{item.more ? t("common.loadMore") : item.title}</span>
-      </SidebarMenuButton>
-      {item.isWorkspaceRoot && item.accent === "team" && onTeamAction ? (
-        <TeamWorkspaceMenu item={item} onAction={onTeamAction} />
-      ) : item.workspaceId && !item.more ? (
-        <WorkspaceObjectMenu item={item} onAction={onAction} />
-      ) : null}
-    </SidebarMenuItem></ContextMenuTrigger>
+        {!item.more && <FileEntryIcon name={item.title} directory={directory} expanded={item.expanded} />}
+        <span className={styles.name}>{item.more ? t("common.loadMore") : item.title}</span>
+      </button>
+      {item.workspaceId && !item.more && <WorkspaceObjectMenu item={item} onAction={onAction} />}
+    </li></ContextMenuTrigger>
     {item.object?.kind === "file" && <ContextMenuContent>
       <ContextMenuItem disabled={!item.object.current_version_id} onSelect={() => onAction("copy-reference", item)}>{t("fileReferences.copy")}</ContextMenuItem>
     </ContextMenuContent>}
@@ -303,120 +235,20 @@ function SidebarEntryButton({
   )
 }
 
-function SpaceSection({
-  title,
-  entries,
-  emptyLabel,
-  isLoading,
-  error,
-  canCreate,
-  actionMenu,
-  createMode = "object",
-  selectedEntryId,
-  onSelectEntry,
-  onOpenEntry,
-  onCreate,
-  onCreateTeam,
-  onAction,
-  onTeamAction,
-}: {
-  title: string
-  entries: SidebarEntry[]
-  emptyLabel?: string | null
-  isLoading?: boolean
-  error?: string | null
-  canCreate?: boolean
-  actionMenu?: React.ReactNode
-  createMode?: "object" | "team"
-  selectedEntryId: string
-  onSelectEntry: (entryId: string) => void
-  onOpenEntry: (item: SidebarEntry) => void
-  onCreate: (kind: "file" | "folder") => void
-  onCreateTeam?: () => void
-  onAction: (action: WorkspaceObjectAction, item: SidebarEntry) => void
-  onTeamAction?: (action: TeamWorkspaceAction, item: SidebarEntry) => void
+export function WorkspaceFilesNavigator({ workspace, canWrite, breadcrumbs, notice }: {
+  workspace: Workspace
+  canWrite: boolean
+  breadcrumbs: BreadcrumbEntry[]
+  notice?: React.ReactNode
 }) {
   const { t } = useTranslation()
-
-  return (
-    <SidebarGroup className="gap-1.5 py-2">
-      <div className="flex h-8 items-center gap-1 px-2">
-        <SidebarGroupLabel className="h-auto min-w-0 flex-1 px-0 py-1 text-xs font-semibold tracking-normal text-sidebar-foreground/55">
-          {createMode === "team" ? <Link to="/team-spaces" className="hover:text-sidebar-foreground">{title}</Link> : title}
-        </SidebarGroupLabel>
-        {actionMenu}
-        {canCreate && createMode === "team" ? (
-          <button
-            type="button"
-            aria-label={t("sidebar.sections.create", { section: title })}
-            className="flex size-5 items-center justify-center rounded-md text-sidebar-foreground/65 outline-hidden transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring"
-            onClick={onCreateTeam}
-          >
-            <PlusIcon className="size-4" />
-          </button>
-        ) : canCreate ? (
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <button
-                type="button"
-                aria-label={t("sidebar.sections.createInside", { section: title })}
-                className="flex size-5 items-center justify-center rounded-md text-sidebar-foreground/65 outline-hidden transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring"
-              >
-                <PlusIcon className="size-4" />
-              </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent side="right" align="start">
-              <DropdownMenuItem onClick={() => onCreate("file")}>
-                <FilePlusIcon />
-                <span>{t("sidebar.actions.newFile")}</span>
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => onCreate("folder")}>
-                <FolderPlusIcon />
-                <span>{t("sidebar.actions.newFolder")}</span>
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        ) : null}
-      </div>
-      <SidebarGroupContent>
-        <SidebarMenu className="gap-1">
-          {entries.length ? (
-            entries.map((item) => (
-              <SidebarEntryButton
-                key={item.id}
-                item={item}
-                selectedEntryId={selectedEntryId}
-                onSelectEntry={onSelectEntry}
-                onOpenEntry={onOpenEntry}
-                onAction={onAction}
-                onTeamAction={onTeamAction}
-              />
-            ))
-          ) : isLoading || error || emptyLabel !== null ? (
-            <SidebarMenuItem>
-              <div className="mx-2 rounded-lg border border-dashed border-sidebar-border px-3 py-3 text-xs leading-5 text-sidebar-foreground/45">
-                {isLoading
-                  ? t("sidebar.sections.loading")
-                  : error || emptyLabel || t("sidebar.sections.empty")}
-              </div>
-            </SidebarMenuItem>
-          ) : null}
-        </SidebarMenu>
-      </SidebarGroupContent>
-    </SidebarGroup>
-  )
-}
-
-export function WorkspaceFilesNavigator({ workspace, canWrite }: { workspace: Workspace; canWrite: boolean }) {
-  const { t } = useTranslation()
   const { accessToken, currentSessionId, currentUser } = useAuthSession()
-  const { currentWorkspace } = useWorkspaceSession()
+  const { setHeaderContent } = useAppHeader()
   // The route's authorized access result also covers archived/deep-linked roots
   // absent from the active-workspace navigation snapshot.
   const workspaces = React.useMemo(() => [workspace], [workspace])
   const location = useLocation()
   const openResource = React.useContext(DockActions)?.openResource
-  const navigate = useNavigate()
   const captureActionScope = useActionScope(`${currentSessionId}:${location.key}`)
   const [selectedEntryId, setSelectedEntryId] = React.useState("")
   const [workspaceTrees, setWorkspaceTrees] = React.useState<WorkspaceTreeMap>({})
@@ -429,7 +261,7 @@ export function WorkspaceFilesNavigator({ workspace, canWrite }: { workspace: Wo
   const [collapsedEntryIds, setCollapsedEntryIds] = React.useState<Set<string>>(
     () => new Set()
   )
-  const [isTreeLoading, setIsTreeLoading] = React.useState(false)
+  const [isTreeLoading, setIsTreeLoading] = React.useState(true)
   const [treeError, setTreeError] = React.useState<string | null>(null)
   const reportActionError = React.useCallback(
     (caught: unknown, fallbackMessage: string, title: string) => {
@@ -541,81 +373,10 @@ export function WorkspaceFilesNavigator({ workspace, canWrite }: { workspace: Wo
     }
   }, [refreshWorkspaceTrees, workspaces])
 
-  const teamWorkspaces = React.useMemo(
-    () => workspaces.filter((workspace) => getWorkspaceType(workspace) === "team"),
-    [workspaces]
-  )
-
-  const personalWorkspaces = React.useMemo(() => {
-    const personal = workspaces.filter(
-      (workspace) =>
-        getWorkspaceType(workspace) === "personal" &&
-        (!currentUser?.id || workspace.owner_user_id === currentUser.id)
-    )
-
-    if (personal.length) {
-      return personal
-    }
-
-    return workspaces.filter((workspace) => getWorkspaceType(workspace) !== "team")
-  }, [currentUser?.id, workspaces])
-
-  const teamSpaceEntries = React.useMemo(
-    () =>
-      teamWorkspaces.flatMap((workspace) =>
-        buildWorkspaceEntries(workspace, workspaceTrees[workspace.id] ?? [], {
-          includeRoot: true,
-          rootAccent: "team",
-          collapsedEntryIds,
-          pages: directoryPages[workspace.id],
-        })
-      ),
-    [collapsedEntryIds, directoryPages, teamWorkspaces, workspaceTrees]
-  )
-
-  const personalSpaceEntries = React.useMemo(
-    () =>
-      personalWorkspaces.flatMap((workspace) =>
-        buildWorkspaceEntries(workspace, workspaceTrees[workspace.id] ?? [], {
-          includeRoot: personalWorkspaces.length > 1,
-          collapsedEntryIds,
-          pages: directoryPages[workspace.id],
-        })
-      ),
-    [collapsedEntryIds, directoryPages, personalWorkspaces, workspaceTrees]
-  )
-
-  const getSectionWorkspace = React.useCallback(
-    (sectionWorkspaces: Workspace[]) => {
-      if (!sectionWorkspaces.length) {
-        notify.warning({ title: t("workspace.sidebarFeedback.noWorkspace") })
-        return null
-      }
-
-      if (sectionWorkspaces.length === 1) {
-        return sectionWorkspaces[0]
-      }
-
-      const input = window.prompt(
-        t("workspace.sidebarFeedback.chooseWorkspace", {
-          names: sectionWorkspaces.map((workspace) => workspace.name).join("\n"),
-        }),
-        sectionWorkspaces[0].name
-      )
-      if (!input) {
-        return null
-      }
-
-      return (
-        sectionWorkspaces.find(
-          (workspace) =>
-            workspace.name.toLowerCase() === input.trim().toLowerCase() ||
-            workspace.slug.toLowerCase() === input.trim().toLowerCase()
-        ) ?? null
-      )
-    },
-    [t]
-  )
+  const entries = React.useMemo(() => buildWorkspaceEntries(workspace, workspaceTrees[workspace.id] ?? [], {
+    collapsedEntryIds,
+    pages: directoryPages[workspace.id],
+  }), [collapsedEntryIds, directoryPages, workspace, workspaceTrees])
 
   const createObject = React.useCallback(
     async ({
@@ -958,42 +719,6 @@ export function WorkspaceFilesNavigator({ workspace, canWrite }: { workspace: Wo
     ]
   )
 
-  const handleTeamSpaceAction = React.useCallback(
-    (action: SpaceSectionAction, workspaceId?: string) => {
-      let selectedTeam = workspaceId
-        ? teamWorkspaces.find((workspace) => workspace.id === workspaceId)
-        : undefined
-      if (!selectedTeam && currentWorkspace && getWorkspaceType(currentWorkspace) === "team") {
-        selectedTeam = currentWorkspace
-      }
-      selectedTeam ??= teamWorkspaces[0]
-
-      if (action === "create-team") {
-        navigate("/team-spaces/new")
-        return
-      }
-
-      if (action === "invite-members" || action === "manage-members") {
-        if (!selectedTeam) {
-          navigate("/team-spaces/new")
-          return
-        }
-        navigate(`/team-spaces/${selectedTeam.id}/members`)
-        return
-      }
-
-      notify.info({ title: t("workspace.sidebarFeedback.unavailable") })
-    },
-    [currentWorkspace, navigate, t, teamWorkspaces]
-  )
-
-  const handleTeamWorkspaceAction = React.useCallback(
-    (action: TeamWorkspaceAction, item: SidebarEntry) => {
-      handleTeamSpaceAction(action, item.workspaceId)
-    },
-    [handleTeamSpaceAction]
-  )
-
   const loadDirectory = React.useCallback(async (workspaceId: string, path: string, parentId: string | null, cursor?: string) => {
     if (!accessToken) return
     const isCurrent = captureActionScope()
@@ -1045,20 +770,47 @@ export function WorkspaceFilesNavigator({ workspace, canWrite }: { workspace: Wo
     [openResource, collapsedEntryIds, loadDirectory, workspaceTrees]
   )
 
-  return <div data-slot="workspace-files-navigation" className="min-w-0 py-2">
-    <SpaceSection
-      title={workspaces[0]?.name ?? ""}
-      entries={teamWorkspaces.length ? teamSpaceEntries : personalSpaceEntries}
-      emptyLabel={t("sidebar.sections.emptyPersonal")}
-      isLoading={isTreeLoading}
-      error={treeError}
-      canCreate={canWrite}
-      selectedEntryId={selectedEntryId}
-      onSelectEntry={setSelectedEntryId}
-      onOpenEntry={openEntry}
-      onCreate={kind => { const workspace = getSectionWorkspace(workspaces); if (workspace) void createObject({ workspace, kind }) }}
-      onAction={handleObjectAction}
-      onTeamAction={handleTeamWorkspaceAction}
-    />
+  React.useLayoutEffect(() => {
+    const createLabel = t("sidebar.sections.createInside", { section: workspace.name })
+    setHeaderContent({
+      breadcrumbs,
+      trailing: <div className="flex items-center gap-1">
+        <FileRefreshButton onRefresh={() => void refreshWorkspaceTrees()} disabled={isTreeLoading} />
+        {canWrite && <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button type="button" className={styles.toolbarButton} aria-label={createLabel} title={createLabel}>
+              <PlusIcon size={16} aria-hidden="true" />
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem onSelect={() => void createObject({ workspace, kind: "file" })}>
+              <FilePlusIcon />{t("sidebar.actions.newFile")}
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => void createObject({ workspace, kind: "folder" })}>
+              <FolderPlusIcon />{t("sidebar.actions.newFolder")}
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>}
+        {getWorkspaceType(workspace) === "team" && <TeamWorkspaceMenu workspace={workspace} />}
+      </div>,
+    })
+    return () => setHeaderContent(null)
+  }, [breadcrumbs, canWrite, createObject, isTreeLoading, refreshWorkspaceTrees, setHeaderContent, t, workspace])
+
+  return <div data-slot="workspace-files-navigation" className={styles.browser}>
+    {notice}
+    {isTreeLoading && <FileBrowserMessage>{t("common.loading")}</FileBrowserMessage>}
+    {treeError && <FileBrowserMessage error onRetry={() => void refreshWorkspaceTrees()}>{treeError}</FileBrowserMessage>}
+    {!isTreeLoading && !treeError && entries.length === 0 && <FileBrowserMessage>{t("interaction.emptyDirectory")}</FileBrowserMessage>}
+    <ul className={styles.list} aria-busy={isTreeLoading}>
+      {entries.map(item => <WorkspaceTreeRow
+        key={item.id}
+        item={item}
+        selectedEntryId={selectedEntryId}
+        onSelectEntry={setSelectedEntryId}
+        onOpenEntry={openEntry}
+        onAction={handleObjectAction}
+      />)}
+    </ul>
   </div>
 }

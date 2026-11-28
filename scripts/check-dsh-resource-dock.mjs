@@ -13,8 +13,20 @@ try {
   const page = await browser.newPage({ viewport: { width: 1600, height: 900 } })
   const fixture = await installShellFixture(page, false)
   const ids = ["a0000000-0000-4000-8000-000000000001", "b0000000-0000-4000-8000-000000000002"]
-  const conversations = ids.map((id, i) => ({ id, title: "Resource owner " + (i ? "B" : "A"), updated_at: "2026-11-23T00:00:00Z" }))
-  await page.route("**/gateway/v1/conversations/list*", route => route.fulfill({ json: { conversations } }))
+  const environment = "50000000-0000-4000-8000-000000000001"
+  const workingDirectory = {
+    id: "70000000-0000-4000-8000-000000000001",
+    title: "Repository",
+    environment_id: environment,
+    path: "projects/repo",
+  }
+  const conversations = ids.map((id, i) => ({
+    id, title: "Resource owner " + (i ? "B" : "A"), updated_at: "2026-11-23T00:00:00Z",
+    working_directory_id: i ? null : workingDirectory.id,
+  }))
+  await page.route("**/gateway/v1/conversations/list*", route => route.fulfill({
+    json: { conversations, working_directories: [workingDirectory] },
+  }))
   await page.route("**/gateway/v1/conversations/get?*", route => route.fulfill({ json: conversations.find(row => route.request().url().includes(row.id)) }))
   await page.route("**/gateway/v1/conversations/messages?*", route => route.fulfill({ json: { messages: [], next_seq: 0, page: { has_older: false } } }))
   await page.route("**/gateway/v1/conversations/events?*", route => route.fulfill({ json: { events: [], next_seq: 0 } }))
@@ -23,7 +35,6 @@ try {
   await page.route("**/gateway/v1/plugins/agent-evolution?*", route => route.fulfill({ json: { eligible: false, iteration_requested: false, candidates: [] } }))
   await page.route("**/workbench/v1/session/history*", route => route.fulfill({ json: { messages: [], display_entries: [], has_more: false } }))
   await page.route("**/workbench/v1/session/follow*", route => route.fulfill({ json: { messages: [], has_more: false, timeline: [], conversation: conversations[0] } }))
-  const environment = "50000000-0000-4000-8000-000000000001"
   const otherEnvironment = "50000000-0000-4000-8000-000000000002"
   const terminalId = "60000000-0000-4000-8000-000000000001"
   await page.route("**/gateway/v1/sandbox/environments*", route => route.fulfill({ json: {
@@ -34,7 +45,7 @@ try {
     environments: [
       { provider_id: "p", environment_id: environment, environment_type: "local", status: "ready" },
       { provider_id: "p-team", environment_id: otherEnvironment, workspace_id: team, environment_type: "local", status: "ready" },
-    ],
+    ].filter(env => !new URL(route.request().url()).searchParams.has("workspace_id") || env.workspace_id === team),
   } }))
   const launches = []
   let holdLaunch = false
@@ -74,6 +85,7 @@ try {
   })
   let reads = 0
   const handles = new Map()
+  const machineFile = "/test/projects/repo/notes/report.md"
   await page.route("**/gateway/v1/sandbox/execution-requests/file", async route => {
     const { operation } = route.request().postDataJSON()
     const id = "s-" + ++reads
@@ -83,13 +95,19 @@ try {
   await page.route("**/gateway/v1/sandbox/execution-sessions/s-*", route => {
     const id = route.request().url().split("/").pop()
     const op = handles.get(id)
-    const result = op.operation === "list_dir" ? { kind: "list_dir", entries: [{ name: "report.md", path: "/test/report.md", is_dir: false, size_bytes: 12 }] } : { kind: "read_file", content: "Machine content", metadata: { truncated: false } }
+    const result = op.operation === "list_dir"
+      ? { kind: "list_dir", entries: op.path === workingDirectory.path
+        ? [{ name: "notes", path: "/test/projects/repo/notes", is_dir: true, size_bytes: 0 }]
+        : [{ name: "report.md", path: machineFile, is_dir: false, size_bytes: 12 }] }
+      : { kind: "read_file", content: "Machine content", metadata: { truncated: false } }
     return route.fulfill({ json: { execution_session_id: id, environment_id: environment, status: "completed", metadata_json: { result } } })
   })
   await page.goto(server.resolvedUrls.local[0] + "chat")
   const openByText = text => page.getByText(text, { exact: true }).first().click()
   const opener = page.locator('[data-slot="workbench-conversation-header"]').getByRole("button", { name: "Resources", exact: true })
   const dock = page.locator('[data-slot="resource-dock"]')
+  const locations = dock.locator("[data-file-locations]")
+  const pathbar = dock.locator("[data-resource-pathbar]")
   const guide = dock.locator("[data-sidebar-right-guide]")
   const strip = page.locator("[data-dockkit-strip]")
   const startTab = dock.getByRole("tab", { name: /^Start(?: Close tab)?$/ })
@@ -104,7 +122,12 @@ try {
   assert.ok(await terminalEntry.isDisabled(), "a draft does not create a terminal without a conversation")
   assert.equal(launches.length, 0)
   await filesEntry.press("Enter")
-  await dock.getByRole("button", { name: "Personal", exact: true }).waitFor()
+  const online = locations.getByRole("region", { name: "Online spaces", exact: true })
+  await online.getByRole("button", { name: "Personal", exact: true }).waitFor()
+  await online.getByRole("button", { name: "Team", exact: true }).waitFor()
+  await locations.getByRole("region", { name: "Machine directories", exact: true }).waitFor()
+  assert.equal(await pathbar.locator("[data-path-label]").getAttribute("title"), "File locations")
+  assert.equal(reads, 0, "showing locations does not read machine directories")
   await assertPaneFocus()
   assert.equal(await startTab.count(), 0, "the files entry replaces Start without leaving the draft")
   assert.equal(new URL(page.url()).pathname, "/chat/new")
@@ -181,7 +204,6 @@ try {
   assert.equal(await page.locator('[data-slot="workspace-navigation"]').count(), 0)
   await openVersion(page, team, objectId, delivered)
   await dock.getByRole("heading", { name: "Delivered report" }).waitFor()
-  const pathbar = dock.locator("[data-resource-pathbar]")
   const reader = dock.locator("[data-resource-scroll]")
   const deliveredTab = dock.locator("[data-dockkit-tab]").getByText("weekly.md · v1", { exact: true })
   const position = 640
@@ -252,12 +274,45 @@ try {
   assert.ok(lookedUp.includes(delivered) && lookedUp.includes(current))
   assert.equal(await page.evaluate(() => history.length), historyLength)
   await pathbar.getByRole("button", { name: "Files", exact: true }).click()
-  await dock.getByRole("button", { name: /^Test machine/ }).first().click()
+  const currentDirectory = locations.getByRole("button", { name: "Repository Current working directory", exact: true })
+  await currentDirectory.waitFor()
+  const machineScope = locations.getByRole("combobox", { name: "Environment source", exact: true })
+  const scopedMachines = page.waitForResponse(response => {
+    const url = new URL(response.url())
+    return url.pathname.endsWith("/sandbox/environments") && url.searchParams.get("workspace_id") === team
+  })
+  await machineScope.selectOption(team)
+  await scopedMachines
+  await currentDirectory.waitFor({ state: "detached" })
+  await locations.getByRole("button", { name: "Test machine Ready", exact: true }).waitFor()
+  await machineScope.selectOption("")
+  await currentDirectory.click()
+  const notes = dock.getByRole("button", { name: "notes", exact: true })
+  await notes.waitFor()
+  assert.equal(await pathbar.locator("[data-path-label]").getAttribute("title"), workingDirectory.path)
+  const refreshDirectory = page.waitForRequest("**/gateway/v1/sandbox/execution-requests/file")
+  await pathbar.getByRole("button", { name: "Refresh", exact: true }).click()
+  assert.deepEqual((await refreshDirectory).postDataJSON().operation, {
+    operation: "list_dir", path: workingDirectory.path, limit: 100,
+  })
+  await notes.click()
+  const parent = pathbar.getByRole("button", { name: "Parent directory", exact: true })
+  await parent.click()
+  await notes.click()
+  assert.equal(await pathbar.locator("[data-path-label]").getAttribute("title"), workingDirectory.path + "/notes")
   await dock.getByRole("button", { name: "report.md" }).click()
   await dock.getByText("Machine content", { exact: true }).waitFor()
-  assert.equal(await pathbar.locator("[data-path-label]").getAttribute("title"), "/test/report.md")
+  assert.equal(await pathbar.locator("[data-path-label]").getAttribute("title"), machineFile)
   assert.equal(await reader.locator("[data-document-markdown]").count(), 1)
-  assert.ok(reads >= 2)
+  assert.equal(await dock.getByRole("tab", { name: /^Files/ }).count(), 1, "opening a file keeps its directory tab")
+  assert.deepEqual([...handles.values()].map(op => [op.operation, op.path]), [
+    ["list_dir", workingDirectory.path],
+    ["list_dir", workingDirectory.path],
+    ["list_dir", workingDirectory.path + "/notes"],
+    ["list_dir", workingDirectory.path],
+    ["list_dir", workingDirectory.path + "/notes"],
+    ["read_file", machineFile],
+  ])
   assert.equal(new URL(page.url()).pathname, "/chat/" + ids[0])
   assert.equal(await page.evaluate(() => history.length), historyLength)
   await openByText(conversations[1].title)

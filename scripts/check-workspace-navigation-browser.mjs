@@ -56,7 +56,14 @@ try {
       await page.getByRole("button", { name: "Personal", exact: true }).click()
     } else await openWorkspaceRoot(page)
     const tree = page.locator('[data-slot="workspace-files-navigation"]')
+    const pathbar = page.locator("[data-resource-pathbar]")
+    const create = pathbar.getByRole("button", { name: "Create in Personal", exact: true })
     const source = tree.getByRole("button", { name: "Source.md", exact: true })
+    await source.waitFor()
+    assert.equal(await pathbar.locator("[data-path-label]").getAttribute("title"), "Personal space")
+    const refresh = page.waitForRequest(request => new URL(request.url()).pathname === `/gateway/v1/workspaces/${workspace}/directory`)
+    await pathbar.getByRole("button", { name: "Refresh", exact: true }).click()
+    await refresh
     await source.waitFor()
     if (mode !== "archived") {
       const resource = page.locator('[data-slot="resource-workbench"]')
@@ -79,7 +86,6 @@ try {
     assert.equal(await page.getByRole("menuitem", { name: "Rename", exact: true }).count(), canWrite ? 1 : 0)
     await page.keyboard.press("Escape")
     if (canWrite) {
-      const create = tree.getByRole("button", { name: "Create in Personal", exact: true })
       await create.click()
       page.once("dialog", dialog => dialog.accept("Folder"))
       await page.getByRole("menuitem", { name: "New folder", exact: true }).click()
@@ -109,7 +115,7 @@ try {
       assert.equal(writes.length, before, "unmounted file owner cannot continue copy writes")
       assert.deepEqual(writes, ["POST folders", "PATCH", "DELETE", "POST files"])
     } else {
-      assert.equal(await tree.getByRole("button", { name: "Create in Personal", exact: true }).count(), 0)
+      assert.equal(await create.count(), 0)
       assert.deepEqual(writes, [])
     }
     assert.deepEqual(fixture.errors, [])

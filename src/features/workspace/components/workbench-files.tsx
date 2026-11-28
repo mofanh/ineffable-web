@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react"
 import { Link } from "react-router-dom"
-import { Cloud, File, Folder, Monitor, Terminal, Users } from "lucide-react"
+import { ArrowUpIcon, ChevronRightIcon, CloudIcon, MonitorIcon, MoreHorizontalIcon, TerminalIcon, UsersIcon } from "lucide-react"
 import { useAppHeader } from "@/app/shell/app-header-context"
 import { PathLabel } from "@/app/dsh/document-primitives.js"
 import { useTranslation } from "react-i18next"
 import { Button } from "@/components/ui/button"
-import { DataState } from "@/components/app"
-import { useAuthSession, useWorkspaceSession } from "@/features/auth/app-session"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
+import { useAuthSession, useConversationSession, useWorkspaceSession } from "@/features/auth/app-session"
 import { listSandboxWorkspaceEnvironments } from "@/lib/api/api-client"
 import { useApiResource } from "@/lib/app/use-api-resource"
 import { normalizeAppError } from "@/lib/app/api-errors"
@@ -15,77 +15,129 @@ import { OpenResource } from "@/app/dsh/resource-actions"
 import { useWorkbenchTerminal } from "../hooks/use-workbench-terminal"
 import { MachineMarkdown } from "./machine-markdown"
 import { readMachinePage, type MachineFileOperation, type MachineFilePage } from "../api/sandbox-file-browser"
+import { FileBrowserMessage, FileEntryIcon, FileRefreshButton } from "./file-browser-ui"
+import styles from "./file-browser.module.css"
 
-const row = "flex min-h-9 min-w-0 items-center gap-2 rounded px-3 py-1 text-sm hover:bg-accent"
 export function FileLocations() {
   const { t } = useTranslation()
   const { accessToken, currentSessionId } = useAuthSession()
   const { workspaces } = useWorkspaceSession()
+  const { conversations, currentConversationId, workingDirectories } = useConversationSession()
   const terminal = useWorkbenchTerminal()
   const [machineWorkspace, setMachineWorkspace] = useState("")
+  const machineScope = workspaces.some(space => space.id === machineWorkspace) ? machineWorkspace : null
   const machines = useApiResource({
     enabled: !!accessToken,
-    cacheKey: ["sandbox-environments", currentSessionId, machineWorkspace || null],
-    load: useCallback(() => listSandboxWorkspaceEnvironments(accessToken, machineWorkspace || null), [accessToken, machineWorkspace]),
+    cacheKey: ["sandbox-environments", currentSessionId, machineScope],
+    load: useCallback(() => listSandboxWorkspaceEnvironments(accessToken, machineScope), [accessToken, machineScope]),
   })
+  const providers = new Map(machines.data?.providers.map(provider => [provider.provider_id, provider]))
+  const environments = machines.data?.environments.map(env => ({
+    env,
+    name: providers.get(env.provider_id)?.display_name || env.environment_id,
+  })) ?? []
+  const names = new Map<string, number>()
+  for (const { name } of environments) names.set(name, (names.get(name) ?? 0) + 1)
+  const directoryId = conversations.find(item => item.id === currentConversationId)?.working_directory_id
+  const directory = workingDirectories.find(item => item.id === directoryId)
+  const currentDirectory = directory && environments.some(({ env }) => env.environment_id === directory.environment_id)
+    ? directory : undefined
+
   return (
-    <div className="space-y-2 p-3">
-      {workspaces.map((space) => (
-        <OpenResource
-          className={row}
-          key={space.id}
-          target={{ kind: "workspace", workspace: space.id, path: "" }}
-        >
-          {space.workspace_type === "personal" ? <Cloud size={16} /> : <Users size={16} />}
-          <span>{space.name}</span>
-        </OpenResource>
-      ))}
-      <select aria-label={t("builtin.location")} className="max-w-full rounded border p-1 text-sm" value={machineWorkspace} onChange={e=>setMachineWorkspace(e.target.value)}>
-        <option value="">{t("builtin.personalMachines")}</option>{workspaces.map(space=><option key={space.id} value={space.id}>{space.name}</option>)}
-      </select>
-      <DataState state={machines.state} error={machines.error} onRetry={machines.reload}>
-        {machines.data?.environments.map((env) => {
-          const provider = machines.data?.providers.find((p) => p.provider_id === env.provider_id)
-          const name = provider?.display_name || env.environment_id
-          return (
-            <div key={env.environment_id} className="flex items-center">
-              <OpenResource
-                className={row + " flex-1"}
-                target={{ kind: "machine", environment: env.environment_id, directory: true, path: "." }}
-              >
-                <Monitor size={16} />
-                <span className="min-w-0 truncate">{name}</span>
-                <span className="ml-auto text-xs text-muted-foreground">
-                  {t("workbench.machineStatus", { status: env.status })}
-                </span>
+    <div className={styles.browser} data-file-locations>
+      <section className={styles.group} aria-label={t("fileBrowser.spaces")}>
+        <div className={styles.groupHeader}>
+          <h2>{t("fileBrowser.spaces")}</h2>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button type="button" className={styles.toolbarButton} aria-label={t("interaction.spaceMenu")} title={t("interaction.spaceMenu")}>
+                <MoreHorizontalIcon size={16} aria-hidden="true" />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem asChild><Link to="/team-spaces">{t("interaction.manageSpaces")}</Link></DropdownMenuItem>
+              <DropdownMenuItem asChild><Link to="/team-spaces/new">{t("shell.breadcrumbs.createSpace")}</Link></DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+        <ul className={styles.list}>
+          {workspaces.map(space => {
+            const personal = space.workspace_type === "personal"
+            const Icon = personal ? CloudIcon : UsersIcon
+            const typeLabel = t(personal ? "workspace.labels.personalSpace" : "shell.breadcrumbs.teamSpaces")
+            return <li className={styles.row} key={space.id}>
+              <OpenResource className={styles.action} title={space.name} aria-label={space.name} aria-description={typeLabel}
+                target={{ kind: "workspace", workspace: space.id, path: "" }}>
+                <Icon size={16} className={styles.icon} aria-hidden="true" />
+                <span className={styles.name}>{space.name}</span>
+                <span className={styles.detail} aria-hidden="true">{typeLabel}</span>
+                <ChevronRightIcon size={14} className={styles.icon} aria-hidden="true" />
               </OpenResource>
-              {terminal.available && (
-                <Button
-                  size="icon-sm"
-                  variant="ghost"
-                  disabled={terminal.starting}
-                  aria-label={t("sessionPanel.terminal") + " · " + name}
-                  onClick={() => void terminal.start(env.environment_id)}
-                >
-                  <Terminal />
-                </Button>
-              )}
-            </div>
-          )
-        })}
-      </DataState>
-      {terminal.failure && <p role="alert">{terminal.failure}</p>}
-      <Link className={row} to="/team-spaces">
-        {t("interaction.manageSpaces")}
-      </Link>
-      <Link className={row} to="/team-spaces/new">
-        {t("shell.breadcrumbs.createSpace")}
-      </Link>
+            </li>
+          })}
+        </ul>
+        {workspaces.length === 0 && <FileBrowserMessage>{t("fileBrowser.emptySpaces")}</FileBrowserMessage>}
+      </section>
+      <section className={styles.group} aria-label={t("fileBrowser.machines")}>
+        <div className={styles.groupHeader}>
+          <h2 className="shrink-0">{t("fileBrowser.machines")}</h2>
+          <div className={styles.groupActions}>
+            {workspaces.length > 0 && <select aria-label={t("builtin.location")} className={styles.scope}
+              value={machineScope ?? ""} onChange={event => setMachineWorkspace(event.target.value)}>
+              <option value="">{t("builtin.personalMachines")}</option>
+              {workspaces.map(space => <option key={space.id} value={space.id}>{space.name}</option>)}
+            </select>}
+            <FileRefreshButton onRefresh={machines.reload} disabled={machines.isLoading || machines.isRefreshing} />
+          </div>
+        </div>
+        <ul className={styles.list} aria-busy={machines.isLoading || machines.isRefreshing}>
+          {currentDirectory && currentDirectory.path !== "." && <li className={styles.row}>
+            <OpenResource className={styles.action} title={currentDirectory.path}
+              target={{ kind: "machine", environment: currentDirectory.environment_id, directory: true, path: currentDirectory.path }}>
+              <FileEntryIcon name={currentDirectory.title} directory />
+              <span className={styles.name}>{currentDirectory.title}</span>
+              <span className={styles.detail}>{t("fileBrowser.currentDirectory")}</span>
+              <ChevronRightIcon size={14} className={styles.icon} aria-hidden="true" />
+            </OpenResource>
+          </li>}
+          {environments.map(({ env, name }) => {
+            const label = (names.get(name) ?? 0) > 1 ? name + " · " + env.environment_id.slice(-8) : name
+            return <li key={env.environment_id} className={styles.row}>
+              <OpenResource className={styles.action} title={label}
+                target={{ kind: "machine", environment: env.environment_id, directory: true, path: "." }}>
+                <MonitorIcon size={16} className={styles.icon} aria-hidden="true" />
+                <span className={styles.name}>{label}</span>
+                <span className={styles.detail}>{t([
+                  "fileBrowser.machineStatus." + env.status, "fileBrowser.machineStatus.unknown",
+                ])}</span>
+                <ChevronRightIcon size={14} className={styles.icon} aria-hidden="true" />
+              </OpenResource>
+              {terminal.available && <button type="button" className={styles.toolbarButton + " " + styles.rowTool}
+                disabled={terminal.starting} aria-label={t("sessionPanel.terminal") + " · " + label}
+                title={t("sessionPanel.terminal") + " · " + label}
+                onClick={() => void terminal.start(env.environment_id)}>
+                <TerminalIcon size={15} aria-hidden="true" />
+              </button>}
+            </li>
+          })}
+        </ul>
+        {machines.error
+          ? <FileBrowserMessage error onRetry={machines.reload}>{machines.error.message}</FileBrowserMessage>
+          : machines.isLoading || machines.state === "idle"
+            ? <FileBrowserMessage>{t("common.loading")}</FileBrowserMessage>
+            : environments.length === 0 && <FileBrowserMessage>{t("fileBrowser.emptyMachines")}</FileBrowserMessage>}
+        {terminal.failure && <FileBrowserMessage error>{terminal.failure}</FileBrowserMessage>}
+      </section>
     </div>
   )
 }
 
 type Machine = Extract<FileTarget, { kind: "machine" }>
+
+function isPathSegment(name: string) {
+  return name !== "" && name !== "." && name !== ".." && !name.includes("/") && !name.includes("\\")
+}
+
 export function MachineFiles({ target }: { target: Machine }) {
   const { t } = useTranslation()
   const { setHeaderContent } = useAppHeader()
@@ -102,10 +154,28 @@ export function MachineFiles({ target }: { target: Machine }) {
   })
   const [page, setPage] = useState<MachineFilePage | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const isRelative = target.path === "." || (!/^[a-z]:/i.test(target.path) && target.path.split("/").every(isPathSegment))
+  const atRoot = target.path === "."
+  const slash = target.path.lastIndexOf("/")
+  const parent = isRelative && !atRoot ? (slash < 0 ? "." : target.path.slice(0, slash)) : undefined
+  const loading = !page && !error
+  const pathLabel = atRoot ? t("sidebarDirectory.root") : target.path
+  const resetListing = useCallback(() => setRequest({ operation: initial }), [initial])
   useLayoutEffect(() => {
-    setHeaderContent({ leading: <PathLabel path={target.path} /> })
+    setHeaderContent({
+      leading: <>
+        {target.directory && parent !== undefined && <OpenResource
+          className={styles.toolbarButton}
+          aria-label={t("sidebarDirectory.parent")} title={t("sidebarDirectory.parent")}
+          target={{ kind: "machine", environment: target.environment, directory: true, path: parent }}>
+          <ArrowUpIcon size={15} aria-hidden="true" />
+        </OpenResource>}
+        <PathLabel path={pathLabel} />
+      </>,
+      trailing: target.directory && <FileRefreshButton onRefresh={resetListing} disabled={loading || page?.kind === "pending"} />,
+    })
     return () => setHeaderContent(null)
-  }, [setHeaderContent, target.path])
+  }, [setHeaderContent, target.directory, target.environment, pathLabel, parent, resetListing, loading, page?.kind, t])
   useEffect(() => {
     const controller = new AbortController()
     setPage(null)
@@ -128,19 +198,11 @@ export function MachineFiles({ target }: { target: Machine }) {
     return () => controller.abort()
   }, [accessToken, target.environment, request])
   return (
-    <section className={target.directory ? "space-y-2 p-2" : "min-w-0"}>
+    <section className={target.directory ? styles.browser : "min-w-0"} data-machine-files={target.directory ? "directory" : "document"}>
       {error && (
-        <div role="alert" className="p-3">
-          {error}{" "}
-          <Button
-            variant="link"
-            onClick={() => setRequest({ operation: request.operation, handle: request.handle })}
-          >
-            {t("common.retry")}
-          </Button>
-        </div>
+        <FileBrowserMessage error onRetry={() => setRequest({ ...request })}>{error}</FileBrowserMessage>
       )}
-      {!page && !error && <p role="status" className="p-3">{t("common.loading")}</p>}
+      {loading && <FileBrowserMessage>{t("common.loading")}</FileBrowserMessage>}
       {page?.kind === "pending" && (
         <Button
           variant="outline"
@@ -152,35 +214,34 @@ export function MachineFiles({ target }: { target: Machine }) {
       {page?.kind === "list_dir" && (
         <>
           {page.entries.length === 0 && (
-            <p className="text-sm text-muted-foreground">{t("interaction.emptyDirectory")}</p>
+            <FileBrowserMessage>{t("interaction.emptyDirectory")}</FileBrowserMessage>
           )}
-          {page.entries.map((entry) => (
-            <OpenResource
-              key={entry.path}
-              className={row}
-              target={{ ...target, directory: entry.is_dir, path: entry.path }}
-            >
-              {entry.is_dir ? <Folder size={16} /> : <File size={16} />}
-              {entry.name}
-            </OpenResource>
-          ))}
-          {page.next_cursor && (
-            <Button
-              variant="ghost"
-              onClick={() =>
-                setRequest({
-                  operation: {
-                    operation: "list_dir",
-                    path: target.path,
-                    limit: 100,
-                    cursor: page.next_cursor,
-                  },
-                })
-              }
-            >
-              {t("common.loadMore")}
-            </Button>
-          )}
+          <ul className={styles.list}>
+            {page.entries.map(entry => {
+              // Browsed subdirectories stay relative to the Sandbox root so that
+              // "Parent folder" can safely return to that root.
+              const path = entry.is_dir && isRelative && isPathSegment(entry.name)
+                ? (atRoot ? entry.name : target.path + "/" + entry.name)
+                : entry.path
+              return <li key={entry.path} className={styles.row}>
+                <OpenResource className={styles.action} title={entry.name} target={{ ...target, directory: entry.is_dir, path }}>
+                  <FileEntryIcon name={entry.name} directory={entry.is_dir} />
+                  <span className={styles.name}>{entry.name}</span>
+                </OpenResource>
+              </li>
+            })}
+          </ul>
+          <div className="flex gap-1">
+            {request.operation.operation === "list_dir" && request.operation.cursor && (
+              <Button size="sm" variant="ghost" onClick={resetListing}>{t("fileReferences.firstPage")}</Button>
+            )}
+            {page.next_cursor && initial.operation === "list_dir" && (
+              <Button size="sm" variant="ghost"
+                onClick={() => setRequest({ operation: { ...initial, cursor: page.next_cursor } })}>
+                {t("common.loadMore")}
+              </Button>
+            )}
+          </div>
         </>
       )}
       {page?.kind === "read_file" && (
