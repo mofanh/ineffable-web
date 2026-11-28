@@ -72,6 +72,11 @@ export function isWorkspaceImage(mimeType?: string | null) {
   return Boolean(mimeType?.toLowerCase().startsWith("image/"))
 }
 const metadataRequests = new Map<string, InFlightRequest<Awaited<ReturnType<typeof statWorkspaceObject>>>>()
+
+export function invalidateWorkspaceDocumentMetadata(workspaceId: string, objectId: string) {
+  metadataRequests.delete(`${workspaceId}:${objectId}`)
+}
+
 export function getWorkspaceDocumentMetadata(accessToken: string, workspaceId: string, objectId: string) {
   return reuseInFlightRequest({ requests: metadataRequests, key: `${workspaceId}:${objectId}`, accessToken,
     load: () => statWorkspaceObject(accessToken, objectId, { workspaceId }) })

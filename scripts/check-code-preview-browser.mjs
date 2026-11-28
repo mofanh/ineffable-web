@@ -191,10 +191,29 @@ try {
   await openFile(upload.object.name)
   await dock.getByRole("button", { name: "Download file", exact: true }).waitFor()
   assert.equal(reads.includes(upload.version.id), false, "unknown binary uploads have no inline read")
+  const oldDescriptor = { object: upload.object, version: upload.version }
+  const releaseOldStat = Promise.withResolvers()
+  const uploadStat = url => (url.pathname === "/workbench/v1/workspace/stat" && url.searchParams.get("object_id") === upload.object.id) ||
+    url.pathname === "/gateway/v1/workspace-objects/" + upload.object.id
+  await page.route(uploadStat, async route => {
+    await releaseOldStat.promise
+    await route.fulfill({ json: oldDescriptor })
+  }, { times: 1 })
+  const oldStatStarted = page.waitForRequest(request => request.method() === "GET" && uploadStat(new URL(request.url())))
+  await dock.getByRole("button", { name: "Refresh", exact: true }).click()
+  const oldStatRequest = await oldStatStarted
   await dock.getByRole("button", { name: "File actions", exact: true }).click()
   page.once("dialog", dialog => dialog.accept("upload.rs"))
   await page.getByRole("menuitem", { name: "Rename", exact: true }).click()
-  await highlighted("rust", upload.content)
+  try {
+    await highlighted("rust", upload.content)
+  } finally {
+    releaseOldStat.resolve()
+  }
+  const oldStatResponse = await oldStatRequest.response()
+  await oldStatResponse.finished()
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  assert.equal(await dock.locator('[data-document-source="rust"] pre').textContent(), upload.content.trimEnd())
   assert.ok(reads.includes(upload.version.id), "rename reuses the version identity and fetches its body")
 
   await openMachineRoot()

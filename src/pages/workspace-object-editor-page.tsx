@@ -59,6 +59,7 @@ import {
 import {
   getWorkspaceDocumentMetadata,
   getWorkspaceObjectContentDeduped,
+  invalidateWorkspaceDocumentMetadata,
   isWorkspaceImage,
   listWorkspaceDirectoryDeduped,
 } from "@/features/workspace/api/workspace-resource-api"
@@ -945,6 +946,8 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
     const generation = contentLoadRequestRef.current
     try {
       const response = await renameMoveWorkspaceObject(accessToken, workspaceId, object.id, { name: normalizedName })
+      // Revalidation after a committed rename must not share a pre-rename metadata response.
+      invalidateWorkspaceDocumentMetadata(workspaceId, object.id)
       if (generation === contentLoadRequestRef.current && route === currentObjectRouteRef.current) ignoredWorkspaceEventKeysRef.current.add(`rename_move:${response.object.id}:`)
       dispatchWorkspaceObjectsChanged({
         workspaceId,
