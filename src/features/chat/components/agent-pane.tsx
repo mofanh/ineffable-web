@@ -790,13 +790,13 @@ function formatSandboxPreviewExpiry(value: string) {
   }).format(date)
 }
 
-function SandboxPreviewResultCard({ result }: { result: SandboxPreviewResult }) {
+function SandboxPreviewResultCard({ result, inspect }: { result: SandboxPreviewResult; inspect?: React.ReactNode }) {
   const actions = React.useContext(DockActions)
   const expiresAt = formatSandboxPreviewExpiry(result.expiresAt)
   const isActive = result.status.toLowerCase() === "active"
 
   return (
-    <div className="rounded-xl border border-border/70 bg-muted/20 p-3.5 text-foreground">
+    <div className="chat-tool-shell rounded-xl border border-border/70 bg-muted/20 p-3.5 text-foreground">
       <div className="flex min-w-0 items-start gap-3">
         <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-foreground/5 text-sky-700 dark:text-sky-400">
           <Globe2Icon className="size-4.5" />
@@ -851,6 +851,7 @@ function SandboxPreviewResultCard({ result }: { result: SandboxPreviewResult }) 
           </p>
         )}
       </div>
+      {inspect}
     </div>
   )
 }
@@ -907,10 +908,12 @@ const ThinkBlockView = React.memo(function ThinkBlockView({
 
 export const ToolCallCard = React.memo(function ToolCallCard({
   tool,
+  nodeId,
   canRespondToUserInput,
   onSubmitUserInput,
 }: {
   tool: ToolCallView
+  nodeId?: string
   canRespondToUserInput: boolean
   onSubmitUserInput?: (response: AgentUserInputResponse) => Promise<void>
 }) {
@@ -919,8 +922,10 @@ export const ToolCallCard = React.memo(function ToolCallCard({
     return null
   }
 
+  const inspect = nodeId ? <InspectToolCall id={nodeId} /> : null
   const specialized = renderSpecializedTool({
     tool,
+    inspect,
     canRespondToUserInput,
     onSubmitUserInput,
   })
@@ -935,12 +940,13 @@ export const ToolCallCard = React.memo(function ToolCallCard({
     ? renderTerminalToolResult(presentation.terminalResult) : null
 
   if (previewResult) {
-    return <SandboxPreviewResultCard result={previewResult} />
+    return <SandboxPreviewResultCard result={previewResult} inspect={inspect} />
   }
 
   return (
     <ToolCallShell
       tool={tool}
+      inspect={inspect}
       title={presentation.action ? <ToolActionLabel action={presentation.action} /> : presentation.title}
       icon={presentation.action ? <ToolActionIcon kind={presentation.action.kind} /> : undefined}
       summary={presentation.summary}
@@ -1012,11 +1018,11 @@ const ToolNodeRenderer: WebNodeRenderer<ToolWebNodePayload | null> = ({
     <div className="space-y-2">
     <ToolCallCard
       tool={node.payload.tool}
+      nodeId={node.nodeId}
       canRespondToUserInput={node.payload.canRespondToUserInput && Boolean(context.activeHumanNeedId) &&
         (node.payload.tool.needId ?? node.payload.tool.protocolId) === context.activeHumanNeedId}
       onSubmitUserInput={context.onSubmitUserInput}
     />
-    <InspectToolCall id={node.nodeId} />
     {node.payload.tool.settlementStatus === "outcome_unknown" ? <p className="break-words text-xs text-amber-700 dark:text-amber-400">
       {i18n.t("images.unknownOperation")}{node.payload.tool.operation?.executionIdentity ? <code className="ml-1 select-all">{node.payload.tool.operation.executionIdentity}</code> : null}
     </p> : null}

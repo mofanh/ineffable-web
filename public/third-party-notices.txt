@@ -37,6 +37,12 @@ Implemented adaptation inventory:
      4px process / 12px response / 16px disclosure clearance, kept inside the
      existing measured row window; Ineffable renderer identities and commands retained.
 
+- Tool inspection: packages/client/ui-tool/src/client/tool/components/ToolRow.tsx
+  and ToolRow.module.css
+  -> src/features/chat/components/tool-trajectory-link.tsx, tool-call-shell.tsx
+     and chat-conversation-presentation.css: expanded tool details carry the
+     hover/focus Inspect pill and the existing DSH sprite glyph.
+
 - P4: packages/client/ui-settings-general/src/client/SettingsRoot.module.css
   -> src/app/shell/settings-overlay.css, settings-overlay.tsx:
      single Shell modal, 800px panel / 188px navigation / 28px radius,

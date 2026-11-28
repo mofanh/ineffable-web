@@ -105,10 +105,12 @@ function buildResolutionInput(
 
 function RequestUserInputCard({
   tool,
+  inspect,
   canRespond,
   onSubmit,
 }: {
   tool: ToolCallView
+  inspect?: React.ReactNode
   canRespond: boolean
   onSubmit?: (response: AgentUserInputResponse) => Promise<void>
 }) {
@@ -131,6 +133,7 @@ function RequestUserInputCard({
   return (
     <ToolCallShell
       tool={tool}
+      inspect={inspect}
       title={i18n.t("chat.agent.userInputTitle")}
       statusLabel={isAnswered ? i18n.t("chat.agent.answerSubmitted") : tool.status === "succeeded" ? i18n.t("chat.agent.questionClosed") : undefined}
       icon={
@@ -304,6 +307,7 @@ function RequestUserInputCard({
 
 export type ToolRendererProps = {
   tool: ToolCallView
+  inspect?: React.ReactNode
   canRespondToUserInput: boolean
   onSubmitUserInput?: (response: AgentUserInputResponse) => Promise<void>
 }
@@ -311,17 +315,19 @@ export type ToolRendererProps = {
 type ToolRenderer = (props: ToolRendererProps, webResult?: WebToolResult) => React.ReactNode
 
 const TOOL_RENDERERS: Record<string, ToolRenderer> = {
-  web_result: ({ tool }, result) => {
-    return result ? <WebToolCard tool={tool} result={result} /> : null
+  web_result: ({ tool, inspect }, result) => {
+    return result ? <WebToolCard tool={tool} result={result} inspect={inspect} /> : null
   },
   request_user_input: ({
     tool,
+    inspect,
     canRespondToUserInput,
     onSubmitUserInput,
   }) => (
     <RequestUserInputCard
       key={JSON.stringify([tool.runId, tool.needId ?? tool.protocolId ?? tool.id])}
       tool={tool}
+      inspect={inspect}
       canRespond={canRespondToUserInput}
       onSubmit={onSubmitUserInput}
     />

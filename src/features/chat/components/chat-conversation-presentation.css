@@ -104,6 +104,43 @@
 }
 .chat-turn-summary[data-chat-turn-state="failed"] { color: var(--destructive); }
 
+/* DeepSeek Harness ToolRow.module.css Inspect pill. Copyright (c) 2026 DeepSeek,
+   MIT. See third-party-notices.txt. Hover and focus leave the measured row intact. */
+.chat-tool-inspect {
+  display: flex;
+  width: fit-content;
+  align-items: center;
+  gap: 4px;
+  margin: 4px 0 2px 4px;
+  padding: 2px 8px;
+  border: 0.5px solid var(--dsw-alias-border-l3, var(--border));
+  border-radius: 999px;
+  background: var(--dsw-alias-bg-base, var(--background));
+  color: var(--dsw-alias-label-secondary, var(--muted-foreground));
+  font-size: 11px;
+  line-height: 16px;
+  cursor: pointer;
+}
+
+.chat-tool-inspect:focus-visible {
+  outline: 1px solid var(--ring);
+  outline-offset: -2px;
+}
+
+@media (hover: hover) {
+  .chat-tool-inspect { opacity: 0; }
+  .chat-tool-shell:hover .chat-tool-inspect,
+  .chat-tool-inspect:focus-visible { opacity: 1; }
+  .chat-tool-inspect:hover {
+    background: var(--dsw-alias-interactive-bg-hover-solid, var(--muted));
+    color: var(--dsw-alias-label-primary, var(--foreground));
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .chat-tool-inspect { transition: opacity 100ms ease; }
+}
+
 .chat-model-attempts {
   font-size: 13px;
   color: var(--dsw-alias-label-secondary, var(--muted-foreground));
