@@ -93,16 +93,168 @@
   .chat-answer-footer { transition: opacity 140ms ease; }
 }
 
+/* DeepSeek Harness TurnProcessNodeView, DisclosureRow, ReasoningRow and ToolRow.
+   Copyright (c) 2026 DeepSeek, MIT. See third-party-notices.txt. */
 .chat-turn-summary {
+  display: flex;
+  align-items: center;
   width: 100%;
-  border-bottom: 1px solid var(--dsw-alias-border-l3, var(--border));
-  padding-block: 4px 10px;
-  color: var(--dsw-alias-label-secondary, var(--muted-foreground));
-  font-size: 14px;
+  min-width: 0;
+  height: calc(33px + var(--dsh-content-font-delta, 0px));
+  padding-block-end: 8px;
+  border-block-end: 0.5px solid var(--dsw-alias-border-l2, var(--border));
+  color: var(--dsw-alias-label-tertiary, var(--muted-foreground));
+  font-size: var(--dsh-content-font-size, 14px);
   font-weight: 400;
-  line-height: 22px;
+  font-variant-numeric: tabular-nums;
+  line-height: calc(24px + var(--dsh-content-font-delta, 0px));
+  text-align: start;
 }
+
+button.chat-turn-summary:not(:disabled) { cursor: pointer; }
 .chat-turn-summary[data-chat-turn-state="failed"] { color: var(--destructive); }
+
+.chat-process-flow-row {
+  min-width: 0;
+  padding-block-start: var(--chat-flow-leading, 0px);
+}
+
+.chat-process-disclosure {
+  --chat-process-icon-size: calc(16px + var(--dsh-content-font-delta, 0px));
+  display: flex;
+  align-items: center;
+  height: calc(24px + var(--dsh-content-font-delta, 0px));
+  width: 100%;
+  min-width: 0;
+  color: var(--dsw-alias-label-tertiary, var(--muted-foreground));
+  font-size: var(--dsh-content-font-size-secondary, 13px);
+  line-height: calc(24px + var(--dsh-content-font-delta, 0px));
+  text-align: start;
+  cursor: pointer;
+}
+
+.chat-process-disclosure:focus-visible {
+  outline: 1px solid var(--ring);
+  outline-offset: 1px;
+}
+
+.chat-process-ellipsis {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-reasoning-label { flex: none; }
+
+.chat-process-row-icon {
+  position: relative;
+  flex: none;
+  width: var(--chat-process-icon-size);
+  height: var(--chat-process-icon-size);
+  margin-inline-end: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.chat-process-row-icon svg {
+  width: calc(14px + var(--dsh-content-font-delta, 0px));
+  height: calc(14px + var(--dsh-content-font-delta, 0px));
+}
+
+.chat-process-row-chevron {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  opacity: 0;
+}
+
+.chat-process-disclosure:is(:focus-visible, [aria-expanded="true"]) .chat-process-row-chevron {
+  opacity: 1;
+}
+.chat-process-disclosure:is(:focus-visible, [aria-expanded="true"]) .chat-process-row-symbol {
+  opacity: 0;
+}
+.chat-process-disclosure[aria-expanded="true"] .chat-process-row-chevron { transform: rotate(180deg); }
+
+.chat-process-meta {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.chat-process-meta::before {
+  content: "";
+  flex: none;
+  width: 2px;
+  height: 2px;
+  margin-inline: 8px;
+  border-radius: 1px;
+  background: var(--dsw-alias-label-caption, var(--muted-foreground));
+}
+
+.chat-process-error { color: var(--dsw-alias-state-error-primary, var(--destructive)); }
+
+.chat-tool-action {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.chat-tool-action [data-tool-action] { flex: none; max-width: 100%; }
+.chat-tool-action:has([data-tool-target]) [data-tool-action] { max-width: 70%; }
+.chat-tool-action .chat-process-meta { flex: 0 1 auto; }
+
+.chat-tool-row-summary { max-width: 58%; }
+
+.chat-tool-row-status {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 4px;
+  margin-inline-start: 8px;
+  font-size: 11px;
+  line-height: 16px;
+}
+
+@container tool (max-width: 400px) {
+  .chat-tool-row {
+    height: auto;
+    min-height: calc(24px + var(--dsh-content-font-delta, 0px));
+    flex-wrap: wrap;
+  }
+  .chat-tool-row-title { flex: 1 1 0; }
+  .chat-tool-row-summary {
+    order: 1;
+    flex-basis: 100%;
+    max-width: none;
+    padding-inline-start: calc(var(--chat-process-icon-size) + 6px);
+    line-height: 18px;
+  }
+  .chat-tool-row-summary::before { display: none; }
+}
+
+.chat-process-detail {
+  min-width: 0;
+  padding-block: 4px;
+  padding-inline-start: calc(22px + var(--dsh-content-font-delta, 0px));
+  color: var(--dsw-alias-label-secondary, var(--muted-foreground));
+  font-size: var(--dsh-content-font-size-secondary, 13px);
+}
+
+@media (hover: hover) {
+  .chat-process-disclosure:hover,
+  button.chat-turn-summary:hover:not(:disabled) {
+    color: var(--dsw-alias-label-secondary, var(--foreground));
+  }
+  .chat-process-disclosure:hover .chat-process-row-chevron { opacity: 1; }
+  .chat-process-disclosure:hover .chat-process-row-symbol { opacity: 0; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .chat-process-disclosure, .chat-turn-summary { transition: color 100ms ease; }
+  .chat-process-row-chevron, .chat-process-row-symbol { transition: opacity 100ms ease; }
+}
 
 /* DeepSeek Harness ToolRow.module.css Inspect pill. Copyright (c) 2026 DeepSeek,
    MIT. See third-party-notices.txt. Hover and focus leave the measured row intact. */

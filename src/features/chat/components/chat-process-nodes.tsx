@@ -8,7 +8,7 @@ import { ChatProcessButton, ChatTurnSummary, useChatProcessDisclosures, useProce
 import { ChatRowWindow } from "./chat-row-window"
 import { ModelAttempts } from "./model-attempts"
 
-type Row = { key: string; node: WebNodeView; branch: boolean } | { key: string; group: AssistantProcessGroup }
+type Row = { key: string; node: WebNodeView; detail: boolean } | { key: string; group: AssistantProcessGroup }
 const rowKey = (row: Row) => row.key
 const estimateRow = (row: Row) => "group" in row ? 32 : 120
 
@@ -45,9 +45,9 @@ export function ChatProcessNodes({ entry, nodes, eligible, forceOpen, duration, 
       rows.push({ key: group.id, group })
     }
     if (!group || isExpanded(group)) rows.push({ key: node.nodeId, node,
-      // Only native process rows join the rail. Artifacts, plugins and final
-      // answers retain their full-width content seat and original renderer.
-      branch: Boolean(group) || (["reasoning", "update", "tool", "agent-report"].includes(node.renderer) && eligible(node)),
+      // Native process rows share a compact rhythm. Replies and resources
+      // keep their own spacing and original renderer.
+      detail: Boolean(group) || (["reasoning", "update", "tool", "agent-report"].includes(node.renderer) && eligible(node)),
     })
   }
   const pinned = focusedRow ? [...pinnedKeys, focusedRow] : pinnedKeys
@@ -71,22 +71,15 @@ export function ChatProcessNodes({ entry, nodes, eligible, forceOpen, duration, 
       <ChatRowWindow nested items={rows} getKey={rowKey} estimateSize={estimateRow} gap={4} pinnedKeys={pinned}>
         {(row, index) => {
           const previous = rows[index - 1]
-          const next = rows[index + 1]
-          const branch = "node" in row && row.branch
-          const before = Boolean(previous && ("group" in previous || previous.branch))
-          const after = Boolean(next && "node" in next && next.branch)
           // DSH ChatView density: process 4px, response 12px, disclosure 16px.
           // Keep extra clearance inside the measured row, not in unmeasured
           // margins or a second layout/window owner.
           const clearance = !previous ? 4 : "group" in row || "group" in previous ? 16
-            : branch && previous.branch ? 4 : 12
+            : row.detail && previous.detail ? 4 : 12
           return (
-            <div className="chat-process-tree-row"
+            <div className="chat-process-flow-row"
               style={{ "--chat-flow-leading": `${clearance - 4}px` } as React.CSSProperties}
-              data-chat-tree-role={"group" in row ? "process" : branch
-                ? ["text", "update"].includes(row.node.renderer) ? "prose" : "branch"
-                : "content"}
-              data-tree-before={before} data-tree-after={after}>
+              data-chat-process-row={"group" in row ? "disclosure" : row.detail ? "detail" : "content"}>
               {"node" in row ? children(row.node) : (
                 <div data-chat-row-key={row.key} data-process-group={row.key}>
                   <ChatProcessButton expanded={isExpanded(row.group)} disabled={forceOpen} completed={layout.consolidated} controls={controls}

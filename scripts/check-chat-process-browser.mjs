@@ -21,7 +21,7 @@ try {
   assert.equal(await toggles.count(),1);await expanded(false)
   assert.equal(await pane.getAttribute("data-chat-process-mode"),"completed")
   assert.equal(await pane.locator('[data-chat-row-window]').count(),1,"the visual tree keeps one pane window")
-  assert.equal(await page.getByText("FINAL ANSWER",{exact:true}).locator('xpath=ancestor::*[@data-chat-tree-role][1]').getAttribute("data-chat-tree-role"),"content")
+  assert.equal(await page.getByText("FINAL ANSWER",{exact:true}).locator('xpath=ancestor::*[@data-chat-process-row][1]').getAttribute("data-chat-process-row"),"content")
   for(const body of ["PROCESS ONLY","STAGE ANSWER","UNKNOWN OLD ANSWER","THINK ONE"]) assert.equal(await page.getByText(body,{exact:false}).count(),0)
   assert.equal(await page.getByText("FINAL ANSWER",{exact:true}).isVisible(),true)
   assert.equal(await page.locator("table").isVisible(),true,"the full final response stays visible")
@@ -41,7 +41,7 @@ try {
   assert.ok(copied.includes("FINAL ANSWER")&&copied.includes("| Check | Passed |"));assert.ok(!copied.includes("STAGE ANSWER"))
   if(process.env.CHAT_PROCESS_SCREENSHOT) await page.screenshot({path:process.env.CHAT_PROCESS_SCREENSHOT})
   await toggles.click();await expanded(true)
-  assert.ok(await pane.locator('[data-chat-tree-role="branch"]').count()>0)
+  assert.ok(await pane.locator('[data-chat-process-row="detail"]').count()>0)
   // Short tool rows fill more of this viewport than the old fixture. Enforce
   // the existing small-list ceiling rather than an arbitrary twenty rows.
   await page.waitForFunction(()=>document.querySelectorAll("[data-tool-call-id]").length<=40)
@@ -52,10 +52,10 @@ try {
   await button("work-1").click();await expanded(true)
   assert.equal(await page.locator('[data-chat-reasoning-preview]').first().isVisible(),true)
   assert.equal(await page.locator('[data-tool-call-id$=":tool:read-0"]').isVisible(),true,"active tool stays outside disclosure")
-  assert.equal(await page.locator('[data-tool-call-id$=":tool:read-0"]').locator('xpath=ancestor::*[@data-chat-tree-role][1]').getAttribute("data-chat-tree-role"),"branch")
+  assert.equal(await page.locator('[data-tool-call-id$=":tool:read-0"]').locator('xpath=ancestor::*[@data-chat-process-row][1]').getAttribute("data-chat-process-row"),"detail")
   await button("body-1").click();await expanded(false)
   assert.equal(await page.getByText("PROCESS ONLY",{exact:false}).isVisible(),true)
-  assert.equal(await page.getByText("PROCESS ONLY",{exact:false}).locator('xpath=ancestor::*[@data-chat-tree-role][1]').getAttribute("data-chat-tree-role"),"content")
+  assert.equal(await page.getByText("PROCESS ONLY",{exact:false}).locator('xpath=ancestor::*[@data-chat-process-row][1]').getAttribute("data-chat-process-row"),"content")
   assert.equal(await page.getByText("THINK ONE",{exact:false}).count(),0)
   await toggles.click();await expanded(true)
   await button("body-1-more").click();await expanded(true)
@@ -118,7 +118,7 @@ try {
   await button("plugin-thinking").click();await expanded(true)
   await button("declared-plugin").click();await expanded(true)
   assert.equal(await page.getByText("DECLARED PLUGIN",{exact:true}).isVisible(),true)
-  assert.equal(await page.getByText("DECLARED PLUGIN",{exact:true}).locator('xpath=ancestor::*[@data-chat-tree-role][1]').getAttribute("data-chat-tree-role"),"content")
+  assert.equal(await page.getByText("DECLARED PLUGIN",{exact:true}).locator('xpath=ancestor::*[@data-chat-process-row][1]').getAttribute("data-chat-process-row"),"content")
   assert.equal(await page.locator('[data-chat-reasoning-preview]').isVisible(),true)
   await button("plugin-body").click();await expanded(false)
   assert.equal(await page.locator('[data-chat-reasoning-preview]').count(),0)
@@ -130,10 +130,13 @@ try {
     await page.setViewportSize({width,height:900});await button("language").click();await button("theme").click()
     const bounds=await toggles.evaluate(n=>({width:n.clientWidth,scroll:n.scrollWidth,body:document.documentElement.scrollWidth,viewport:innerWidth}))
     assert.ok(bounds.scroll<=bounds.width+1&&bounds.body<=bounds.viewport+1,`overflow at ${width}`)
-    const tree=await pane.locator('[data-chat-tree-role="branch"]').first().evaluate(n=>({padding:parseFloat(getComputedStyle(n).paddingInlineStart),width:n.clientWidth,scroll:n.scrollWidth,rail:getComputedStyle(n,'::before').borderInlineStartWidth}))
-    assert.equal(tree.padding,22)
-    assert.equal(tree.rail,"1px")
-    assert.ok(tree.scroll<=tree.width+1,`expanded tree overflow at ${width}`)
+    const detail=await pane.locator('[data-chat-process-row="detail"]').first().evaluate(row=>({
+      padding:getComputedStyle(row).paddingInlineStart, width:row.clientWidth, scroll:row.scrollWidth,
+    }))
+    assert.equal(detail.padding,"0px","expanded details use the same reading axis as the answer")
+    assert.ok(detail.scroll<=detail.width+1,`expanded process overflow at ${width}`)
+    const thinking = pane.locator(".chat-reasoning-label").first()
+    assert.ok(await thinking.evaluate(node=>node.scrollWidth <= node.clientWidth + 1),`reasoning label clipped at ${width}`)
   }
   await page.reload()
   await button("tree-demo").click()
@@ -144,47 +147,47 @@ try {
   await toggles.click();await expanded(true)
   await failedTool.waitFor()
   assert.equal(await failedTool.getAttribute("data-tool-status"),"failed")
-  assert.equal(await failedTool.locator('xpath=ancestor::*[@data-chat-tree-role][1]').getAttribute("data-chat-tree-role"),"branch")
+  assert.equal(await failedTool.locator('xpath=ancestor::*[@data-chat-process-row][1]').getAttribute("data-chat-process-row"),"detail")
+  const firstThought = pane.locator("[data-chat-reasoning-row]").first()
+  assert.equal(await firstThought.locator("[data-chat-reasoning-preview]").textContent(),"先检查配置文件与端口监听状态，再测试网络连接。")
+  assert.equal(await firstThought.evaluate(node=>node.offsetHeight),24)
+  assert.equal(await failedTool.evaluate(node=>node.offsetHeight),24)
+  assert.equal(await toggles.evaluate(node=>node.offsetHeight),33)
+  assert.match(await failedTool.locator("[data-tool-summary]").textContent(), /No listener on port 7890/)
+  assert.equal(await failedTool.locator("[data-tool-status-label]").getAttribute("class"),"sr-only")
+  const chevron = failedTool.locator(".chat-process-row-chevron")
+  await page.mouse.move(1,1)
+  assert.equal(await chevron.evaluate(node=>getComputedStyle(node).opacity),"0")
+  await failedTool.hover()
+  assert.equal(await chevron.evaluate(node=>getComputedStyle(node).opacity),"1")
+  await failedTool.press("Enter")
+  assert.equal(await failedTool.getAttribute("aria-expanded"),"true")
+  await failedTool.locator("..").locator('[data-slot="collapsible-content"]').getByText(/No listener on port 7890/).waitFor()
   await failedTool.click()
-  await page.getByText(/No listener on port 7890/).first().waitFor()
-  await failedTool.click()
-  assert.equal(await pane.locator('[data-target-kind="read"]').count(),2,"consecutive native tool calls retain separate leaves")
+  assert.equal(await pane.locator('[data-target-kind="read"]').count(),2,"consecutive native tool calls retain separate rows")
   assert.equal(await pane.locator('[data-chat-row-window]').count(),1)
   const prose=page.getByText("我先查看当前配置和端口情况。",{exact:true})
-    .locator('xpath=ancestor::*[@data-chat-tree-role][1]')
-  assert.equal(await prose.getAttribute("data-chat-tree-role"),"prose")
-  assert.equal(await prose.evaluate(n=>getComputedStyle(n,'::after').content),"none","process prose has no horizontal branch")
-  const leaf=failedTool.locator('xpath=ancestor::*[@data-chat-tree-role][1]')
-  const curve=await leaf.evaluate(n=>{
-    const stem=getComputedStyle(n,'::before'),elbow=getComputedStyle(n,'::after')
-    return {radius:parseFloat(elbow.borderEndStartRadius),stemEnd:n.clientHeight-parseFloat(stem.bottom),elbowStart:parseFloat(elbow.top)}
-  })
-  assert.ok(curve.radius>0,"branches turn through a curve")
-  assert.ok(Math.abs(curve.stemEnd-curve.elbowStart)<0.5,"last stem ends where its curve begins, without a square tail")
-  const gaps=await pane.evaluate(pane=>{
-    const rows=[...pane.querySelectorAll('[data-chat-tree-role]')]
-    return rows.flatMap((row,index)=>{
-      if(row.dataset.treeAfter!=='true') return []
-      const next=rows[index+1]
-      const stem=getComputedStyle(row,row.dataset.chatTreeRole==='process'?'::after':'::before')
-      const following=getComputedStyle(next,'::before')
-      return [row.getBoundingClientRect().bottom-parseFloat(stem.bottom)-(next.getBoundingClientRect().top+parseFloat(following.top))]
-    })
-  })
-  assert.ok(gaps.length>0&&gaps.every(gap=>Math.abs(gap)<0.5),"neighboring rails meet without gaps or doubled translucent spans")
+    .locator('xpath=ancestor::*[@data-chat-process-row][1]')
+  assert.equal(await prose.getAttribute("data-chat-process-row"),"detail")
+  const starts = await pane.locator('[data-chat-process-row]').evaluateAll(rows =>
+    rows.map(row => row.firstElementChild.getBoundingClientRect().left))
+  assert.ok(starts.every(start => Math.abs(start - starts[0]) < 0.5), "process and answer rows align on one axis")
   const density = await pane.evaluate(root => {
-    const rows = [...root.querySelectorAll('[data-chat-tree-role]')]
+    const rows = [...root.querySelectorAll('[data-chat-process-row]')]
     return rows.slice(1).map((row, index) => {
       const previous = rows[index]
-      const roles = [previous.dataset.chatTreeRole, row.dataset.chatTreeRole]
-      const expected = roles.includes('process') ? 16 : roles.includes('content') ? 12 : 4
+      const roles = [previous.dataset.chatProcessRow, row.dataset.chatProcessRow]
+      const expected = roles.includes('disclosure') ? 16 : roles.includes('content') ? 12 : 4
       return { expected, actual: row.firstElementChild.getBoundingClientRect().top - previous.getBoundingClientRect().bottom }
     })
   })
   assert.deepEqual([...new Set(density.map(gap => gap.expected))].sort((a,b)=>a-b), [4,12,16])
   assert.ok(density.every(gap => Math.abs(gap.actual - gap.expected) < 0.5), JSON.stringify(density))
   await page.evaluate(()=>document.documentElement.dir='rtl')
-  assert.ok(await leaf.evaluate(n=>parseFloat(getComputedStyle(n,'::after').borderBottomRightRadius)>0),"curves follow logical direction")
+  assert.ok(await failedTool.evaluate(row => {
+    const icon = row.querySelector('.chat-process-row-icon').getBoundingClientRect()
+    return Math.abs(row.getBoundingClientRect().right - icon.right) < 0.5
+  }),"the disclosure icon follows the inline start")
   await page.evaluate(()=>document.documentElement.dir='ltr')
   await toggles.click();await expanded(false)
   assert.equal(await failedTool.count(),0,"collapsing again hides the tool along with its siblings")

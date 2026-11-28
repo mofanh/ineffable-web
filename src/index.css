@@ -2,7 +2,6 @@
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 @import "@fontsource-variable/inter";
-@import "./features/chat/components/chat-process-tree.css";
 @import "./features/chat/components/chat-conversation-presentation.css";
 
 @custom-variant dark (&:is(.dark *));

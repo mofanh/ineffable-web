@@ -52,7 +52,7 @@ save("declared-plugin")
 emit(2,"model.text.delta","Actual prose",{assistant_phase:"commentary"})
 save("plugin-body")
 current=undefined
-emit(1,"model.reasoning.delta","先检查配置文件与端口监听状态，再测试网络连接。")
+emit(1,"model.reasoning.delta","先检查配置文件与端口监听状态，再测试网络连接。\n\n完整思考正文保留在展开面板中。")
 emit(1,"model.text.delta","我先查看当前配置和端口情况。",{assistant_phase:"commentary"})
 for (const [index,path] of ["/config/proxy.toml","/config/network.toml"].entries()) {
   emit(2,"tool.call.completed","",{tool_call_id:`config-${index}`,tool_name:"workspace.read",full_arguments:JSON.stringify({path})})

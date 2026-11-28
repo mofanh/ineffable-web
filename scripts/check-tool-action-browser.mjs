@@ -48,7 +48,9 @@ try {
   assert.equal(await page.locator("[data-tool-call-id]").count(), 13)
   assert.equal(await row("command").locator('[data-tool-target][data-target-kind="terminal"] code').textContent(),"npm run build")
   assert.equal(await row("read").locator('[data-tool-target][data-target-kind="read"]').getAttribute("title"),"system/memory/project.md")
+  assert.equal(await row("read").locator("[data-tool-target]").evaluate(node => getComputedStyle(node).borderWidth),"0px")
   assert.equal(await row("read").locator('[data-tool-status-label]').getAttribute("class"),"sr-only","success keeps accessible text without a repeated visible label")
+  assert.equal(await row("failure").locator("[data-tool-status-label]").getAttribute("class"),"sr-only","an explicit error summary replaces the repeated visual failure label")
   assert.equal(await row("read").locator('a').count(),0,"targets do not become unverified file links")
   assert.equal(await row("unknown").locator('[data-tool-target]').count(),0,"unknown tools keep the generic presentation")
   const settledRows = await page.locator("[data-tool-call-id]").allTextContents()
@@ -79,6 +81,9 @@ try {
       await page.setViewportSize({ width, height: 1000 })
       const bounds = await page.locator("[data-tool-call-id]").evaluateAll(nodes => nodes.map(node => ({ width: node.clientWidth, scroll: node.scrollWidth })))
       assert.ok(bounds.every(value => value.scroll <= value.width + 1), `tool row overflow at ${language}/${width}`)
+      const actions = await page.locator('[data-tool-call-id="command"] [data-tool-action], [data-tool-call-id="read"] [data-tool-action]')
+        .evaluateAll(nodes => nodes.map(node => ({ width: node.clientWidth, scroll: node.scrollWidth })))
+      assert.ok(actions.every(value => value.scroll <= value.width + 1), `action label clipped at ${language}/${width}`)
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1))
     }
   }

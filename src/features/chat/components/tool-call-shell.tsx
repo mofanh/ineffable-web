@@ -10,7 +10,8 @@ import type {
 } from "@/features/chat/chat-pane-state"
 import { i18n } from "@/lib/i18n/i18n"
 import { cn } from "@/lib/utils"
-import { CheckIcon, ChevronDownIcon, CircleHelpIcon, CircleMinusIcon, CircleXIcon, DotIcon, LoaderCircleIcon, WrenchIcon } from "lucide-react"
+import { CircleHelpIcon, CircleMinusIcon, CircleXIcon, DotIcon, LoaderCircleIcon, WrenchIcon } from "lucide-react"
+import { ChatProcessRowIcon } from "./chat-process-row-icon"
 
 function toolStatusLabel(status: ToolCallStatus) {
   switch (status) {
@@ -91,9 +92,11 @@ export function ToolCallShell({
   const attention = tool.settlementStatus === "outcome_unknown" || tool.operation?.status === "save_pending"
   const quietSuccess = tool.status === "succeeded" && statusLabel == null && !summaryTone &&
     tool.settlementStatus !== "outcome_unknown" && tool.operation?.status !== "save_pending"
+  const describedFailure = showError && Boolean(summary) && tool.output.trim().length > 0 && statusLabel == null && !attention
+  const showStatus = !quietSuccess && !describedFailure
   const StatusIcon = showError ? CircleXIcon
     : notStarted || tool.status === "cancelled" ? CircleMinusIcon
-    : quietSuccess ? CheckIcon : tool.status === "running" ? LoaderCircleIcon
+    : tool.status === "running" ? LoaderCircleIcon
     : tool.status === "waiting" || attention ? CircleHelpIcon : DotIcon
 
   React.useEffect(() => {
@@ -126,45 +129,37 @@ export function ToolCallShell({
           type="button"
           data-tool-call-id={tool.id}
           data-tool-status={tool.status}
-          className="group flex min-h-7 w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 py-0.5 text-left text-[13px] text-foreground/70 select-none transition-colors hover:text-foreground/90 focus-visible:rounded-md focus-visible:outline-2 focus-visible:outline-ring"
+          className="chat-process-disclosure chat-tool-row"
         >
-          <span className="order-1 inline-flex min-w-0 flex-1 items-center gap-1.5">
-            {icon ?? <WrenchIcon className="size-3.5 flex-none" />}
-            <span data-tool-title className="min-w-0 flex-1 truncate">{title ?? tool.name}</span>
-          </span>
-          {!open && summary ? (
-            <span
-              data-tool-summary
-              className={cn(
-                "order-3 min-w-0 basis-full truncate pl-5 text-[11px] text-foreground/50 @md/tool:order-2 @md/tool:max-w-[35%] @md/tool:basis-auto @md/tool:pl-0",
-                showError && "text-destructive/85"
-              )}
-            >
-              {summary}
+          <ChatProcessRowIcon>{icon ?? <WrenchIcon />}</ChatProcessRowIcon>
+          <span data-tool-title className="chat-tool-row-title chat-process-ellipsis">{title ?? tool.name}</span>
+          {summary ? (
+            <span className={cn("chat-process-meta chat-tool-row-summary", showError && "chat-process-error")}>
+              {" "}
+              <span data-tool-summary className="chat-process-ellipsis">{summary}</span>
             </span>
           ) : null}
           <span
             aria-live="polite"
-            className={cn(
-              "order-2 ml-auto inline-flex shrink-0 items-center gap-1 text-[10px] @md/tool:order-3",
+            className={showStatus ? cn(
+              "chat-tool-row-status",
               notStarted ? "text-muted-foreground" : summaryTone === "error" ? "text-destructive" : attention ? "text-amber-700 dark:text-amber-400"
                 : tool.status === "succeeded" && statusLabel != null ? "text-foreground/60" : statusTone(tool.status)
-            )}
+            ) : undefined}
           >
-            <StatusIcon
+            {showStatus && <StatusIcon
               aria-hidden="true"
               className={cn(
-                "size-3.5 shrink-0",
+                "size-3 shrink-0",
                 tool.status === "running" && "motion-safe:animate-spin"
               )}
-            />
-            <span data-tool-status-label className={quietSuccess ? "sr-only" : undefined}>{notStarted ? i18n.t("trajectory.statuses.not_started") : statusLabel ?? (tool.settlementStatus === "outcome_unknown" ? i18n.t("trajectory.statuses.outcome_unknown")
+            />}
+            <span data-tool-status-label className={showStatus ? undefined : "sr-only"}>{notStarted ? i18n.t("trajectory.statuses.not_started") : statusLabel ?? (tool.settlementStatus === "outcome_unknown" ? i18n.t("trajectory.statuses.outcome_unknown")
               : tool.operation?.status === "save_pending" ? i18n.t("chat.agent.storagePending") : toolStatusLabel(tool.status))}</span>
-            <ChevronDownIcon className="size-3.5 flex-none -rotate-90 transition-transform group-data-[state=open]:rotate-0" />
           </span>
         </button>
       </CollapsibleTrigger>
-      <CollapsibleContent className="animated-collapsible-content relative ml-[6.5px] border-l-[0.5px] border-border/50 pt-2 pl-3.5 text-xs text-foreground/65">
+      <CollapsibleContent className="animated-collapsible-content chat-process-detail">
         {children}
         {open && inspect}
       </CollapsibleContent>

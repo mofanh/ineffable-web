@@ -152,7 +152,7 @@ export function useChatProcessDisclosures(groups: readonly AssistantProcessGroup
 export function ChatTurnSummary({ duration }: { duration: string | null }) {
   const { t } = useTranslation()
   return <div className="chat-turn-summary" data-chat-turn-summary>
-    {duration ? t("presentation.processDuration", { duration }) : t("presentation.processCompleted")}
+    <span className="chat-process-ellipsis">{duration ? t("presentation.processDuration", { duration }) : t("presentation.processCompleted")}</span>
   </div>
 }
 
@@ -167,9 +167,9 @@ export function ChatProcessButton({ expanded, disabled, completed, duration, con
   const { t } = useTranslation()
   return <button type="button" aria-expanded={expanded} aria-controls={controls}
     disabled={disabled} onClick={onToggle} data-chat-process-toggle data-chat-turn-summary={completed || undefined}
-    className={cn("flex max-w-full items-center gap-1.5 rounded-sm text-left text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default",
-      completed ? "chat-turn-summary" : "py-1 text-xs")}>
-    <span>{duration ? t("presentation.processDuration", { duration }) : t(completed ? "presentation.processCompleted" : "presentation.process")}</span>
-    <ChevronDownIcon aria-hidden="true" className={cn("size-3.5 shrink-0 motion-safe:transition-transform", expanded && "rotate-180")} />
+    className={cn("focus-visible:outline-2 focus-visible:outline-ring",
+      completed ? "chat-turn-summary" : "flex max-w-full items-center py-1 text-left text-xs text-muted-foreground hover:text-foreground disabled:cursor-default")}>
+    <span className="chat-process-ellipsis">{duration ? t("presentation.processDuration", { duration }) : t(completed ? "presentation.processCompleted" : "presentation.process")}</span>
+    <ChevronDownIcon aria-hidden="true" className={cn("ms-1 size-3.5 shrink-0 motion-safe:transition-transform", expanded && "rotate-180")} />
   </button>
 }

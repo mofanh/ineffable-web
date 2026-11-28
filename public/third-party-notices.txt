@@ -33,9 +33,15 @@ Implemented adaptation inventory:
      existing Markdown projector, parser, Shiki and bounded code blocks retained.
 
 - P3: packages/client/ui-chat/src/client/chat/ChatView.module.css
-  -> src/features/chat/components/chat-process-nodes.tsx, chat-process-tree.css:
+  -> src/features/chat/components/chat-process-nodes.tsx, chat-conversation-presentation.css:
      4px process / 12px response / 16px disclosure clearance, kept inside the
      existing measured row window; Ineffable renderer identities and commands retained.
+
+- Process rows: packages/client/ui-primitives/src/DisclosureRow.module.css,
+  packages/client/ui-chat/src/client/chat/ReasoningRow.module.css and
+  TurnProcessNodeView.module.css, packages/client/ui-tool/src/client/tool/components/ToolRow.module.css
+  -> src/features/chat/components/chat-conversation-presentation.css:
+     24px disclosure rows, leading chevron, inline summaries, and Turn header.
 
 - Tool inspection: packages/client/ui-tool/src/client/tool/components/ToolRow.tsx
   and ToolRow.module.css

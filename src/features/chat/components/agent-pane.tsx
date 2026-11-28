@@ -38,6 +38,7 @@ import {
 } from "@/features/chat/components/agent-tool-renderers"
 import { ToolCallShell } from "@/features/chat/components/tool-call-shell"
 import { ToolActionIcon, ToolActionLabel } from "./tool-action-label"
+import { ChatProcessRowIcon } from "./chat-process-row-icon"
 import {
   registerDefaultWebNodeRenderer,
   WebNodeRendererRegistry,
@@ -863,39 +864,36 @@ const ThinkBlockView = React.memo(function ThinkBlockView({
   block: ThinkBlock
   streaming: boolean
 }) {
+  const { t } = useTranslation()
   const [open, setOpen] = React.useState(false)
-  const latestLine = React.useMemo(
+  const preview = React.useMemo(
     () => {
+      if (!streaming) return block.content.slice(0, 240).split("\n", 1)[0].trim().replaceAll("**", "")
       const tail = block.content.slice(-240).trimEnd()
       if (!tail) return ""
       const newline = tail.lastIndexOf("\n")
       if (newline >= 0) return tail.slice(newline + 1).trimStart()
       return block.content.length > 240 ? `…${tail.slice(1).trimStart()}` : tail.trimStart()
     },
-    [block.content]
+    [block.content, streaming]
   )
 
   return (
     <Collapsible open={open} onOpenChange={setOpen} className="flex flex-col">
       <CollapsibleTrigger asChild>
-        <button
-          type="button"
-          className="group flex min-h-6 min-w-0 items-center gap-2 text-left text-[12px] text-foreground/60 select-none transition-colors hover:text-foreground/85 focus-visible:rounded-md focus-visible:outline-2 focus-visible:outline-ring"
-        >
-          <span className="inline-flex items-center gap-1.5">
-            <BrainCircuitIcon className="size-3.5" />
-            <span>{i18n.t("chat.agent.thinking")}</span>
-          </span>
-          {!open && latestLine ? (
-            <span data-chat-reasoning-preview className="min-w-0 flex-1 truncate text-[11px] text-foreground/45">
-              {latestLine}
+        <button type="button" className="chat-process-disclosure" data-chat-reasoning-row>
+          <ChatProcessRowIcon><BrainCircuitIcon /></ChatProcessRowIcon>
+          <span className="chat-reasoning-label">{t("workbench.reasoning")}</span>
+          {!open && preview ? (
+            <span className="chat-process-meta">
+              {" "}
+              <span data-chat-reasoning-preview className="chat-process-ellipsis">{preview}</span>
             </span>
           ) : null}
-          <ChevronDownIcon className="ml-auto size-3.5 flex-none -rotate-90 transition-transform group-data-[state=open]:rotate-0" />
         </button>
       </CollapsibleTrigger>
 
-      <CollapsibleContent className="animated-collapsible-content relative ml-[6.5px] border-l-[0.5px] border-border/50 pt-2 pl-3.5 text-xs text-foreground/65 [&_code]:text-xs">
+      <CollapsibleContent className="animated-collapsible-content chat-process-detail [&_code]:text-xs">
         <MarkdownContent
           content={block.content}
           streaming={streaming}
