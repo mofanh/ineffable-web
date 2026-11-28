@@ -10,6 +10,7 @@ export { CodeBlock } from "@deepseek-ai/dsh-client-ui-primitives/src/markdown/Co
 export { MarkdownText } from "@deepseek-ai/dsh-client-ui-primitives/src/markdown/MarkdownText.tsx"
 export { extractMarkdownPlainText } from "@deepseek-ai/dsh-client-ui-primitives/src/markdown/plain-text.ts"
 export { FileTypeIcon, fileExtension } from "@deepseek-ai/dsh-client-ui-primitives/src/FileTypeIcon.tsx"
+export { PathLabel } from "@deepseek-ai/dsh-client-ui-primitives/src/PathLabel.tsx"
 export { fileSizeText } from "@deepseek-ai/dsh-client-ui-primitives/src/file-size.ts"
 export { JsonTree } from "@deepseek-ai/dsh-client-ui-primitives/src/JsonTree.tsx"
 export { StateDot } from "@deepseek-ai/dsh-client-ui-primitives/src/StateDot.tsx"

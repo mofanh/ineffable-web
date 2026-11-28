@@ -1,6 +1,8 @@
-import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { Link } from "react-router-dom"
 import { Cloud, File, Folder, Monitor, Terminal, Users } from "lucide-react"
+import { useAppHeader } from "@/app/shell/app-header-context"
+import { PathLabel } from "@/app/dsh/document-primitives.js"
 import { useTranslation } from "react-i18next"
 import { Button } from "@/components/ui/button"
 import { DataState } from "@/components/app"
@@ -67,7 +69,6 @@ export function FileLocations() {
   })
   return (
     <div className="space-y-2 p-3">
-      <h2 className="px-3 text-sm font-medium">{t("workbench.files")}</h2>
       {workspaces.map((space) => (
         <OpenResource
           className={row}
@@ -126,6 +127,7 @@ export function FileLocations() {
 type Machine = Extract<FileTarget, { kind: "machine" }>
 export function MachineFiles({ target }: { target: Machine }) {
   const { t } = useTranslation()
+  const { setHeaderContent } = useAppHeader()
   const { accessToken } = useAuthSession()
   const initial = useMemo<MachineFileOperation>(
     () =>
@@ -139,6 +141,10 @@ export function MachineFiles({ target }: { target: Machine }) {
   })
   const [page, setPage] = useState<MachineFilePage | null>(null)
   const [error, setError] = useState<string | null>(null)
+  useLayoutEffect(() => {
+    setHeaderContent({ leading: <PathLabel path={target.path} /> })
+    return () => setHeaderContent(null)
+  }, [setHeaderContent, target.path])
   useEffect(() => {
     const controller = new AbortController()
     setPage(null)
@@ -161,15 +167,9 @@ export function MachineFiles({ target }: { target: Machine }) {
     return () => controller.abort()
   }, [accessToken, target.environment, request])
   return (
-    <section className="space-y-2 p-3">
-      <header className="flex items-center gap-2">
-        <OpenResource className="text-sm underline" target={{ kind: "locations" }}>
-          {t("workbench.files")}
-        </OpenResource>
-        <span className="break-all text-sm">{target.path}</span>
-      </header>
+    <section className={target.directory ? "space-y-2 p-2" : "min-w-0"}>
       {error && (
-        <div role="alert">
+        <div role="alert" className="p-3">
           {error}{" "}
           <Button
             variant="link"
@@ -179,7 +179,7 @@ export function MachineFiles({ target }: { target: Machine }) {
           </Button>
         </div>
       )}
-      {!page && !error && <p role="status">{t("common.loading")}</p>}
+      {!page && !error && <p role="status" className="p-3">{t("common.loading")}</p>}
       {page?.kind === "pending" && (
         <Button
           variant="outline"
@@ -227,7 +227,7 @@ export function MachineFiles({ target }: { target: Machine }) {
           {/\.(md|markdown)$/i.test(target.path) ? (
             <MachineMarkdown environment={target.environment} path={target.path} content={page.content} />
           ) : (
-            <pre className="overflow-auto whitespace-pre-wrap break-words text-sm">{page.content}</pre>
+            <pre className="whitespace-pre-wrap break-words px-3 py-2 font-mono text-sm">{page.content}</pre>
           )}
           {page.next && (
             <Button

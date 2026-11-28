@@ -244,7 +244,7 @@ export function ResourceMarkdown({ object, content, compact = false }: { object:
         { anchor: hash })
     } catch (cause) { if (!signal.aborted) setError(normalizeAppError(cause).message) }
   }
-  return <article ref={article} data-document-markdown className={documentClass + (compact ? " max-w-3xl mx-auto" : "") + " min-w-0 px-4 py-4 text-sm leading-6 [overflow-wrap:anywhere] [&_h1]:text-[1.5em] [&_pre]:overflow-x-auto [&_table]:block [&_table]:overflow-x-auto"}>
+  return <article ref={article} data-document-markdown className={documentClass + (compact ? " max-w-3xl mx-auto" : "")}>
     {error && <p role="alert">{error}</p>}<MarkdownDelegateProvider openFile={open}>{blocks}</MarkdownDelegateProvider>
   </article>
 }

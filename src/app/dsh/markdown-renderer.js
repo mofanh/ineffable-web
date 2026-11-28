@@ -7,7 +7,10 @@ import markdown from "@deepseek-ai/dsh-client-ui-primitives/src/markdown/Markdow
 import documentStyles from "@deepseek-ai/dsh-client-ui-sidebar-documentpreview/src/client/markdown/MarkdownBody.module.css"
 import "katex/dist/katex.min.css"
 export { MarkdownDelegateProvider }
-export const documentClass = documentStyles.document + " " + markdown.markdown
+export const documentClass = [
+  documentStyles.document, markdown.markdown,
+  "[overflow-wrap:anywhere] [&_pre]:overflow-x-auto [&_table]:block [&_table]:overflow-x-auto",
+].join(" ")
 
 export function parseDocument(text, workspace) {
   const tree = parseGfmWithMath(text)

@@ -81,9 +81,8 @@ export function MachineMarkdown({
   }
   return (
     <article
-      className={
-        documentClass + " min-w-0 py-2 [overflow-wrap:anywhere] [&_table]:block [&_table]:overflow-x-auto"
-      }
+      data-document-markdown
+      className={documentClass}
       ref={root}
     >
       <MarkdownDelegateProvider openFile={open}>{blocks}</MarkdownDelegateProvider>

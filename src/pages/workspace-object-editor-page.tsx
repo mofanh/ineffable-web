@@ -127,15 +127,6 @@ function formatRelativeEditedAt(value: string | undefined, now: number) {
   })
 }
 
-function getActorInitial(actorId: string | undefined, fallback = "U") {
-  const trimmed = actorId?.trim()
-  if (!trimmed) {
-    return fallback
-  }
-
-  return trimmed.slice(0, 1).toUpperCase()
-}
-
 function getWorkspaceLabel(workspace: Workspace | undefined) {
   if (!workspace) {
     return i18n.t("workspace.labels.workspace")
@@ -273,7 +264,7 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
   const dock = React.useContext(DockActions)
   const openResource = dock?.openResource
   const { setHeaderContent } = useAppHeader()
-  const { accessToken, currentUser, currentSessionId, refreshAppData } = useAuthSession()
+  const { accessToken, currentSessionId, refreshAppData } = useAuthSession()
   const contentScope = `${currentSessionId}:${workspaceId}:${objectId}`
   const captureScope = useActionScope(contentScope)
   const accessResource = useWorkspaceAccess(workspaceId)
@@ -1087,27 +1078,19 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
     setHeaderContent({
       breadcrumbs: breadcrumbParts,
       trailing: object && access && !isLoading ? (
-        <div data-workspace-resource-actions className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5">
+        <div data-workspace-resource-actions className="flex min-w-0 max-w-[75%] flex-wrap items-center justify-end gap-1">
           <span
-            title={statusLabel}
+            title={object.updated_by_actor_id
+              ? statusLabel + "\n" + t("workspace.labels.recentEditor", { name: object.updated_by_actor_id })
+              : statusLabel}
             className={cn(
-              "max-w-36 truncate text-xs",
+              "max-w-24 truncate text-xs",
               isDirty || saveState === "conflict" ? "text-amber-600" : "text-muted-foreground"
             )}
           >
             {statusLabel}
           </span>
-          <div
-            title={t("workspace.labels.recentEditor", {
-              name:
-                object?.updated_by_actor_id ||
-                currentUser?.display_name ||
-                t("workspace.labels.unknownUser"),
-            })}
-            className="hidden size-8 items-center justify-center rounded-full bg-blue-500 text-sm font-semibold text-white lg:flex"
-          >
-            {getActorInitial(object?.updated_by_actor_id, currentUser?.display_name?.[0] ?? "U")}
-          </div>
+          {version && <AddFileToConversation file={{ workspaceId, objectId: object.id, versionId: version.id, label: object.name }} />}
           {canWrite && inlineText ? <Button
             type="button"
             variant={isEditing ? "secondary" : "ghost"}
@@ -1166,6 +1149,8 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
               </Button>
             </>
           ) : null}
+          <Button type="button" variant="ghost" size="icon-sm" aria-label={t("common.refresh")} title={t("common.refresh")}
+            disabled={isSaving} onClick={() => void loadContent(true)}><RefreshCwIcon aria-hidden="true" /></Button>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button
@@ -1173,7 +1158,6 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
                 variant="ghost"
                 size="icon-sm"
                 aria-label={t("workspace.actions.menu")}
-                className="rounded-full bg-muted/70"
               >
                 <MoreHorizontalIcon />
               </Button>
@@ -1228,7 +1212,7 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
     return () => {
       setHeaderContent(null)
     }
-  }, [readable, access, runLifecycle, lifecyclePending, canWrite, inlineText, breadcrumbParts, currentUser?.display_name, deleteObject, duplicateObject, exportObject, isCompact, isDirty, isEditing, isFullWidth, isLoading, isSaving, loadVersions, moveObject, object, objectId, renameObject, saveContent, saveState, savedContent, setHeaderContent, statusLabel, t, version, workspaceId, setIsEditing, setContent])
+  }, [readable, access, runLifecycle, lifecyclePending, canWrite, inlineText, breadcrumbParts, deleteObject, duplicateObject, exportObject, isCompact, isDirty, isEditing, isFullWidth, isLoading, isSaving, loadContent, loadVersions, moveObject, object, objectId, renameObject, saveContent, saveState, savedContent, setHeaderContent, statusLabel, t, version, workspaceId, setIsEditing, setContent])
 
 
 
@@ -1259,8 +1243,7 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
   }
 
   return (
-    <section className="flex min-h-[calc(100svh-5rem)] flex-col overflow-hidden bg-background">
-      {readable && object && version && workspaceId && <div className="px-2"><AddFileToConversation file={{ workspaceId, objectId: object.id, versionId: version.id, label: object.name }} /></div>}
+    <section className="flex min-h-full min-w-0 flex-col bg-background">
       {!canWrite && object && <div className="p-4"><Notice>{t(access.workspace.status === "archived" ? "workspaceLifecycle.readOnly" : "interaction.readOnly")}</Notice>
         {isDirty && <div className="mt-2"><p className="text-sm">{t("interaction.draftRetained")}</p><Button variant="outline" onClick={() => downloadTextFile(object?.name ?? "draft.txt", content, "text/plain")}>{t("interaction.exportDraft")}</Button></div>}
       </div>}

@@ -1,5 +1,6 @@
 import { notify } from "@/lib/app/notifications"
-import { lazy, Suspense, useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { Fragment, lazy, Suspense, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { ChevronRightIcon } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { PreviewDocument } from "@/features/sandbox-preview/preview-document"
 import { DocumentAnchor, OpenResource } from "./resource-actions"
@@ -24,6 +25,7 @@ const LiveDocument = lazy(async () => ({ default: (await import("@/pages/workspa
 function DocumentPane({ tab, scope }: {tab: TabRecord; scope: string}) {
   const { t } = useTranslation()
   const { headerContent } = useAppHeader()
+  const navigationAnchor = useContext(DocumentAnchor)
   const target = useMemo(() => targetOf(tab.contentId), [tab.contentId])
   const directory = useMemo(() => {
     const params = new URLSearchParams()
@@ -33,28 +35,66 @@ function DocumentPane({ tab, scope }: {tab: TabRecord; scope: string}) {
     }
     return params
   }, [target])
+  const pinned = useMemo(() => target.kind === "document" && target.version ? {
+    workspaceId: target.workspace, objectId: target.object, versionId: target.version, label: "",
+  } : null, [target])
   const scroll = useRef<HTMLDivElement>(null)
-  const anchor = "ineffable.read." + scope + "." + tab.id
+  const positionKey = "ineffable.read." + scope + "." + tab.id
   useLayoutEffect(() => {
     const node = scroll.current
-    if (!node) return
+    if (!node || scope.includes(".draft.")) return
     let position = 0
-    if (!scope.includes(".draft.")) {
-      try { position = Number(localStorage.getItem(anchor)) || 0 } catch { /* private mode */ }
+    try {
+      const saved = JSON.parse(localStorage.getItem(positionKey) ?? "null")
+      const offset = typeof saved === "number" ? saved : saved?.address === tab.contentId ? saved.offset : null
+      if (typeof offset === "number" && Number.isFinite(offset) && offset > 0) {
+        position = offset
+        if (typeof saved === "number") localStorage.setItem(positionKey, JSON.stringify({ address: tab.contentId, offset }))
+      }
+    } catch { /* private mode */ }
+    let saved = position
+    let restoring = position > 0 && !navigationAnchor?.hash
+    const stopRestore = () => {
+      restoring = false
+      observer.disconnect()
     }
-    // Content may still be loading. Restore once it has enough height, and stop on user intent.
-    const restore = () => { if (node.scrollHeight > position) node.scrollTop = position }
+    const restore = () => {
+      if (!restoring || node.clientHeight === 0 || node.scrollHeight - node.clientHeight < position) return
+      node.scrollTop = position
+      stopRestore()
+    }
     const observer = new ResizeObserver(restore)
-    if (node.firstElementChild) observer.observe(node.firstElementChild)
-    restore()
-    const stop = () => observer.disconnect()
-    const save = () => {
-      if (!scope.includes(".draft.")) try { localStorage.setItem(anchor, String(node.scrollTop)) } catch { /* storage unavailable */ }
+    if (restoring) {
+      observer.observe(node)
+      if (node.firstElementChild) observer.observe(node.firstElementChild)
+      restore()
     }
-    node.addEventListener("wheel", stop, { passive: true }); node.addEventListener("pointerdown", stop)
+    const observePosition = () => {
+      if (!restoring && node.clientHeight > 0) position = node.scrollTop
+    }
+    const save = () => {
+      if (position === saved) return
+      try {
+        localStorage.setItem(positionKey, JSON.stringify({ address: tab.contentId, offset: position }))
+        saved = position
+      } catch { /* storage unavailable */ }
+    }
+    node.addEventListener("wheel", stopRestore, { passive: true })
+    node.addEventListener("pointerdown", stopRestore)
+    node.addEventListener("keydown", stopRestore)
+    node.addEventListener("scroll", observePosition, { passive: true })
     node.addEventListener("scrollend", save)
-    return () => { stop(); node.removeEventListener("wheel", stop); node.removeEventListener("pointerdown", stop); node.removeEventListener("scrollend", save) }
-  }, [anchor, scope])
+    return () => {
+      observePosition()
+      save()
+      stopRestore()
+      node.removeEventListener("wheel", stopRestore)
+      node.removeEventListener("pointerdown", stopRestore)
+      node.removeEventListener("keydown", stopRestore)
+      node.removeEventListener("scroll", observePosition)
+      node.removeEventListener("scrollend", save)
+    }
+  }, [positionKey, scope, tab.contentId, navigationAnchor])
   let body
   if (target.kind === "terminal") body = <TerminalDocument key={tab.contentId} environment={target.environment} session={target.session} />
   else if (target.kind === "automation") body = <AutomationDocument key={tab.contentId} id={target.id} />
@@ -63,15 +103,24 @@ function DocumentPane({ tab, scope }: {tab: TabRecord; scope: string}) {
   else if (target.kind === "locations") body = <FileLocations />
   else if (target.kind === "machine") body = <MachineFiles key={tab.contentId} target={target} />
   else if (target.kind === "invalid") body = <p role="status" className="p-4">{t("fileReferences.unavailable")}</p>
-  else if (target.kind === "document" && target.version)
-    body = <PinnedWorkspaceDocumentView file={{ workspaceId: target.workspace, objectId: target.object, versionId: target.version, label: "" }} />
+  else if (pinned) body = <PinnedWorkspaceDocumentView file={pinned} />
   else body = <LiveDocument tabId={tab.id} workspaceId={target.workspace} objectId={target.kind === "document" ? target.object : undefined} directoryParams={directory} />
-  return <div className="flex h-full min-h-0 flex-col">
-    {(headerContent || target.kind === "workspace") && <header className="flex min-h-9 items-center gap-2 border-b px-2">
-      <OpenResource className="shrink-0 text-sm underline" target={{ kind: "locations" }}>{t("workbench.files")}</OpenResource><nav className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden">{headerContent?.leading ?? headerContent?.breadcrumbs?.map((crumb, index, crumbs) =>
-        index + 1 < crumbs.length && crumb.open ? <button key={index} type="button" className="truncate text-sm underline" onClick={crumb.open}>{crumb.label}</button> : <span key={index} className="truncate text-sm">{crumb.label}</span>)}</nav>{headerContent?.trailing}
+  return <div className="flex h-full min-h-0 min-w-0 flex-col">
+    {(headerContent || target.kind === "workspace" || target.kind === "document" || target.kind === "machine") && <header data-resource-pathbar className="flex min-h-[38px] shrink-0 items-center gap-2 border-b px-2">
+      <OpenResource className="shrink-0 rounded px-1 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground" target={{ kind: "locations" }}>{t("workbench.files")}</OpenResource>
+      <nav className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden" aria-label={t("workbench.files")}>
+        {headerContent?.leading ?? headerContent?.breadcrumbs?.map((crumb, index, crumbs) => (
+          <Fragment key={index}>
+            {index > 0 && <ChevronRightIcon aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />}
+            {index + 1 < crumbs.length && crumb.open
+              ? <button type="button" className="min-w-0 truncate text-xs text-muted-foreground hover:text-foreground" title={crumb.label} onClick={crumb.open}>{crumb.label}</button>
+              : <span className="min-w-0 flex-1 truncate text-sm" title={crumb.label}>{crumb.label}</span>}
+          </Fragment>
+        ))}
+      </nav>
+      {headerContent?.trailing}
     </header>}
-    <div ref={scroll} className="min-h-0 flex-1 overflow-auto"><div className={target.kind === "preview" ? "h-full" : "min-h-full"}><Suspense fallback={<RouteLoading />}>{body}</Suspense></div></div>
+    <div ref={scroll} data-resource-scroll className="min-h-0 min-w-0 flex-1 overflow-auto"><div className={target.kind === "preview" ? "h-full" : "min-h-full"}><Suspense fallback={<RouteLoading />}>{body}</Suspense></div></div>
   </div>
 }
 
@@ -133,7 +182,7 @@ export function ResourceDock({ navigation, chrome }: { navigation: ResourceNavig
     return tab.title
   }
   if (!layout) return null
-  return <div className="relative h-full min-h-0" data-slot="resource-dock">
+  return <div className="relative flex h-full min-h-0 min-w-0 flex-col [&_[data-dockkit-strip]]:box-content" data-slot="resource-dock">
     <AppDialog open={!!closing && closing.scope === scope} title={t("interaction.unsavedTitle")} description={t("interaction.unsavedHint")} onOpenChange={open => { if (!open) setClosing(null) }}>
       <div className="flex justify-end gap-2"><Button variant="ghost" onClick={() => setClosing(null)}>{t("common.cancel")}</Button>
         <Button variant="outline" onClick={() => { if (closing) closeOne(closing.id, closing.editor) }}>{t("workspace.actions.discard")}</Button>
