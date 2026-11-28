@@ -5,7 +5,7 @@ import type { BreadcrumbEntry } from "@/routes/navigation"
 import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from "@/components/ui/breadcrumb"
 import { Link, Outlet, useLocation, useNavigate } from "react-router-dom"
 import { useTranslation } from "react-i18next"
-import { Maximize2Icon, Minimize2Icon, MessageSquareTextIcon, PanelRightIcon, XIcon } from "lucide-react"
+import { Maximize2Icon, Minimize2Icon, MessageSquareTextIcon, PanelRightIcon } from "lucide-react"
 import "@deepseek-ai/dsh-client-ui-theme/src/styles/base.css"
 
 import { ChatWorkbench } from "@/components/chat-workbench"
@@ -144,17 +144,28 @@ function WorkbenchContent({ frame, dock, geometry }: {
               <ChatWorkbench visible={showChat} headerTarget={headerTarget} navigationTarget={navigationSeat?.target ?? null} onReveal={revealChat} onNewChat={revealNewChat} />
             </ConversationListScroller.Provider>
           </section>)
+  const resourceNavigationControls = !showChat && <>
+    {drawer && <SidebarTrigger data-sidebar-opener="" aria-label={t("shell.sidebar.toggle")} title={t("shell.sidebar.toggle")} />}
+    <Button variant="ghost" size="icon-sm" onClick={() => revealChat()} aria-label={t("workbench.conversations")} title={t("workbench.conversations")}><MessageSquareTextIcon /></Button>
+  </>
+  const resourceChrome = <div data-slot="workbench-resource-header" className="flex shrink-0 items-center gap-0.5">
+    {resourceNavigationControls}
+    {!compact && <Button variant="ghost" size="icon-sm" onClick={() => dock.tabs.action("setMode", resourceFocused ? "push" : "fullscreen")} aria-label={t(resourceFocused ? "workbench.split" : "workbench.focus")} title={t(resourceFocused ? "workbench.split" : "workbench.focus")}>
+      {resourceFocused ? <Minimize2Icon /> : <Maximize2Icon />}
+    </Button>}
+    <Button variant="ghost" size="icon-sm" onClick={() => dock.hide()} aria-label={t("workbench.closeResource")} title={t("workbench.closeResource")}><PanelRightIcon /></Button>
+  </div>
   const resource = (<section aria-label={t("workbench.resources")} data-slot="resource-workbench" onPointerDownCapture={() => setCompactChat(null)} onFocusCapture={() => setCompactChat(null)} className={cn(
             "relative min-h-0 min-w-0 flex-col overflow-hidden bg-background",
             showResource ? "flex" : "hidden",
             "h-full",
             showChat ? "shrink-0 border-l" : "flex-1",
           )}>
+            {global ? <>
             <header data-slot="workbench-resource-header" className="flex min-h-12 shrink-0 flex-wrap items-center gap-1 border-b px-3 py-1">
-              {!showChat && drawer ? <SidebarTrigger data-sidebar-opener="" aria-label={t("shell.sidebar.toggle")} title={t("shell.sidebar.toggle")} /> : null}
-              {!showChat ? <Button variant="ghost" size="icon-sm" onClick={() => revealChat()} aria-label={t("workbench.conversations")} title={t("workbench.conversations")}><MessageSquareTextIcon /></Button> : null}
+              {resourceNavigationControls}
               <div className="min-w-0 flex-1 basis-48 truncate text-sm font-medium">
-                {global ? headerContent?.leading ?? (
+                {headerContent?.leading ?? (
                   <Breadcrumb className="min-w-0 overflow-hidden">
                     <BreadcrumbList className="flex-nowrap">
                       {breadcrumbs.map((crumb, index) => (
@@ -169,17 +180,14 @@ function WorkbenchContent({ frame, dock, geometry }: {
                       ))}
                     </BreadcrumbList>
                   </Breadcrumb>
-                ) : t("workbench.resources")}
+                )}
               </div>
               {headerContent?.trailing}
-              {!global && hasResource && !compact ? <Button variant="ghost" size="icon-sm" onClick={() => dock.tabs.action("setMode", resourceFocused ? "push" : "fullscreen")} aria-label={t(resourceFocused ? "workbench.split" : "workbench.focus")} title={t(resourceFocused ? "workbench.split" : "workbench.focus")}>
-                {resourceFocused ? <Minimize2Icon /> : <Maximize2Icon />}
-              </Button> : null}
-              {!global && hasResource ? <Button variant="ghost" size="icon-sm" onClick={() => dock.hide()} aria-label={t("workbench.closeResource")} title={t("workbench.closeResource")}><XIcon /></Button> : null}
             </header>
             <div className="min-h-0 min-w-0 flex-1 overflow-auto">
-              {!global ? <ResourceDock navigation={dock} /> : <Suspense fallback={<RouteLoading />}><Outlet /></Suspense>}
+              <Suspense fallback={<RouteLoading />}><Outlet /></Suspense>
             </div>
+            </> : <ResourceDock navigation={dock} chrome={resourceChrome} />}
           </section>)
   return <DockActions.Provider value={actions}><NewSessionAction.Provider value={newSessionAction}><FrameSeats.Provider value={{ sidebar: (geometry: SidebarGeometry) =>
     <Suspense fallback={null}><DshSidebar {...geometry} onNavigationSeat={setNavigationSeat} toggleSidebar={frame.toggleSidebar} startSession={() => newSessionAction.current?.()} /></Suspense>, main: <>{chat}{global && resource}</>, rightbar: global || !hasResource ? null : resource, fullscreen: resourceFocused, visible: showResource && !global }}>

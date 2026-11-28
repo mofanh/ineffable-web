@@ -1,5 +1,5 @@
 import { notify } from "@/lib/app/notifications"
-import { lazy, Suspense, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { lazy, Suspense, useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { useTranslation } from "react-i18next"
 import { PreviewDocument } from "@/features/sandbox-preview/preview-document"
 import { DocumentAnchor, OpenResource } from "./resource-actions"
@@ -75,7 +75,7 @@ function DocumentPane({ tab, scope }: {tab: TabRecord; scope: string}) {
   </div>
 }
 
-export function ResourceDock({ navigation }: { navigation: ResourceNavigation }) {
+export function ResourceDock({ navigation, chrome }: { navigation: ResourceNavigation; chrome: ReactNode }) {
   const { t } = useTranslation()
   const { tabs, layout, scope, anchor } = navigation
   const book = useDocumentBook()
@@ -154,7 +154,7 @@ export function ResourceDock({ navigation }: { navigation: ResourceNavigation })
           }
         }}>{t("workspace.actions.save")}</Button></div>
     </AppDialog>
-    <DockSurface state={layout} intents={intents} labels={labels} canSplit={dockPaneIds(layout).length < 2} dropZones="horizontal"
+    <DockSurface state={layout} intents={intents} labels={labels} canSplit={dockPaneIds(layout).length < 2} dropZones="horizontal" chrome={chrome}
       renderTab={renderTab} renderTabTitle={renderTabTitle} onRoom={fits => tabs.measure(pane => fits.get(pane)?.row ?? true)} />
     <FloatLayer state={layout} intents={intents} labels={labels} renderTab={renderTab} renderTabTitle={renderTabTitle} />
   </div>
