@@ -227,13 +227,21 @@ export function reduceConversationRunRuntime(
   }
   const seq = validCounter(action.event.seq)
   if (seq == null || seq <= state.lastSeq) return state
+  const epoch = validCounter(action.event.metadata?.execution_epoch)
+  if (action.event.event === "model.attempt.settled") {
+    // A numeric measurement cannot establish a run or execution epoch.
+    const accepted = state.lifecycle === "running" && state.currentRun?.id === identity.runId &&
+      epoch != null && epoch === state.currentRun.execution_epoch &&
+      action.event.stream === "agentic" && action.event.scope === "run" &&
+      action.event.metadata?.source_run_id === identity.runId
+    return { ...state, lastSeq: seq, measurementSeq: accepted ? seq : state.measurementSeq }
+  }
   const lifecycle = lifecycleFromEvent(action.event.event)
   if (lifecycle && !acceptsRunLifecycleEvent(state, action.event)) return { ...state, lastSeq: seq }
   if (state.runId && state.runId !== identity.runId) {
     if (!lifecycle) return { ...state, lastSeq: seq }
     state = { ...createConversationRunRuntime(state.conversationId), admission: state.admission, lastSeq: state.lastSeq, connection: state.connection }
   }
-  const epoch = validCounter(action.event.metadata?.execution_epoch)
   if (!lifecycle && epoch != null && state.executionEpoch != null && epoch < state.executionEpoch) return { ...state, lastSeq: seq }
   const nextLifecycle = lifecycle ?? state.lifecycle
   const terminal = isTerminal(nextLifecycle)
@@ -279,8 +287,6 @@ export function reduceConversationRunRuntime(
     compacting,
     activityVersion,
     activitySeq: Math.max(state.activitySeq, Math.floor(seq)),
-    measurementSeq: activityKind === "model.attempt.settled" && nextLifecycle === "running" && epoch !== null
-      ? seq : state.measurementSeq,
     connection:
       terminal ||
       nextLifecycle === "awaiting_human" ||

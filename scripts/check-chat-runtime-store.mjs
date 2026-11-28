@@ -81,20 +81,26 @@ assert.equal(store.get("conversation-b").lifecycle, "running")
 
 const measurement = (run, seq, epoch) => {
   const frame = event("conversation-b", run, seq, "model.attempt.settled")
+  frame.stream = "agentic"
+  frame.scope = "run"
   frame.metadata.execution_epoch = epoch
+  frame.metadata.source_run_id = run
   return frame
 }
 store.dispatch("conversation-b", { type: "connect", runId: "run-b", executionEpoch: 2 })
 store.applyEvent(measurement("run-b", 2, 1))
 store.applyEvent(measurement("prior-run", 3, 2))
-assert.equal(store.get("conversation-b").measurementSeq, 0, "prior epochs and runs cannot refresh selected statistics")
-store.applyEvent(measurement("run-b", 4, 2))
-assert.equal(store.get("conversation-b").measurementSeq, 4)
-store.applyEvent(event("conversation-b", "run-b", 5, "model.text.delta", "next request"))
-assert.equal(store.get("conversation-b").measurementSeq, 4, "ordinary chunks leave the statistics cursor fixed")
-store.applyEvent(event("conversation-b", "run-b", 6, "run.completed"))
-store.applyEvent(measurement("run-b", 7, 2))
-assert.equal(store.get("conversation-b").measurementSeq, 4, "terminal snapshots own subsequent statistics")
+store.applyEvent(measurement("run-b", 4, 3))
+store.applyEvent({ ...measurement("run-b", 5, 2), scope: "subagent" })
+assert.equal(store.get("conversation-b").measurementSeq, 0, "unaccepted epochs, prior runs and child events cannot refresh selected statistics")
+assert.equal(store.get("conversation-b").executionEpoch, 2, "a measurement cannot advance the epoch")
+store.applyEvent(measurement("run-b", 6, 2))
+assert.equal(store.get("conversation-b").measurementSeq, 6)
+store.applyEvent(event("conversation-b", "run-b", 7, "model.text.delta", "next request"))
+assert.equal(store.get("conversation-b").measurementSeq, 6, "ordinary chunks leave the statistics cursor fixed")
+store.applyEvent(event("conversation-b", "run-b", 8, "run.completed"))
+store.applyEvent(measurement("run-b", 9, 2))
+assert.equal(store.get("conversation-b").measurementSeq, 6, "terminal snapshots own subsequent statistics")
 
 console.log("chat runtime store checks passed")
 

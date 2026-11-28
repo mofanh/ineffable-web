@@ -1389,9 +1389,11 @@ export function GatewayChatSidebar({
       hasUnsettledConversationInput(conversation.admission)
   )
   const isPageActive = usePageActive()
+  const readStatisticsRun = React.useCallback((id: string) => runtimeStoreRef.current.get(id).currentRun, [])
   const { statistics, acceptStatistics, requestStatistics } = useConversationStatistics({
     accessToken, session: currentSessionId, conversation: currentConversationId, view: sendViewRef,
     enabled: visible && isPageActive, measurementSeq: selectedRuntime?.measurementSeq ?? 0,
+    currentRun: selectedRuntime?.currentRun ?? null, readRun: readStatisticsRun,
   })
   const modelAttempts = React.useMemo(() => indexModelAttempts(statistics?.recent_model_attempts), [statistics?.recent_model_attempts])
 
@@ -1945,7 +1947,7 @@ export function GatewayChatSidebar({
   const [latestPageLoader] = React.useState(() => new ConversationPageLoader<[
     Awaited<ReturnType<typeof getConversationMessages>>,
     Awaited<ReturnType<typeof getConversation>> | null,
-    { revision: number; viewGeneration: number; savesPending: boolean; terminalAtRequest: string | null },
+    { revision: number; viewGeneration: number; savesPending: boolean; terminalAtRequest: string | null; retryStatistics: boolean },
   ]>())
 
   const syncLatestConversationMessagesPage = React.useCallback(
@@ -1985,13 +1987,15 @@ export function GatewayChatSidebar({
               revision: capabilityExposureSaveRevisionRef.current,
               viewGeneration,
               savesPending: Boolean(capabilityExposurePendingSavesRef.current.get(viewGeneration)),
+              retryStatistics: false,
             }
             const [messages, detail] = await Promise.all([
               getConversationMessages(accessToken, conversationId, {
                 limit: CONVERSATION_MESSAGES_PAGE_LIMIT,
               }),
               getConversation(accessToken, conversationId, { includeStatistics: true }).catch(error => {
-                const { kind } = normalizeAppError(error)
+                const { kind, recoverable } = normalizeAppError(error)
+                exposureSnapshot.retryStatistics = recoverable === true
                 const current = sendViewRef.current
                 if ((kind === "forbidden" || kind === "not_found") && current.session === session &&
                   current.generation === viewGeneration && current.conversation === conversationId) {
@@ -2025,16 +2029,6 @@ export function GatewayChatSidebar({
           return handoffConfirmed
         }
         historyFailureNotifiedRef.current = null
-        if (conversationDetail?.id === conversationId) {
-          const data = conversationDetail.statistics
-          acceptStatistics({ session, conversation: conversationId, generation: viewGeneration }, data)
-          // Recovery can resume after an event already covered by the message page.
-          // Catch up any statistics snapshot taken before that page's cursor.
-          const seq = response.next_seq ?? 0
-          if (conversationDetail.current_run?.status === "streaming" && data?.as_of_seq != null && data.as_of_seq < seq) {
-            requestStatistics(seq)
-          }
-        }
         const hydratedCapabilityExposure =
           conversationDetail?.capability_exposure_selection ?? null
         // A history refresh must not replace a newer optimistic draft.
@@ -2078,6 +2072,13 @@ export function GatewayChatSidebar({
         if (conversationDetail) runtimeStoreRef.current.dispatch(conversationId, {
           type: "run-snapshot", run: conversationDetail.current_run ?? null, admission: conversationDetail.admission,
         })
+        const data = conversationDetail?.id === conversationId ? conversationDetail.statistics : null
+        const appliedStatistics = acceptStatistics({ session, conversation: conversationId, generation: viewGeneration }, data)
+        // A restored message page can already cover the last measurement event.
+        const seq = response.next_seq ?? 0
+        if (exposureSnapshot.retryStatistics || (data?.as_of_seq != null && (!appliedStatistics || data.as_of_seq < seq))) {
+          requestStatistics(seq)
+        }
         const activity = response.run_activities?.find(item => item.run_id === conversationDetail?.current_run?.id)
         if (activity && conversationDetail && getConversationRunLifecycle(conversationDetail) === "active") runtimeStoreRef.current.dispatch(conversationId, {
           type: "activity-snapshot", runId: activity.run_id, executionEpoch: activity.execution_epoch,

@@ -119,7 +119,13 @@ export const ConversationStatisticsDock = memo(function ConversationStatisticsDo
 }) {
   const { t, i18n } = useTranslation()
   const [active, setActive] = useState<MetricId | null>(null)
-  if (!statistics || statistics.steps <= 0) return <div className="conversation-statistics" aria-hidden="true" />
+  const hasActivity = (statistics?.steps ?? 0) > 0
+  const hasUsage = (statistics?.total_tokens ?? 0) > 0 || Boolean(statistics?.cache)
+  const context = statistics?.context
+  const contextInput = count(context?.input_tokens) ? context.input_tokens : null
+  if (!statistics || (!hasActivity && !hasUsage && contextInput === null)) {
+    return <div className="conversation-statistics" aria-hidden="true" />
+  }
 
   const locale = i18n.resolvedLanguage
   const rate = statistics.average_generation_tokens_per_second
@@ -131,8 +137,6 @@ export const ConversationStatisticsDock = memo(function ConversationStatisticsDo
   const readingSpeed = generationSpeed ?? requestSpeed
   const counts = t("chat.statistics.counts", { rounds: statistics.rounds, steps: statistics.steps })
   const hit = cachePercent(statistics.cache, locale)
-  const context = statistics.context
-  const contextInput = count(context?.input_tokens) ? context.input_tokens : null
   const capacity = count(context?.window_tokens) && context.window_tokens > 0 ? context.window_tokens : null
   const pressure = contextInput !== null && capacity !== null ? Math.min(100, 100 * contextInput / capacity) : null
   const exceedsWindow = contextInput !== null && capacity !== null && contextInput > capacity
@@ -147,7 +151,7 @@ export const ConversationStatisticsDock = memo(function ConversationStatisticsDo
   const select = (id: MetricId, open: boolean) => setActive(previous => open ? id : previous === id ? null : previous)
 
   return <div role="group" aria-label={t("chat.statistics.label")} className="conversation-statistics" data-conversation-statistics>
-    <Metric id="activity" icon={<GaugeIcon aria-hidden="true" />} title={t("chat.statistics.activity")}
+    {hasActivity && <Metric id="activity" icon={<GaugeIcon aria-hidden="true" />} title={t("chat.statistics.activity")}
       label={readingSpeed ? counts + " · " + readingSpeed : counts} value={counts} active={active} select={select}>
       <dl className="conversation-stat-details">
         <Detail label={t("chat.statistics.modelTime")} value={formatConversationDuration(statistics.model_time_ms, true)} />
@@ -157,8 +161,8 @@ export const ConversationStatisticsDock = memo(function ConversationStatisticsDo
         <Detail label={t("chat.statistics.averageSpeed")} value={requestSpeed} />
       </dl>
       {requestSpeed && <p>{t("chat.statistics.speedHint")}</p>}
-    </Metric>
-    {(statistics.total_tokens > 0 || statistics.cache) && <Metric id="usage" icon={<DatabaseIcon aria-hidden="true" />}
+    </Metric>}
+    {hasUsage && <Metric id="usage" icon={<DatabaseIcon aria-hidden="true" />}
       title={t("chat.statistics.usage")} active={active} select={select}
       label={usageLabel} secondary={t("chat.statistics.cacheHit", { percent: hit ?? "—" })}
       value={t("chat.statistics.tokenCount", { count: tokens(statistics.total_tokens, locale) })}>

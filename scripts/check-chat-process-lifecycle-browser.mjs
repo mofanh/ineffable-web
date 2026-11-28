@@ -27,6 +27,7 @@ try {
   let lateSource
   let usageSnapshot
   let staleUsageOnNextRead = false
+  let dropNextUsageRead = false
   let status="streaming",resumeMode="none",terminalMessages=0,completionScenario=false
   const conversation = () => ({id:"refresh-conversation",title:"Process lifecycle",current_run_id:"refresh-run",current_run:{
     id:"refresh-run",status,execution_epoch:1,version:status === "streaming" ? 1 : 2,lifecycle_seq:status === "streaming" ? 0 : 5,
@@ -39,6 +40,10 @@ try {
     if (path.endsWith("/get")) {
       body = conversation()
       if (usageSnapshot && new URL(route.request().url()).searchParams.has("include_statistics")) {
+        if (dropNextUsageRead) {
+          dropNextUsageRead = false
+          return route.fulfill({ status: 500, json: { error: { message: "TEMPORARY_STATISTICS_FAILURE" } } })
+        }
         body.statistics = staleUsageOnNextRead ? {
           ...usageSnapshot, as_of_seq: 0, rounds: 0, steps: 0, total_tokens: 0, cache: null, context: null,
         } : usageSnapshot
@@ -262,15 +267,31 @@ try {
 
   const stats = page.locator("[data-conversation-statistics]")
   assert.equal(await stats.count(), 0, "an unmeasured first model call has no readings")
-  usageSnapshot = {
-    as_of_seq: seq + 1, rounds: 1, steps: 1, input_tokens: 11_000, output_tokens: 1_000, total_tokens: 12_000,
+  const modelMeasurement = (executionEpoch = 1) => publish({
+    run_id: "refresh-run", seq: ++seq, ts_ms: 1, stream: "agentic", scope: "run",
+    event: "model.attempt.settled",
+    metadata: { conversation_id: "refresh-conversation", source_run_id: "refresh-run", execution_epoch: executionEpoch },
+  })
+  const firstReading = {
+    rounds: 1, steps: 1, input_tokens: 11_000, output_tokens: 1_000, total_tokens: 12_000,
     average_output_tokens_per_second: null, average_generation_tokens_per_second: 36,
     estimated: false, partial: false, cache: { read_tokens: 5_500, input_tokens: 11_000, partial: false },
     context: { input_tokens: 11_000, window_tokens: 110_000 }, recent_runs: {},
+    live_execution: { run_id: "refresh-run", execution_epoch: 1 },
   }
-  frame("model.attempt.settled", "", { execution_epoch: 1 })
+  usageSnapshot = {
+    ...firstReading, as_of_seq: seq + 1, rounds: 0, steps: 0, input_tokens: 1_000, output_tokens: 0, total_tokens: 1_000,
+    average_generation_tokens_per_second: null, context: null, cache: null,
+  }
+  modelMeasurement()
+  await stats.locator('[data-composer-stat="usage"]').filter({ hasText: /1K tok/ }).waitFor()
+  assert.equal(await stats.locator('[data-composer-stat="activity"]').count(), 0, "a paid retry can show usage before the model step is counted")
+
+  usageSnapshot = { ...firstReading, as_of_seq: seq + 1 }
+  dropNextUsageRead = true
+  modelMeasurement()
   const runningUsage = stats.locator('[data-composer-stat="usage"]').filter({ hasText: /12K tok.*50%/ })
-  await runningUsage.waitFor()
+  await runningUsage.waitFor({ timeout: 5000 })
   assert.match(await stats.locator('[data-composer-stat="activity"]').innerText(), /36 tok\/s/)
   assert.equal(await stats.locator('[data-composer-stat="context"]').innerText(), "10%")
   assert.equal(status, "streaming", "the dock renders the model measurement before run completion")
@@ -281,6 +302,21 @@ try {
   await page.reload()
   await runningUsage.waitFor()
   assert.equal(status, "streaming", "a fresh detail read recovers statistics older than the restored message cursor")
+  dropNextUsageRead = true
+  const refreshedStream = page.waitForResponse(response => new URL(response.url()).pathname.endsWith("/subscribe"))
+  await page.reload()
+  await refreshedStream
+  await runningUsage.waitFor()
+  assert.equal(dropNextUsageRead, false, "recovery also handles a failed initial detail request")
+
+  frame("run.resumed", "", { execution_epoch: 2, run_version: 2 })
+  await runningUsage.waitFor({ state: "hidden" })
+  usageSnapshot = {
+    ...firstReading, as_of_seq: seq + 1, total_tokens: 13_000,
+    live_execution: { run_id: "refresh-run", execution_epoch: 2 },
+  }
+  modelMeasurement(2)
+  await stats.locator('[data-composer-stat="usage"]').filter({ hasText: /13K tok/ }).waitFor()
   assert.deepEqual(errors,[])
   console.log("real Sidebar covers retries, canonical handoff, and live statistics before run completion and after reload")
 } finally {

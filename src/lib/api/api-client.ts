@@ -189,6 +189,7 @@ export type ConversationTokenReading = {
 
 export type ConversationUsageStatistics = ConversationTokenReading & {
   as_of_seq?: number
+  live_execution?: { run_id: string; execution_epoch: number } | null
   rounds: number
   steps: number
   input_tokens: number
