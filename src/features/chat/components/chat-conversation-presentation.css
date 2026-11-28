@@ -371,9 +371,11 @@ button.chat-turn-summary:not(:disabled) { cursor: pointer; }
   gap: 2px 12px;
   min-height: 26px;
   padding-top: 4px;
-  color: var(--dsw-alias-label-secondary, var(--muted-foreground));
+  color: var(--dsw-alias-label-tertiary, var(--muted-foreground));
 }
 
+/* Adapted from DeepSeek Harness StatsPills and ContextMeter.
+   Copyright (c) 2026 DeepSeek, MIT. See third-party-notices.txt. */
 .conversation-statistic {
   display: inline-flex;
   align-items: center;
@@ -381,19 +383,24 @@ button.chat-turn-summary:not(:disabled) { cursor: pointer; }
   min-width: 0;
   padding: 1px 8px;
   border-radius: var(--dsw-radius-sm, 8px);
-  font-size: 12px;
-  line-height: 20px;
+  font-size: calc(var(--dsh-content-font-size-secondary, 13px) - 1px);
+  line-height: calc(20px + var(--dsh-content-font-delta-secondary, 0px));
   font-variant-numeric: tabular-nums;
   cursor: pointer;
 }
 
-.conversation-statistic span:not(.conversation-context-ring) {
+.conversation-stat-label {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
 
-.conversation-statistic svg, .conversation-context-ring {
+.conversation-stat-separator {
+  margin-inline: 6px;
+  color: var(--dsw-alias-separator-primary, currentColor);
+}
+
+.conversation-statistic svg {
   width: 14px;
   height: 14px;
   flex: none;
@@ -401,7 +408,7 @@ button.chat-turn-summary:not(:disabled) { cursor: pointer; }
 
 .conversation-statistic:hover, .conversation-statistic[aria-expanded="true"] {
   background: var(--dsw-alias-interactive-bg-hover, var(--muted));
-  color: var(--dsw-alias-label-primary, var(--foreground));
+  color: var(--dsw-alias-label-secondary, var(--foreground));
 }
 
 .conversation-statistic:focus-visible {
@@ -409,10 +416,16 @@ button.chat-turn-summary:not(:disabled) { cursor: pointer; }
   outline-offset: 1px;
 }
 
-.conversation-context-ring {
-  border-radius: 50%;
-  background: conic-gradient(currentColor 0 var(--context-used), var(--dsw-alias-border-l3, var(--border)) var(--context-used) 100%);
-  mask: radial-gradient(farthest-side, transparent calc(100% - 2px), black calc(100% - 1.5px));
+.conversation-context-ring circle {
+  fill: none;
+  stroke-width: 2px;
+}
+
+.conversation-context-ring-track { stroke: var(--dsw-alias-border-l3, var(--border)); }
+.conversation-context-ring-track[stroke-dasharray] { stroke: currentColor; }
+.conversation-context-ring-fill {
+  stroke: currentColor;
+  stroke-linecap: round;
 }
 
 .conversation-stat-dialog[data-stat-detail] {
@@ -451,7 +464,7 @@ button.chat-turn-summary:not(:disabled) { cursor: pointer; }
   align-items: center;
   gap: 6px;
 }
-.conversation-stat-heading svg, .conversation-stat-heading .conversation-context-ring {
+.conversation-stat-heading svg {
   width: 14px;
   height: 14px;
   flex: none;

@@ -49,6 +49,11 @@ Implemented adaptation inventory:
      and chat-conversation-presentation.css: expanded tool details carry the
      hover/focus Inspect pill and the existing DSH sprite glyph.
 
+- Composer statistics: packages/client/ui-chat/src/client/chat/StatsPills.module.css
+  and packages/client/ui-conversation/src/client/skeleton/ContextMeter.tsx
+  -> src/features/chat/components/conversation-statistics.tsx and
+     chat-conversation-presentation.css: inline statistic readings and context-meter ring.
+
 - P4: packages/client/ui-settings-general/src/client/SettingsRoot.module.css
   -> src/app/shell/settings-overlay.css, settings-overlay.tsx:
      single Shell modal, 800px panel / 188px navigation / 28px radius,

@@ -180,8 +180,13 @@ try {
   await usageDetails.getByText("The hit rate covers requests with cache reporting.", { exact: true }).waitFor()
   await page.keyboard.press("Escape")
   await usageDetails.waitFor({ state: "hidden" })
-  await stats.getByRole("button", { name: "Context occupancy 10%", exact: true }).click()
+  const usedContext = stats.getByRole("button", { name: "Context occupancy 10%", exact: true })
+  const [arc, track] = (await usedContext.locator(".conversation-context-ring-fill").getAttribute("stroke-dasharray"))
+    .split(" ").map(Number)
+  assert.ok(Math.abs(arc / track - 0.1) < 0.001, "the context ring reflects the measured occupancy")
+  await usedContext.click()
   const contextDetails = page.getByRole("dialog", { name: "Context occupancy", exact: true })
+  await contextDetails.getByText("10% · 24K / 240K", { exact: true }).waitFor()
   await contextDetails.getByText("240,000", { exact: true }).waitFor()
   await contextDetails.getByText("System prompt", { exact: true }).waitFor()
   assert.equal(await contextDetails.locator(".conversation-context-bar span").count(), 3)
@@ -503,17 +508,24 @@ try {
   assert.equal(await earlierAnswer.locator("[data-chat-turn-summary]").filter({ hasText: /Completed in / }).count(), 0)
   assert.equal(await page.locator("[data-answer-run-usage]").count(), 1)
   statistics.cache = { read_tokens: 0, input_tokens: 25_000, partial: false }
-  statistics.context = { input_tokens: 2501, window_tokens: null }
   await page.reload()
   await stats.getByRole("button", { name: /Conversation usage.*Cache hit 0%/ }).waitFor()
-  await stats.getByRole("button", { name: /Context occupancy.*2\.5K tok/ }).click()
+  await usedContext.waitFor()
+  statistics.context = { input_tokens: 2501, window_tokens: null }
+  await page.reload()
+  const unknownWindow = stats.getByRole("button", { name: /Context occupancy.*2\.5K tok/ })
+  assert.ok(await unknownWindow.locator(".conversation-context-ring-track").getAttribute("stroke-dasharray"))
+  await unknownWindow.click()
   await contextDetails.getByText("2,501", { exact: true }).waitFor()
   await contextDetails.getByText("Unrecorded", { exact: true }).waitFor()
   delete statistics.cache
   statistics.context = { input_tokens: 0, window_tokens: 240_000 }
   await page.reload()
-  await stats.getByRole("button", { name: "Context occupancy 0%", exact: true }).waitFor()
-  await stats.getByRole("button", { name: "Conversation usage 25.4K tok", exact: true }).click()
+  const emptyContext = stats.getByRole("button", { name: "Context occupancy 0%", exact: true })
+  await emptyContext.waitFor()
+  assert.equal(await emptyContext.locator(".conversation-context-ring-fill").count(), 0)
+  await stats.getByRole("button", { name: "Conversation usage 25.4K tok · Cache hit —", exact: true }).click()
+  await usageDetails.getByText("—", { exact: true }).waitFor()
   await usageDetails.getByText("No cache-read counts are recorded.", { exact: true }).waitFor()
   statistics.cache = { read_tokens: 0, input_tokens: 0, partial: true }
   statistics.context = { input_tokens: 2501, window_tokens: 2000 }
@@ -525,7 +537,7 @@ try {
     const bounds = await button.boundingBox()
     assert.ok(bounds && bounds.x >= 0 && bounds.x + bounds.width <= 301, "statistics fit the narrow viewport")
   }
-  await stats.getByRole("button", { name: "Conversation usage 25.4K tok", exact: true }).click()
+  await stats.getByRole("button", { name: "Conversation usage 25.4K tok · Cache hit —", exact: true }).click()
   await usageDetails.getByText("A hit rate requires a positive reported input count.", { exact: true }).waitFor()
   assert.equal(await usageDetails.getByText("0", { exact: true }).count(), 2)
   const trigger = "f0000000-0000-4000-8000-000000000077"

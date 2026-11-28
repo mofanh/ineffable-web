@@ -1,5 +1,5 @@
-import { memo, useState, type CSSProperties, type ReactNode } from "react"
-import { CircleDashedIcon, DatabaseIcon, GaugeIcon } from "lucide-react"
+import { memo, useState, type ReactNode } from "react"
+import { DatabaseIcon, GaugeIcon } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import type { ConversationCacheReading, ConversationTokenReading, ConversationUsageStatistics } from "@/lib/api/api-client"
@@ -33,25 +33,30 @@ function Detail({ label, value }: { label: ReactNode; value: ReactNode }) {
   return <><dt>{label}</dt><dd>{value}</dd></>
 }
 
-function Metric({ id, icon, label, title, value, active, select, children }: {
+function Metric({ id, icon, label, secondary, title, value, active, select, children }: {
   id: MetricId | "run"
   icon: ReactNode
   label: string
+  secondary?: string
   title: string
   value?: string
   active?: MetricId | null
   select?: (id: MetricId, open: boolean) => void
   children: ReactNode
 }) {
+  const reading = secondary ? `${label} · ${secondary}` : label
   return <Popover
     open={id === "run" ? undefined : active === id}
     onOpenChange={id === "run" || !select ? undefined : open => select(id, open)}>
     <PopoverTrigger asChild>
       <button type="button" data-composer-stat={id === "run" ? undefined : id}
         data-answer-run-usage={id === "run" || undefined}
-        className="conversation-statistic" title={label} aria-label={title + " " + label}>
+        className="conversation-statistic" title={reading} aria-label={title + " " + reading}>
         {icon}
-        <span>{label}</span>
+        <span className="conversation-stat-label">
+          {label}
+          {secondary && <><span className="conversation-stat-separator" aria-hidden="true">·</span>{secondary}</>}
+        </span>
       </button>
     </PopoverTrigger>
     <PopoverContent side="top" align="start" sideOffset={8} collisionPadding={12} aria-label={title}
@@ -73,7 +78,7 @@ function UsageDetails({ reading, hit }: { reading: ConversationTokenReading; hit
     cache.write_input_tokens < reading.input_tokens
   return <>
     <dl className="conversation-stat-details">
-      <Detail label={t("chat.statistics.cacheRate")} value={hit} />
+      <Detail label={t("chat.statistics.cacheRate")} value={hit ?? "—"} />
       <Detail label={t("chat.statistics.input")} value={exact(reading.input_tokens)} />
       <Detail label={t("chat.statistics.uncached")} value={exact(cache?.uncached_tokens)} />
       <Detail label={t("chat.statistics.cacheRead")} value={exact(cache?.read_tokens)} />
@@ -95,6 +100,19 @@ const contextParts = [
   { key: "tool_tokens", label: "chat.statistics.contextTools", color: "tools" },
   { key: "message_tokens", label: "chat.statistics.contextMessages", color: "messages" },
 ] as const
+
+const contextRingRadius = 5.5
+const contextRingLength = 2 * Math.PI * contextRingRadius
+
+function ContextRing({ pressure }: { pressure: number | null }) {
+  return <svg className="conversation-context-ring" viewBox="0 0 14 14" width="14" height="14" aria-hidden="true">
+    <circle className="conversation-context-ring-track" cx="7" cy="7" r={contextRingRadius}
+      strokeDasharray={pressure === null ? "1.5 2" : undefined} />
+    {pressure !== null && pressure > 0 && <circle className="conversation-context-ring-fill"
+      cx="7" cy="7" r={contextRingRadius} transform="rotate(-90 7 7)"
+      strokeDasharray={`${contextRingLength * pressure / 100} ${contextRingLength}`} />}
+  </svg>
+}
 
 export const ConversationStatisticsDock = memo(function ConversationStatisticsDock({ statistics }: {
   statistics: ConversationUsageStatistics | null
@@ -142,15 +160,16 @@ export const ConversationStatisticsDock = memo(function ConversationStatisticsDo
     </Metric>
     {(statistics.total_tokens > 0 || statistics.cache) && <Metric id="usage" icon={<DatabaseIcon aria-hidden="true" />}
       title={t("chat.statistics.usage")} active={active} select={select}
-      label={hit === null ? usageLabel : usageLabel + " · " + t("chat.statistics.cacheHit", { percent: hit })}
+      label={usageLabel} secondary={t("chat.statistics.cacheHit", { percent: hit ?? "—" })}
       value={t("chat.statistics.tokenCount", { count: tokens(statistics.total_tokens, locale) })}>
       <UsageDetails reading={statistics} hit={hit} />
     </Metric>}
     {contextInput !== null && <Metric id="context" active={active} select={select}
-      icon={pressure === null ? <CircleDashedIcon aria-hidden="true" /> :
-        <span aria-hidden="true" className="conversation-context-ring"
-          style={{ "--context-used": pressure + "%" } as CSSProperties} />}
-      title={t("chat.statistics.context")} value={contextLabel ?? undefined}
+      icon={<ContextRing pressure={pressure} />}
+      title={t("chat.statistics.context")}
+      value={contextLabel !== null && capacity !== null
+        ? `${contextLabel} · ${tokens(contextInput, locale, true)} / ${tokens(capacity, locale, true)}`
+        : undefined}
       label={contextLabel ?? t("chat.statistics.contextTokens", { count: tokens(contextInput, locale, true) })}>
       {pressure !== null && <div className="conversation-context-bar" aria-hidden="true">
         {partTotal > 0 ? parts.filter(part => part.value > 0).map(part =>
