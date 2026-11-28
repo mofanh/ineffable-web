@@ -220,8 +220,37 @@ try {
     const row = document.querySelector('[data-tool-call-id$=":tool:late-tool"]')?.closest("[data-chat-entry-role]")
     return Boolean(row?.querySelector("[data-agent-report=late-task]"))
   })
+
+  // Retry two failed tools within the same input, without emitting prose between attempts.
+  const retryStream = page.waitForResponse(response => new URL(response.url()).pathname.endsWith("/subscribe"))
+  await page.goto(url)
+  await retryStream
+  await page.getByText("Lifecycle task", { exact: true }).waitFor()
+  for (const turn of [1, 2]) {
+    const tool = {
+      ...section(turn, 1),
+      tool_call_id: `list-retry-${turn}`,
+      tool_name: "workspace.list",
+      full_arguments: JSON.stringify({ path: `folder-${turn}` }),
+    }
+    frame("model.reasoning.delta", `List attempt ${turn}`, section(turn, 1))
+    frame("tool.call.completed", "", tool)
+    frame("tool.result", `Directory error ${turn}`, { ...tool, settlement_status: "failed" })
+  }
+  frame("model.reasoning.delta", "Preparing the next attempt", section(3, 1))
+  const nextAttempt = page.getByText("Preparing the next attempt", { exact: true })
+  await nextAttempt.waitFor()
+  const failures = page.locator('[data-tool-call-id*="list-retry"][data-tool-status="failed"]')
+  assert.equal(await toggle.count(), 1, "one input keeps a single process disclosure across tool failures")
+  assert.equal(await failures.count(), 2)
+  await toggle.click()
+  assert.equal(await toggle.getAttribute("aria-expanded"), "false")
+  assert.equal(await nextAttempt.count(), 0)
+  assert.equal(await failures.count(), 2, "collapsed reasoning keeps live tool failures visible")
+  await toggle.click()
+  await nextAttempt.waitFor()
   assert.deepEqual(errors,[])
-  console.log("real Sidebar completes and collapses without reload; cancelled/failed/suspended processes stay visible without history")
+  console.log("real Sidebar covers retries within one disclosure, canonical handoff, and process visibility without terminal history")
 } finally {
   await browser?.close()
   for (const stream of streams) stream.end()

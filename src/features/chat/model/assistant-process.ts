@@ -77,7 +77,7 @@ function textPayload(node: WebNodeView) {
   return typeof payload?.content === "string" ? payload as TextWebNodePayload : null
 }
 
-function belongsToProcess(node: WebNodeView, finalAnswerIds: ReadonlySet<string>, activeNeedId?: string | null) {
+function canFoldProcessNode(node: WebNodeView, finalAnswerIds: ReadonlySet<string>, activeNeedId?: string | null) {
   if (node.pluginId !== DEFAULT_WEB_PLUGIN_ID || node.status === "waiting") return false
   if (node.renderer === "tool") {
     const tool = (node.payload as Partial<ToolWebNodePayload> | null)?.tool
@@ -121,37 +121,31 @@ export function projectAssistantProcessLayout(
   const scope = entry.timelineUnitId ?? `${entry.runId ?? "local"}:${entry.humanInputBoundarySeq ?? entry.id}`
   const groups: AssistantProcessGroup[] = []
   const membership = new Map<string, AssistantProcessGroup>()
-  const owners = entry.reportTurn ? new Map(entry.reportTurn.flatMap((part, index) => part.role === "assistant"
-    ? [...blockOwners(part)].map(([id, owner]) => [reportSectionNodeId(part, index, id), owner] as const) : [])) : blockOwners(entry)
-  const occurrences = new Map<string, number>()
-  const followingBody = new Set<string>()
-  let bodyFollows = false
-  for (let i = nodes.length - 1; i >= 0; i--) {
-    if (bodyFollows) followingBody.add(nodes[i].nodeId)
-    if (textPayload(nodes[i])?.content.trim() && eligible(nodes[i])) bodyFollows = true
-  }
-  let pending: WebNodeView[] = []
-  const flush = () => {
-    const first = pending[0]
-    if (!first) return
-    const owner = owners.get(first.nodeId) ?? first.nodeId
-    const occurrence = occurrences.get(owner) ?? 0
-    occurrences.set(owner, occurrence + 1)
+  // Keep the disclosure anchored to the input or preceding reply as tools settle.
+  let stageId = `${scope}:process`
+  let pending: string[] = []
+  const flush = (followedByReply: boolean) => {
+    if (pending.length === 0) return
     const group: AssistantProcessGroup = {
-      // The occurrence only distinguishes presentation groups within one stable
-      // segment. It never sorts/deduplicates canonical messages or events.
-      id: consolidated ? `${scope}:completed-process` : `${scope}:process:${owner}:${occurrence}`,
-      nodeIds: new Set(pending.map(node => node.nodeId)),
-      autoCollapse: consolidated || followingBody.has(first.nodeId),
+      id: consolidated ? `${scope}:completed-process` : stageId,
+      nodeIds: new Set(pending),
+      autoCollapse: consolidated || followedByReply,
     }
     groups.push(group)
-    for (const node of pending) membership.set(node.nodeId, group)
+    for (const id of pending) membership.set(id, group)
     pending = []
   }
   for (const node of nodes) {
-    if (eligible(node) && belongsToProcess(node, finalIds, activeNeedId)) pending.push(node)
-    else if (!consolidated) flush()
+    if (!eligible(node)) continue
+    // A tool can stay visible inside the stage without ending the process group.
+    const text = consolidated ? null : textPayload(node)
+    if (text && (text.content.trim() || text.images?.length)) {
+      flush(true)
+      stageId = `${scope}:process:after:${node.nodeId}`
+    } else if (canFoldProcessNode(node, finalIds, activeNeedId)) {
+      pending.push(node.nodeId)
+    }
   }
-  flush()
+  flush(false)
   return { groups, membership, consolidated }
 }

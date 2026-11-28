@@ -33,6 +33,52 @@ for(const node of nodes(live).filter(n=>n.renderer==="text")) assert.equal(layou
 const record=(turn,phase,content,index=turn)=>({id:`message-${index}`,conversation_id:"conversation",run_id:"run",role:"assistant",message_type:"output",content,
   timeline_seq:1,timeline_unit_id:"run:run:anchor:1",canonical_seq:index,run_status:"completed",created_at:"2026-11-10T00:00:00Z",updated_at:"2026-11-10T00:00:00Z",
   metadata_json:{transcript_segment:segment(turn),assistant_phase:phase}})
+
+const retries = [
+  { reasoning: "Check the directory", result: "Missing workspace ID", status: "failed" },
+  { reasoning: "Retry with the workspace", result: "Unknown recursive flag", status: "failed" },
+  { reasoning: "List the directory without the flag", result: "Directory listed", status: "succeeded" },
+]
+let retryLive
+const retryHistory = []
+for (const [index, retry] of retries.entries()) {
+  const turn = index + 1
+  const id = `list-${turn}`
+  const name = "workspace.list"
+  const metadata = { tool_call_id: id, tool_name: name }
+  for (const frame of [
+    event(turn, "model.reasoning.delta", retry.reasoning),
+    event(turn, "tool.call.completed", "", { ...metadata, full_arguments: "{}" }),
+    event(turn, "tool.result", retry.result, { ...metadata, settlement_status: retry.status }),
+  ]) retryLive = projectConversationOutputEvent(retryLive, frame, "run")
+  const call = record(turn, undefined, "", index * 2 + 1)
+  const result = record(turn, undefined, retry.result, index * 2 + 2)
+  retryHistory.push(
+    { ...call, run_status: "streaming", message_type: "tool_call", metadata_json: {
+      ...call.metadata_json, reasoning_content: retry.reasoning, tool_calls: [{ id, name, input: {} }],
+    } },
+    { ...result, run_status: "streaming", message_type: "tool_result", role: "tool", metadata_json: {
+      ...result.metadata_json, ...metadata, settlement_status: retry.status,
+    } },
+  )
+}
+const restoredRetry = mapConversationMessagesToEntries(retryHistory).find(entry => entry.role === "assistant")
+for (const entry of [retryLive, restoredRetry]) {
+  const view = nodes(entry)
+  const unsuccessful = view.filter(node => node.renderer === "tool" && node.payload.tool.status === "failed")
+  assert.equal(unsuccessful.length, 2)
+  assert.equal(view.filter(node => node.renderer === "reasoning").length, 3)
+  const process = projectAssistantProcessLayout(entry, view, () => true)
+  assert.deepEqual(process.groups.map(group => group.autoCollapse), [false], "successive failed attempts share one process disclosure")
+  assert.deepEqual([...process.groups[0].nodeIds], view.filter(node => !unsuccessful.includes(node)).map(node => node.nodeId))
+}
+const leadingCall = { tool_call_id: "leading", tool_name: "workspace.list" }
+let settling = projectConversationOutputEvent(undefined, event(1, "tool.call.completed", "", { ...leadingCall, full_arguments: "{}" }), "run")
+settling = projectConversationOutputEvent(settling, event(2, "model.reasoning.delta", "Inspect the results"), "run")
+const stageBeforeSettlement = layout(settling).groups[0].id
+settling = projectConversationOutputEvent(settling, event(1, "tool.result", "Directory listed", { ...leadingCall, settlement_status: "succeeded" }), "run")
+assert.equal(layout(settling).groups[0].id, stageBeforeSettlement, "settling a leading tool preserves the disclosure identity")
+
 const records=[record(1,"commentary","Stage one"),record(2,"partial_answer","Stage two"),record(3,"final_answer","Final paragraphs\n\nFinal table",3)]
 const history=mapConversationMessagesToEntries(records).find(e=>e.role==="assistant")
 const finalIds=finalAssistantBlockIds(history)
@@ -89,7 +135,8 @@ const nativeLayout = entry => projectAssistantProcessLayout(entry,nodes(entry),n
 assert.deepEqual(nativeLayout(declared).groups.map(group=>group.autoCollapse),[false])
 declared = projectConversationOutputEvent(declared,event(1,"model.stream.other","",{web_view:{schemaVersion:1,pluginId:"ineffable.web.default",renderer:"text",nodeId:"declared-text",status:"settled",payload:{content:"DECLARED PLUGIN",streaming:false},fallback:{title:"Plugin"}}}),"run")
 assert.equal(Object.values(declared.pane.blocks).filter(block=>block.type==="text").length,0)
+declared = projectConversationOutputEvent(declared,event(2,"model.reasoning.delta","Continue after the plugin"),"run")
 assert.deepEqual(nativeLayout(declared).groups.map(group=>group.autoCollapse),[false],"a declared plugin is not a native prose boundary")
-declared = projectConversationOutputEvent(declared,event(2,"model.text.delta","Actual prose",{assistant_phase:"commentary"}),"run")
+declared = projectConversationOutputEvent(declared,event(3,"model.text.delta","Actual prose",{assistant_phase:"commentary"}),"run")
 assert.deepEqual(nativeLayout(declared).groups.map(group=>group.autoCollapse),[true])
 console.log("segmented live disclosure, final response, canonical coverage and pinned-node invariants passed")
