@@ -8,6 +8,19 @@
   container-name: chat-conversation;
 }
 
+@property --chat-reading-width {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 680px;
+}
+
+.chat-conversation > [data-conversation-views] {
+  --chat-reading-width: min(
+    var(--chat-preferred-width, clamp(680px, 64cqw, 880px)),
+    max(680px, calc(100cqw - 176px))
+  );
+}
+
 .conversation-secondary-view {
   position: absolute;
   inset: 0 0 var(--chat-composer-height, 136px);
@@ -30,7 +43,7 @@
 }
 
 .chat-conversation:has([data-session-panel-docked]) .chat-scroll-body {
-  padding-inline-end: max(0px, calc(696px - 100cqw + clamp(680px, 64cqw, 880px) + var(--chat-scrollbar-width, 0px)));
+  padding-inline-end: max(0px, calc(696px - 100cqw + var(--chat-reading-width) + var(--chat-scrollbar-width, 0px)));
 }
 
 .session-activity-dock {
@@ -124,8 +137,9 @@
   scrollbar-gutter: stable;
 }
 .chat-reading-message {
+  position: relative;
   flex: 0 0 auto;
-  width: min(clamp(680px, 64cqw, 880px), calc(100% - 64px));
+  width: min(var(--chat-reading-width), calc(100% - 64px));
   margin-inline: auto;
   padding-top: 12px;
   padding-bottom: 16px;
@@ -142,8 +156,38 @@
   background: linear-gradient(180deg, transparent 0px, var(--background) 36px);
 }
 .chat-reading-composer {
-  width: min(calc(clamp(680px, 64cqw, 880px) + 32px), calc(100% - 32px));
+  width: calc(min(var(--chat-reading-width), 100% - 64px) + 32px);
   margin-inline: auto;
+}
+
+.chat-width-handle {
+  display: none;
+  position: absolute;
+  inset-block: 0;
+  width: 10px;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.chat-width-handle[data-chat-width-handle="start"] { inset-inline-start: -28px; }
+.chat-width-handle[data-chat-width-handle="end"] { inset-inline-end: -28px; }
+
+.chat-width-handle::after {
+  content: "";
+  position: absolute;
+  inset: 0 4px;
+  margin-block: auto;
+  height: min(36px, 100%);
+  border-radius: 2px;
+  background: var(--muted-foreground);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.chat-width-handle:is(:hover, :focus-visible, [data-dragging])::after { opacity: 0.55; }
+
+@container chat-conversation (min-width: 856px) {
+  .chat-width-handle { display: block; }
 }
 .chat-scroll-body[data-empty="true"] {
   justify-content: center;

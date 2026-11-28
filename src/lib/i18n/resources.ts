@@ -1050,6 +1050,7 @@ export const resources = {
           send: "发送",
         },
         messages: {
+          resizeConversation: "调整会话宽度，双击恢复默认",
           generating: "正在生成",
           compacting: "正在自动压缩上下文…",
           generatingFor: "正在深入处理 · {{seconds}} 秒",
@@ -3093,6 +3094,7 @@ export const resources = {
           send: "Send",
         },
         messages: {
+          resizeConversation: "Resize conversation, double-click to reset",
           generating: "Generating",
           compacting: "Automatically compacting context…",
           generatingFor: "Deep diving · {{seconds}}s",

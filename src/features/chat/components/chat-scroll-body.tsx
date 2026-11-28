@@ -4,11 +4,12 @@ import { useTranslation } from "react-i18next"
 import { Button } from "@/components/ui/button"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useChatScrollBoundary, type ChatScrollDirection } from "./chat-scroll-boundary"
+import { ConversationReadingWidth } from "./conversation-reading-width"
 import "./chat-scroll-body.css"
 
 /** One scroll seat for the transcript and composer. Reading/following and history
  * remain commands of the existing conversation owner, not a second scroll model. */
-export function ChatScrollBody({ children, composer, empty, reading = true, labelled = false, scrollViewportRef,
+export function ChatScrollBody({ children, composer, empty, reading = true, labelled = false, scrollViewportRef, widthContainer,
   onViewportScroll, onViewportScrollIntent, hasOlderEntries, isLoadingOlderEntries,
   olderEntriesError, onLoadOlderConversationMessagesPage, showScrollToBottom,
   onScrollToBottomClick, onStreamingContentProgress, onComposerHeight,
@@ -19,6 +20,7 @@ export function ChatScrollBody({ children, composer, empty, reading = true, labe
   reading?: boolean
   labelled?: boolean
   scrollViewportRef: React.RefObject<HTMLDivElement | null>
+  widthContainer: HTMLDivElement | null
   onViewportScroll: () => boolean | void
   onViewportScrollIntent: (direction: ChatScrollDirection) => void
   hasOlderEntries: boolean
@@ -56,7 +58,10 @@ export function ChatScrollBody({ children, composer, empty, reading = true, labe
     }}>
     <div data-chat-reading-message className="chat-reading-message" id="workbench-chat-view"
       role={labelled ? "tabpanel" : undefined} aria-labelledby={labelled ? "workbench-chat-tab" : undefined}
-      inert={!reading} aria-hidden={!reading || undefined}>{children}</div>
+      inert={!reading} aria-hidden={!reading || undefined}>
+      {children}
+      <ConversationReadingWidth container={widthContainer} active={reading && labelled} viewport={scrollViewportRef} />
+    </div>
     <div ref={seatRef} data-chat-composer-seat className="chat-composer-seat">
       {reading && showScrollToBottom && <div className="chat-scroll-latest">
         <Tooltip><TooltipTrigger asChild><Button type="button" size="icon-lg" variant="outline"

@@ -381,18 +381,31 @@ export function SessionPanel({ openResource, active, dockTarget }: {
 
   useLayoutEffect(() => {
     if (!dockTarget) return
+    let preference = dockTarget.style.getPropertyValue("--chat-preferred-width")
     const measure = () => {
       const width = dockTarget.clientWidth
-      const reading = Math.min(880, Math.max(680, width * 0.64))
+      const reading = parseFloat(getComputedStyle(dockTarget).getPropertyValue("--chat-reading-width"))
       const scroll = dockTarget.querySelector<HTMLElement>("[data-chat-scroll-region]")
       const gutter = scroll ? scroll.offsetWidth - scroll.clientWidth : 0
-      dockTarget.style.setProperty("--chat-scrollbar-width", `${gutter}px`)
+      if (dockTarget.style.getPropertyValue("--chat-scrollbar-width") !== `${gutter}px`) {
+        dockTarget.style.setProperty("--chat-scrollbar-width", `${gutter}px`)
+      }
       setDocked(width - gutter - reading >= 380)
     }
     measure()
     const observer = new ResizeObserver(measure)
     observer.observe(dockTarget)
-    return () => observer.disconnect()
+    const preferences = new MutationObserver(() => {
+      const width = dockTarget.style.getPropertyValue("--chat-preferred-width")
+      if (width === preference) return
+      preference = width
+      measure()
+    })
+    preferences.observe(dockTarget, { attributeFilter: ["style"] })
+    return () => {
+      observer.disconnect()
+      preferences.disconnect()
+    }
   }, [dockTarget])
 
   useEffect(() => {

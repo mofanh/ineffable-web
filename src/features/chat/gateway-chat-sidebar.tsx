@@ -4404,6 +4404,7 @@ export function GatewayChatSidebar({
           onComposerHeight={recordComposerHeight}
           empty={renderedEntries.length === 0 && !isAwaitingVisibleResponse && !isLoadingMessages}
           scrollViewportRef={scrollViewportRef}
+          widthContainer={viewStack}
           onViewportScroll={handleViewportScroll}
           onViewportScrollIntent={handleViewportScrollIntent}
           hasOlderEntries={hasOlderEntries}
