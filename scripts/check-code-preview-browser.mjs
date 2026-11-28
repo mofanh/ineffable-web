@@ -34,7 +34,8 @@ try {
   const dense = makeFile(6, "dense.rs", "text/plain", "\n".repeat(5_100) + "fn end() {}")
   const json = makeFile(7, "config.json", "application/json", '{ "active": true, "count": 3 }\n')
   const plain = makeFile(8, "notes.txt", "text/plain", "A note\nA second line")
-  const files = [ts, rust, jsx, binary, large, dense, json, plain]
+  const upload = makeFile(9, "upload.bin", "application/octet-stream", 'pub const LABEL: &str = "Renamed";\n')
+  const files = [ts, rust, jsx, binary, large, dense, json, plain, upload]
   const archive = [...files, oldRust]
   const reads = []
   await page.route(`**/gateway/v1/workspaces/${workspace}/directory?*`, route => route.fulfill({
@@ -48,6 +49,12 @@ try {
     const item = version
       ? archive.find(file => file.object.id === id && file.version.id === version)
       : files.find(file => file.object.id === id)
+    if (route.request().method() === "PATCH") {
+      assert.equal(item, upload)
+      assert.deepEqual(route.request().postDataJSON(), { name: "upload.rs" })
+      item.object = { ...item.object, name: "upload.rs", path: "upload.rs" }
+      return route.fulfill({ json: { object: item.object } })
+    }
     return route.fulfill({ status: item ? 200 : 404, json: item
       ? { object: item.object, version: item.version } : { error: "resource not found" } })
   })
@@ -64,6 +71,12 @@ try {
 
   const environment = "50000000-0000-4000-8000-000000000001"
   const operations = new Map()
+  const generatedPath = "/src/generated.ts"
+  const comment = "// Bundler output\n"
+  const generated = `export const values = [${"0,".repeat(20_000)}1];`
+  const windowBytes = 16 * 1024
+  const firstByteCursor = windowBytes - comment.length
+  const secondByteCursor = firstByteCursor + windowBytes
   await page.route("**/gateway/v1/sandbox/environments*", route => route.fulfill({ json: {
     providers: [{ provider_id: "machine", display_name: "Source machine", status: "online" }],
     environments: [{ provider_id: "machine", environment_id: environment, environment_type: "local", status: "ready" }],
@@ -78,10 +91,26 @@ try {
   await page.route("**/gateway/v1/sandbox/execution-sessions/code-window-*", route => {
     const id = new URL(route.request().url()).pathname.split("/").at(-1)
     const operation = operations.get(id)
-    const result = operation.operation === "list_dir"
-      ? { kind: "list_dir", entries: [{ name: "main.rs", path: "/src/main.rs", is_dir: false, size_bytes: 80 }] }
-      : { kind: "read_file", content: operation.offset === 1 ? "fn first_page() {}" : "fn next_page() {}",
+    let result
+    if (operation.operation === "list_dir") {
+      result = { kind: "list_dir", entries: [
+        { name: "main.rs", path: "/src/main.rs", is_dir: false, size_bytes: 80 },
+        { name: "generated.ts", path: generatedPath, is_dir: false, size_bytes: comment.length + generated.length },
+      ] }
+    } else if (operation.path === generatedPath) {
+      const prefix = operation.offset === 1 ? comment : ""
+      const startByte = operation.line_byte_offset ?? 0
+      const nextByte = startByte + windowBytes - prefix.length
+      const truncated = nextByte < generated.length
+      result = { kind: "read_file", content: prefix + generated.slice(startByte, nextByte), metadata: {
+        start_line: operation.offset, end_line: 2, returned_lines: prefix ? 2 : 1, total_lines: 2,
+        line_byte_offset: startByte, truncated, line_truncated: truncated, next_offset: null,
+        next_line_byte_offset: truncated ? nextByte : undefined,
+      } }
+    } else {
+      result = { kind: "read_file", content: operation.offset === 1 ? "fn first_page() {}" : "fn next_page() {}",
         metadata: { truncated: operation.offset === 1, next_offset: 201 } }
+    }
     return route.fulfill({ json: { execution_session_id: id, environment_id: environment, status: "completed", metadata_json: { result } } })
   })
 
@@ -93,6 +122,10 @@ try {
   const openFile = async name => {
     if (!await tree.isVisible()) await rootTab.click()
     await tree.getByRole("button", { name, exact: true }).click()
+  }
+  const openMachineRoot = async () => {
+    await dock.locator("[data-resource-pathbar]").getByRole("button", { name: "Files", exact: true }).click()
+    await dock.getByRole("button", { name: "Source machine Ready", exact: true }).click()
   }
   const highlighted = async (lang, source) => {
     const selector = `[data-document-source="${lang}"]`
@@ -155,9 +188,16 @@ try {
   await openFile(dense.object.name)
   await dock.locator('[data-document-source="text"] pre').waitFor()
   assert.equal(await dock.locator("[data-line-numbers]").count(), 0, "dense text avoids one DOM element per source line")
+  await openFile(upload.object.name)
+  await dock.getByRole("button", { name: "Download file", exact: true }).waitFor()
+  assert.equal(reads.includes(upload.version.id), false, "unknown binary uploads have no inline read")
+  await dock.getByRole("button", { name: "File actions", exact: true }).click()
+  page.once("dialog", dialog => dialog.accept("upload.rs"))
+  await page.getByRole("menuitem", { name: "Rename", exact: true }).click()
+  await highlighted("rust", upload.content)
+  assert.ok(reads.includes(upload.version.id), "rename reuses the version identity and fetches its body")
 
-  await dock.locator("[data-resource-pathbar]").getByRole("button", { name: "Files", exact: true }).click()
-  await dock.getByRole("button", { name: "Source machine Ready", exact: true }).click()
+  await openMachineRoot()
   await dock.getByRole("button", { name: "main.rs", exact: true }).click()
   await highlighted("rust", "fn first_page() {}")
   await dock.getByRole("button", { name: "Load more", exact: true }).click()
@@ -167,9 +207,24 @@ try {
     { operation: "read_file", path: "/src/main.rs", offset: 1, limit: 200 },
     { operation: "read_file", path: "/src/main.rs", offset: 201, limit: 200 },
   ])
+  await openMachineRoot()
+  await dock.getByRole("button", { name: "generated.ts", exact: true }).click()
+  const bundledSource = dock.locator('[data-document-source="typescript"] pre')
+  await bundledSource.waitFor()
+  assert.equal(await bundledSource.textContent(), comment + generated.slice(0, firstByteCursor))
+  for (const fragment of [generated.slice(firstByteCursor, secondByteCursor), generated.slice(secondByteCursor)]) {
+    await dock.getByRole("button", { name: "Load more", exact: true }).click()
+    await page.waitForFunction(source => document.querySelector('[data-document-source="typescript"] pre')?.textContent === source, fragment)
+    assert.equal(await bundledSource.locator("code").evaluate(node => getComputedStyle(node).counterReset), "source-line 1")
+  }
+  assert.deepEqual([...operations.values()].filter(operation => operation.path === generatedPath), [
+    { operation: "read_file", path: generatedPath, offset: 1, limit: 200 },
+    { operation: "read_file", path: generatedPath, offset: 2, limit: 200, line_byte_offset: firstByteCursor },
+    { operation: "read_file", path: generatedPath, offset: 2, limit: 200, line_byte_offset: secondByteCursor },
+  ])
   assert.equal(new URL(page.url()).pathname, "/chat/new")
   assert.deepEqual(fixture.errors, [])
-  console.log("Source previews passed for light and dark syntax colors, TypeScript, TSX, JSON, plain text, exact Rust versions and paged Sandbox reads.")
+  console.log("Source previews passed for light/dark syntax colors, TypeScript, TSX, JSON, plain text, exact Rust versions, rename, and Sandbox line and byte cursors.")
 } finally {
   await browser.close()
   await server.httpServer.close()

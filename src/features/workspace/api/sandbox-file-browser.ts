@@ -25,11 +25,19 @@ function decode(value: unknown, operation: MachineFileOperation): MachineFilePag
       new TextEncoder().encode(value.content).byteLength <= 1024 * 1024) {
     const page = { kind: "read_file" as const, content: value.content, startLine: operation.offset }
     const m = value.metadata
-    if (record(m) && m.truncated) {
-      if (typeof m.next_offset !== "number" || !Number.isSafeInteger(m.next_offset) || m.next_offset < 1) throw invalid()
-      return { ...page, next: { offset: m.next_offset, line_byte_offset: typeof m.next_line_byte_offset === "number" ? m.next_line_byte_offset : undefined } }
+    if (!record(m) || m.truncated !== true) return page
+    const lineTruncated = m.line_truncated === true
+    const offset = lineTruncated ? m.end_line : m.next_offset
+    if (typeof offset !== "number" || !Number.isSafeInteger(offset) || offset < operation.offset) throw invalid()
+    if (!lineTruncated) {
+      if (offset === operation.offset) throw invalid()
+      return { ...page, next: { offset } }
     }
-    return page
+    // The file window ends inside a line. Continue from its last source line and byte cursor.
+    const byteOffset = m.next_line_byte_offset
+    const previousByte = offset === operation.offset ? operation.line_byte_offset ?? 0 : 0
+    if (typeof byteOffset !== "number" || !Number.isSafeInteger(byteOffset) || byteOffset <= previousByte) throw invalid()
+    return { ...page, next: { offset, line_byte_offset: byteOffset } }
   }
   throw invalid()
 }

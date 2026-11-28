@@ -954,7 +954,14 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
         source: "user",
       })
       if (generation !== contentLoadRequestRef.current || route !== currentObjectRouteRef.current) return
-      setObject(response.object)
+      const head = editor.snapshot.version
+      if (head && !canPreviewWorkspaceText(object, head.size_bytes) &&
+          canPreviewWorkspaceText({ ...response.object, mime_type: head.mime_type }, head.size_bytes)) {
+        // A renamed upload may become eligible for preview. Read its version before exposing it.
+        void loadContent()
+      } else {
+        setObject(response.object)
+      }
       notify.success({
         title: t("workspace.feedback.renamed"),
         description: response.object.name,
@@ -967,7 +974,7 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
         t("workspace.feedback.renameFailedTitle"),
       )
     }
-  }, [accessToken, currentSessionId, object, objectId, reportActionError, setObject, t, workspaceId])
+  }, [accessToken, currentSessionId, editor, loadContent, object, objectId, reportActionError, setObject, t, workspaceId])
 
   const moveObject = React.useCallback(async () => {
     if (!accessToken || !workspaceId || !object) {
