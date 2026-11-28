@@ -140,7 +140,7 @@ function WorkbenchContent({ frame, dock, geometry }: {
       if (!matchSidebarShortcut(event, ["workspace.files"]) || !dock.tabs.getSnapshot()) return
       event.preventDefault()
       if (!showResource) pendingFocus.current = "resource"
-      actions.openResource({ kind: "locations" })
+      actions.openResource({ kind: "locations" }, { focus: showResource })
     }
     window.addEventListener("keydown", openFiles)
     return () => window.removeEventListener("keydown", openFiles)

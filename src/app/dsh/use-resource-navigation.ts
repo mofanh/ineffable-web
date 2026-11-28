@@ -7,6 +7,7 @@ import { useDocumentBook } from "@/features/workspace/model/document-editors"
 import { useAuthSession, useConversationSession } from "@/features/auth/app-session"
 import type { WorkspaceTabs } from "./client-profile.js"
 import { fileAddress, type FileTarget } from "./resource-address"
+import type { ResourceActions } from "./resource-actions"
 
 export type ResourceAnchor = { scope: string; tabId: string; address: string; hash: string }
 
@@ -96,7 +97,7 @@ export function useResourceNavigation(tabs: WorkspaceTabs) {
   }
   const reveal = useCallback(() => tabs.action("setExpanded", true), [tabs])
   const hide = useCallback(() => tabs.action("setExpanded", false), [tabs])
-  const openResource = useCallback((target: FileTarget, options?: { replaceTab?: string; anchor?: string }) => {
+  const openResource = useCallback<ResourceActions["openResource"]>((target, options) => {
     if (activeScope.current !== scope) return
     const layout = tabs.getSnapshot()
     if (!layout) return
@@ -105,7 +106,7 @@ export function useResourceNavigation(tabs: WorkspaceTabs) {
     const replaceTab = options?.replaceTab ?? (directory && (active?.kind === "files" || active?.kind === "guide") ? active.id : undefined)
     const replaced = replaceTab ? layout.tabs[replaceTab as TabId] : undefined
     const address = fileAddress(target)
-    tabs.open(address, replaceTab ? { replaceTab } : undefined)
+    tabs.open(address, { replaceTab, focus: options?.focus })
     const opened = tabs.active()
     // Revealing an existing tab leaves its replacement intact in the dock store.
     if (replaced?.kind === "guide" && opened?.contentId === address) {

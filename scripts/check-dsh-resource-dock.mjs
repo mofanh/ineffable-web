@@ -24,10 +24,17 @@ try {
   await page.route("**/workbench/v1/session/history*", route => route.fulfill({ json: { messages: [], display_entries: [], has_more: false } }))
   await page.route("**/workbench/v1/session/follow*", route => route.fulfill({ json: { messages: [], has_more: false, timeline: [], conversation: conversations[0] } }))
   const environment = "50000000-0000-4000-8000-000000000001"
+  const otherEnvironment = "50000000-0000-4000-8000-000000000002"
   const terminalId = "60000000-0000-4000-8000-000000000001"
   await page.route("**/gateway/v1/sandbox/environments*", route => route.fulfill({ json: {
-    providers: [{ provider_id: "p", display_name: "Test machine", status: "online" }],
-    environments: [{ provider_id: "p", environment_id: environment, environment_type: "local", status: "ready" }],
+    providers: [
+      { provider_id: "p", display_name: "Test machine", status: "online" },
+      { provider_id: "p-team", display_name: "Test machine", status: "online" },
+    ],
+    environments: [
+      { provider_id: "p", environment_id: environment, environment_type: "local", status: "ready" },
+      { provider_id: "p-team", environment_id: otherEnvironment, workspace_id: team, environment_type: "local", status: "ready" },
+    ],
   } }))
   const launches = []
   let holdLaunch = false
@@ -87,15 +94,18 @@ try {
   const strip = page.locator("[data-dockkit-strip]")
   const startTab = dock.getByRole("tab", { name: /^Start(?: Close tab)?$/ })
   const terminalEntry = guide.getByRole("button", { name: "New terminal", exact: true })
+  const terminalOption = page.getByRole("menuitem", { name: "Test machine 00000001", exact: true })
   const filesEntry = guide.locator('[data-sidebar-right-guide-entry="files"]')
   const hide = strip.getByRole("button", { name: "Hide resource", exact: true })
+  const assertPaneFocus = () => page.waitForFunction(() => document.activeElement?.matches("[data-dockkit-pane-active]"))
   await opener.press("Enter")
   await guide.waitFor()
   assert.ok(await startTab.evaluate(tab => document.activeElement === tab), "opening places keyboard focus in the resource pane")
   assert.ok(await terminalEntry.isDisabled(), "a draft does not create a terminal without a conversation")
   assert.equal(launches.length, 0)
-  await filesEntry.click()
+  await filesEntry.press("Enter")
   await dock.getByRole("button", { name: "Personal", exact: true }).waitFor()
+  await assertPaneFocus()
   assert.equal(await startTab.count(), 0, "the files entry replaces Start without leaving the draft")
   assert.equal(new URL(page.url()).pathname, "/chat/new")
   await hide.click()
@@ -125,8 +135,9 @@ try {
 
   holdLaunch = true
   await terminalEntry.click()
+  await page.getByRole("menuitem", { name: "Test machine · Team 00000002", exact: true }).waitFor()
   const startRequest = page.waitForRequest(request => new URL(request.url()).pathname.endsWith("/conversations/terminal"))
-  await page.getByRole("menuitem", { name: "Test machine", exact: true }).click()
+  await terminalOption.click()
   await startRequest
   await openByText(conversations[1].title)
   await page.waitForURL("**/chat/" + ids[1])
@@ -139,19 +150,22 @@ try {
   await page.waitForURL("**/chat/" + ids[0])
   await startTab.waitFor()
   await terminalEntry.click()
-  await page.getByRole("menuitem", { name: "Test machine", exact: true }).click()
+  await terminalOption.click()
   await dock.locator("[data-sandbox-terminal]").waitFor()
   assert.equal(await startTab.count(), 0, "a terminal replaces the Start tab that opened it")
   assert.deepEqual(launches, [
     { conversation_id: ids[0], environment_id: environment },
     { conversation_id: ids[0], environment_id: environment },
   ])
-  await dock.getByRole("button", { name: "New tab", exact: true }).click()
+  await dock.getByRole("button", { name: "New tab", exact: true }).press("Enter")
   await startTab.waitFor()
+  await assertPaneFocus()
   const shortcut = await filesEntry.getAttribute("aria-keyshortcuts")
   assert.match(shortcut, /^(Meta|Control)\+Alt\+P$/)
+  await filesEntry.focus()
   await page.keyboard.press(shortcut)
   await dock.getByRole("button", { name: "Personal", exact: true }).waitFor()
+  await assertPaneFocus()
   assert.equal(await startTab.count(), 0, "the file shortcut reuses the active Start slot")
   const historyLength = await page.evaluate(() => history.length)
   assert.equal(await page.locator('[data-slot="workspace-navigation"]').count(), 0)
@@ -228,7 +242,7 @@ try {
   assert.ok(lookedUp.includes(delivered) && lookedUp.includes(current))
   assert.equal(await page.evaluate(() => history.length), historyLength)
   await pathbar.getByRole("button", { name: "Files", exact: true }).click()
-  await dock.getByRole("button", { name: /^Test machine/ }).click()
+  await dock.getByRole("button", { name: /^Test machine/ }).first().click()
   await dock.getByRole("button", { name: "report.md" }).click()
   await dock.getByText("Machine content", { exact: true }).waitFor()
   assert.equal(await pathbar.locator("[data-path-label]").getAttribute("title"), "/test/report.md")

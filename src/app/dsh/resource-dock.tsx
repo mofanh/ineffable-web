@@ -238,7 +238,8 @@ export function ResourceDock({ navigation, chrome }: { navigation: ResourceNavig
     return tab.title
   }
   if (!layout) return null
-  return <div className="relative flex h-full min-h-0 min-w-0 flex-col [&_[data-dockkit-strip]]:box-content" data-slot="resource-dock">
+  return <div className="relative flex h-full min-h-0 min-w-0 flex-col [&_[data-dockkit-strip]]:box-content"
+    data-slot="resource-dock" data-sidebar-right-session={scope} data-sidebar-right-open={layout.expanded || undefined}>
     <AppDialog open={!!closing && closing.scope === scope} title={t("interaction.unsavedTitle")} description={t("interaction.unsavedHint")} onOpenChange={open => { if (!open) setClosing(null) }}>
       <div className="flex justify-end gap-2"><Button variant="ghost" onClick={() => setClosing(null)}>{t("common.cancel")}</Button>
         <Button variant="outline" onClick={() => { if (closing) closeOne(closing.id, closing.editor) }}>{t("workspace.actions.discard")}</Button>

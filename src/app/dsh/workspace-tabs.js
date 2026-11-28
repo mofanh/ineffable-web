@@ -3,6 +3,7 @@ import { SidebarRightTabRegistry } from "@deepseek-ai/dsh-client-ui-sidebar-righ
 import { createSidebarRightController } from "@deepseek-ai/dsh-client-ui-sidebar-right/src/client/service.ts"
 import { clearSidebarLayout, writeSidebarLayout } from "@deepseek-ai/dsh-client-ui-sidebar-right/src/client/persistence.ts"
 import { canCloseTab, createSidebarRightStore } from "@deepseek-ai/dsh-client-ui-sidebar-right/src/client/stores.ts"
+import { openWithPaneFocus } from "@deepseek-ai/dsh-client-ui-sidebar-right/src/client/shell/close-focus.ts"
 import { GUIDE_KIND } from "@deepseek-ai/dsh-client-ui-sidebar-right/src/client/contract/seed.ts"
 import { guideDefinition } from "@deepseek-ai/dsh-client-ui-sidebar-right/src/client/tabs/guide/definition.ts"
 import { i18n } from "@/lib/i18n/i18n"
@@ -80,15 +81,26 @@ export function installWorkspaceTabs(ctx) {
     const pane = getPane(snapshot, snapshot.activePaneId)
     return snapshot.tabs[pane.activeTabId]
   }
+  function openAndFocus(open) {
+    if (!held) return
+    openWithPaneFocus(document, held.key, () => {
+      open()
+      return snapshot?.activePaneId
+    })
+  }
   return {
     select, active, getSnapshot: () => snapshot,
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener) },
-    open(address, options) {
-      if (address === "sidebar://files") right.controller.openTab("files", options)
-      else right.controller.openResource(address, options)
+    open(address, { focus, ...placement } = {}) {
+      const open = () => {
+        if (address === "sidebar://files") right.controller.openTab("files", placement)
+        else right.controller.openResource(address, placement)
+      }
+      if (focus) openAndFocus(open)
+      else open()
     },
     openGuide(paneId) {
-      if (held) right.controller.openTab(GUIDE_KIND, { paneId, revealIfOpened: false })
+      openAndFocus(() => right.controller.openTab(GUIDE_KIND, { paneId, revealIfOpened: false }))
     },
     canClose(tabId) {
       const surface = held?.store.getSnapshot().bySession[held.key]

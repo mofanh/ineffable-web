@@ -28,7 +28,7 @@ export interface WorkspaceTabs {
   getSnapshot(): import("@deepseek-ai/dsh-client-ui-dockkit").LayoutState | null
   active(): import("@deepseek-ai/dsh-client-ui-dockkit").TabRecord | undefined
   activeDock(): string | undefined
-  open(address: string, options?: {paneId?: string; preferNewPane?: boolean; revealIfOpened?: boolean; destination?: "sidebar" | "float"; replaceTab?: string}): void
+  open(address: string, options?: {paneId?: string; preferNewPane?: boolean; revealIfOpened?: boolean; destination?: "sidebar" | "float"; replaceTab?: string; focus?: boolean}): void
   openGuide(paneId: string): void
   canClose(tabId: string): boolean
   close(tabId: string, scope?: string, address?: string): void

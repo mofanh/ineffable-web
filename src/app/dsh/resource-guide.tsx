@@ -3,7 +3,7 @@ import { Link } from "react-router-dom"
 import { ChevronDownIcon } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
-import { useAuthSession } from "@/features/auth/app-session"
+import { useAuthSession, useWorkspaceSession } from "@/features/auth/app-session"
 import { useWorkbenchTerminal } from "@/features/workspace/hooks/use-workbench-terminal"
 import { listSandboxWorkspaceEnvironments } from "@/lib/api/api-client"
 import { useApiResource } from "@/lib/app/use-api-resource"
@@ -20,7 +20,7 @@ export function ResourceGuide({ tabId }: { tabId: string }) {
   return <div className={guide.guide + " h-full min-h-0"} data-sidebar-right-guide>
     <span className={guide.hero} aria-hidden="true"><CompassGlyph size={56} /></span>
     <button className={guide.entry} type="button" data-sidebar-right-guide-entry="files"
-      aria-keyshortcuts={filesShortcut.aria} onClick={() => dock?.openResource({ kind: "locations" }, { replaceTab: tabId })}>
+      aria-keyshortcuts={filesShortcut.aria} onClick={() => dock?.openResource({ kind: "locations" }, { replaceTab: tabId, focus: true })}>
       <span className={guide.entryIcon} aria-hidden="true"><GuideArtworkFiles size={26} /></span>
       <span className={guide.entryText}>
         <span className={guide.entryTitle}>{t("resourceGuide.files")}</span>
@@ -46,6 +46,7 @@ export function ResourceGuide({ tabId }: { tabId: string }) {
 function TerminalEntry({ tabId }: { tabId: string }) {
   const { t } = useTranslation()
   const { accessToken, currentSessionId } = useAuthSession()
+  const { workspaces } = useWorkspaceSession()
   const terminal = useWorkbenchTerminal(tabId)
   const [open, setOpen] = useState(false)
   const machines = useApiResource({
@@ -58,7 +59,12 @@ function TerminalEntry({ tabId }: { tabId: string }) {
     isWorkspaceResourceId(environment.environment_id)
     && providers.get(environment.provider_id)?.status === "online"
     && ["bound", "ready", "busy"].includes(environment.status)
-  )) ?? []
+  )).map(environment => ({
+    environment,
+    name: providers.get(environment.provider_id)?.display_name || environment.environment_id,
+  })) ?? []
+  const nameCounts = new Map<string, number>()
+  for (const { name } of available) nameCounts.set(name, (nameCounts.get(name) ?? 0) + 1)
   return <>
     <DropdownMenu open={open} onOpenChange={setOpen}>
       <DropdownMenuTrigger asChild>
@@ -79,11 +85,15 @@ function TerminalEntry({ tabId }: { tabId: string }) {
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" sideOffset={6}>
-        {available.map(environment => (
-          <DropdownMenuItem key={environment.environment_id} onSelect={() => void terminal.start(environment.environment_id)}>
-            {providers.get(environment.provider_id)?.display_name || environment.environment_id}
+        {available.map(({ environment, name }) => {
+          const duplicate = (nameCounts.get(name) ?? 0) > 1
+          const space = duplicate && workspaces.find(workspace => workspace.id === environment.workspace_id)?.name
+          return <DropdownMenuItem key={environment.environment_id} title={duplicate ? environment.environment_id : undefined}
+            onSelect={() => void terminal.start(environment.environment_id)}>
+            <span className="min-w-0 truncate">{name}{space && " · " + space}</span>
+            {duplicate && <span className="ml-auto shrink-0 text-xs text-muted-foreground">{environment.environment_id.slice(-8)}</span>}
           </DropdownMenuItem>
-        ))}
+        })}
         {machines.error && <>
           <DropdownMenuItem disabled>{machines.error.message}</DropdownMenuItem>
           <DropdownMenuItem onSelect={event => { event.preventDefault(); void machines.reload() }}>{t("common.retry")}</DropdownMenuItem>
