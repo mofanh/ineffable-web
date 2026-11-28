@@ -188,6 +188,7 @@ export type ConversationTokenReading = {
 }
 
 export type ConversationUsageStatistics = ConversationTokenReading & {
+  as_of_seq?: number
   rounds: number
   steps: number
   input_tokens: number
@@ -1316,7 +1317,7 @@ export function listConversations(
 export function getConversation(
   accessToken: string,
   conversationId: string,
-  options?: { includeStatistics?: boolean },
+  options?: { includeStatistics?: boolean; signal?: AbortSignal },
 ) {
   const params = new URLSearchParams({
     conversation_id: conversationId,
@@ -1327,6 +1328,7 @@ export function getConversation(
     `/gateway/v1/conversations/get?${params.toString()}`,
     {
       accessToken,
+      signal: options?.signal,
     }
   )
 }

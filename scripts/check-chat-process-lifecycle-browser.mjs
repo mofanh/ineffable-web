@@ -25,6 +25,8 @@ try {
   const errors=[];page.on("pageerror",error=>errors.push(error.message))
   const inputSources = new Map(), requestedSources = new Set()
   let lateSource
+  let usageSnapshot
+  let staleUsageOnNextRead = false
   let status="streaming",resumeMode="none",terminalMessages=0,completionScenario=false
   const conversation = () => ({id:"refresh-conversation",title:"Process lifecycle",current_run_id:"refresh-run",current_run:{
     id:"refresh-run",status,execution_epoch:1,version:status === "streaming" ? 1 : 2,lifecycle_seq:status === "streaming" ? 0 : 5,
@@ -34,7 +36,15 @@ try {
     const path = new URL(route.request().url()).pathname
     if (path.endsWith("/subscribe")) return route.continue()
     let body={items:[],profiles:[],environments:[],pending_inputs:[],events:[],next_seq:0}
-    if (path.endsWith("/get")) body=conversation()
+    if (path.endsWith("/get")) {
+      body = conversation()
+      if (usageSnapshot && new URL(route.request().url()).searchParams.has("include_statistics")) {
+        body.statistics = staleUsageOnNextRead ? {
+          ...usageSnapshot, as_of_seq: 0, rounds: 0, steps: 0, total_tokens: 0, cache: null, context: null,
+        } : usageSnapshot
+        staleUsageOnNextRead = false
+      }
+    }
     if (path.endsWith("/list")) body={items:[conversation()]}
     if (path.endsWith("/observations/access")) body={allowed:false}
     if (path.endsWith("/image-preview")) return route.fulfill({contentType:"image/png",
@@ -49,7 +59,7 @@ try {
       if (status !== "streaming") { terminalMessages++;return route.fulfill({status:500,json:{error:{message:"TERMINAL_HISTORY_UNAVAILABLE"}}}) }
       const common={conversation_id:"refresh-conversation",created_at:"2026-10-21T00:00:00Z",updated_at:"2026-10-21T00:00:00Z"}
       body={messages:[{...common,id:"user",role:"user",message_type:"input",message_seq:1,timeline_seq:1,timeline_unit_id:"message:user",content:"Lifecycle task",metadata_json:{}},
-        ...completionScenario?[]:[{...common,id:"process",run_id:"refresh-run",role:"assistant",message_type:"output",message_seq:2,canonical_seq:2,timeline_seq:2,timeline_unit_id:"run:refresh-run:anchor:2",content:"LIVE PROCESS CONTENT",run_status:"streaming",metadata_json:{reasoning_content:"LIVE THINKING",assistant_phase:"commentary",transcript_segment:{id:"refresh-run:1:1",turn:1,execution_epoch:1}}}]],next_seq:0,page:{has_older:false,before:null}}
+        ...completionScenario?[]:[{...common,id:"process",run_id:"refresh-run",role:"assistant",message_type:"output",message_seq:2,canonical_seq:2,timeline_seq:2,timeline_unit_id:"run:refresh-run:anchor:2",content:"LIVE PROCESS CONTENT",run_status:"streaming",metadata_json:{reasoning_content:"LIVE THINKING",assistant_phase:"commentary",transcript_segment:{id:"refresh-run:1:1",turn:1,execution_epoch:1}}}]],next_seq:usageSnapshot?.as_of_seq ?? 0,page:{has_older:false,before:null}}
     }
     await route.fulfill({json:body})
   })
@@ -249,8 +259,30 @@ try {
   assert.equal(await failures.count(), 2, "collapsed reasoning keeps live tool failures visible")
   await toggle.click()
   await nextAttempt.waitFor()
+
+  const stats = page.locator("[data-conversation-statistics]")
+  assert.equal(await stats.count(), 0, "an unmeasured first model call has no readings")
+  usageSnapshot = {
+    as_of_seq: seq + 1, rounds: 1, steps: 1, input_tokens: 11_000, output_tokens: 1_000, total_tokens: 12_000,
+    average_output_tokens_per_second: null, average_generation_tokens_per_second: 36,
+    estimated: false, partial: false, cache: { read_tokens: 5_500, input_tokens: 11_000, partial: false },
+    context: { input_tokens: 11_000, window_tokens: 110_000 }, recent_runs: {},
+  }
+  frame("model.attempt.settled", "", { execution_epoch: 1 })
+  const runningUsage = stats.locator('[data-composer-stat="usage"]').filter({ hasText: /12K tok.*50%/ })
+  await runningUsage.waitFor()
+  assert.match(await stats.locator('[data-composer-stat="activity"]').innerText(), /36 tok\/s/)
+  assert.equal(await stats.locator('[data-composer-stat="context"]').innerText(), "10%")
+  assert.equal(status, "streaming", "the dock renders the model measurement before run completion")
+  frame("model.reasoning.delta", "Continuing with the next model request", section(4, 1))
+  await page.getByText("Continuing with the next model request", { exact: true }).waitFor()
+  assert.equal(await runningUsage.isVisible(), true, "a later streaming request preserves the previous reading")
+  staleUsageOnNextRead = true
+  await page.reload()
+  await runningUsage.waitFor()
+  assert.equal(status, "streaming", "a fresh detail read recovers statistics older than the restored message cursor")
   assert.deepEqual(errors,[])
-  console.log("real Sidebar covers retries within one disclosure, canonical handoff, and process visibility without terminal history")
+  console.log("real Sidebar covers retries, canonical handoff, and live statistics before run completion and after reload")
 } finally {
   await browser?.close()
   for (const stream of streams) stream.end()

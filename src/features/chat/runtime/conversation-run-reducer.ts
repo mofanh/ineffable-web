@@ -32,6 +32,7 @@ export type ConversationRunRuntime = {
   compacting: boolean
   activityVersion: number
   activitySeq: number
+  measurementSeq: number
   lastSeq: number
   terminalEventSeen: boolean
   error: string | null
@@ -64,6 +65,7 @@ export function createConversationRunRuntime(
     connection: "idle",
     compacting: false,
     activitySeq: 0,
+    measurementSeq: 0,
     activityVersion: 0,
     lastSeq: 0,
     terminalEventSeen: false,
@@ -277,6 +279,8 @@ export function reduceConversationRunRuntime(
     compacting,
     activityVersion,
     activitySeq: Math.max(state.activitySeq, Math.floor(seq)),
+    measurementSeq: activityKind === "model.attempt.settled" && nextLifecycle === "running" && epoch !== null
+      ? seq : state.measurementSeq,
     connection:
       terminal ||
       nextLifecycle === "awaiting_human" ||

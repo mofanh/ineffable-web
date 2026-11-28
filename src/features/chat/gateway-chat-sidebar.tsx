@@ -17,6 +17,7 @@ import { ImageAttachments } from "@/features/chat/components/image-attachments"
 import type { ImageReference } from "@/lib/api/images"
 import { useRunObservationAccess } from "@/features/chat/use-run-observation-access"
 import { ConversationPageLoader } from "@/features/chat/model/conversation-page-loader"
+import { useConversationStatistics } from "@/features/chat/model/use-conversation-statistics"
 import { useApiResource } from "@/lib/app/use-api-resource"
 import type { ConversationTimelineAction, QueuedInputIdentity } from "@/features/chat/model/conversation-entry-reconciliation"
 import { parseInputProgress } from "@/features/chat/model/input-progress"
@@ -147,7 +148,7 @@ import {
 } from "@/features/chat/runtime/visual-update-scheduler"
 import { mergeAssistantDeltaEvents } from "@/features/chat/runtime/assistant-event-coalescing"
 import { useAppSession } from "@/features/auth/app-session"
-import type { ConversationUsageStatistics, ConversationWorkingDirectory } from "@/lib/api/api-client"
+import type { ConversationWorkingDirectory } from "@/lib/api/api-client"
 import {
   approveSandboxApproval,
   clearPendingInputs,
@@ -403,14 +404,6 @@ export function GatewayChatSidebar({
     return () => { submissionLifecycleRef.current += 1 }
   }, [])
   const sendViewRef = React.useRef({ generation: 0, session: currentSessionId, workspace: attachmentWorkspace?.id, conversation: currentConversationId })
-  const [statisticsSnapshot, setStatisticsSnapshot] = React.useState<{
-    session: typeof currentSessionId
-    conversation: string
-    data: ConversationUsageStatistics | null
-  } | null>(null)
-  const statistics = statisticsSnapshot?.session === currentSessionId &&
-    statisticsSnapshot?.conversation === currentConversationId ? statisticsSnapshot.data : null
-  const modelAttempts = React.useMemo(() => indexModelAttempts(statistics?.recent_model_attempts), [statistics?.recent_model_attempts])
   const observedSendViewRef = React.useRef({ session: currentSessionId, workspace: attachmentWorkspace?.id, conversation: currentConversationId })
   if (observedSendViewRef.current.session !== currentSessionId || observedSendViewRef.current.workspace !== attachmentWorkspace?.id || observedSendViewRef.current.conversation !== currentConversationId) {
     // A synchronous selection already fenced the old view. Its ensuing React
@@ -1396,6 +1389,11 @@ export function GatewayChatSidebar({
       hasUnsettledConversationInput(conversation.admission)
   )
   const isPageActive = usePageActive()
+  const { statistics, acceptStatistics, requestStatistics } = useConversationStatistics({
+    accessToken, session: currentSessionId, conversation: currentConversationId, view: sendViewRef,
+    enabled: visible && isPageActive, measurementSeq: selectedRuntime?.measurementSeq ?? 0,
+  })
+  const modelAttempts = React.useMemo(() => indexModelAttempts(statistics?.recent_model_attempts), [statistics?.recent_model_attempts])
 
   React.useEffect(() => {
     if (!accessToken || !isPageActive || !selectedSandboxEnvironmentId) return
@@ -2027,8 +2025,16 @@ export function GatewayChatSidebar({
           return handoffConfirmed
         }
         historyFailureNotifiedRef.current = null
-        const data = conversationDetail?.id === conversationId ? conversationDetail.statistics ?? null : null
-        setStatisticsSnapshot({ session, conversation: conversationId, data })
+        if (conversationDetail?.id === conversationId) {
+          const data = conversationDetail.statistics
+          acceptStatistics({ session, conversation: conversationId, generation: viewGeneration }, data)
+          // Recovery can resume after an event already covered by the message page.
+          // Catch up any statistics snapshot taken before that page's cursor.
+          const seq = response.next_seq ?? 0
+          if (conversationDetail.current_run?.status === "streaming" && data?.as_of_seq != null && data.as_of_seq < seq) {
+            requestStatistics(seq)
+          }
+        }
         const hydratedCapabilityExposure =
           conversationDetail?.capability_exposure_selection ?? null
         // A history refresh must not replace a newer optimistic draft.
@@ -2137,7 +2143,7 @@ export function GatewayChatSidebar({
         }
       }
     },
-    [accessToken, setConversationLastSeq, reduceCurrentTimeline, latestPageLoader, reportChatError, observedWorkspaceChanges]
+    [accessToken, setConversationLastSeq, reduceCurrentTimeline, latestPageLoader, reportChatError, observedWorkspaceChanges, acceptStatistics, requestStatistics]
   )
 
   useSidebarReadReceipt(
@@ -2768,6 +2774,7 @@ export function GatewayChatSidebar({
       void syncLatestConversationMessagesPage(identity.conversationId, null, "coalesce").catch(() => {})
       return
     }
+    if (event.event === "model.attempt.settled") return
     if (event.event === "input.accepted") {
       const receipt = objectValue(event.metadata?.input_progress)
       const progress = parseInputProgress(receipt)
