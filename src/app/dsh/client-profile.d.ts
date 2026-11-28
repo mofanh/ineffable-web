@@ -30,6 +30,7 @@ export interface WorkspaceTabs {
   activeDock(): string | undefined
   open(address: string, options?: {paneId?: string; preferNewPane?: boolean; revealIfOpened?: boolean; destination?: "sidebar" | "float"; replaceTab?: string; focus?: boolean}): void
   openGuide(paneId: string): void
+  openFilesShortcut(element: Element | null): void
   canClose(tabId: string): boolean
   close(tabId: string, scope?: string, address?: string): void
   action(name: string, ...args: unknown[]): void

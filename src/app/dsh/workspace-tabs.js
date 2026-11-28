@@ -29,7 +29,7 @@ export function installWorkspaceTabs(ctx) {
   // must not keep a stream, file contents, an image URL or a revalidation timer alive.
   const right = createSidebarRightController(types, () => {}, {
     autoFullscreen: () => window.innerWidth < 700,
-    openWithFocus: (_session, open) => open(),
+    openWithFocus: (session, open) => openWithPaneFocus(document, session, open),
     closeWithFocus: (_session, _pane, close) => close(),
   })
   const disposeService = ctx.reflect.provide("sidebarRight", right.controller)
@@ -101,6 +101,10 @@ export function installWorkspaceTabs(ctx) {
     },
     openGuide(paneId) {
       openAndFocus(() => right.controller.openTab(GUIDE_KIND, { paneId, revealIfOpened: false }))
+    },
+    openFilesShortcut(element) {
+      const target = right.controller.commandTarget(element)
+      if (target) right.controller.openTabFromTarget("files", target)
     },
     canClose(tabId) {
       const surface = held?.store.getSnapshot().bySession[held.key]

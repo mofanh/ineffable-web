@@ -97,6 +97,11 @@ export function useResourceNavigation(tabs: WorkspaceTabs) {
   }
   const reveal = useCallback(() => tabs.action("setExpanded", true), [tabs])
   const hide = useCallback(() => tabs.action("setExpanded", false), [tabs])
+  const openFilesShortcut = useCallback((element: Element | null) => {
+    if (activeScope.current !== scope) return
+    tabs.openFilesShortcut(element)
+    setAnchor(null)
+  }, [scope, tabs])
   const openResource = useCallback<ResourceActions["openResource"]>((target, options) => {
     if (activeScope.current !== scope) return
     const layout = tabs.getSnapshot()
@@ -121,6 +126,6 @@ export function useResourceNavigation(tabs: WorkspaceTabs) {
     tabs.open(fileAddress(before))
     tabs.open(fileAddress(after), { preferNewPane: true, revealIfOpened: false })
   }, [scope, tabs])
-  return { tabs, scope, layout, anchor, consumeAnchor, registerReader, openResource, compare, newDraft, reveal, hide }
+  return { tabs, scope, layout, anchor, consumeAnchor, registerReader, openResource, openFilesShortcut, compare, newDraft, reveal, hide }
 }
 export type ResourceNavigation = ReturnType<typeof useResourceNavigation>

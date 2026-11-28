@@ -121,7 +121,7 @@ function WorkbenchContent({ frame, dock, geometry }: {
     setCompactChat(null)
   }
 
-  const { openResource: openInDock, compare: compareInDock } = dock
+  const { openResource: openInDock, compare: compareInDock, openFilesShortcut } = dock
   const actions = useMemo<ResourceActions>(() => ({
     openResource(target, options) {
       openInDock(target, options)
@@ -140,11 +140,12 @@ function WorkbenchContent({ frame, dock, geometry }: {
       if (!matchSidebarShortcut(event, ["workspace.files"]) || !dock.tabs.getSnapshot()) return
       event.preventDefault()
       if (!showResource) pendingFocus.current = "resource"
-      actions.openResource({ kind: "locations" }, { focus: showResource })
+      openFilesShortcut(event.target instanceof Element ? event.target : document.activeElement)
+      setCompactChat(null)
     }
     window.addEventListener("keydown", openFiles)
     return () => window.removeEventListener("keydown", openFiles)
-  }, [actions, dock.tabs, global, showResource])
+  }, [dock.tabs, global, openFilesShortcut, showResource])
 
   useLayoutEffect(() => {
     frame.showRightbar(showResource && !global, resourceFocused)
