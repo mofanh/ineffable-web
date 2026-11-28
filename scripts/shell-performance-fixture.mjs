@@ -73,8 +73,10 @@ export async function openWorkspaceRoot(page, name = "Personal") {
   if (!await dock.isVisible()) await page.locator('[data-slot="workbench-conversation-header"]').getByRole("button", { name: /^(Workspace|Resources|工作区|资源)$/ }).click()
   const locations = dock.getByRole("button", { name, exact: true })
   if (!await locations.isVisible()) {
+    const startFiles = dock.locator('[data-sidebar-right-guide-entry="files"]').filter({ visible: true }).first()
     const files = dock.locator('[data-dockkit-tab]').filter({ hasText: "Files" }).first()
-    if (await files.isVisible()) await files.click()
+    if (await startFiles.isVisible()) await startFiles.click()
+    else if (await files.isVisible()) await files.click()
     if (!await locations.isVisible()) {
       const back = dock.getByRole("button", { name: /^(Files|文件)$/ })
       if (await back.count()) await back.first().click()

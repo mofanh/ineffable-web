@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react"
 import { useTranslation } from "react-i18next"
+import type { TabId } from "@deepseek-ai/dsh-client-ui-dockkit"
 import { createIdempotencyKey } from "@/lib/api/base-client"
 import { confirm } from "@/lib/app/confirm"
 import { useDocumentBook } from "@/features/workspace/model/document-editors"
@@ -93,19 +94,23 @@ export function useResourceNavigation(tabs: WorkspaceTabs) {
       return reset()
     })
   }
-  const reveal = useCallback(() => {
-    if (tabs.active()) tabs.action("setExpanded", true)
-    else tabs.open("sidebar://files")
-  }, [tabs])
+  const reveal = useCallback(() => tabs.action("setExpanded", true), [tabs])
   const hide = useCallback(() => tabs.action("setExpanded", false), [tabs])
   const openResource = useCallback((target: FileTarget, options?: { replaceTab?: string; anchor?: string }) => {
     if (activeScope.current !== scope) return
+    const layout = tabs.getSnapshot()
+    if (!layout) return
     const active = tabs.active()
     const directory = target.kind === "workspace" || target.kind === "locations" || (target.kind === "machine" && target.directory)
-    const replaceTab = options?.replaceTab ?? (directory && active?.kind === "files" ? active.id : undefined)
+    const replaceTab = options?.replaceTab ?? (directory && (active?.kind === "files" || active?.kind === "guide") ? active.id : undefined)
+    const replaced = replaceTab ? layout.tabs[replaceTab as TabId] : undefined
     const address = fileAddress(target)
     tabs.open(address, replaceTab ? { replaceTab } : undefined)
     const opened = tabs.active()
+    // Revealing an existing tab leaves its replacement intact in the dock store.
+    if (replaced?.kind === "guide" && opened?.contentId === address) {
+      tabs.close(replaced.id, scope, replaced.contentId)
+    }
     setAnchor(options?.anchor && opened?.contentId === address
       ? { scope, tabId: opened.id, address, hash: options.anchor }
       : null)

@@ -5,7 +5,7 @@ import type { BreadcrumbEntry } from "@/routes/navigation"
 import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from "@/components/ui/breadcrumb"
 import { Link, Outlet, useLocation, useNavigate } from "react-router-dom"
 import { useTranslation } from "react-i18next"
-import { Maximize2Icon, Minimize2Icon, MessageSquareTextIcon, PanelRightIcon } from "lucide-react"
+import { MaximizeIcon, MinimizeIcon, MessageSquareTextIcon, PanelRightIcon } from "lucide-react"
 import "@deepseek-ai/dsh-client-ui-theme/src/styles/base.css"
 
 import { ChatWorkbench } from "@/components/chat-workbench"
@@ -24,6 +24,7 @@ import { useWorkbenchProfile } from "@/app/dsh/workbench-profile"
 import { ConversationListScroller, FrameSeats, NewSessionAction, type ConversationNavigationSeat, type SidebarGeometry } from "@/app/dsh/frame-seats"
 import { DockActions, type ResourceActions } from "@/app/dsh/resource-actions"
 import { ResourceDock } from "@/app/dsh/resource-dock"
+import { matchSidebarShortcut } from "@/app/dsh/sidebar-shortcuts.js"
 import { useResourceNavigation, type ResourceNavigation } from "@/app/dsh/use-resource-navigation"
 import type { ProductFrame } from "@/app/dsh/client-profile.js"
 import "@/app/dsh/conversation-chrome.css"
@@ -76,6 +77,9 @@ function WorkbenchContent({ frame, dock, geometry }: {
   const [headerTarget, setHeaderTarget] = useState<HTMLDivElement | null>(null)
   const [navigationSeat, setNavigationSeat] = useState<ConversationNavigationSeat | null>(null)
   const newSessionAction = useRef<(() => void) | null>(null)
+  const resourceSection = useRef<HTMLElement>(null)
+  const resourceOpener = useRef<HTMLButtonElement>(null)
+  const pendingFocus = useRef<"resource" | "opener" | null>(null)
   const hasResource = !!dock.layout?.expanded || !!dock.layout?.floats.length
   const global = kind === "global"
   const compact = columns.right === 0
@@ -111,6 +115,8 @@ function WorkbenchContent({ frame, dock, geometry }: {
   }, [revealChat, dock])
 
   function openResource() {
+    if (!dock.tabs.getSnapshot()) return
+    pendingFocus.current = "resource"
     dock.reveal()
     setCompactChat(null)
   }
@@ -128,17 +134,39 @@ function WorkbenchContent({ frame, dock, geometry }: {
     },
   }), [openInDock, compareInDock, global, currentConversationId, navigate])
 
+  useEffect(() => {
+    if (global) return
+    const openFiles = (event: KeyboardEvent) => {
+      if (!matchSidebarShortcut(event, ["workspace.files"]) || !dock.tabs.getSnapshot()) return
+      event.preventDefault()
+      if (!showResource) pendingFocus.current = "resource"
+      actions.openResource({ kind: "locations" })
+    }
+    window.addEventListener("keydown", openFiles)
+    return () => window.removeEventListener("keydown", openFiles)
+  }, [actions, dock.tabs, global, showResource])
+
   useLayoutEffect(() => {
     frame.showRightbar(showResource && !global, resourceFocused)
   }, [frame, showResource, global, resourceFocused])
+  useLayoutEffect(() => {
+    if (global) return
+    const target = pendingFocus.current === "resource" && showResource
+      ? resourceSection.current?.querySelector<HTMLElement>('[data-dockkit-pane-active] [role="tab"][aria-selected="true"]')
+      : pendingFocus.current === "opener" && !showResource ? resourceOpener.current : null
+    if (!target) return
+    pendingFocus.current = null
+    target.focus({ preventScroll: true })
+  }, [global, showResource])
+
   const chat = (<section aria-label={t("workbench.conversations")} data-slot="chat-workbench" onPointerDownCapture={() => setCompactChat(navigationKey)} onFocusCapture={() => setCompactChat(navigationKey)} className={cn("min-h-0 min-w-0 flex-1 flex-col", showChat ? "flex" : "hidden")}>
             <header data-slot="workbench-conversation-header" className="conversation-header">
               {drawer ? <SidebarTrigger data-sidebar-opener="" aria-label={t("shell.sidebar.toggle")} title={t("shell.sidebar.toggle")} /> : null}
               <div ref={setHeaderTarget} data-slot="conversation-header-content" className="flex min-w-0 flex-1 items-center gap-1" />
-              <button type="button" className="conversation-header-action" onClick={openResource}
-                aria-label={t("workbench.resources")} title={t("workbench.resources")} aria-pressed={showResource}>
+              {!showResource && <button ref={resourceOpener} type="button" className="conversation-header-action" onClick={openResource}
+                aria-label={t("workbench.resources")} title={t("workbench.resources")}>
                 <PanelRightIcon size={17} aria-hidden="true" />
-              </button>
+              </button>}
             </header>
             <ConversationListScroller.Provider value={navigationSeat?.bindScrollerRef ?? null}>
               <ChatWorkbench visible={showChat} headerTarget={headerTarget} navigationTarget={navigationSeat?.target ?? null} onReveal={revealChat} onNewChat={revealNewChat} />
@@ -146,16 +174,16 @@ function WorkbenchContent({ frame, dock, geometry }: {
           </section>)
   const resourceNavigationControls = !showChat && <>
     {drawer && <SidebarTrigger data-sidebar-opener="" aria-label={t("shell.sidebar.toggle")} title={t("shell.sidebar.toggle")} />}
-    <Button variant="ghost" size="icon-sm" onClick={() => revealChat()} aria-label={t("workbench.conversations")} title={t("workbench.conversations")}><MessageSquareTextIcon /></Button>
+    <Button variant="ghost" size="icon-sm" onClick={() => { pendingFocus.current = "opener"; revealChat() }} aria-label={t("workbench.conversations")} title={t("workbench.conversations")}><MessageSquareTextIcon /></Button>
   </>
   const resourceChrome = <div data-slot="workbench-resource-header" className="flex shrink-0 items-center gap-0.5">
     {resourceNavigationControls}
     {!compact && <Button variant="ghost" size="icon-sm" onClick={() => dock.tabs.action("setMode", resourceFocused ? "push" : "fullscreen")} aria-label={t(resourceFocused ? "workbench.split" : "workbench.focus")} title={t(resourceFocused ? "workbench.split" : "workbench.focus")}>
-      {resourceFocused ? <Minimize2Icon /> : <Maximize2Icon />}
+      {resourceFocused ? <MinimizeIcon /> : <MaximizeIcon />}
     </Button>}
-    <Button variant="ghost" size="icon-sm" onClick={() => dock.hide()} aria-label={t("workbench.closeResource")} title={t("workbench.closeResource")}><PanelRightIcon /></Button>
+    <Button variant="ghost" size="icon-sm" onClick={() => { pendingFocus.current = "opener"; dock.hide() }} aria-label={t("workbench.closeResource")} title={t("workbench.closeResource")}><PanelRightIcon /></Button>
   </div>
-  const resource = (<section aria-label={t("workbench.resources")} data-slot="resource-workbench" onPointerDownCapture={() => setCompactChat(null)} onFocusCapture={() => setCompactChat(null)} className={cn(
+  const resource = (<section ref={resourceSection} aria-label={t("workbench.resources")} data-slot="resource-workbench" onPointerDownCapture={() => setCompactChat(null)} onFocusCapture={() => setCompactChat(null)} className={cn(
             "relative min-h-0 min-w-0 flex-col overflow-hidden bg-background",
             showResource ? "flex" : "hidden",
             "h-full",

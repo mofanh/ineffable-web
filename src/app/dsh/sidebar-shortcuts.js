@@ -3,6 +3,7 @@ const commands = {
   "session.new": ["N", "alt"],
   "session.search": ["K", "alt"],
   "workspace.add": ["O", "alt"],
+  "workspace.files": ["P", "alt"],
   "session.rename": ["G", "alt"],
   "session.archive": ["A", "alt"],
   "session.toggleRead": ["U", "shift"],

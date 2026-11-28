@@ -4,7 +4,7 @@ import { FolderOpenIcon } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { PreviewDocument } from "@/features/sandbox-preview/preview-document"
 import { DocumentAnchor, OpenResource } from "./resource-actions"
-import { DockSurface, FloatLayer, dockPaneIds, type DockIntents, type DockLabels, type TabRecord } from "@deepseek-ai/dsh-client-ui-dockkit"
+import { DockSurface, FloatLayer, dockPaneIds, getPane, type DockIntents, type DockLabels, type TabRecord } from "@deepseek-ai/dsh-client-ui-dockkit"
 import { AppDialog } from "@/components/app"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
@@ -16,9 +16,10 @@ import { RouteLoading } from "@/components/app/route-loading"
 import { FileLocations, MachineFiles } from "@/features/workspace/components/workbench-files"
 import { PinnedWorkspaceDocumentView } from "@/features/workspace/components/pinned-workspace-document"
 import { targetOf } from "./resource-address"
-import { PathLabel } from "./document-primitives.js"
+import { CompassGlyph, PathLabel } from "./document-primitives.js"
 import type { ResourceAnchor, ResourceNavigation } from "./use-resource-navigation"
 import type { BreadcrumbEntry } from "@/routes/navigation"
+import { ResourceGuide } from "./resource-guide"
 
 const AutomationDocument = lazy(async () => ({ default: (await import("@/features/automations/automation-document")).AutomationDocument }))
 const TerminalDocument = lazy(async () => ({default:(await import("@/features/workspace/components/sandbox-terminal")).SandboxTerminal}))
@@ -189,7 +190,7 @@ export function ResourceDock({ navigation, chrome }: { navigation: ResourceNavig
     return {
       focusTab: id => commit("focusTab", id), focusPane: id => commit("focusPane", id),
       splitPane: id => commit("splitPane", id),
-      addTab: paneId => tabs.open("sidebar://files", { paneId }),
+      addTab: paneId => tabs.openGuide(paneId),
       closeTab: id => {
         const items = tabs.getSnapshot()?.tabs
         const tab = items?.[id]
@@ -211,12 +212,14 @@ export function ResourceDock({ navigation, chrome }: { navigation: ResourceNavig
     }
   }, [tabs, book, scope, closeOne, documentKey, t])
   const labels: DockLabels = {
-    emptyPane: t("workbench.files"), addTab: t("workbench.addTab"), closeTab: t("workbench.closeTab"),
+    emptyPane: t("resourceGuide.start"), addTab: t("workbench.addTab"), closeTab: t("workbench.closeTab"),
     splitPane: t("workbench.compare"), splitPaneNarrow: t("workbench.tooNarrow"), splitPaneDisabled: t("workbench.twoPanes"),
     dockFloat: t("workbench.dock"), closeFloat: t("workbench.closeTab"),
     dropZone: { left: t("workbench.left"), right: t("workbench.right"), center: t("workbench.dock"), top: t("workbench.top"), bottom: t("workbench.bottom") },
   }
-  const renderTab = useCallback((tab: TabRecord) => <AppHeaderProvider key={scope + tab.id + tab.contentId}>
+  const renderTab = useCallback((tab: TabRecord) => tab.kind === "guide"
+    ? <ResourceGuide key={scope + tab.id} tabId={tab.id} />
+    : <AppHeaderProvider key={scope + tab.id + tab.contentId}>
     <DocumentScope.Provider value={scope}>
       <DocumentTitle.Provider value={name => tabs.title(scope, tab.id, name)}>
         <DocumentPane scope={scope} tab={tab}
@@ -226,6 +229,10 @@ export function ResourceDock({ navigation, chrome }: { navigation: ResourceNavig
     </DocumentScope.Provider>
   </AppHeaderProvider>, [scope, tabs, anchor, consumeAnchor, registerReader])
   const renderTabTitle = (tab: TabRecord) => {
+    if (tab.kind === "guide") return <>
+      <CompassGlyph className="shrink-0 text-muted-foreground" />
+      {t("resourceGuide.start")}
+    </>
     const target = targetOf(tab.contentId)
     if (target.kind === "document" && tab.title === t("workbench.files")) return <span title={tab.contentId}>{target.object.slice(0, 8)}{target.version && " · " + target.version.slice(0, 6)}</span>
     return tab.title
@@ -253,7 +260,8 @@ export function ResourceDock({ navigation, chrome }: { navigation: ResourceNavig
         }}>{t("workspace.actions.save")}</Button></div>
     </AppDialog>
     <DockSurface state={layout} intents={intents} labels={labels} canSplit={dockPaneIds(layout).length < 2} dropZones="horizontal" chrome={chrome}
+      canAddTab={pane => !getPane(layout, pane).tabs.some(id => layout.tabs[id]?.kind === "guide")} canCloseTab={tabs.canClose}
       renderTab={renderTab} renderTabTitle={renderTabTitle} onRoom={fits => tabs.measure(pane => fits.get(pane)?.row ?? true)} />
-    <FloatLayer state={layout} intents={intents} labels={labels} renderTab={renderTab} renderTabTitle={renderTabTitle} />
+    <FloatLayer state={layout} intents={intents} labels={labels} canCloseTab={tabs.canClose} renderTab={renderTab} renderTabTitle={renderTabTitle} />
   </div>
 }

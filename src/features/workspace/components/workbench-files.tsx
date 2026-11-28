@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react"
 import { Link } from "react-router-dom"
 import { Cloud, File, Folder, Monitor, Terminal, Users } from "lucide-react"
 import { useAppHeader } from "@/app/shell/app-header-context"
@@ -6,13 +6,13 @@ import { PathLabel } from "@/app/dsh/document-primitives.js"
 import { useTranslation } from "react-i18next"
 import { Button } from "@/components/ui/button"
 import { DataState } from "@/components/app"
-import { useAuthSession, useConversationSession, useWorkspaceSession } from "@/features/auth/app-session"
+import { useAuthSession, useWorkspaceSession } from "@/features/auth/app-session"
 import { listSandboxWorkspaceEnvironments } from "@/lib/api/api-client"
 import { useApiResource } from "@/lib/app/use-api-resource"
 import { normalizeAppError } from "@/lib/app/api-errors"
 import { type FileTarget } from "@/app/dsh/resource-address"
-import { requestApiJson } from "@/lib/api/base-client"
-import { DockActions, OpenResource } from "@/app/dsh/resource-actions"
+import { OpenResource } from "@/app/dsh/resource-actions"
+import { useWorkbenchTerminal } from "../hooks/use-workbench-terminal"
 import { MachineMarkdown } from "./machine-markdown"
 import { readMachinePage, type MachineFileOperation, type MachineFilePage } from "../api/sandbox-file-browser"
 
@@ -21,46 +21,7 @@ export function FileLocations() {
   const { t } = useTranslation()
   const { accessToken, currentSessionId } = useAuthSession()
   const { workspaces } = useWorkspaceSession()
-  const { currentConversationId } = useConversationSession()
-  const dock = useContext(DockActions)
-  const request = useRef<AbortController | null>(null)
-  const [starting, setStarting] = useState(false)
-  const [failure, setFailure] = useState("")
-  useEffect(() => {
-    setStarting(false)
-    setFailure("")
-    return () => {
-      request.current?.abort()
-      request.current = null
-    }
-  }, [currentSessionId, currentConversationId])
-  async function startTerminal(environment: string) {
-    if (!currentConversationId || !accessToken || !dock || request.current) return
-    const controller = new AbortController()
-    request.current = controller
-    setStarting(true)
-    setFailure("")
-    try {
-      const receipt = await requestApiJson<{ execution_session_id: string }>(
-        "/gateway/v1/conversations/terminal",
-        {
-          accessToken,
-          method: "POST",
-          body: { conversation_id: currentConversationId, environment_id: environment },
-          signal: controller.signal,
-        },
-      )
-      if (!controller.signal.aborted)
-        dock.openResource({ kind: "terminal", session: receipt.execution_session_id, environment })
-    } catch (error) {
-      if (!controller.signal.aborted) setFailure(normalizeAppError(error).message)
-    } finally {
-      if (request.current === controller) {
-        request.current = null
-        setStarting(false)
-      }
-    }
-  }
+  const terminal = useWorkbenchTerminal()
   const [machineWorkspace, setMachineWorkspace] = useState("")
   const machines = useApiResource({
     enabled: !!accessToken,
@@ -98,13 +59,13 @@ export function FileLocations() {
                   {t("workbench.machineStatus", { status: env.status })}
                 </span>
               </OpenResource>
-              {dock && currentConversationId && (
+              {terminal.available && (
                 <Button
                   size="icon-sm"
                   variant="ghost"
-                  disabled={starting}
+                  disabled={terminal.starting}
                   aria-label={t("sessionPanel.terminal") + " · " + name}
-                  onClick={() => void startTerminal(env.environment_id)}
+                  onClick={() => void terminal.start(env.environment_id)}
                 >
                   <Terminal />
                 </Button>
@@ -113,7 +74,7 @@ export function FileLocations() {
           )
         })}
       </DataState>
-      {failure && <p role="alert">{failure}</p>}
+      {terminal.failure && <p role="alert">{terminal.failure}</p>}
       <Link className={row} to="/team-spaces">
         {t("interaction.manageSpaces")}
       </Link>

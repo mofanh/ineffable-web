@@ -23,7 +23,29 @@ try {
   await page.route("**/gateway/v1/plugins/agent-evolution?*", route => route.fulfill({ json: { eligible: false, iteration_requested: false, candidates: [] } }))
   await page.route("**/workbench/v1/session/history*", route => route.fulfill({ json: { messages: [], display_entries: [], has_more: false } }))
   await page.route("**/workbench/v1/session/follow*", route => route.fulfill({ json: { messages: [], has_more: false, timeline: [], conversation: conversations[0] } }))
-  await page.route("**/gateway/v1/sandbox/environments*", route => route.fulfill({ json: { providers: [{ provider_id: "p", display_name: "Test machine", status: "online" }], environments: [{ provider_id: "p", environment_id: "e", environment_type: "local", status: "online" }] } }))
+  const environment = "50000000-0000-4000-8000-000000000001"
+  const terminalId = "60000000-0000-4000-8000-000000000001"
+  await page.route("**/gateway/v1/sandbox/environments*", route => route.fulfill({ json: {
+    providers: [{ provider_id: "p", display_name: "Test machine", status: "online" }],
+    environments: [{ provider_id: "p", environment_id: environment, environment_type: "local", status: "ready" }],
+  } }))
+  const launches = []
+  let holdLaunch = false
+  let releaseLaunch
+  await page.route("**/gateway/v1/conversations/terminal", async route => {
+    launches.push(route.request().postDataJSON())
+    if (holdLaunch) await new Promise(resolve => { releaseLaunch = resolve })
+    await route.fulfill({ json: { environment_id: environment, execution_session_id: terminalId, status: "queued" } })
+  })
+  await page.route("**/gateway/v1/sandbox/execution-sessions/" + terminalId + "*", route => route.fulfill({
+    json: {
+      environment_id: environment, execution_session_id: terminalId, status: "completed",
+      metadata_json: { result: {
+        kind: "terminal", status: "exited", output_tail: "Fixture terminal", next_cursor: 16,
+        cursor_generation: 1, cursor_gap: false, exit_code: 0, tty: true,
+      } },
+    },
+  }))
   const objectId = "20000000-0000-4000-8000-000000000088"
   const current = "30000000-0000-4000-8000-000000000089"
   const delivered = "30000000-0000-4000-8000-000000000088"
@@ -49,24 +71,89 @@ try {
     const { operation } = route.request().postDataJSON()
     const id = "s-" + ++reads
     handles.set(id, operation)
-    await route.fulfill({ json: { environment_id: "e", execution_session_id: id, status: "queued" } })
+    await route.fulfill({ json: { environment_id: environment, execution_session_id: id, status: "queued" } })
   })
   await page.route("**/gateway/v1/sandbox/execution-sessions/s-*", route => {
     const id = route.request().url().split("/").pop()
     const op = handles.get(id)
     const result = op.operation === "list_dir" ? { kind: "list_dir", entries: [{ name: "report.md", path: "/test/report.md", is_dir: false, size_bytes: 12 }] } : { kind: "read_file", content: "Machine content", metadata: { truncated: false } }
-    return route.fulfill({ json: { execution_session_id: id, environment_id: "e", status: "completed", metadata_json: { result } } })
+    return route.fulfill({ json: { execution_session_id: id, environment_id: environment, status: "completed", metadata_json: { result } } })
   })
   await page.goto(server.resolvedUrls.local[0] + "chat")
   const openByText = text => page.getByText(text, { exact: true }).first().click()
+  const opener = page.locator('[data-slot="workbench-conversation-header"]').getByRole("button", { name: "Resources", exact: true })
+  const dock = page.locator('[data-slot="resource-dock"]')
+  const guide = dock.locator("[data-sidebar-right-guide]")
+  const strip = page.locator("[data-dockkit-strip]")
+  const startTab = dock.getByRole("tab", { name: /^Start(?: Close tab)?$/ })
+  const terminalEntry = guide.getByRole("button", { name: "New terminal", exact: true })
+  const filesEntry = guide.locator('[data-sidebar-right-guide-entry="files"]')
+  const hide = strip.getByRole("button", { name: "Hide resource", exact: true })
+  await opener.press("Enter")
+  await guide.waitFor()
+  assert.ok(await startTab.evaluate(tab => document.activeElement === tab), "opening places keyboard focus in the resource pane")
+  assert.ok(await terminalEntry.isDisabled(), "a draft does not create a terminal without a conversation")
+  assert.equal(launches.length, 0)
+  await filesEntry.click()
+  await dock.getByRole("button", { name: "Personal", exact: true }).waitFor()
+  assert.equal(await startTab.count(), 0, "the files entry replaces Start without leaving the draft")
+  assert.equal(new URL(page.url()).pathname, "/chat/new")
+  await hide.click()
+  await opener.waitFor()
+  assert.ok(await opener.evaluate(button => document.activeElement === button), "hiding returns keyboard focus to the resource opener")
   await openByText(conversations[0].title)
   await page.waitForURL("**/chat/" + ids[0])
-  await page.locator('[data-slot="workbench-conversation-header"]').getByRole("button", { name: "Resources", exact: true }).click()
-  const strip = page.locator("[data-dockkit-strip]")
-  await strip.getByRole("button", { name: "Hide resource", exact: true }).waitFor()
-  const historyLength = await page.evaluate(() => history.length)
-  const dock = page.locator('[data-slot="resource-dock"]')
+  await opener.click()
+  await startTab.waitFor()
+  assert.equal(await startTab.getAttribute("aria-selected"), "true")
+  assert.equal(await dock.locator("[data-dockkit-add-tab]").count(), 0, "a pane with Start already open has no add button")
+  assert.equal(await startTab.locator("[data-dockkit-tab-close]").count(), 0, "the sole Start tab stays in the pane")
+  assert.equal(await opener.count(), 0, "the open control has moved out of the conversation header")
+  await strip.getByRole("button", { name: "Split pane", exact: true }).click()
+  await startTab.nth(1).waitFor()
+  await startTab.nth(1).hover()
+  await startTab.nth(1).locator("[data-dockkit-tab-close]").click()
+  await startTab.nth(1).waitFor({ state: "detached" })
+  await guide.getByRole("button", { name: "More tools", exact: true }).click()
+  const plugins = page.getByRole("menuitem", { name: "Browse plugins", exact: true })
+  assert.equal(await plugins.getAttribute("href"), "/plugins")
+  await plugins.click()
+  await page.waitForURL("**/plugins")
+  await page.goBack()
+  await page.waitForURL("**/chat/" + ids[0])
+  await startTab.waitFor()
+
+  holdLaunch = true
+  await terminalEntry.click()
+  const startRequest = page.waitForRequest(request => new URL(request.url()).pathname.endsWith("/conversations/terminal"))
+  await page.getByRole("menuitem", { name: "Test machine", exact: true }).click()
+  await startRequest
+  await openByText(conversations[1].title)
+  await page.waitForURL("**/chat/" + ids[1])
+  await opener.click()
+  await startTab.waitFor()
+  holdLaunch = false
+  releaseLaunch()
+  assert.equal(await dock.locator("[data-sandbox-terminal]").count(), 0)
+  await page.goBack()
+  await page.waitForURL("**/chat/" + ids[0])
+  await startTab.waitFor()
+  await terminalEntry.click()
+  await page.getByRole("menuitem", { name: "Test machine", exact: true }).click()
+  await dock.locator("[data-sandbox-terminal]").waitFor()
+  assert.equal(await startTab.count(), 0, "a terminal replaces the Start tab that opened it")
+  assert.deepEqual(launches, [
+    { conversation_id: ids[0], environment_id: environment },
+    { conversation_id: ids[0], environment_id: environment },
+  ])
+  await dock.getByRole("button", { name: "New tab", exact: true }).click()
+  await startTab.waitFor()
+  const shortcut = await filesEntry.getAttribute("aria-keyshortcuts")
+  assert.match(shortcut, /^(Meta|Control)\+Alt\+P$/)
+  await page.keyboard.press(shortcut)
   await dock.getByRole("button", { name: "Personal", exact: true }).waitFor()
+  assert.equal(await startTab.count(), 0, "the file shortcut reuses the active Start slot")
+  const historyLength = await page.evaluate(() => history.length)
   assert.equal(await page.locator('[data-slot="workspace-navigation"]').count(), 0)
   await openVersion(page, team, objectId, delivered)
   await dock.getByRole("heading", { name: "Delivered report" }).waitFor()
@@ -187,5 +274,5 @@ try {
   assert.ok(!fixture.requests.some(r => /conversations\/(create|send)$/.test(r.path)))
   assert.deepEqual(fixture.errors, [])
   assert.ok(team !== workspace)
-  console.log("DSH Files, versioned document anchors, reading position on reload and revocation, and session resource layouts passed.")
+  console.log("DSH Start, Files, Sandbox terminal, plugin entry, versioned reading and session resource ownership passed.")
 } finally { await browser.close(); await server.httpServer.close() }

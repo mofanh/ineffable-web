@@ -3,12 +3,16 @@ import { SidebarRightTabRegistry } from "@deepseek-ai/dsh-client-ui-sidebar-righ
 import { createSidebarRightController } from "@deepseek-ai/dsh-client-ui-sidebar-right/src/client/service.ts"
 import { clearSidebarLayout, writeSidebarLayout } from "@deepseek-ai/dsh-client-ui-sidebar-right/src/client/persistence.ts"
 import { canCloseTab, createSidebarRightStore } from "@deepseek-ai/dsh-client-ui-sidebar-right/src/client/stores.ts"
+import { GUIDE_KIND } from "@deepseek-ai/dsh-client-ui-sidebar-right/src/client/contract/seed.ts"
+import { guideDefinition } from "@deepseek-ai/dsh-client-ui-sidebar-right/src/client/tabs/guide/definition.ts"
 import { i18n } from "@/lib/i18n/i18n"
 import { targetOf } from "./resource-address"
 
 export function installWorkspaceTabs(ctx) {
   const types = new SidebarRightTabRegistry(ctx)
   const files = () => i18n.t("workbench.files")
+  const start = () => i18n.t("resourceGuide.start")
+  types.register(guideDefinition(start))
   types.register({ id: "ineffable.files", kind: "files", priority: "builtin", patterns: ["dsh-resource://files/**"], title: files })
   for (const protocol of ["workspace-file", "sandbox-file", "terminal", "child", "preview", "automation"]) {
     types.register({ id: "ineffable." + protocol, kind: protocol, priority: "builtin", patterns: ["dsh-resource://" + protocol + "/**"], title: address => {
@@ -19,7 +23,7 @@ export function installWorkspaceTabs(ctx) {
       return target.kind === "machine" ? target.path.split("/").pop() : files()
     } })
   }
-  const handle = createSidebarRightStore(() => ({ kind: "files", title: files() }))
+  const handle = createSidebarRightStore(() => ({ kind: GUIDE_KIND, title: start() }))
   // A mounted document subscribes to resources.source. A tab retained only as a descriptor
   // must not keep a stream, file contents, an image URL or a revalidation timer alive.
   const right = createSidebarRightController(types, () => {}, {
@@ -82,6 +86,13 @@ export function installWorkspaceTabs(ctx) {
     open(address, options) {
       if (address === "sidebar://files") right.controller.openTab("files", options)
       else right.controller.openResource(address, options)
+    },
+    openGuide(paneId) {
+      if (held) right.controller.openTab(GUIDE_KIND, { paneId, revealIfOpened: false })
+    },
+    canClose(tabId) {
+      const surface = held?.store.getSnapshot().bySession[held.key]
+      return !!surface && canCloseTab(surface, tabId)
     },
     action(name, ...args) { if (held) held.store.actions[name](held.key, ...args) },
     close(tabId, scope = held?.key, address) {
