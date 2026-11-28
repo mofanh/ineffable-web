@@ -72,9 +72,24 @@ try {
     id: "20000000-0000-4000-8000-000000000087",
     workspace_id: team, name: "reports", path: "reports", kind: "folder", parent_id: null,
   }
+  const createdFile = {
+    ...object, id: "20000000-0000-4000-8000-000000000091", name: "deferred.md", path: "deferred.md",
+    parent_id: null, current_version_id: "30000000-0000-4000-8000-000000000091",
+  }
+  const releaseCreate = Promise.withResolvers()
+  let createdFileExists = false
+  await page.route(`**/gateway/v1/workspaces/${team}/files`, async route => {
+    assert.equal(route.request().postDataJSON().name, createdFile.name)
+    await releaseCreate.promise
+    createdFileExists = true
+    return route.fulfill({ json: { object: createdFile, version: {
+      id: createdFile.current_version_id, object_id: createdFile.id, version_no: 1,
+      size_bytes: 0, mime_type: createdFile.mime_type,
+    } } })
+  })
   await page.route(`**/gateway/v1/workspaces/${team}/directory?*`, route => {
     const path = new URL(route.request().url()).searchParams.get("path")
-    const objects = path === "reports" ? [{ ...object, parent_id: reports.id }] : [reports]
+    const objects = path === "reports" ? [{ ...object, parent_id: reports.id }] : createdFileExists ? [reports, createdFile] : [reports]
     return route.fulfill({ json: { objects, next_cursor: null } })
   })
   const paragraphs = Array.from({ length: 65 }, (_, index) => "## Section " + (index + 1) + "\n\nReview notes for this section.").join("\n\n")
@@ -189,6 +204,18 @@ try {
   assert.equal(await reportsFolder.getAttribute("aria-expanded"), "true")
   await weekly.waitFor()
   assert.ok(await expandedTeamTree.evaluate(node => node.isConnected), "returning to the directory preserves the expanded branch")
+  const createRequest = page.waitForRequest(`**/gateway/v1/workspaces/${team}/files`)
+  await fromPane.getByRole("button", { name: "Create in Team", exact: true }).click()
+  page.once("dialog", dialog => dialog.accept(createdFile.name))
+  await page.getByRole("menuitem", { name: "New file", exact: true }).click()
+  const creating = await createRequest
+  await previewTab.click()
+  releaseCreate.resolve()
+  await (await creating.response()).finished()
+  await dock.getByText(createdFile.name, { exact: true }).waitFor({ state: "attached" })
+  assert.equal(await previewTab.getAttribute("aria-selected"), "true", "a late create receipt must not change the selected file")
+  await directoryTab.click()
+  await fromPane.getByRole("button", { name: createdFile.name, exact: true }).waitFor()
   await previewTab.click()
   const closedReader = await fromPane.locator("[data-resource-scroll]").filter({ visible: true }).elementHandle()
   await previewTab.hover()
@@ -316,12 +343,26 @@ try {
     return key
   }, { version: delivered, offset: laterPosition })
   assert.ok(positionKey, "a reading offset belongs to the selected version and tab")
+  const deliveredTabId = await dock.getByRole("tab", { name: /^weekly\.md · v1/ }).getAttribute("data-dockkit-tab")
   const currentLookups = lookedUp.filter(id => id === current).length
   await page.reload()
   await dock.getByRole("heading", { name: "Delivered report" }).waitFor()
   await assertReadingPosition(laterPosition)
   assert.equal(lookedUp.filter(id => id === current).length, currentLookups, "an unvisited restored tab stays unloaded")
   assert.equal(await page.evaluate(key => JSON.parse(localStorage.getItem(key)).offset, positionKey), laterPosition)
+  const hiddenPosition = 1950
+  await reader.evaluate((node, offset) => new Promise(resolve => {
+    node.addEventListener("scrollend", event => event.stopImmediatePropagation(), { capture: true })
+    node.addEventListener("scroll", () => resolve(), { once: true })
+    node.scrollTop = offset
+  }), hiddenPosition)
+  await dock.locator(`[data-dockkit-tab="${currentTabId}"]`).click()
+  await dock.getByRole("heading", { name: "Current report" }).waitFor()
+  await page.reload()
+  await dock.getByRole("heading", { name: "Current report" }).waitFor()
+  await dock.locator(`[data-dockkit-tab="${deliveredTabId}"]`).click()
+  await dock.getByRole("heading", { name: "Delivered report" }).waitFor()
+  await assertReadingPosition(hiddenPosition)
   const refreshedPosition = 1450
   await Promise.all([
     page.waitForEvent("framenavigated", { predicate: frame => frame === page.mainFrame() }),
@@ -337,7 +378,6 @@ try {
   await pathbar.getByRole("button", { name: "Refresh", exact: true }).click()
   await requestedVersion
   await assertReadingPosition(refreshedPosition)
-  const deliveredTabId = await dock.getByRole("tab", { name: /^weekly\.md · v1/ }).getAttribute("data-dockkit-tab")
   await dock.locator(`[data-dockkit-tab="${currentTabId}"]`).click()
   await dock.getByRole("heading", { name: "Current report" }).waitFor()
   deliveredForbidden = true

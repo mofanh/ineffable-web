@@ -4,7 +4,7 @@ import { FolderOpenIcon } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { PreviewDocument } from "@/features/sandbox-preview/preview-document"
 import { DockActions, DocumentAnchor, OpenResource, type ResourceActions } from "./resource-actions"
-import { DockLayout, dockPaneIds, getPane, type DockIntents, type DockLabels, type TabRecord } from "@deepseek-ai/dsh-client-ui-dockkit"
+import { DockLayout, dockPaneIds, findTabPane, getPane, type DockIntents, type DockLabels, type TabRecord } from "@deepseek-ai/dsh-client-ui-dockkit"
 import { AppDialog } from "@/components/app"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
@@ -51,24 +51,30 @@ function ResourceBreadcrumbs({ crumbs }: { crumbs: BreadcrumbEntry[] }) {
   </>
 }
 
-function DocumentPane({ tab, scope, navigationAnchor, consumeAnchor, registerReader }: {
+function DocumentPane({ tab, scope, navigationAnchor, consumeAnchor, registerReader, canNavigateFrom }: {
   tab: TabRecord
   scope: string
   navigationAnchor: ResourceAnchor | null
   consumeAnchor: ResourceNavigation["consumeAnchor"]
   registerReader: ResourceNavigation["registerReader"]
+  canNavigateFrom: (tabId: TabRecord["id"], address: string) => boolean
 }) {
   const { t } = useTranslation()
   const { headerContent } = useAppHeader()
   const dock = useContext(DockActions)
   const openResource = dock?.openResource
   const compare = dock?.compare
+  const { id: tabId, contentId: address } = tab
   const tabActions = useMemo<ResourceActions | null>(() => openResource && compare ? {
-    openResource: (target, options) => openResource(target, {
-      ...options, origin: { tabId: tab.id, address: tab.contentId },
-    }),
-    compare,
-  } : null, [openResource, compare, tab.id, tab.contentId])
+    openResource(target, options) {
+      if (canNavigateFrom(tabId, address)) openResource(target, {
+        ...options, origin: { tabId, address },
+      })
+    },
+    compare(before, after) {
+      if (canNavigateFrom(tabId, address)) compare(before, after)
+    },
+  } : null, [openResource, compare, canNavigateFrom, tabId, address])
   const target = useMemo(() => targetOf(tab.contentId), [tab.contentId])
   const directory = useMemo(() => {
     const params = new URLSearchParams()
@@ -105,13 +111,14 @@ function DocumentPane({ tab, scope, navigationAnchor, consumeAnchor, registerRea
       }
     } catch { /* private mode */ }
     let saved = position
+    let persisted = position
     let restoring = position > 0 && !followed.current?.moved
     let maySave = true
-    const savePosition = (offset: number) => {
-      if (!maySave || saved === offset) return
-      saved = offset
+    const persistPosition = () => {
+      if (!maySave || persisted === saved) return
       try {
-        localStorage.setItem(positionKey, JSON.stringify({ address: tab.contentId, offset }))
+        localStorage.setItem(positionKey, JSON.stringify({ address: tab.contentId, offset: saved }))
+        persisted = saved
       } catch { /* storage unavailable */ }
     }
     const restore = () => {
@@ -125,7 +132,10 @@ function DocumentPane({ tab, scope, navigationAnchor, consumeAnchor, registerRea
     const observer = new ResizeObserver(restore)
     const saveAnchorPosition = () => {
       restoring = false
-      if (node.clientHeight > 0) savePosition(node.scrollTop)
+      if (maySave && node.clientHeight > 0) {
+        saved = node.scrollTop
+        persistPosition()
+      }
     }
     cancelRestore.current = saveAnchorPosition
     const unregister = registerReader(scope, () => {
@@ -136,14 +146,19 @@ function DocumentPane({ tab, scope, navigationAnchor, consumeAnchor, registerRea
     observer.observe(node)
     if (node.firstElementChild) observer.observe(node.firstElementChild)
     restore()
-    const rememberPosition = () => {
+    const trackPosition = () => {
       if (!maySave || node.clientHeight === 0) return
       const offset = node.scrollTop
       // A short loading/error body can clamp scrolling without changing the reader's position.
       if (offset < saved && offset >= node.scrollHeight - node.clientHeight - 1) return
       restoring = false
-      savePosition(offset)
+      saved = offset
     }
+    const rememberPosition = () => {
+      trackPosition()
+      persistPosition()
+    }
+    node.addEventListener("scroll", trackPosition, { passive: true })
     node.addEventListener("scrollend", rememberPosition)
     window.addEventListener("pagehide", rememberPosition)
     return () => {
@@ -151,6 +166,7 @@ function DocumentPane({ tab, scope, navigationAnchor, consumeAnchor, registerRea
       observer.disconnect()
       cancelRestore.current = null
       unregister()
+      node.removeEventListener("scroll", trackPosition)
       node.removeEventListener("scrollend", rememberPosition)
       window.removeEventListener("pagehide", rememberPosition)
     }
@@ -195,6 +211,14 @@ export function ResourceDock({ navigation, chrome, visible }: { navigation: Reso
   const [closing, setClosing] = useState<{scope: string; id: string; editor: string; address: string} | null>(null)
   const liveScope = useRef(scope)
   useLayoutEffect(() => { liveScope.current = scope; return () => { liveScope.current = "" } }, [scope])
+  const shown = useRef(visible)
+  useLayoutEffect(() => { shown.current = visible; return () => { shown.current = false } }, [visible])
+  const canNavigateFrom = useCallback((tabId: TabRecord["id"], address: string) => {
+    const current = tabs.getSnapshot(scope)
+    if (!shown.current || !current || current.tabs[tabId]?.contentId !== address) return false
+    const pane = findTabPane(current, tabId)
+    return pane.host === "float" || (current.expanded && pane.activeTabId === tabId)
+  }, [scope, tabs])
   const documentKey = useCallback((address: string) => {
     const target = targetOf(address)
     if (target.kind === "automation") return editorKey(scope, "automation", target.id)
@@ -245,10 +269,10 @@ export function ResourceDock({ navigation, chrome, visible }: { navigation: Reso
       <DocumentTitle.Provider value={name => tabs.title(scope, tab.id, name)}>
         <DocumentPane scope={scope} tab={tab}
           navigationAnchor={anchor?.scope === scope && anchor.tabId === tab.id && anchor.address === tab.contentId ? anchor : null}
-          consumeAnchor={consumeAnchor} registerReader={registerReader} />
+          consumeAnchor={consumeAnchor} registerReader={registerReader} canNavigateFrom={canNavigateFrom} />
       </DocumentTitle.Provider>
     </DocumentScope.Provider>
-  </AppHeaderProvider>, [scope, tabs, anchor, consumeAnchor, registerReader])
+  </AppHeaderProvider>, [scope, tabs, anchor, consumeAnchor, registerReader, canNavigateFrom])
   const renderTabTitle = (tab: TabRecord) => {
     if (tab.kind === "guide") return <>
       <CompassGlyph className="shrink-0 text-muted-foreground" />
