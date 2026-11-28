@@ -13,7 +13,7 @@ assert.ok(executablePath, "Chrome is required")
 const instrumented = new Map([
   ["src/app/app-shell.tsx", [/function WorkbenchContent\([\s\S]*?\) \{/, "shell"]],
   ["src/app/dsh/sidebar.jsx", [/export function DshSidebar\([^\n]*\) \{/, "navigation"]],
-  ["src/features/workspace/components/workspace-files-navigator.tsx", [/export function WorkspaceFilesNavigator\([^\n]*\) \{/, "files"]],
+  ["src/features/workspace/components/workspace-files-navigator.tsx", [/export function WorkspaceFilesNavigator\([\s\S]*?\) \{/, "files"]],
   ["src/features/chat/gateway-chat-sidebar.tsx", ["}: GatewayChatSidebarProps) {", "chat"]],
 ])
 const measurementPlugin = {

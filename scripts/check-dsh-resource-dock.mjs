@@ -155,6 +155,19 @@ try {
   await fromPane.getByRole("button", { name: "Personal", exact: true }).waitFor()
   await assertPaneFocus()
   assert.equal(await startTab.count(), 1, "the other pane keeps its own Start page")
+  await startTab.click()
+  const personalInInactivePane = fromPane.getByRole("button", { name: "Personal", exact: true })
+  await personalInInactivePane.press("Enter")
+  await fromPane.locator('[data-slot="workspace-files-navigation"]').waitFor()
+  assert.equal(await startTab.count(), 1, "opening a directory replaces the file locations in its own pane")
+  const sample = fromPane.getByRole("button", { name: "sample.png", exact: true })
+  await sample.waitFor()
+  await startTab.click()
+  await sample.press("Enter")
+  await fromPane.getByRole("tab", { name: /^sample.png/ }).waitFor()
+  assert.equal(await startTab.count(), 1, "a file opens beside its directory tab in the originating pane")
+  await fromPane.getByRole("tab", { name: /^sample.png/ }).hover()
+  await fromPane.getByRole("tab", { name: /^sample.png/ }).locator("[data-dockkit-tab-close]").click()
   await fromPane.locator("[data-dockkit-tab]").hover()
   await fromPane.locator("[data-dockkit-tab-close]").click()
   await fromPane.waitFor({ state: "detached" })
@@ -296,11 +309,16 @@ try {
     operation: "list_dir", path: workingDirectory.path, limit: 100,
   })
   await notes.click()
-  const parent = pathbar.getByRole("button", { name: "Parent directory", exact: true })
-  await parent.click()
+  const report = dock.getByRole("button", { name: "report.md", exact: true })
+  await report.waitFor()
+  assert.equal(await notes.getAttribute("aria-expanded"), "true")
+  assert.equal(await pathbar.locator("[data-path-label]").getAttribute("title"), workingDirectory.path)
+  assert.equal(await pathbar.getByRole("button", { name: "Parent directory", exact: true }).count(), 0)
   await notes.click()
-  assert.equal(await pathbar.locator("[data-path-label]").getAttribute("title"), workingDirectory.path + "/notes")
-  await dock.getByRole("button", { name: "report.md" }).click()
+  await report.waitFor({ state: "detached" })
+  assert.equal(await notes.getAttribute("aria-expanded"), "false")
+  await notes.click()
+  await report.click()
   await dock.getByText("Machine content", { exact: true }).waitFor()
   assert.equal(await pathbar.locator("[data-path-label]").getAttribute("title"), machineFile)
   assert.equal(await reader.locator("[data-document-markdown]").count(), 1)
@@ -308,9 +326,8 @@ try {
   assert.deepEqual([...handles.values()].map(op => [op.operation, op.path]), [
     ["list_dir", workingDirectory.path],
     ["list_dir", workingDirectory.path],
-    ["list_dir", workingDirectory.path + "/notes"],
-    ["list_dir", workingDirectory.path],
-    ["list_dir", workingDirectory.path + "/notes"],
+    ["list_dir", "/test/projects/repo/notes"],
+    ["list_dir", "/test/projects/repo/notes"],
     ["read_file", machineFile],
   ])
   assert.equal(new URL(page.url()).pathname, "/chat/" + ids[0])

@@ -19,7 +19,11 @@ function Harness() {
   const { headerContent } = useAppHeader()
   const doc = useFixtureDocument(workspace, imageObjectId)
   const { workspaces } = useWorkspaceSession()
-  if (new URLSearchParams(location.search).has("tree")) return <SidebarProvider><TooltipProvider>{workspaces[0] && <WorkspaceFilesNavigator workspace={workspaces[0]} canWrite />}</TooltipProvider></SidebarProvider>
+  const workspaceRoot = workspaces[0]
+  if (new URLSearchParams(location.search).has("tree")) return <AppHeaderProvider>
+    <SidebarProvider><TooltipProvider>{workspaceRoot && <WorkspaceFilesNavigator workspace={workspaceRoot} canWrite
+      breadcrumbs={[{ label: workspaceRoot.name }]} />}</TooltipProvider></SidebarProvider>
+  </AppHeaderProvider>
   return <><button onClick={() => doc.select("text")}>Open text</button>
     <button onClick={() => doc.select(imageObjectId)}>Open image</button>
     <div className="grid grid-cols-2"><main><header>{headerContent?.leading}{headerContent?.trailing}</header>

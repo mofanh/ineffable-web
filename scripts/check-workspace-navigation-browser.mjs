@@ -25,7 +25,11 @@ try {
     let releaseContent
     let delayContent = false
     await page.route(`**/gateway/v1/workspaces/${workspace}/access`, route => route.fulfill({ json: { workspace: { id: workspace, name: "Personal", workspace_type: "personal", status: mode === "archived" ? "archived" : "active" }, membership: { role: canWrite ? "owner" : "viewer" }, can_write: canWrite } }))
-    await page.route(`**/gateway/v1/workspaces/${workspace}/directory?*`, route => route.fulfill({ json: { objects, next_cursor: null } }))
+    await page.route(`**/gateway/v1/workspaces/${workspace}/directory?*`, route => {
+      const path = new URL(route.request().url()).searchParams.get("path")
+      const parent = path ? objects.find(object => object.path === path && object.kind === "folder")?.id : null
+      return route.fulfill({ json: { objects: objects.filter(object => object.parent_id === parent), next_cursor: null } })
+    })
     await page.route("**/gateway/v1/workspace-objects/source/content*", async route => {
       if (delayContent) await new Promise(resolve => { releaseContent = resolve })
       await route.fulfill({ json: { object: objects[0], content: "copy source", version: { id: "v1" } } })
@@ -91,6 +95,15 @@ try {
       await page.getByRole("menuitem", { name: "New folder", exact: true }).click()
       const folder = tree.getByRole("button", { name: "Folder", exact: true })
       await folder.waitFor()
+      const createdFolder = objects.find(object => object.name === "Folder")
+      const child = { ...objects[0], id: "child", name: "Child.md", path: "Folder/Child.md", parent_id: createdFolder.id }
+      objects.push(child)
+      await folder.click()
+      await tree.getByRole("button", { name: "Child.md", exact: true }).waitFor()
+      Object.assign(child, { name: "Refreshed.md", path: "Folder/Refreshed.md" })
+      await pathbar.getByRole("button", { name: "Refresh", exact: true }).click()
+      await tree.getByRole("button", { name: "Refreshed.md", exact: true }).waitFor()
+      assert.equal(await folder.getAttribute("aria-expanded"), "true")
       await tree.getByRole("button", { name: "Actions for Folder", exact: true }).click()
       page.once("dialog", dialog => dialog.accept("Renamed"))
       await page.getByRole("menuitem", { name: "Rename", exact: true }).click()

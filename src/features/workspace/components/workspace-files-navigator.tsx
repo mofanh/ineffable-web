@@ -276,7 +276,7 @@ export function WorkspaceFilesNavigator({ workspace, canWrite, breadcrumbs, noti
   )
 
   const refreshWorkspaceTrees = React.useCallback(
-    async (options?: { workspaceIds?: string[]; showLoading?: boolean }) => {
+    async (options?: { workspaceIds?: string[]; showLoading?: boolean; expandedFolders?: ReadonlySet<string> }) => {
       const isCurrent = captureActionScope()
       if (!isCurrent()) return
       if (!accessToken || !workspaces.length) {
@@ -302,14 +302,44 @@ export function WorkspaceFilesNavigator({ workspace, canWrite, breadcrumbs, noti
 
       const generation = ++directoryGeneration.current
       const scope = directoryScopeRef.current
+      const ownsRead = () => isCurrent() && generation === directoryGeneration.current && scope === directoryScopeRef.current
       const results = await Promise.allSettled(
         targetWorkspaces.map(async (workspace) => {
-          const tree = await listWorkspaceDirectoryDeduped(accessToken, workspace.id)
-          return [workspace.id, tree] as const
+          const objects: WorkspaceObject[] = []
+          const pages: Record<string, string | null> = Object.create(null)
+          const collapsed: string[] = []
+          const directories: { path: string; id?: string }[] = [{ path: "" }]
+          const queued = new Set([""])
+          let incomplete = false
+          // Read each open branch from the fresh parent listing. Only one
+          // directory of this workspace is in flight, including on refresh.
+          for (const { path, id } of directories) {
+            if (!ownsRead()) break
+            try {
+              const page = await listWorkspaceDirectoryDeduped(accessToken, workspace.id, path)
+              if (!ownsRead()) break
+              pages[path] = page.next_cursor
+              objects.push(...page.objects)
+              for (const object of page.objects) {
+                if (object.kind !== "folder") continue
+                if (options?.expandedFolders?.has(object.id) && !queued.has(object.path)) {
+                  queued.add(object.path)
+                  directories.push({ path: object.path, id: object.id })
+                } else {
+                  collapsed.push(object.id)
+                }
+              }
+            } catch (cause) {
+              if (!id) throw cause
+              collapsed.push(id)
+              incomplete = true
+            }
+          }
+          return { workspaceId: workspace.id, objects, pages, collapsed, incomplete }
         })
       )
 
-      if (!isCurrent() || generation !== directoryGeneration.current || scope !== directoryScopeRef.current) return
+      if (!ownsRead()) return
       const nextPages: Record<string, Record<string, string | null>> = {}
       const collapsed = new Set<string>()
       const nextTrees: WorkspaceTreeMap = {}
@@ -317,10 +347,11 @@ export function WorkspaceFilesNavigator({ workspace, canWrite, breadcrumbs, noti
 
       for (const result of results) {
         if (result.status === "fulfilled") {
-          const [workspaceId, page] = result.value
-          nextTrees[workspaceId] = page.objects
-          nextPages[workspaceId] = { "": page.next_cursor }
-          page.objects.filter(o => o.kind === "folder").forEach(o => collapsed.add(o.id))
+          const { workspaceId, objects, pages, collapsed: closed, incomplete } = result.value
+          nextTrees[workspaceId] = objects
+          nextPages[workspaceId] = pages
+          closed.forEach(id => collapsed.add(id))
+          failed ||= incomplete
         } else {
           failed = true
         }
@@ -770,12 +801,17 @@ export function WorkspaceFilesNavigator({ workspace, canWrite, breadcrumbs, noti
     [openResource, collapsedEntryIds, loadDirectory, workspaceTrees]
   )
 
+  const refreshOpenTree = React.useCallback(() => {
+    const expandedFolders = new Set(entries.filter(item => item.kind === "folder" && item.expanded).map(item => item.id))
+    void refreshWorkspaceTrees({ expandedFolders })
+  }, [entries, refreshWorkspaceTrees])
+
   React.useLayoutEffect(() => {
     const createLabel = t("sidebar.sections.createInside", { section: workspace.name })
     setHeaderContent({
       breadcrumbs,
       trailing: <div className="flex items-center gap-1">
-        <FileRefreshButton onRefresh={() => void refreshWorkspaceTrees()} disabled={isTreeLoading} />
+        <FileRefreshButton onRefresh={refreshOpenTree} disabled={isTreeLoading} />
         {canWrite && <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <button type="button" className={styles.toolbarButton} aria-label={createLabel} title={createLabel}>
@@ -795,12 +831,12 @@ export function WorkspaceFilesNavigator({ workspace, canWrite, breadcrumbs, noti
       </div>,
     })
     return () => setHeaderContent(null)
-  }, [breadcrumbs, canWrite, createObject, isTreeLoading, refreshWorkspaceTrees, setHeaderContent, t, workspace])
+  }, [breadcrumbs, canWrite, createObject, isTreeLoading, refreshOpenTree, setHeaderContent, t, workspace])
 
   return <div data-slot="workspace-files-navigation" className={styles.browser}>
     {notice}
     {isTreeLoading && <FileBrowserMessage>{t("common.loading")}</FileBrowserMessage>}
-    {treeError && <FileBrowserMessage error onRetry={() => void refreshWorkspaceTrees()}>{treeError}</FileBrowserMessage>}
+    {treeError && <FileBrowserMessage error onRetry={refreshOpenTree}>{treeError}</FileBrowserMessage>}
     {!isTreeLoading && !treeError && entries.length === 0 && <FileBrowserMessage>{t("interaction.emptyDirectory")}</FileBrowserMessage>}
     <ul className={styles.list} aria-busy={isTreeLoading}>
       {entries.map(item => <WorkspaceTreeRow

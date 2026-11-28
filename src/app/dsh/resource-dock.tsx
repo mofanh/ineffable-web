@@ -1,9 +1,9 @@
 import { notify } from "@/lib/app/notifications"
-import { lazy, Suspense, useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { lazy, Suspense, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { FolderOpenIcon } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { PreviewDocument } from "@/features/sandbox-preview/preview-document"
-import { DocumentAnchor, OpenResource } from "./resource-actions"
+import { DockActions, DocumentAnchor, OpenResource, type ResourceActions } from "./resource-actions"
 import { DockSurface, FloatLayer, dockPaneIds, getPane, type DockIntents, type DockLabels, type TabRecord } from "@deepseek-ai/dsh-client-ui-dockkit"
 import { AppDialog } from "@/components/app"
 import { Button } from "@/components/ui/button"
@@ -56,6 +56,15 @@ function DocumentPane({ tab, scope, navigationAnchor, consumeAnchor, registerRea
 }) {
   const { t } = useTranslation()
   const { headerContent } = useAppHeader()
+  const dock = useContext(DockActions)
+  const openResource = dock?.openResource
+  const compare = dock?.compare
+  const tabActions = useMemo<ResourceActions | null>(() => openResource && compare ? {
+    openResource: (target, options) => openResource(target, {
+      ...options, origin: { tabId: tab.id, address: tab.contentId },
+    }),
+    compare,
+  } : null, [openResource, compare, tab.id, tab.contentId])
   const target = useMemo(() => targetOf(tab.contentId), [tab.contentId])
   const directory = useMemo(() => {
     const params = new URLSearchParams()
@@ -150,21 +159,26 @@ function DocumentPane({ tab, scope, navigationAnchor, consumeAnchor, registerRea
   else if (target.kind === "invalid") body = <p role="status" className="p-4">{t("fileReferences.unavailable")}</p>
   else if (pinned) body = <PinnedWorkspaceDocumentView file={pinned} />
   else body = <LiveDocument tabId={tab.id} workspaceId={target.workspace} objectId={target.kind === "document" ? target.object : undefined} directoryParams={directory} />
-  return <div className="flex h-full min-h-0 min-w-0 flex-col">
-    {(headerContent || target.kind === "locations" || target.kind === "workspace" || target.kind === "document" || target.kind === "machine") && <header data-resource-pathbar className="flex min-h-[38px] shrink-0 flex-wrap items-center gap-x-2 border-b px-2">
-      {target.kind !== "locations" && <OpenResource className="shrink-0 rounded px-1 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground" target={{ kind: "locations" }}>{t("workbench.files")}</OpenResource>}
-      <nav className="flex min-w-0 flex-1 basis-28 items-center gap-1" aria-label={t("workbench.files")}>
-        {target.kind === "locations" ? <PathLabel path={t("fileBrowser.locations")} className="pl-2" />
-          : headerContent?.leading ?? (headerContent?.breadcrumbs && <ResourceBreadcrumbs crumbs={headerContent.breadcrumbs} />)}
-      </nav>
-      {headerContent?.trailing}
-    </header>}
-    <div ref={scroll} data-resource-scroll className="min-h-0 min-w-0 flex-1 overflow-auto"><div className={target.kind === "preview" ? "h-full" : "min-h-full"}>
-      <DocumentAnchor.Provider value={navigationAnchor ? followAnchor : null}>
-        <Suspense fallback={<RouteLoading />}>{body}</Suspense>
-      </DocumentAnchor.Provider>
-    </div></div>
-  </div>
+  const fileTarget = ["locations", "workspace", "document", "machine"].includes(target.kind)
+  return <DockActions.Provider value={tabActions}>
+    <div className="flex h-full min-h-0 min-w-0 flex-col">
+      {(headerContent || fileTarget) && <header data-resource-pathbar className="flex min-h-[38px] shrink-0 flex-wrap items-center gap-x-2 border-b px-2">
+        {target.kind !== "locations" && <OpenResource className="shrink-0 rounded px-1 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground" target={{ kind: "locations" }}>{t("workbench.files")}</OpenResource>}
+        <nav className="flex min-w-0 flex-1 basis-28 items-center gap-1" aria-label={t("workbench.files")}>
+          {target.kind === "locations" ? <PathLabel path={t("fileBrowser.locations")} className="pl-2" />
+            : headerContent?.leading ?? (headerContent?.breadcrumbs && <ResourceBreadcrumbs crumbs={headerContent.breadcrumbs} />)}
+        </nav>
+        {headerContent?.trailing}
+      </header>}
+      <div ref={scroll} data-resource-scroll className="min-h-0 min-w-0 flex-1 overflow-auto">
+        <div className={target.kind === "preview" ? "h-full" : "min-h-full"}>
+          <DocumentAnchor.Provider value={navigationAnchor ? followAnchor : null}>
+            <Suspense fallback={<RouteLoading />}>{body}</Suspense>
+          </DocumentAnchor.Provider>
+        </div>
+      </div>
+    </div>
+  </DockActions.Provider>
 }
 
 export function ResourceDock({ navigation, chrome }: { navigation: ResourceNavigation; chrome: ReactNode }) {

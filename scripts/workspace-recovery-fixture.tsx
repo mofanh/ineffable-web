@@ -27,7 +27,10 @@ function Harness() {
     <SidebarProvider style={{ height: "100dvh", minHeight: 0 }}><TooltipProvider>
       {/* The unified sidebar owns roots, not the full tree. Keep one real,
           authorized resource tree beside the editor to exercise both observers. */}
-      <aside style={{ width: 280 }}>{access && <WorkspaceFilesNavigator workspace={access.workspace} canWrite={access.can_write} />}</aside>
+      <aside style={{ width: 280 }}><AppHeaderProvider>
+        {access && <WorkspaceFilesNavigator workspace={access.workspace} canWrite={access.can_write}
+          breadcrumbs={[{ label: access.workspace.name }]} />}
+      </AppHeaderProvider></aside>
       <main style={{ width: 500 }}><header>{headerContent?.leading}{headerContent?.trailing}</header>
         {doc.editor}
       </main><div className="flex min-h-0 flex-col" style={{ width: 550 }}><GatewayChatSidebar isFullScreen /></div>

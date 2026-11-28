@@ -2,7 +2,12 @@ import { createContext, useContext, type ComponentProps } from "react"
 import type { FileTarget } from "./resource-address"
 
 export type ResourceActions = {
-  openResource(target: FileTarget, options?: { replaceTab?: string; anchor?: string; focus?: boolean }): void
+  openResource(target: FileTarget, options?: {
+    replaceTab?: string
+    anchor?: string
+    focus?: boolean
+    origin?: { tabId: string; address: string }
+  }): void
   compare(before: FileTarget, after: FileTarget): void
 }
 export const DockActions = createContext<ResourceActions | null>(null)

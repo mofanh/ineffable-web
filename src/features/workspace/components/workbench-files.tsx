@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react"
 import { Link } from "react-router-dom"
-import { ArrowUpIcon, ChevronRightIcon, CloudIcon, MonitorIcon, MoreHorizontalIcon, TerminalIcon, UsersIcon } from "lucide-react"
+import { ChevronRightIcon, CloudIcon, MonitorIcon, MoreHorizontalIcon, TerminalIcon, UsersIcon } from "lucide-react"
 import { useAppHeader } from "@/app/shell/app-header-context"
 import { PathLabel } from "@/app/dsh/document-primitives.js"
 import { useTranslation } from "react-i18next"
@@ -133,115 +133,117 @@ export function FileLocations() {
 }
 
 type Machine = Extract<FileTarget, { kind: "machine" }>
+type MachineEntry = Extract<MachineFilePage, { kind: "list_dir" }>["entries"][number]
+type MachinePage = Exclude<MachineFilePage, { kind: "pending" }>
 
-function isPathSegment(name: string) {
-  return name !== "" && name !== "." && name !== ".." && !name.includes("/") && !name.includes("\\")
+function MachineTreeEntry({ entry, environment, depth }: {
+  entry: MachineEntry
+  environment: string
+  depth: number
+}) {
+  const [expanded, setExpanded] = useState(false)
+  const target: Machine = { kind: "machine", environment, directory: entry.is_dir, path: entry.path }
+  const label = <>
+    <FileEntryIcon name={entry.name} directory={entry.is_dir} expanded={expanded} />
+    <span className={styles.name}>{entry.name}</span>
+  </>
+  const className = styles.action + " " + styles.treeAction
+  return <li>
+    <div className={styles.row}>
+      {entry.is_dir
+        ? <button type="button" className={className} aria-expanded={expanded} title={entry.name}
+            onClick={() => setExpanded(open => !open)}>{label}</button>
+        : <OpenResource className={className} title={entry.name} target={target}>{label}</OpenResource>}
+    </div>
+    {entry.is_dir && expanded && <MachineFiles target={target} depth={depth + 1} />}
+  </li>
 }
 
-export function MachineFiles({ target }: { target: Machine }) {
+export function MachineFiles({ target, depth = 0 }: { target: Machine; depth?: number }) {
   const { t } = useTranslation()
   const { setHeaderContent } = useAppHeader()
   const { accessToken } = useAuthSession()
   const initial = useMemo<MachineFileOperation>(
-    () =>
-      target.directory
-        ? { operation: "list_dir", path: target.path, limit: 100 }
-        : { operation: "read_file", path: target.path, offset: 1, limit: 200 },
+    () => target.directory
+      ? { operation: "list_dir", path: target.path, limit: 100 }
+      : { operation: "read_file", path: target.path, offset: 1, limit: 200 },
     [target.directory, target.path],
   )
-  const [request, setRequest] = useState<{ operation: MachineFileOperation; handle?: string }>({
-    operation: initial,
-  })
-  const [page, setPage] = useState<MachineFilePage | null>(null)
+  const [request, setRequest] = useState<{ operation: MachineFileOperation; handle?: string }>({ operation: initial })
+  const [page, setPage] = useState<MachinePage | null>(null)
+  const [handle, setHandle] = useState<string | null>(null)
+  const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  const isRelative = target.path === "." || (!/^[a-z]:/i.test(target.path) && target.path.split("/").every(isPathSegment))
-  const atRoot = target.path === "."
-  const slash = target.path.lastIndexOf("/")
-  const parent = isRelative && !atRoot ? (slash < 0 ? "." : target.path.slice(0, slash)) : undefined
-  const loading = !page && !error
-  const pathLabel = atRoot ? t("sidebarDirectory.root") : target.path
-  const resetListing = useCallback(() => setRequest({ operation: initial }), [initial])
+  const previousToken = useRef(accessToken)
+  const refresh = useCallback(() => setRequest({ operation: initial }), [initial])
+  const pathLabel = target.path === "." ? t("sidebarDirectory.root") : target.path
+
   useLayoutEffect(() => {
+    if (depth !== 0) return
     setHeaderContent({
-      leading: <>
-        {target.directory && parent !== undefined && <OpenResource
-          className={styles.toolbarButton}
-          aria-label={t("sidebarDirectory.parent")} title={t("sidebarDirectory.parent")}
-          target={{ kind: "machine", environment: target.environment, directory: true, path: parent }}>
-          <ArrowUpIcon size={15} aria-hidden="true" />
-        </OpenResource>}
-        <PathLabel path={pathLabel} />
-      </>,
-      trailing: target.directory && <FileRefreshButton onRefresh={resetListing} disabled={loading || page?.kind === "pending"} />,
+      leading: <PathLabel path={pathLabel} />,
+      trailing: target.directory && <FileRefreshButton onRefresh={refresh} disabled={loading || !!handle} />,
     })
     return () => setHeaderContent(null)
-  }, [setHeaderContent, target.directory, target.environment, pathLabel, parent, resetListing, loading, page?.kind, t])
+  }, [setHeaderContent, depth, pathLabel, target.directory, refresh, loading, handle])
+
   useEffect(() => {
     const controller = new AbortController()
-    setPage(null)
+    setLoading(true)
+    setHandle(null)
     setError(null)
-    if (accessToken)
-      void readMachinePage(
-        accessToken,
-        target.environment,
-        request.operation,
-        controller.signal,
-        request.handle,
-      ).then(
-        (value) => {
-          if (!controller.signal.aborted) setPage(value)
-        },
-        (cause) => {
-          if (!controller.signal.aborted) setError(normalizeAppError(cause).message)
-        },
-      )
+    if (!target.directory || previousToken.current !== accessToken) setPage(null)
+    previousToken.current = accessToken
+    if (accessToken) {
+      void readMachinePage(accessToken, target.environment, request.operation, controller.signal, request.handle)
+        .then(result => {
+          if (controller.signal.aborted) return
+          if (result.kind === "pending") setHandle(result.handle)
+          else setPage(previous => {
+            if (result.kind !== "list_dir" || previous?.kind !== "list_dir" ||
+                request.operation.operation !== "list_dir" || !request.operation.cursor) return result
+            const entries = new Map(previous.entries.map(entry => [entry.path, entry]))
+            for (const entry of result.entries) entries.set(entry.path, entry)
+            return { ...result, entries: [...entries.values()] }
+          })
+          setLoading(false)
+        }, cause => {
+          if (controller.signal.aborted) return
+          setPage(null)
+          setError(normalizeAppError(cause).message)
+          setLoading(false)
+        })
+    }
     return () => controller.abort()
-  }, [accessToken, target.environment, request])
+  }, [accessToken, target.directory, target.environment, request])
+
   return (
-    <section className={target.directory ? styles.browser : "min-w-0"} data-machine-files={target.directory ? "directory" : "document"}>
-      {error && (
-        <FileBrowserMessage error onRetry={() => setRequest({ ...request })}>{error}</FileBrowserMessage>
-      )}
+    <div className={depth === 0 && target.directory ? styles.browser : "min-w-0"}
+      data-machine-files={depth === 0 ? (target.directory ? "directory" : "document") : undefined}
+      style={{ "--file-depth": depth } as CSSProperties} aria-busy={loading}>
+      {error && <FileBrowserMessage error onRetry={() => setRequest({ ...request })}>{error}</FileBrowserMessage>}
       {loading && <FileBrowserMessage>{t("common.loading")}</FileBrowserMessage>}
-      {page?.kind === "pending" && (
-        <Button
-          variant="outline"
-          onClick={() => setRequest({ operation: request.operation, handle: page.handle })}
-        >
+      {handle && (
+        <Button size="sm" variant="ghost" className={styles.treeAction}
+          onClick={() => setRequest({ operation: request.operation, handle })}>
           {t("workbench.resumeRead")}
         </Button>
       )}
       {page?.kind === "list_dir" && (
         <>
-          {page.entries.length === 0 && (
+          {!loading && !handle && page.entries.length === 0 && (
             <FileBrowserMessage>{t("interaction.emptyDirectory")}</FileBrowserMessage>
           )}
           <ul className={styles.list}>
-            {page.entries.map(entry => {
-              // Browsed subdirectories stay relative to the Sandbox root so that
-              // "Parent folder" can safely return to that root.
-              const path = entry.is_dir && isRelative && isPathSegment(entry.name)
-                ? (atRoot ? entry.name : target.path + "/" + entry.name)
-                : entry.path
-              return <li key={entry.path} className={styles.row}>
-                <OpenResource className={styles.action} title={entry.name} target={{ ...target, directory: entry.is_dir, path }}>
-                  <FileEntryIcon name={entry.name} directory={entry.is_dir} />
-                  <span className={styles.name}>{entry.name}</span>
-                </OpenResource>
-              </li>
-            })}
+            {page.entries.map(entry => <MachineTreeEntry
+              key={entry.path} entry={entry} environment={target.environment} depth={depth} />)}
           </ul>
-          <div className="flex gap-1">
-            {request.operation.operation === "list_dir" && request.operation.cursor && (
-              <Button size="sm" variant="ghost" onClick={resetListing}>{t("fileReferences.firstPage")}</Button>
-            )}
-            {page.next_cursor && initial.operation === "list_dir" && (
-              <Button size="sm" variant="ghost"
-                onClick={() => setRequest({ operation: { ...initial, cursor: page.next_cursor } })}>
-                {t("common.loadMore")}
-              </Button>
-            )}
-          </div>
+          {page.next_cursor && !handle && initial.operation === "list_dir" && (
+            <Button size="sm" variant="ghost" disabled={loading} className={styles.treeAction}
+              onClick={() => setRequest({ operation: { ...initial, cursor: page.next_cursor } })}>
+              {t("common.loadMore")}
+            </Button>
+          )}
         </>
       )}
       {page?.kind === "read_file" && (
@@ -265,6 +267,6 @@ export function MachineFiles({ target }: { target: Machine }) {
           )}
         </>
       )}
-    </section>
+    </div>
   )
 }

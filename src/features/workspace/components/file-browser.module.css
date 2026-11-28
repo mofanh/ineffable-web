@@ -148,6 +148,7 @@
 
 .message {
   padding: 5px 10px;
+  padding-inline-start: min(calc(10px + 22px * var(--file-depth, 0)), 45%);
   color: var(--dsw-alias-label-secondary);
   font-size: 12px;
   overflow-wrap: anywhere;
