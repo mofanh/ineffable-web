@@ -24,13 +24,13 @@ function Harness() {
     <button onClick={() => session.selectConversation("other")}>Select other</button>
     <button onClick={() => doc.select("second")}>Open second file</button>
     <button onClick={() => void session.logout()}>Log out</button></div>
-    <SidebarProvider><TooltipProvider>
+    <SidebarProvider style={{ height: "100dvh", minHeight: 0 }}><TooltipProvider>
       {/* The unified sidebar owns roots, not the full tree. Keep one real,
           authorized resource tree beside the editor to exercise both observers. */}
       <aside style={{ width: 280 }}>{access && <WorkspaceFilesNavigator workspace={access.workspace} canWrite={access.can_write} />}</aside>
       <main style={{ width: 500 }}><header>{headerContent?.leading}{headerContent?.trailing}</header>
         {doc.editor}
-      </main><div style={{ width: 550 }}><GatewayChatSidebar isFullScreen /></div>
+      </main><div className="flex min-h-0 flex-col" style={{ width: 550 }}><GatewayChatSidebar isFullScreen /></div>
     </TooltipProvider></SidebarProvider></>
 }
 const router = createMemoryRouter([{ path: "*", element:
