@@ -101,7 +101,9 @@ try {
   holdQueue = true
   const resumeQueueHeld = new Promise(resolve => { staleQueueStarted = resolve })
   const earlyHistory = page.waitForResponse(r => new URL(r.url()).pathname.endsWith("/messages"))
-  await page.getByRole("button", { name: "Continue", exact: true }).click()
+  await page.locator("textarea").fill("/res")
+  await page.getByRole("option", { name: "/resume Resume queued inputs", exact: true }).waitFor()
+  await page.locator("textarea").press("Enter")
   await resumeQueueHeld; await earlyHistory
   assert.equal(await page.getByText("WAITING_INPUT",{exact:true}).count(),1,"old pending projection retains the queue until a bubble takes over")
   releaseQueue()

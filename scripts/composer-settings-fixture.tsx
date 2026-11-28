@@ -66,7 +66,7 @@ function Fixture() {
         onSend={() => record("send", { composer, model, sandbox, selection, iteration })}
         onStop={() => { record("stop"); setLive(false) }}
         onPromoteToGuided={noop} onDeleteFromQueue={noop} onResumePreInputQueue={noop} onClearPreInputQueue={noop}
-        imageActions={<ImageAttachmentActions disabled={false} onFiles={files => record("files", files.length)} />}
+        renderAttachmentActions={() => <ImageAttachmentActions disabled={false} onFiles={files => record("files", files.length)} />}
       />
       <output className="sr-only" data-attachment-label>{t("images.add")}</output>
     </div>

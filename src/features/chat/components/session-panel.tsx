@@ -12,6 +12,7 @@ import { normalizeAppError } from "@/lib/app/api-errors"
 import { useApiResource } from "@/lib/app/use-api-resource"
 import { DataState } from "@/components/app"
 import { useDocumentTitle } from "@/features/workspace/model/document-tab-title"
+import { formatConversationDuration } from "../model/conversation-duration"
 
 type Row = {
   id: string
@@ -113,6 +114,8 @@ function Contents({
       } catch (e) {
         if (!abort.signal.aborted) {
           setPages({})
+          setExpanded({})
+          setFocus(null)
           setError(normalizeAppError(e).message)
         }
       }
@@ -230,6 +233,10 @@ function Contents({
               </h3>
               {page.items.map((row) => {
                 const detail = focus?.group === group && focus.row.id === row.id ? focus.row : null
+                const running = ["running", "pending_init"].includes(row.status)
+                const elapsed = formatConversationDuration(
+                  (running ? Date.now() : Date.parse(row.updated_at)) - Date.parse(row.started_at),
+                )
                 return <div key={row.id}>
                 <div className="flex items-center gap-1 text-sm">
                   <button
@@ -255,19 +262,7 @@ function Contents({
                       title={row.status}
                     />
                     <span className="min-w-0 flex-1 truncate">{row.title}</span>
-                    <small>
-                      {Math.max(
-                        0,
-                        Math.round(
-                          ((["running", "pending_init"].includes(row.status)
-                            ? Date.now()
-                            : Date.parse(row.updated_at)) -
-                            Date.parse(row.started_at)) /
-                            1000,
-                        ),
-                      )}
-                      s
-                    </small>
+                    {elapsed && <small>{elapsed}</small>}
                   </button>
                   {group !== "mailboxes" && (
                     <Button
@@ -333,13 +328,14 @@ export function SessionPanel({ openResource, active, dockTarget }: {
   dockTarget: HTMLElement | null
 }) {
   const { currentConversationId } = useConversationSession()
+  const { currentSessionId } = useAuthSession()
   const { t } = useTranslation()
   const [requested, setRequested] = useState(false)
   const [docked, setDocked] = useState(false)
   const trigger = useRef<HTMLButtonElement>(null)
   const panel = useRef<HTMLElement>(null)
   const panelId = useId()
-  const open = requested && active && !!currentConversationId
+  const open = requested && active && !!currentConversationId && !!currentSessionId
   if (requested && !active) setRequested(false)
   const close = () => setRequested(false)
 
@@ -377,7 +373,7 @@ export function SessionPanel({ openResource, active, dockTarget }: {
     aria-expanded={docked ? open : undefined} aria-controls={docked && open ? panelId : undefined}
     onClick={docked ? () => setRequested(value => !value) : undefined} className="conversation-header-action"
   ><List aria-hidden="true" /></Button>
-  const contents = currentConversationId && <Contents key={currentConversationId} conversation={currentConversationId}
+  const contents = currentConversationId && currentSessionId && <Contents key={`${currentSessionId}:${currentConversationId}`} conversation={currentConversationId}
     openResource={openResource} close={close} />
   if (docked && dockTarget) return <>
     {button}

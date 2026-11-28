@@ -205,6 +205,17 @@ try {
   assert.equal(await page.evaluate(() => window.copiedMessage), "Compare the two reports.")
   const chatTab = page.getByRole("tab", { name: "Chat", exact: true })
   const trajectoryTab = page.getByRole("tab", { name: "Trajectory", exact: true })
+  await composer.fill("/tr")
+  await page.getByRole("option", { name: "/trace Open trajectory", exact: true }).waitFor()
+  await composer.press("Enter")
+  assert.equal(await trajectoryTab.getAttribute("aria-selected"), "true")
+  assert.equal(await composer.inputValue(), "")
+  await chatTab.click()
+  await page.getByRole("button", { name: "Add attachments", exact: true }).click()
+  await page.getByRole("menuitem", { name: "Reference a file or conversation", exact: true }).click()
+  await page.waitForFunction(node => node === document.activeElement && node.value === "@", await composer.elementHandle())
+  await composer.press("Escape")
+  await composer.fill("Keep this draft")
   const composerElement = await composer.elementHandle()
   const composerBox = await composer.boundingBox()
   await chatTab.press("ArrowRight")
@@ -403,12 +414,16 @@ try {
   await ledger.getByRole("tabpanel").getByText("Not started", { exact: true }).waitFor()
   assert.notEqual(await tool.first().getAttribute("data-error"), "true", "a settled unstarted call is not a failed tool")
   const agent = "f0000000-0000-4000-8000-000000000005"
+  const command = "f0000000-0000-4000-8000-000000000006"
   await page.route("**/gateway/v1/conversations/activity?*", route => {
     const params = new URL(route.request().url()).searchParams
     const child = params.get("group") === "children"
+    const background = params.get("group") === "commands"
     return route.fulfill({ json: {
-      items: child ? [{ id: agent, run_id: run, title: "Review source notes", status: "completed", started_at: date, updated_at: date, result: "Child review is available." }] : [],
-      total: child ? 1 : 0, next: null, environment: null,
+      items: child ? [{ id: agent, run_id: run, title: "Review source notes", status: "completed", started_at: date, updated_at: date, result: "Child review is available." }] :
+        background ? [{ id: command, run_id: run, title: "Read preview service status", status: "exited", started_at: date, updated_at: "2026-11-24T06:10:02Z",
+          result: params.get("focus") === command ? "Preview service is ready." : null, exit_code: 0 }] : [],
+      total: child || background ? 1 : 0, next: null, environment: null,
     } })
   })
   if (await page.locator('[data-slot="resource-workbench"]').isVisible()) {
@@ -422,15 +437,22 @@ try {
   const readingBounds = await page.locator("[data-chat-reading-message]").boundingBox()
   const dockedBounds = await page.locator("[data-session-panel-docked]").boundingBox()
   assert.ok(dockedBounds.x - (readingBounds.x + readingBounds.width) >= 38, "docked activity stays beside the reading width")
+  const commandRow = page.getByRole("button", { name: /Read preview service status/ })
+  assert.equal(await page.getByText("Preview service is ready.", { exact: true }).count(), 0)
+  await commandRow.press("Enter")
+  await page.getByText("Preview service is ready.", { exact: true }).waitFor()
+  await page.getByText("Exit code 0", { exact: true }).waitFor()
   await sessionPanel.click()
   await page.locator("[data-session-panel-docked]").waitFor({ state: "hidden" })
   await page.setViewportSize({ width: 300, height: 844 })
+  await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" })
+  await page.waitForFunction(() => document.body.hasAttribute("data-ds-dark-theme"))
   await sessionPanel.click()
   const panel = page.locator("[data-session-panel]")
   await panel.getByText("Review source notes", { exact: true }).waitFor()
   const panelBounds = await panel.locator("xpath=ancestor::*[@data-slot='popover-content']").boundingBox()
   assert.ok(panelBounds.x >= -1 && panelBounds.x + panelBounds.width <= 301, "session panel fits a narrow phone")
-  await panel.getByRole("button", { name: "Open in sidebar", exact: true }).click()
+  await panel.locator("section").filter({ hasText: "Review source notes" }).getByRole("button", { name: "Open in sidebar", exact: true }).click()
   await page.locator('[data-slot="resource-workbench"]').getByText("Child review is available.").waitFor()
   assert.equal(page.url(), conversationUrl)
   const earlierAnswerTime = "2026-11-24T06:10:02Z"

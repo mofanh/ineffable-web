@@ -1,11 +1,19 @@
 import { DocumentBook, DocumentEditors } from "@/features/workspace/model/document-editors"
-import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react"
+import { createContext, useContext, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react"
 import { FullPageLoading } from "@/components/app/route-loading"
 import { useAuthSession } from "@/features/auth/app-session"
 import { registerWorkspaceDocuments } from "@/features/workspace/api/workspace-resource-provider"
 import { createClientProfile } from "./client-profile.js"
 
 const WorkbenchProfile = createContext<ReturnType<typeof createClientProfile> | null>(null)
+const emptyViews: readonly { id: string; label: string }[] = []
+const readEmptyViews = () => emptyViews
+const subscribeEmptyViews = () => () => {}
+
+export function useConversationViews() {
+  const views = useContext(WorkbenchProfile)?.frame.extraViews
+  return useSyncExternalStore(views?.subscribe ?? subscribeEmptyViews, views?.getSnapshot ?? readEmptyViews)
+}
 
 export function WorkbenchProfileProvider({ children }: { children: ReactNode }) {
   const { currentSessionId, currentUser } = useAuthSession()

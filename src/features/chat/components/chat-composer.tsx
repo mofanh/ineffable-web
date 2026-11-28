@@ -67,7 +67,8 @@ type ChatComposerProps = {
   conversations?: { id: string; title?: string | null }[]
   getConversationSelectionIdentity?: ReturnType<typeof useConversationSession>["getConversationSelectionIdentity"]
   inputDisabledReason?: string
-  imageActions?: React.ReactNode
+  renderAttachmentActions?: (insertReference?: () => void) => React.ReactNode
+  onOpenTrajectory?: () => void
   imageAttachments?: React.ReactNode
   attachedImages?: ImageReference[]
   imageCount?: number
@@ -130,7 +131,7 @@ type ChatComposerProps = {
 }
 
 export function ChatComposer({
-  attachedImages = [], imageActions, imageAttachments, imageCount = 0, imagesReady = true, onImageFiles,
+  attachedImages = [], renderAttachmentActions, onOpenTrajectory, imageAttachments, imageCount = 0, imagesReady = true, onImageFiles,
   composer,
   isSending,
   canStop = isSending,
@@ -184,6 +185,7 @@ export function ChatComposer({
   const { t } = useTranslation()
   const [menuScope, setMenuScope] = React.useState<string | null>(null)
   const scope = `${accessToken}:${fileReferenceScope}:${currentWorkspaceId}`
+  const draftScope = `${scope}:${inputIdentity}`
   const [cursor, setCursor] = React.useState(0)
   const textareaRef = React.useRef<HTMLTextAreaElement>(null)
   const menuRef = React.useRef<FileMenuHandle>(null)
@@ -192,8 +194,21 @@ export function ChatComposer({
   const visibleFileReferences = draft.references.filter(ref => !attachedImages.some(image => referenceMatchesImage(ref, image)))
   const [referenceSource, setReferenceSource] = React.useState<"files" | "conversations">("files")
   const trigger = fileMentionAt(draft.text, cursor)
-  const showFileMenu = menuScope === scope && Boolean(trigger) && Boolean(accessToken)
+  const showFileMenu = menuScope === draftScope && Boolean(trigger) && Boolean(accessToken)
   const editable = !isSubmittingInput && !inputDisabledReason
+  const canInsertReference = editable && !!accessToken && (workspaces.length > 0 || conversations.length > 0)
+  const commandList = React.useId()
+  const [commandIndex, setCommandIndex] = React.useState(0)
+  const slash = menuScope === draftScope && editable && !imageCount && !draft.references.length
+    ? draft.text.match(/^\/([a-z-]*)$/iu)?.[1]?.toLowerCase()
+    : undefined
+  const commands = slash == null ? [] : [
+    ...(canInsertReference ? [{ id: "files", run: () => openReferenceMenu("", 0, 0) }] : []),
+    ...(onOpenTrajectory ? [{ id: "trace", run: onOpenTrajectory }] : []),
+    ...(canStop ? [{ id: "stop", run: onStop }] : []),
+    ...(canResumePreInputQueue && pendingQueueAction === "idle" ? [{ id: "resume", run: onResumePreInputQueue }] : []),
+  ].filter(command => command.id.startsWith(slash))
+  const activeCommand = commands.length ? commandIndex % commands.length : 0
   const modelPickerOptions = React.useMemo<ComposerSingleSelectOption[]>(
     () =>
       [...modelOptions.map((option) => ({
@@ -260,7 +275,26 @@ export function ChatComposer({
   function updateText(value: string, position: number) {
     onComposerChange(joinFileReferences(value, draft.references))
     setCursor(position)
-    setMenuScope(fileMentionAt(value, position) ? scope : null)
+    setCommandIndex(0)
+    setMenuScope(fileMentionAt(value, position) || /^\/[a-z-]*$/iu.test(value) ? draftScope : null)
+  }
+  function focusComposer(position: number) {
+    const textarea = textareaRef.current
+    // This element is scoped by conversation; a late frame cannot focus another draft.
+    window.requestAnimationFrame(() => { if (textarea?.isConnected) { textarea.focus(); textarea.setSelectionRange(position, position) } })
+  }
+  function openReferenceMenu(text = draft.text, start = textareaRef.current?.selectionStart ?? text.length,
+    end = textareaRef.current?.selectionEnd ?? start) {
+    if (!canInsertReference) return
+    const lead = start > 0 && !/\s/u.test(text.charAt(start - 1)) ? " @" : "@"
+    const position = start + lead.length
+    setReferenceSource(workspaces.length ? "files" : "conversations")
+    updateText(text.slice(0, start) + lead + text.slice(end), position)
+    focusComposer(position)
+  }
+  function runCommand(command: (typeof commands)[number]) {
+    updateText("", 0)
+    command.run()
   }
   function addReferences(references: WorkspaceFileReference[], text: string, position: number) {
     if (!editable) return
@@ -269,9 +303,7 @@ export function ChatComposer({
     onComposerChange(joinFileReferences(text, merged))
     setMenuScope(null)
     setCursor(position)
-    const textarea = textareaRef.current
-    // The element is scoped by conversation; a late frame cannot focus another draft.
-    window.requestAnimationFrame(() => { if (textarea?.isConnected) { textarea.focus(); textarea.setSelectionRange(position, position) } })
+    focusComposer(position)
   }
   React.useLayoutEffect(() => {
     function receive(event: Event) {
@@ -297,6 +329,19 @@ export function ChatComposer({
       if (referenceSource === "files" && menuRef.current?.keyDown(event)) { event.preventDefault(); return }
       // Loading/empty menus must never accidentally submit on selection keys.
       if (event.key === "Enter" || event.key === "Tab") { event.preventDefault(); return }
+    }
+    if (commands.length) {
+      if (event.key === "Escape") { event.preventDefault(); setMenuScope(null); return }
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault()
+        setCommandIndex((activeCommand + (event.key === "ArrowDown" ? 1 : commands.length - 1)) % commands.length)
+        return
+      }
+      if (event.key === "Enter" && !event.shiftKey && !event.metaKey && !event.ctrlKey) {
+        event.preventDefault()
+        runCommand(commands[activeCommand])
+        return
+      }
     }
     onComposerKeyDown(event)
   }
@@ -444,6 +489,12 @@ export function ChatComposer({
           addReferences([], draft.text.slice(0, trigger.start) + link + draft.text.slice(trigger.end), trigger.start + link.length)
         }} />}
         {showFileMenu && referenceSource === "files" && <WorkspaceFileMenu key={scope} ref={menuRef} accessToken={accessToken!} workspaces={workspaces} currentWorkspaceId={currentWorkspaceId} query={trigger?.query ?? ""} onSelect={selectReference} />}
+        {commands.length > 0 && <div id={commandList} role="listbox" aria-label={t("chat.composer.commands")} className="chat-composer-commands">
+          {commands.map((command, index) => <button key={command.id} type="button" role="option" id={`${commandList}-${index}`}
+            aria-selected={index === activeCommand} onMouseDown={event => event.preventDefault()} onClick={() => runCommand(command)}>
+            <code>/{command.id}</code><span>{t(`chat.composer.command.${command.id}`)}</span>
+          </button>)}
+        </div>}
 
         <InputGroup className="chat-composer-card h-auto">
           {imageCount > 0 ? <InputGroupAddon align="block-start" className="min-w-0 px-3 pt-3 pb-0">{imageAttachments}</InputGroupAddon> : null}
@@ -452,6 +503,8 @@ export function ChatComposer({
             key={`${accessToken}:${inputIdentity ?? fileReferenceScope}:${currentWorkspaceId}`}
             ref={textareaRef}
             aria-label={t("chat.composer.messageLabel")}
+            aria-controls={commands.length ? commandList : undefined}
+            aria-activedescendant={commands.length ? `${commandList}-${activeCommand}` : undefined}
             placeholder={t("chat.composer.placeholder")}
             rows={1}
             value={draft.text}
@@ -470,7 +523,7 @@ export function ChatComposer({
             className="cursor-default px-2 py-2"
           >
             <div className="flex w-full min-w-0 items-center gap-0.5 @[480px]/chat-composer:gap-1" data-composer-primary-actions>
-              {imageActions}
+              {renderAttachmentActions?.(canInsertReference ? openReferenceMenu : undefined)}
               <div className="min-w-14 max-w-48 flex-initial">
                 <ComposerSingleSelect
                   key={scope}
@@ -541,7 +594,7 @@ export function ChatComposer({
                   </Button>
                 ) : null}
 
-                <InputGroupButton
+                {(!canStop || Boolean(composer.trim()) || imageCount > 0 || isSubmittingInput) && <InputGroupButton
                   type="submit"
                   size="icon-sm"
                   className="chat-composer-send rounded-full"
@@ -568,7 +621,7 @@ export function ChatComposer({
                         ? t("chat.composer.joinQueue")
                         : t("chat.composer.send")}
                   </span>
-                </InputGroupButton>
+                </InputGroupButton>}
               </div>
             </div>
           </InputGroupAddon>

@@ -50,7 +50,7 @@ import { ConversationStatisticsDock } from "@/features/chat/components/conversat
 import { ConversationTurnRail } from "@/features/chat/components/conversation-turn-rail"
 import { indexModelAttempts } from "@/features/chat/model/conversation-model-measurements"
 import { ConversationHeading, ConversationNavigation } from "@/app/dsh/conversation-header"
-import { useWorkbenchProfile } from "@/app/dsh/workbench-profile"
+import { useConversationViews } from "@/app/dsh/workbench-profile"
 import { DockActions } from "@/app/dsh/resource-actions"
 import { SessionPanel } from "@/features/chat/components/session-panel"
 import { ConversationTabs } from "@/features/chat/components/conversation-tabs"
@@ -355,9 +355,8 @@ export function GatewayChatSidebar({
   isFullScreen,
 }: GatewayChatSidebarProps) {
   useTranslation()
-  const { frame } = useWorkbenchProfile()
   const dock = React.useContext(DockActions)
-  const extraViews = React.useSyncExternalStore(frame.extraViews.subscribe, frame.extraViews.getSnapshot)
+  const extraViews = useConversationViews()
   const [viewStack, setViewStack] = React.useState<HTMLDivElement | null>(null)
   const recordComposerHeight = React.useCallback((height: number) => {
     viewStack?.style.setProperty("--chat-composer-height", `${height}px`)
@@ -4410,7 +4409,16 @@ export function GatewayChatSidebar({
                 imageCount={imageDraft.items.length}
                 imagesReady={imageDraft.ready}
                 onImageFiles={imageDraft.enabled ? imageDraft.addFiles : undefined}
-                imageActions={accessToken && attachmentWorkspace ? <WorkspaceImagePicker key={`${accessToken}:${currentConversationId}:${attachmentWorkspace.id}`} accessToken={accessToken} workspaceId={attachmentWorkspace.id} disabled={!imageDraft.enabled || imageDraft.items.length >= 4} onSelect={imageDraft.addReference} renderTrigger={(open) => <ImageAttachmentActions disabled={!imageDraft.enabled || imageDraft.items.length >= 4} onFiles={imageDraft.addFiles} onWorkspace={open} />} /> : <ImageAttachmentActions disabled onFiles={imageDraft.addFiles} />}
+                renderAttachmentActions={insertReference => accessToken && attachmentWorkspace
+                  ? <WorkspaceImagePicker key={`${accessToken}:${currentConversationId}:${attachmentWorkspace.id}`}
+                    accessToken={accessToken} workspaceId={attachmentWorkspace.id} disabled={!imageDraft.enabled || imageDraft.items.length >= 4}
+                    onSelect={imageDraft.addReference} renderTrigger={open => <ImageAttachmentActions
+                      disabled={!imageDraft.enabled || imageDraft.items.length >= 4} onFiles={imageDraft.addFiles}
+                      onWorkspace={open} onReference={insertReference} />} />
+                  : <ImageAttachmentActions disabled onFiles={imageDraft.addFiles} onReference={insertReference} />}
+                onOpenTrajectory={currentConversationId ? () => {
+                  if (currentConversationIdRef.current === currentConversationId) openTrajectory(currentConversationId)
+                } : undefined}
                 imageAttachments={<ImageAttachments items={imageDraft.items} accessToken={accessToken} onRemove={id => {
                   const image = imageDraft.items.find(item => item.id === id)?.image
                   if (image) setComposer(removeImageFileReference(composer, image))
@@ -4422,7 +4430,7 @@ export function GatewayChatSidebar({
                 canStop={canStop}
                 isSubmittingInput={isSubmittingInput}
                 canPromoteToGuided={
-                  selectedConversation?.current_run?.accepts_guided_input === true
+                  selectedRuntime?.currentRun?.accepts_guided_input === true
                 }
                 canResumePreInputQueue={canResumePreInputQueue}
                 pendingQueueHoldReason={pendingQueueHoldReason}

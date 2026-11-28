@@ -57,8 +57,8 @@ try {
       await route.fulfill({json:body})
     })
     await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/scripts/image-send-fixture.html`)
-    await page.getByLabel("New conversation",{exact:true}).click()
-    await page.waitForFunction(()=>![...document.querySelectorAll("button")].find(b=>b.getAttribute("aria-label")==="Add images")?.disabled)
+    await page.getByRole("button",{name:"New conversation",exact:true}).click()
+    await page.waitForFunction(()=>[...document.querySelectorAll("button")].find(b=>b.getAttribute("aria-label")==="Add attachments")?.disabled===false)
     const composer=page.locator("textarea")
     if (scenario === "human-none") {
       await page.getByRole("button", {name:"Select first",exact:true}).click()
@@ -95,14 +95,15 @@ try {
       await page.getByTitle("No model selected",{exact:true}).click()
       await page.getByRole("option",{name:/Vision/}).first().click()
       if(scenario==="normal") {
-        const add=page.getByRole("button",{name:"Add images",exact:true})
+        const add=page.getByRole("button",{name:"Add attachments",exact:true})
         for(const width of [1200,390,320]) {
           await page.setViewportSize({width,height:900})
           await add.click()
           const menu=page.getByRole("menu")
           await menu.waitFor()
           await menu.evaluate(el=>Promise.all(el.getAnimations().map(animation=>animation.finished)))
-          assert.equal(await page.getByRole("menuitem").count(),2)
+          assert.equal(await page.getByRole("menuitem").count(),3)
+          await menu.getByRole("menuitem",{name:"Reference a file or conversation",exact:true}).waitFor()
           assert.ok(await menu.evaluate(el=>{const r=el.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth}),"attachment menu must fit mobile viewport")
           if(process.env.IMAGE_MENU_SCREENSHOT_DIR) await page.screenshot({path:`${process.env.IMAGE_MENU_SCREENSHOT_DIR}/menu-${width}.png`})
           await page.keyboard.press("Escape")
@@ -167,7 +168,7 @@ try {
       await page.waitForFunction(()=>document.querySelector('[data-session]')?.textContent==="replacement-session")
       await composer.waitFor()
     }
-    if(["new-draft","late-ack","session-ack"].includes(scenario))await page.getByLabel("New conversation",{exact:true}).click()
+    if(["new-draft","late-ack","session-ack"].includes(scenario))await page.getByRole("button",{name:"New conversation",exact:true}).click()
     else if(!idleInput) await page.getByRole("button",{name:"Select other",exact:true}).click()
     if(scenario!=="session-helper" && !idleInput) {
       await composer.fill("NEW_DRAFT")
