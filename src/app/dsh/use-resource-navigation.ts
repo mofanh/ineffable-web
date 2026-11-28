@@ -7,6 +7,8 @@ import { useAuthSession, useConversationSession } from "@/features/auth/app-sess
 import type { WorkspaceTabs } from "./client-profile.js"
 import { fileAddress, type FileTarget } from "./resource-address"
 
+export type ResourceAnchor = { scope: string; tabId: string; address: string; hash: string }
+
 export function useResourceNavigation(tabs: WorkspaceTabs) {
   const book = useDocumentBook()
   const { t } = useTranslation()
@@ -23,7 +25,16 @@ export function useResourceNavigation(tabs: WorkspaceTabs) {
     tabs.select(scope, !currentConversationId)
     return () => { activeScope.current = "" }
   }, [scope, currentConversationId, tabs])
-  const [anchor, setAnchor] = useState<{scope: string; address: string; hash: string} | null>(null)
+  const [anchor, setAnchor] = useState<ResourceAnchor | null>(null)
+  const consumeAnchor = useCallback((request: ResourceAnchor) => {
+    setAnchor(current => current === request ? null : current)
+  }, [])
+  const readers = useRef(new Set<{ scope: string; revoke: () => void }>())
+  const registerReader = useCallback((scope: string, revoke: () => void) => {
+    const reader = { scope, revoke }
+    readers.current.add(reader)
+    return () => { readers.current.delete(reader) }
+  }, [])
   useEffect(() => {
     function promote(e: Event) {
       const data = (e as CustomEvent<{ sessionId: string; draft: string; conversationId: string }>).detail
@@ -38,6 +49,8 @@ export function useResourceNavigation(tabs: WorkspaceTabs) {
     }
     function endLogin(e: Event) {
       if ((e as CustomEvent).detail !== currentSessionId) return
+      for (const reader of readers.current) if (reader.scope.startsWith(prefix)) reader.revoke()
+      setAnchor(null)
       book.dispose()
       tabs.discard(scope)
       try {
@@ -46,12 +59,17 @@ export function useResourceNavigation(tabs: WorkspaceTabs) {
         }
       } catch { /* Storage is optional. */ }
     }
-    const denied=(e:Event)=>{
-      const {session,conversation}=(e as CustomEvent<{session:string;conversation:string}>).detail
-      if(session!==currentSessionId)return
-      const key=prefix+"conversation."+conversation
-      book.dropScope(key);tabs.discard(key)
-      try {for(const k of Object.keys(localStorage))if(k.startsWith("ineffable.read."+key+"."))localStorage.removeItem(k)}catch{/* storage optional */}
+    function denied(e: Event) {
+      const { session, conversation } = (e as CustomEvent<{ session: string; conversation: string }>).detail
+      if (session !== currentSessionId) return
+      const key = prefix + "conversation." + conversation
+      for (const reader of readers.current) if (reader.scope === key) reader.revoke()
+      setAnchor(current => current?.scope === key ? null : current)
+      book.dropScope(key)
+      tabs.discard(key)
+      try {
+        for (const name of Object.keys(localStorage)) if (name.startsWith("ineffable.read." + key + ".")) localStorage.removeItem(name)
+      } catch { /* Storage is optional. */ }
     }
     window.addEventListener("ineffable:conversation-denied",denied)
     window.addEventListener("ineffable:session-ended", endLogin)
@@ -87,13 +105,16 @@ export function useResourceNavigation(tabs: WorkspaceTabs) {
     const replaceTab = options?.replaceTab ?? (directory && active?.kind === "files" ? active.id : undefined)
     const address = fileAddress(target)
     tabs.open(address, replaceTab ? { replaceTab } : undefined)
-    setAnchor(options?.anchor ? { scope, address, hash: options.anchor } : null)
+    const opened = tabs.active()
+    setAnchor(options?.anchor && opened?.contentId === address
+      ? { scope, tabId: opened.id, address, hash: options.anchor }
+      : null)
   }, [scope, tabs])
   const compare = useCallback((before: FileTarget, after: FileTarget) => {
     if (activeScope.current !== scope) return
     tabs.open(fileAddress(before))
     tabs.open(fileAddress(after), { preferNewPane: true, revealIfOpened: false })
   }, [scope, tabs])
-  return { tabs, scope, layout, anchor, openResource, compare, newDraft, reveal, hide }
+  return { tabs, scope, layout, anchor, consumeAnchor, registerReader, openResource, compare, newDraft, reveal, hide }
 }
 export type ResourceNavigation = ReturnType<typeof useResourceNavigation>

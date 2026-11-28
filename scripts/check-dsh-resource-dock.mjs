@@ -29,7 +29,8 @@ try {
   const delivered = "30000000-0000-4000-8000-000000000088"
   const object = { id: objectId, workspace_id: team, current_version_id: current, name: "weekly.md", path: "reports/weekly.md", kind: "file", mime_type: "text/markdown" }
   const paragraphs = Array.from({ length: 65 }, (_, index) => "## Section " + (index + 1) + "\n\nReview notes for this section.").join("\n\n")
-  const markdown = id => (id === delivered ? "# Delivered report" : "# Current report") + "\n\n" + paragraphs
+  const jumpLink = "[Jump to delivered section](workspace://" + team + "/" + objectId + "/" + delivered + "#section-15)"
+  const markdown = id => (id === delivered ? "# Delivered report" : "# Current report\n\n" + jumpLink) + "\n\n" + paragraphs
   const version = id => ({ id, object_id: objectId, version_no: id === current ? 2 : 1, size_bytes: Buffer.byteLength(markdown(id)), mime_type: "text/markdown" })
   const lookedUp = []
   await page.route(url => url.pathname === "/gateway/v1/workspace-objects/" + objectId || (url.pathname === "/workbench/v1/workspace/stat" && url.searchParams.get("object_id") === objectId), route => {
@@ -91,6 +92,23 @@ try {
   await deliveredTab.click()
   await dock.getByRole("heading", { name: "Delivered report" }).waitFor()
   await assertReadingPosition(position)
+
+  const currentTab = dock.locator("[data-dockkit-tab]").getByText("weekly.md", { exact: true })
+  await currentTab.click()
+  await dock.getByRole("button", { name: "Jump to delivered section" }).click()
+  await dock.getByRole("heading", { name: "Delivered report" }).waitFor()
+  await page.waitForFunction(() => {
+    const body = document.querySelector("[data-resource-scroll]")
+    const heading = body?.querySelector('[data-anchor="section-15"]')
+    return heading && Math.abs(heading.getBoundingClientRect().top - body.getBoundingClientRect().top) <= 1
+  })
+  const laterPosition = 2700
+  await reader.evaluate((node, offset) => { node.scrollTop = offset }, laterPosition)
+  await currentTab.click()
+  await dock.getByRole("heading", { name: "Current report" }).waitFor()
+  await deliveredTab.click()
+  await dock.getByRole("heading", { name: "Delivered report" }).waitFor()
+  await assertReadingPosition(laterPosition)
   const positionKey = await page.evaluate(({ version, offset }) => {
     const key = Object.keys(localStorage).find(name => {
       if (!name.startsWith("ineffable.read.")) return false
@@ -99,16 +117,27 @@ try {
     })
     if (key) localStorage.setItem(key, String(offset))
     return key
-  }, { version: delivered, offset: position })
+  }, { version: delivered, offset: laterPosition })
   assert.ok(positionKey, "a reading offset belongs to the selected version and tab")
   await page.reload()
   await dock.getByRole("heading", { name: "Delivered report" }).waitFor()
-  await assertReadingPosition(position)
-  assert.equal(await page.evaluate(key => JSON.parse(localStorage.getItem(key)).offset, positionKey), position)
+  await assertReadingPosition(laterPosition)
+  assert.equal(await page.evaluate(key => JSON.parse(localStorage.getItem(key)).offset, positionKey), laterPosition)
+  const refreshedPosition = 1450
+  await Promise.all([
+    page.waitForEvent("framenavigated", { predicate: frame => frame === page.mainFrame() }),
+    reader.evaluate((node, offset) => {
+      node.addEventListener("scrollend", event => event.stopImmediatePropagation(), { capture: true })
+      node.scrollTop = offset
+      window.location.reload()
+    }, refreshedPosition),
+  ])
+  await dock.getByRole("heading", { name: "Delivered report" }).waitFor()
+  await assertReadingPosition(refreshedPosition)
   const requestedVersion = page.waitForRequest(request => new URL(request.url()).searchParams.get("version_id") === delivered)
   await pathbar.getByRole("button", { name: "Refresh", exact: true }).click()
   await requestedVersion
-  await assertReadingPosition(position)
+  await assertReadingPosition(refreshedPosition)
   assert.ok(lookedUp.includes(delivered) && lookedUp.includes(current))
   assert.equal(await page.evaluate(() => history.length), historyLength)
   await pathbar.getByRole("button", { name: "Files", exact: true }).click()
@@ -133,6 +162,18 @@ try {
   await page.evaluate(id => localStorage.setItem("ineffable.chat.conversation_id", id), ids[1])
   await page.reload()
   await dock.getByText("Machine content", { exact: true }).waitFor()
+  await openVersion(page, team, objectId, delivered)
+  await dock.getByRole("heading", { name: "Delivered report" }).waitFor()
+  await assertReadingPosition(refreshedPosition)
+  await reader.evaluate((node, conversation) => {
+    node.scrollTop = 3300
+    window.dispatchEvent(new CustomEvent("ineffable:conversation-denied", {
+      detail: { session: "fixture-session", conversation },
+    }))
+  }, ids[0])
+  await dock.waitFor({ state: "detached" })
+  assert.ok(await page.evaluate(key => localStorage.getItem(key) === null, positionKey),
+    "a denied conversation must not recreate its cleared reading record during unmount")
   const retired = "cccccccc-0000-4000-8000-000000000009"
   const legacy = new URL("/workspace/" + workspace + "/objects/" + retired + "?version=" + team, page.url()).href
   await page.goto(legacy)
@@ -146,5 +187,5 @@ try {
   assert.ok(!fixture.requests.some(r => /conversations\/(create|send)$/.test(r.path)))
   assert.deepEqual(fixture.errors, [])
   assert.ok(team !== workspace)
-  console.log("DSH Files, shared document headers, versioned reading positions, and session resource layouts passed.")
+  console.log("DSH Files, versioned document anchors, reading position on reload and revocation, and session resource layouts passed.")
 } finally { await browser.close(); await server.httpServer.close() }

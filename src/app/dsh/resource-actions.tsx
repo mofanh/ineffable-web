@@ -6,7 +6,7 @@ export type ResourceActions = {
   compare(before: FileTarget, after: FileTarget): void
 }
 export const DockActions = createContext<ResourceActions | null>(null)
-export const DocumentAnchor = createContext<{ hash: string } | null>(null)
+export const DocumentAnchor = createContext<((jump: (hash: string) => boolean) => void) | null>(null)
 
 export function OpenResource({ target, onClick, disabled, ...props }: ComponentProps<"button"> & { target: FileTarget }) {
   const actions = useContext(DockActions)

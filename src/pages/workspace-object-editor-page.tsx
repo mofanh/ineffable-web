@@ -1078,7 +1078,7 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
     setHeaderContent({
       breadcrumbs: breadcrumbParts,
       trailing: object && access && !isLoading ? (
-        <div data-workspace-resource-actions className="flex min-w-0 max-w-[75%] flex-wrap items-center justify-end gap-1">
+        <div data-workspace-resource-actions className="ml-auto flex min-w-0 max-w-[75%] flex-wrap items-center justify-end gap-1">
           <span
             title={object.updated_by_actor_id
               ? statusLabel + "\n" + t("workspace.labels.recentEditor", { name: object.updated_by_actor_id })

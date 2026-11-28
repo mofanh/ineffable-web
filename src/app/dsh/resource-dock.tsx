@@ -1,12 +1,13 @@
 import { notify } from "@/lib/app/notifications"
-import { Fragment, lazy, Suspense, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
-import { ChevronRightIcon } from "lucide-react"
+import { lazy, Suspense, useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { FolderOpenIcon } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { PreviewDocument } from "@/features/sandbox-preview/preview-document"
 import { DocumentAnchor, OpenResource } from "./resource-actions"
 import { DockSurface, FloatLayer, dockPaneIds, type DockIntents, type DockLabels, type TabRecord } from "@deepseek-ai/dsh-client-ui-dockkit"
 import { AppDialog } from "@/components/app"
 import { Button } from "@/components/ui/button"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { DocumentTitle } from "@/features/workspace/model/document-tab-title"
 import { DocumentScope, editorKey, useDocumentBook } from "@/features/workspace/model/document-editors"
 import { useAuthSession } from "@/features/auth/app-session"
@@ -15,17 +16,45 @@ import { RouteLoading } from "@/components/app/route-loading"
 import { FileLocations, MachineFiles } from "@/features/workspace/components/workbench-files"
 import { PinnedWorkspaceDocumentView } from "@/features/workspace/components/pinned-workspace-document"
 import { targetOf } from "./resource-address"
-import type { ResourceNavigation } from "./use-resource-navigation"
+import { PathLabel } from "./document-primitives.js"
+import type { ResourceAnchor, ResourceNavigation } from "./use-resource-navigation"
+import type { BreadcrumbEntry } from "@/routes/navigation"
 
 const AutomationDocument = lazy(async () => ({ default: (await import("@/features/automations/automation-document")).AutomationDocument }))
 const TerminalDocument = lazy(async () => ({default:(await import("@/features/workspace/components/sandbox-terminal")).SandboxTerminal}))
 const ChildDocument = lazy(async () => ({default:(await import("@/features/chat/components/session-panel")).ChildDocument}))
 const LiveDocument = lazy(async () => ({ default: (await import("@/pages/workspace-object-editor-page")).LiveWorkspaceObjectEditor }))
 
-function DocumentPane({ tab, scope }: {tab: TabRecord; scope: string}) {
+function ResourceBreadcrumbs({ crumbs }: { crumbs: BreadcrumbEntry[] }) {
+  const { t } = useTranslation()
+  const parents = crumbs.slice(0, -1).filter(crumb => crumb.open)
+  const openFolderLabel = t("workspace.actions.openFolder")
+  return <>
+    {parents.length > 0 && <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button size="icon-sm" variant="ghost" className="shrink-0" aria-label={openFolderLabel} title={openFolderLabel}>
+          <FolderOpenIcon aria-hidden="true" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="w-48">
+        {parents.map((crumb, index) => <DropdownMenuItem key={index} onSelect={crumb.open} title={crumb.label}>
+          <span className="truncate">{crumb.label}</span>
+        </DropdownMenuItem>)}
+      </DropdownMenuContent>
+    </DropdownMenu>}
+    <PathLabel path={crumbs.map(crumb => crumb.label).join("/")} />
+  </>
+}
+
+function DocumentPane({ tab, scope, navigationAnchor, consumeAnchor, registerReader }: {
+  tab: TabRecord
+  scope: string
+  navigationAnchor: ResourceAnchor | null
+  consumeAnchor: ResourceNavigation["consumeAnchor"]
+  registerReader: ResourceNavigation["registerReader"]
+}) {
   const { t } = useTranslation()
   const { headerContent } = useAppHeader()
-  const navigationAnchor = useContext(DocumentAnchor)
   const target = useMemo(() => targetOf(tab.contentId), [tab.contentId])
   const directory = useMemo(() => {
     const params = new URLSearchParams()
@@ -39,6 +68,15 @@ function DocumentPane({ tab, scope }: {tab: TabRecord; scope: string}) {
     workspaceId: target.workspace, objectId: target.object, versionId: target.version, label: "",
   } : null, [target])
   const scroll = useRef<HTMLDivElement>(null)
+  const followed = useRef<{ request: ResourceAnchor; moved: boolean } | null>(null)
+  const cancelRestore = useRef<(() => void) | null>(null)
+  const followAnchor = useCallback((jump: (hash: string) => boolean) => {
+    if (!navigationAnchor || followed.current?.request === navigationAnchor) return
+    const moved = jump(navigationAnchor.hash)
+    followed.current = { request: navigationAnchor, moved }
+    if (moved) cancelRestore.current?.()
+    consumeAnchor(navigationAnchor)
+  }, [navigationAnchor, consumeAnchor])
   const positionKey = "ineffable.read." + scope + "." + tab.id
   useLayoutEffect(() => {
     const node = scroll.current
@@ -53,7 +91,8 @@ function DocumentPane({ tab, scope }: {tab: TabRecord; scope: string}) {
       }
     } catch { /* private mode */ }
     let saved = position
-    let restoring = position > 0 && !navigationAnchor?.hash
+    let restoring = position > 0 && !followed.current?.moved
+    let maySave = true
     const stopRestore = () => {
       restoring = false
       observer.disconnect()
@@ -64,37 +103,42 @@ function DocumentPane({ tab, scope }: {tab: TabRecord; scope: string}) {
       stopRestore()
     }
     const observer = new ResizeObserver(restore)
+    cancelRestore.current = stopRestore
+    const unregister = registerReader(scope, () => {
+      maySave = false
+      stopRestore()
+    })
     if (restoring) {
       observer.observe(node)
       if (node.firstElementChild) observer.observe(node.firstElementChild)
       restore()
     }
-    const observePosition = () => {
-      if (!restoring && node.clientHeight > 0) position = node.scrollTop
-    }
-    const save = () => {
-      if (position === saved) return
+    const rememberPosition = () => {
+      if (!maySave || restoring || node.clientHeight === 0) return
+      const offset = node.scrollTop
+      if (offset === saved) return
       try {
-        localStorage.setItem(positionKey, JSON.stringify({ address: tab.contentId, offset: position }))
-        saved = position
+        localStorage.setItem(positionKey, JSON.stringify({ address: tab.contentId, offset }))
+        saved = offset
       } catch { /* storage unavailable */ }
     }
     node.addEventListener("wheel", stopRestore, { passive: true })
     node.addEventListener("pointerdown", stopRestore)
     node.addEventListener("keydown", stopRestore)
-    node.addEventListener("scroll", observePosition, { passive: true })
-    node.addEventListener("scrollend", save)
+    node.addEventListener("scrollend", rememberPosition)
+    window.addEventListener("pagehide", rememberPosition)
     return () => {
-      observePosition()
-      save()
+      rememberPosition()
       stopRestore()
+      cancelRestore.current = null
+      unregister()
       node.removeEventListener("wheel", stopRestore)
       node.removeEventListener("pointerdown", stopRestore)
       node.removeEventListener("keydown", stopRestore)
-      node.removeEventListener("scroll", observePosition)
-      node.removeEventListener("scrollend", save)
+      node.removeEventListener("scrollend", rememberPosition)
+      window.removeEventListener("pagehide", rememberPosition)
     }
-  }, [positionKey, scope, tab.contentId, navigationAnchor])
+  }, [positionKey, scope, tab.contentId, registerReader])
   let body
   if (target.kind === "terminal") body = <TerminalDocument key={tab.contentId} environment={target.environment} session={target.session} />
   else if (target.kind === "automation") body = <AutomationDocument key={tab.contentId} id={target.id} />
@@ -106,27 +150,24 @@ function DocumentPane({ tab, scope }: {tab: TabRecord; scope: string}) {
   else if (pinned) body = <PinnedWorkspaceDocumentView file={pinned} />
   else body = <LiveDocument tabId={tab.id} workspaceId={target.workspace} objectId={target.kind === "document" ? target.object : undefined} directoryParams={directory} />
   return <div className="flex h-full min-h-0 min-w-0 flex-col">
-    {(headerContent || target.kind === "workspace" || target.kind === "document" || target.kind === "machine") && <header data-resource-pathbar className="flex min-h-[38px] shrink-0 items-center gap-2 border-b px-2">
+    {(headerContent || target.kind === "workspace" || target.kind === "document" || target.kind === "machine") && <header data-resource-pathbar className="flex min-h-[38px] shrink-0 flex-wrap items-center gap-x-2 border-b px-2">
       <OpenResource className="shrink-0 rounded px-1 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground" target={{ kind: "locations" }}>{t("workbench.files")}</OpenResource>
-      <nav className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden" aria-label={t("workbench.files")}>
-        {headerContent?.leading ?? headerContent?.breadcrumbs?.map((crumb, index, crumbs) => (
-          <Fragment key={index}>
-            {index > 0 && <ChevronRightIcon aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />}
-            {index + 1 < crumbs.length && crumb.open
-              ? <button type="button" className="min-w-0 truncate text-xs text-muted-foreground hover:text-foreground" title={crumb.label} onClick={crumb.open}>{crumb.label}</button>
-              : <span className="min-w-0 flex-1 truncate text-sm" title={crumb.label}>{crumb.label}</span>}
-          </Fragment>
-        ))}
+      <nav className="flex min-w-0 flex-1 basis-28 items-center gap-1" aria-label={t("workbench.files")}>
+        {headerContent?.leading ?? (headerContent?.breadcrumbs && <ResourceBreadcrumbs crumbs={headerContent.breadcrumbs} />)}
       </nav>
       {headerContent?.trailing}
     </header>}
-    <div ref={scroll} data-resource-scroll className="min-h-0 min-w-0 flex-1 overflow-auto"><div className={target.kind === "preview" ? "h-full" : "min-h-full"}><Suspense fallback={<RouteLoading />}>{body}</Suspense></div></div>
+    <div ref={scroll} data-resource-scroll className="min-h-0 min-w-0 flex-1 overflow-auto"><div className={target.kind === "preview" ? "h-full" : "min-h-full"}>
+      <DocumentAnchor.Provider value={navigationAnchor ? followAnchor : null}>
+        <Suspense fallback={<RouteLoading />}>{body}</Suspense>
+      </DocumentAnchor.Provider>
+    </div></div>
   </div>
 }
 
 export function ResourceDock({ navigation, chrome }: { navigation: ResourceNavigation; chrome: ReactNode }) {
   const { t } = useTranslation()
-  const { tabs, layout, scope, anchor } = navigation
+  const { tabs, layout, scope, anchor, consumeAnchor, registerReader } = navigation
   const book = useDocumentBook()
   const { accessToken } = useAuthSession()
   const [closing, setClosing] = useState<{scope: string; id: string; editor: string; address: string} | null>(null)
@@ -175,7 +216,15 @@ export function ResourceDock({ navigation, chrome }: { navigation: ResourceNavig
     dockFloat: t("workbench.dock"), closeFloat: t("workbench.closeTab"),
     dropZone: { left: t("workbench.left"), right: t("workbench.right"), center: t("workbench.dock"), top: t("workbench.top"), bottom: t("workbench.bottom") },
   }
-  const renderTab = useCallback((tab: TabRecord) => <AppHeaderProvider key={scope + tab.id + tab.contentId}><DocumentScope.Provider value={scope}><DocumentTitle.Provider value={name => tabs.title(scope, tab.id, name)}><DocumentAnchor.Provider value={anchor?.scope === scope && anchor.address === tab.contentId ? anchor : null}><DocumentPane scope={scope} tab={tab} /></DocumentAnchor.Provider></DocumentTitle.Provider></DocumentScope.Provider></AppHeaderProvider>, [scope, tabs, anchor])
+  const renderTab = useCallback((tab: TabRecord) => <AppHeaderProvider key={scope + tab.id + tab.contentId}>
+    <DocumentScope.Provider value={scope}>
+      <DocumentTitle.Provider value={name => tabs.title(scope, tab.id, name)}>
+        <DocumentPane scope={scope} tab={tab}
+          navigationAnchor={anchor?.scope === scope && anchor.tabId === tab.id && anchor.address === tab.contentId ? anchor : null}
+          consumeAnchor={consumeAnchor} registerReader={registerReader} />
+      </DocumentTitle.Provider>
+    </DocumentScope.Provider>
+  </AppHeaderProvider>, [scope, tabs, anchor, consumeAnchor, registerReader])
   const renderTabTitle = (tab: TabRecord) => {
     const target = targetOf(tab.contentId)
     if (target.kind === "document" && tab.title === t("workbench.files")) return <span title={tab.contentId}>{target.object.slice(0, 8)}{target.version && " · " + target.version.slice(0, 6)}</span>

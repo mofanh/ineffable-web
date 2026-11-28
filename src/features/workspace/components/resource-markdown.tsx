@@ -66,7 +66,7 @@ export function ResourceMarkdown({ object, content, compact = false }: { object:
   const origin = useMemo(() => ({ workspace_id: object.workspace_id, path: object.path }), [object.workspace_id, object.path])
   const { t } = useTranslation()
   const dock = useContext(DockActions)
-  const anchor = useContext(DocumentAnchor)
+  const followAnchor = useContext(DocumentAnchor)
   const article = useRef<HTMLElement>(null)
   const lifetime = useRef<AbortController | null>(null)
   const [error, setError] = useState("")
@@ -77,9 +77,11 @@ export function ResourceMarkdown({ object, content, compact = false }: { object:
   }, path => parsed.links.has(path) ? pixel + path.slice(2) : undefined), [parsed, t])
   const jump = useCallback((hash: string) => {
     let id: string
-    try { id = decodeURIComponent(hash.replace(/^#/, "")) } catch { return }
+    try { id = decodeURIComponent(hash.replace(/^#/, "")) } catch { return false }
     const node = [...(article.current?.querySelectorAll<HTMLElement>("[data-anchor]") ?? [])].find(el => el.dataset.anchor === id)
-    node?.scrollIntoView({ block: "start" })
+    if (!node) return false
+    node.scrollIntoView({ block: "start", behavior: "instant" })
+    return true
   }, [])
   useLayoutEffect(() => {
     const used = new Map<string, number>()
@@ -89,8 +91,8 @@ export function ResourceMarkdown({ object, content, compact = false }: { object:
       heading.dataset.anchor = count ? name + "-" + count : name
       used.set(name, count + 1)
     }
-    if (anchor?.hash) jump(anchor.hash)
-  }, [blocks, jump, anchor])
+    followAnchor?.(jump)
+  }, [blocks, jump, followAnchor])
   useEffect(() => {
     const controller = new AbortController()
     lifetime.current = controller

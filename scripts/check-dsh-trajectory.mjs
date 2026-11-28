@@ -97,7 +97,7 @@ try {
   await page.route(url => url.pathname === "/workbench/v1/workspace/stat" || url.pathname === "/gateway/v1/workspace-objects/" + image.object_id, route => {
     const versionId = new URL(route.request().url()).searchParams.get("version_id") ?? nextImage.version_id
     return route.fulfill({ json: {
-    object: { id: image.object_id, workspace_id: image.workspace_id, current_version_id: nextImage.version_id, kind: "file", name: "image.png", mime_type: "image/png" },
+    object: { id: image.object_id, workspace_id: image.workspace_id, current_version_id: nextImage.version_id, kind: "file", name: "image.png", path: "reports/image.png", mime_type: "image/png" },
     version: { id: versionId, object_id: image.object_id, version_no: versionId === nextImage.version_id ? 2 : 1, mime_type: "image/png", size_bytes: pixels.length },
     } })
   })

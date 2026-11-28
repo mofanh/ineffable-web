@@ -18,7 +18,8 @@ try {
       localStorage.setItem("ineffable.ui.language", language)
       localStorage.setItem("theme", theme)
     }, { language, theme })
-    const object = { id: "20000000-0000-4000-8000-000000000101", workspace_id: workspace, kind: "file", name: "File 99.md", path: "notes/File 99.md", mime_type: "text/markdown", current_version_id: "version" }
+    const folders = "reports/2026/team/weekly/notes"
+    const object = { id: "20000000-0000-4000-8000-000000000101", workspace_id: workspace, kind: "file", name: "File 99.md", path: folders + "/File 99.md", mime_type: "text/markdown", current_version_id: "version" }
     const version = { id: object.current_version_id, object_id: object.id, version_no: 1, size_bytes: 8, mime_type: object.mime_type }
     await page.route(url => url.pathname === "/gateway/v1/workspace-objects/" + object.id, route => route.fulfill({ json: { object: object, version } }))
     await page.route(url => url.pathname === "/gateway/v1/workspace-object-versions/" + version.id + "/content", route => route.fulfill({ json: { object: object, version, content: "ORIGINAL" } }))
@@ -28,7 +29,7 @@ try {
     const resource = page.locator('[data-slot="resource-workbench"]')
     const labels = await page.evaluate(async () => {
       const { i18n } = await import("/src/lib/i18n/i18n.ts")
-      return Object.fromEntries(["edit", "discard", "save"].map(key => [key, i18n.t(`workspace.actions.${key}`)]).concat([["resize", i18n.t("workbench.resizeResource")]]))
+      return Object.fromEntries(["edit", "discard", "save", "openFolder"].map(key => [key, i18n.t(`workspace.actions.${key}`)]))
     })
     await resource.getByRole("button", { name: labels.edit, exact: true }).click()
     const editor = resource.locator('.cm-content[contenteditable="true"]').first()
@@ -60,6 +61,21 @@ try {
       assert.ok(await identity.evaluate(node => node.isConnected && node.textContent.includes("UNSAVED_RESOURCE_TOOLBAR")), "resize preserves exact editor DOM and draft")
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1))
     }
+    const folderMenu = resource.getByRole("button", { name: labels.openFolder, exact: true })
+    await folderMenu.click()
+    for (const folder of folders.split("/")) {
+      const item = page.getByRole("menuitem", { name: folder, exact: true })
+      assert.ok(await item.isVisible(), folder + " is reachable from the clipped document path")
+    }
+    const directoryRead = page.waitForRequest(request => {
+      const url = new URL(request.url())
+      return url.pathname.endsWith("/directory") && url.searchParams.get("path") === folders
+    })
+    await page.getByRole("menuitem", { name: "notes", exact: true }).click()
+    await directoryRead
+    await resource.locator("[data-dockkit-tab]").getByText(object.name, { exact: true }).click()
+    await editor.waitFor()
+    assert.match(await editor.textContent(), /UNSAVED_RESOURCE_TOOLBAR/, "navigating the path keeps the file draft")
     await resource.getByRole("button", { name: labels.discard, exact: true }).click()
     assert.equal(await resource.getByRole("button", { name: labels.save, exact: true }).count(), 0, "discard uses existing local dirty-state owner")
     assert.equal(apiRequests(fixture.requests).filter(request => request.method !== "GET").length, 0, "presentation/resize/discard never write or stop")
@@ -67,5 +83,5 @@ try {
     assert.deepEqual(fixture.unexpected, [])
     await page.close()
   }
-  console.log("Resource toolbar: classic scrollbar, 300px pane, EN/ZH light/dark, visible save/discard/dirty state, stable editor and no implicit mutations passed")
+  console.log("Resource toolbar: 300px pane, EN/ZH light/dark, usable parent folders, stable drafts and no implicit mutations passed")
 } finally { await browser?.close(); await server.close() }
