@@ -483,7 +483,10 @@ try {
   const inputCard = page.locator('[data-slot="chat-workbench"] [data-slot="input-group"]')
   const startGrip = page.locator('[data-chat-width-handle="start"]')
   const endGrip = page.locator('[data-chat-width-handle="end"]')
-  const defaultWidth = (await readingWidth.boundingBox()).width
+  const columnWidth = (await page.locator("[data-conversation-views]").boundingBox()).width
+  const defaultWidth = Math.max(680, Math.min(columnWidth * 0.64, 880))
+  const maximumWidth = columnWidth - 176
+  assert.ok(maximumWidth > 880, "the desktop fixture can drag wider than the automatic maximum")
   const draftNode = await composer.elementHandle()
   const draftText = await composer.inputValue()
   async function dragReadingWidth(grip, distance) {
@@ -506,8 +509,11 @@ try {
       assert.ok(Math.abs(message.width - expectedWidth) < 1, `reading width ${message.width}px, expected ${expectedWidth}px`)
     }
   }
-  await dragReadingWidth(endGrip, 72)
-  await assertReadingAxis(880)
+  await assertReadingAxis(defaultWidth)
+  const widenPastLimit = Math.ceil((maximumWidth - defaultWidth) / 2) + 20
+  await dragReadingWidth(endGrip, widenPastLimit)
+  await assertReadingAxis(maximumWidth)
+  assert.equal(await endGrip.getAttribute("aria-valuemax"), String(Math.round(maximumWidth)))
   assert.ok(await draftNode.evaluate((node, value) => node.isConnected && node.value === value, draftText))
   await sessionPanel.click()
   const floatingPanel = page.locator('[data-slot="popover-content"] [data-session-panel]')
@@ -515,11 +521,14 @@ try {
   assert.equal(await page.locator("[data-session-panel-docked]").count(), 0, "widening the reading area can undock activity")
   await page.keyboard.press("Escape")
   await floatingPanel.waitFor({ state: "hidden" })
-  await dragReadingWidth(startGrip, 16)
-  await assertReadingAxis(848)
+  await dragReadingWidth(startGrip, Math.ceil((maximumWidth - 640) / 2) + 20)
+  await assertReadingAxis(640)
   await startGrip.dblclick()
   await assertReadingAxis(defaultWidth)
-  await dragReadingWidth(endGrip, 72)
+  await dragReadingWidth(endGrip, widenPastLimit)
+  await page.setViewportSize({ width: 1060, height: 914 })
+  await endGrip.waitFor({ state: "hidden" })
+  await assertReadingAxis(640)
   await page.setViewportSize({ width: 300, height: 844 })
   await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" })
   await page.waitForFunction(() => document.body.hasAttribute("data-ds-dark-theme"))
@@ -549,10 +558,10 @@ try {
   const resourcePane = page.locator('[data-slot="resource-workbench"]')
   await resourcePane.getByText("Child review is available.", { exact: true }).waitFor()
   await assertReadingAxis()
-  assert.ok((await readingWidth.boundingBox()).width < 880, "the open resource panel constrains the preferred width")
+  assert.ok((await readingWidth.boundingBox()).width < maximumWidth, "the open resource panel constrains the preferred width")
   await resourcePane.getByRole("button", { name: "Hide resource", exact: true }).click()
   await resourcePane.waitFor({ state: "hidden" })
-  await assertReadingAxis(880)
+  await assertReadingAxis(maximumWidth)
   await startGrip.press("Home")
   await page.getByRole("button", { name: "Resources", exact: true }).click()
   await resourcePane.getByText("Child review is available.", { exact: true }).waitFor()

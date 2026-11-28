@@ -3,12 +3,11 @@ import { useTranslation } from "react-i18next"
 
 const preferenceKey = "ineffable.chat.readingWidth"
 const minimumWidth = 640
-const maximumWidth = 880
 
 function readWidth() {
   try {
     const width = Number(localStorage.getItem(preferenceKey))
-    return Number.isFinite(width) && width >= minimumWidth && width <= maximumWidth ? width : null
+    return Number.isFinite(width) && width > 0 ? width : null
   } catch {
     return null
   }
@@ -17,6 +16,10 @@ function readWidth() {
 function showWidth(container: HTMLElement, width: number | null) {
   if (width === null) container.style.removeProperty("--chat-preferred-width")
   else container.style.setProperty("--chat-preferred-width", `${width}px`)
+}
+
+function readingWidth(container: HTMLElement) {
+  return parseFloat(getComputedStyle(container).getPropertyValue("--chat-reading-width"))
 }
 
 type Drag = {
@@ -52,13 +55,16 @@ export function ConversationReadingWidth({ container, active, viewport }: {
     if (!message) return
     const updateControls = () => {
       const value = String(Math.round(message.getBoundingClientRect().width))
+      const limit = getComputedStyle(container).getPropertyValue("--chat-drag-width-limit")
       for (const handle of message.querySelectorAll("[data-chat-width-handle]")) {
         handle.setAttribute("aria-valuenow", value)
+        handle.setAttribute("aria-valuemax", String(Math.round(parseFloat(limit))))
       }
     }
     const observer = new ResizeObserver(updateControls)
     updateControls()
     observer.observe(message)
+    observer.observe(container)
     return () => {
       observer.disconnect()
       const drag = dragging.current
@@ -71,8 +77,9 @@ export function ConversationReadingWidth({ container, active, viewport }: {
 
   if (!active || !container) return null
   const target = container
-  const clamp = (width: number) => Math.round(Math.min(maximumWidth, Math.max(minimumWidth, width)))
-  const commit = (width: number | null) => {
+  const commit = (requested: number | null) => {
+    showWidth(target, requested)
+    const width = requested === null ? null : readingWidth(target)
     savedWidth.current = width
     showWidth(target, width)
     try {
@@ -89,7 +96,7 @@ export function ConversationReadingWidth({ container, active, viewport }: {
     const inset = scroll ? parseFloat(getComputedStyle(scroll).paddingInlineEnd) : 0
     drag.width += travel * (inset > 0 ? 1 : 2)
     drag.applied = drag.latest
-    showWidth(target, clamp(drag.width))
+    showWidth(target, drag.width)
   }
   const endDrag = (event: PointerEvent<HTMLDivElement>, completed: boolean) => {
     const drag = dragging.current
@@ -100,7 +107,7 @@ export function ConversationReadingWidth({ container, active, viewport }: {
     if (completed && event.clientX !== drag.origin) {
       drag.latest = event.clientX
       applyDrag(drag)
-      commit(clamp(drag.width))
+      commit(drag.width)
     } else {
       showWidth(target, savedWidth.current)
     }
@@ -110,11 +117,11 @@ export function ConversationReadingWidth({ container, active, viewport }: {
     const direction = side === "end" ? 1 : -1
     return <div key={side} className="chat-width-handle" data-chat-width-handle={side}
       role="separator" tabIndex={0} aria-orientation="vertical" aria-label={t("chat.messages.resizeConversation")}
-      aria-valuemin={minimumWidth} aria-valuemax={maximumWidth} title={t("chat.messages.resizeConversation")}
+      aria-valuemin={minimumWidth} title={t("chat.messages.resizeConversation")}
       onPointerDown={event => {
         if (event.button !== 0 || dragging.current) return
         const handle = event.currentTarget
-        const width = handle.parentElement?.getBoundingClientRect().width
+        const width = readingWidth(target)
         if (!width) return
         event.preventDefault()
         handle.setPointerCapture(event.pointerId)
@@ -144,8 +151,7 @@ export function ConversationReadingWidth({ container, active, viewport }: {
           commit(null)
         } else if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
           event.preventDefault()
-          const width = event.currentTarget.parentElement?.getBoundingClientRect().width
-          if (width) commit(clamp(width + (event.key === "ArrowRight" ? 16 : -16) * direction))
+          commit(readingWidth(target) + (event.key === "ArrowRight" ? 16 : -16) * direction)
         }
       }} />
   })

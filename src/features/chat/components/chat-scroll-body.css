@@ -14,11 +14,16 @@
   initial-value: 680px;
 }
 
+@property --chat-drag-width-limit {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 640px;
+}
+
 .chat-conversation > [data-conversation-views] {
-  --chat-reading-width: min(
-    var(--chat-preferred-width, clamp(680px, 64cqw, 880px)),
-    max(680px, calc(100cqw - 176px))
-  );
+  --chat-drag-width-limit: max(640px, calc(100cqw - 176px));
+  --chat-manual-width: clamp(640px, var(--chat-preferred-width), var(--chat-drag-width-limit));
+  --chat-reading-width: var(--chat-manual-width, clamp(680px, 64cqw, 880px));
 }
 
 .conversation-secondary-view {
