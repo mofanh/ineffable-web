@@ -28,6 +28,7 @@ try {
   let usageSnapshot
   let staleUsageOnNextRead = false
   let dropNextUsageRead = false
+  let staleRunOnNextUsageRead = false
   let status="streaming",resumeMode="none",terminalMessages=0,completionScenario=false
   const conversation = () => ({id:"refresh-conversation",title:"Process lifecycle",current_run_id:"refresh-run",current_run:{
     id:"refresh-run",status,execution_epoch:1,version:status === "streaming" ? 1 : 2,lifecycle_seq:status === "streaming" ? 0 : 5,
@@ -48,6 +49,11 @@ try {
           ...usageSnapshot, as_of_seq: 0, rounds: 0, steps: 0, total_tokens: 0, cache: null, context: null,
         } : usageSnapshot
         staleUsageOnNextRead = false
+        const epoch = usageSnapshot.live_execution?.execution_epoch
+        if (epoch > 1 && !staleRunOnNextUsageRead) {
+          body.current_run = { ...body.current_run, execution_epoch: epoch, version: 2, lifecycle_seq: usageSnapshot.as_of_seq - 1 }
+        }
+        staleRunOnNextUsageRead = false
       }
     }
     if (path.endsWith("/list")) body={items:[conversation()]}
@@ -316,7 +322,11 @@ try {
     live_execution: { run_id: "refresh-run", execution_epoch: 2 },
   }
   modelMeasurement(2)
-  await stats.locator('[data-composer-stat="usage"]').filter({ hasText: /13K tok/ }).waitFor()
+  const resumedUsage = stats.locator('[data-composer-stat="usage"]').filter({ hasText: /13K tok/ })
+  await resumedUsage.waitFor()
+  staleRunOnNextUsageRead = true
+  await page.reload()
+  await resumedUsage.waitFor({ timeout: 5000 })
   assert.deepEqual(errors,[])
   console.log("real Sidebar covers retries, canonical handoff, and live statistics before run completion and after reload")
 } finally {

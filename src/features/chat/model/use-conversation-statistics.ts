@@ -22,7 +22,7 @@ function matchesExecution(statistics: ConversationUsageStatistics, run: Conversa
 const LIVE_STATISTICS_INTERVAL_MS = 1_000
 
 export function useConversationStatistics({
-  accessToken, session, conversation, view, enabled, measurementSeq, currentRun, readRun,
+  accessToken, session, conversation, view, enabled, measurementSeq, currentRun, readRun, observeRun,
 }: {
   accessToken: string | null | undefined
   session: string | null
@@ -32,6 +32,7 @@ export function useConversationStatistics({
   measurementSeq: number
   currentRun: ConversationRunSummary | null
   readRun: (conversation: string) => ConversationRunSummary | null
+  observeRun: (conversation: string, run: ConversationRunSummary) => void
 }) {
   const latest = useRef<StatisticsSnapshot | null>(null)
   const [snapshot, setSnapshot] = useState<StatisticsSnapshot | null>(null)
@@ -70,6 +71,7 @@ export function useConversationStatistics({
     let finishedSeq = 0
     let retriedSeq = 0
     let lastStarted = Number.NEGATIVE_INFINITY
+    let execution = readRun(targetConversation)
     function uncoveredSeq() {
       const target = requested.current
       if (!target || !sameConversation(target, scope)) return 0
@@ -79,7 +81,14 @@ export function useConversationStatistics({
       return target.seq > Math.max(finishedSeq, covered) ? target.seq : 0
     }
     function schedule() {
-      if (controller.signal.aborted || timer !== undefined || inFlight || uncoveredSeq() === 0) return
+      if (controller.signal.aborted || timer !== undefined || inFlight) return
+      const run = readRun(targetConversation)
+      if (execution?.id !== run?.id || execution?.execution_epoch !== run?.execution_epoch) {
+        execution = run
+        retriedSeq = 0
+        finishedSeq = 0
+      }
+      if (uncoveredSeq() === 0) return
       timer = window.setTimeout(() => { void read() }, Math.max(0, lastStarted + LIVE_STATISTICS_INTERVAL_MS - performance.now()))
     }
     async function read() {
@@ -95,9 +104,16 @@ export function useConversationStatistics({
           includeStatistics: true,
           signal: controller.signal,
         })
-        if (!controller.signal.aborted && detail.id === targetConversation) {
-          const applied = acceptStatistics(expected, detail.statistics)
-          const covered = detail.statistics?.as_of_seq
+        if (!controller.signal.aborted && detail.id === targetConversation && sameView(expected, view.current)) {
+          const data = detail.statistics
+          // History recovery can cover both the run start and its measurement.
+          const run = detail.current_run
+          if (data?.live_execution && run?.status === "streaming" && matchesExecution(data, run) &&
+              !matchesExecution(data, readRun(targetConversation))) {
+            observeRun(targetConversation, run)
+          }
+          const applied = acceptStatistics(expected, data)
+          const covered = data?.as_of_seq
           retryable = covered != null && (!applied || covered < seq)
         }
       } catch (error) {
@@ -116,11 +132,14 @@ export function useConversationStatistics({
       if (timer !== undefined) window.clearTimeout(timer)
       scheduleRef.current = null
     }
-  }, [accessToken, acceptStatistics, conversation, enabled, readRun, session, view])
+  }, [accessToken, acceptStatistics, conversation, enabled, observeRun, readRun, session, view])
 
+  const runId = currentRun?.id
+  const executionEpoch = currentRun?.execution_epoch
   useEffect(() => {
     requestStatistics(measurementSeq)
-  }, [conversation, measurementSeq, requestStatistics, session])
+    if (runId && executionEpoch != null) scheduleRef.current?.()
+  }, [conversation, executionEpoch, measurementSeq, requestStatistics, runId, session])
 
   const statistics = snapshot && sameConversation(snapshot, { session, conversation }) && matchesExecution(snapshot.data, currentRun)
     ? snapshot.data : null

@@ -148,7 +148,7 @@ import {
 } from "@/features/chat/runtime/visual-update-scheduler"
 import { mergeAssistantDeltaEvents } from "@/features/chat/runtime/assistant-event-coalescing"
 import { useAppSession } from "@/features/auth/app-session"
-import type { ConversationWorkingDirectory } from "@/lib/api/api-client"
+import type { ConversationRunSummary, ConversationWorkingDirectory } from "@/lib/api/api-client"
 import {
   approveSandboxApproval,
   clearPendingInputs,
@@ -1390,10 +1390,13 @@ export function GatewayChatSidebar({
   )
   const isPageActive = usePageActive()
   const readStatisticsRun = React.useCallback((id: string) => runtimeStoreRef.current.get(id).currentRun, [])
+  const observeStatisticsRun = React.useCallback((id: string, run: ConversationRunSummary) => {
+    runtimeStoreRef.current.dispatch(id, { type: "run-snapshot", run })
+  }, [])
   const { statistics, acceptStatistics, requestStatistics } = useConversationStatistics({
     accessToken, session: currentSessionId, conversation: currentConversationId, view: sendViewRef,
     enabled: visible && isPageActive, measurementSeq: selectedRuntime?.measurementSeq ?? 0,
-    currentRun: selectedRuntime?.currentRun ?? null, readRun: readStatisticsRun,
+    currentRun: selectedRuntime?.currentRun ?? null, readRun: readStatisticsRun, observeRun: observeStatisticsRun,
   })
   const modelAttempts = React.useMemo(() => indexModelAttempts(statistics?.recent_model_attempts), [statistics?.recent_model_attempts])
 
