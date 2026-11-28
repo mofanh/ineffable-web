@@ -1,5 +1,6 @@
 import { installIconSprite } from "@deepseek-ai/dsh-client-ui-theme/src/client/icon-sprite.ts"
 import { Context } from "@deepseek-ai/cordis"
+import { resolveSlotLabel } from "@deepseek-ai/dsh-client-ui-slots"
 import { SlotRegistry } from "@deepseek-ai/dsh-client-ui-renderer/src/client/registry.ts"
 import { createSlotRenderer } from "@deepseek-ai/dsh-client-ui-renderer/src/client/scoped-slots.tsx"
 import { apply as installResources } from "@deepseek-ai/dsh-client-resources/src/client/index.ts"
@@ -57,9 +58,26 @@ function installFrame(ctx, slots) {
   for (const [order,id] of ["environment","children","commands","mailboxes"].entries()) slots.register({name:"conversation.session.panel.section",id,order},ConversationViewSeat)
   for (const [order,id] of ["subagents","web","loop","sandbox"].entries()) slots.register({name:"plugins.item",id,order},ConversationViewSeat)
   slots.register({ name: "rightbar" }, RightbarSeat)
+  const readExtraViews = () => slots.entriesOfSlot("conversation.view").flatMap(({ options }) => {
+    const { id } = options
+    const label = resolveSlotLabel(options.label)
+    return id && label && id !== "chat" && id !== "trajectory" ? [{ id, label }] : []
+  })
+  let extraViews = readExtraViews()
+  const viewListeners = new Set()
+  const updateViews = () => {
+    extraViews = readExtraViews()
+    for (const listener of viewListeners) listener()
+  }
+  const disposeViews = slots.subscribe("conversation.view", updateViews)
+  i18n.on("languageChanged", updateViews)
   const root = slots.renderSlot("root", {})
   return {
     root, subscribe: instance.subscribe, getSnapshot: () => instance.getSnapshot().layoutInfo,
+    extraViews: {
+      getSnapshot: () => extraViews,
+      subscribe(listener) { viewListeners.add(listener); return () => viewListeners.delete(listener) },
+    },
     geometry(info) {
       const width = info.viewportWidth
       const narrow = width < SIDEBAR_AUTO_COLLAPSE
@@ -80,7 +98,12 @@ function installFrame(ctx, slots) {
       sessions = { byId: id ? { [id]: { id, title, retainedBy: { mainView: 1 } } } : {} }
       for (const listener of listeners) listener()
     },
-    dispose() { i18n.off("languageChanged", onLanguage) },
+    dispose() {
+      disposeViews()
+      viewListeners.clear()
+      i18n.off("languageChanged", updateViews)
+      i18n.off("languageChanged", onLanguage)
+    },
   }
 }
 

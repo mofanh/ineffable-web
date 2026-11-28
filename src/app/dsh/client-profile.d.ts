@@ -10,6 +10,10 @@ export interface FrameState {
 }
 export interface ProductFrame {
   root: ReactNode
+  extraViews: {
+    getSnapshot(): readonly { id: string; label: string }[]
+    subscribe(listener: () => void): () => void
+  }
   getSnapshot(): FrameState
   subscribe(listener: () => void): () => void
   geometry(state: FrameState): { width: number; open: boolean; drawer: boolean; columns: { sidebar: number; rightbar: number } }

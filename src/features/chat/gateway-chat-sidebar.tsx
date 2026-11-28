@@ -48,6 +48,9 @@ import { ChatMessageList } from "@/features/chat/components/chat-message-list"
 import { ChatScrollBody } from "@/features/chat/components/chat-scroll-body"
 import { ConversationStatisticsDock } from "@/features/chat/components/conversation-statistics"
 import { ConversationHeading, ConversationNavigation } from "@/app/dsh/conversation-header"
+import { useWorkbenchProfile } from "@/app/dsh/workbench-profile"
+import { DockActions } from "@/app/dsh/resource-actions"
+import { SessionPanel } from "@/features/chat/components/session-panel"
 import { ConversationTabs } from "@/features/chat/components/conversation-tabs"
 import {
   createEmptySubagent,
@@ -350,6 +353,13 @@ export function GatewayChatSidebar({
   isFullScreen,
 }: GatewayChatSidebarProps) {
   useTranslation()
+  const { frame } = useWorkbenchProfile()
+  const dock = React.useContext(DockActions)
+  const extraViews = React.useSyncExternalStore(frame.extraViews.subscribe, frame.extraViews.getSnapshot)
+  const [viewStack, setViewStack] = React.useState<HTMLDivElement | null>(null)
+  const recordComposerHeight = React.useCallback((height: number) => {
+    viewStack?.style.setProperty("--chat-composer-height", `${height}px`)
+  }, [viewStack])
   const { setOpen } = useSidebar()
   const {
     accessToken,
@@ -488,36 +498,37 @@ export function GatewayChatSidebar({
   )
   const canInspectRun = useRunObservationAccess(accessToken,currentConversationId)
   type TrajectoryFocus = { row: string; call?: string }
-  const [trajectoryViews, setTrajectoryViews] = React.useState(() => {
-    const selected = new Map<string, { focus?: TrajectoryFocus }>()
+  const [selectedViews, setSelectedViews] = React.useState(() => {
+    const selected = new Map<string, { view: string; focus?: TrajectoryFocus }>()
     const requested = conversationIdFromPath(window.location.pathname)
-    if (requested && new URLSearchParams(window.location.search).get("view") === "trajectory") selected.set(requested, {})
+    if (requested && new URLSearchParams(window.location.search).get("view") === "trajectory") {
+      selected.set(requested, { view: "trajectory" })
+    }
     return selected
   })
-  const trajectoryView = currentConversationId ? trajectoryViews.get(currentConversationId) : undefined
-  const trajectoryOpen = trajectoryView !== undefined
-  const openTrajectory = React.useCallback((id: string, focus?: TrajectoryFocus) => {
-    setTrajectoryViews(current => {
-      if (!focus && current.has(id)) return current
+  const selectedView = currentConversationId ? selectedViews.get(currentConversationId) : undefined
+  const extensionView = extraViews.find(view => view.id === selectedView?.view)
+  const trajectoryOpen = selectedView?.view === "trajectory"
+  const activeView = trajectoryOpen ? "trajectory" : extensionView?.id ?? "chat"
+  const readingDialogue = activeView === "chat"
+  const selectView = React.useCallback((id: string, view: string, focus?: TrajectoryFocus) => {
+    setSelectedViews(current => {
+      if (!focus && (current.get(id)?.view ?? "chat") === view) return current
       const next = new Map(current)
       next.delete(id)
-      next.set(id, { focus })
+      if (view !== "chat") next.set(id, { view, focus })
       if (next.size > 128) {
         const first = next.keys().next()
         if (!first.done) next.delete(first.value)
       }
       return next
     })
-    window.dispatchEvent(new Event("ineffable:trajectory-open"))
   }, [])
+  const openTrajectory = React.useCallback((id: string, focus?: TrajectoryFocus) => {
+    selectView(id, "trajectory", focus)
+  }, [selectView])
   const openDialogue = () => {
-    if (!currentConversationId) return
-    setTrajectoryViews(current => {
-      if (!current.has(currentConversationId)) return current
-      const next = new Map(current)
-      next.delete(currentConversationId)
-      return next
-    })
+    if (currentConversationId) selectView(currentConversationId, "chat")
   }
   const [childView,setChildView]=React.useState<{conversation:string;agent:string}|null>(null)
   React.useEffect(()=>{
@@ -538,7 +549,7 @@ export function GatewayChatSidebar({
     const jump = pendingJump.current
     if (!jump) return
     if (jump.conversation !== currentConversationId) { pendingJump.current = null; return }
-    if (trajectoryOpen || !visible) return
+    if (!readingDialogue || !visible) return
     pendingJump.current = null
     const raf = requestAnimationFrame(() => {
       const selection = getConversationSelectionIdentity()
@@ -548,7 +559,7 @@ export function GatewayChatSidebar({
       }
     })
     return () => cancelAnimationFrame(raf)
-  }, [trajectoryOpen, visible, currentConversationId, getConversationSelectionIdentity])
+  }, [readingDialogue, visible, currentConversationId, getConversationSelectionIdentity])
   const [inspectedRun, setInspectedRun] = React.useState<{ conversationId: string; runId: string } | null>(null)
   if (inspectedRun && inspectedRun.conversationId !== currentConversationId) setInspectedRun(null)
   const [agentEvolution, setAgentEvolution] = React.useState<AgentEvolutionProjection | null>(null)
@@ -1666,7 +1677,7 @@ export function GatewayChatSidebar({
 
   React.useLayoutEffect(() => {
     const viewport = scrollViewportRef.current
-    if (!viewport || trajectoryOpen || !visible) {
+    if (!viewport || !readingDialogue || !visible) {
       return
     }
 
@@ -1689,7 +1700,7 @@ export function GatewayChatSidebar({
     if (!autoStickToBottomRef.current) return
 
     scrollToBottom("auto")
-  }, [currentConversationId, renderedEntryCount, scrollToBottom, streamStatus, trajectoryOpen, visible])
+  }, [currentConversationId, renderedEntryCount, scrollToBottom, streamStatus, readingDialogue, visible])
 
   React.useLayoutEffect(() => {
     const metrics = pendingOlderLoadMetricsRef.current
@@ -2112,7 +2123,7 @@ export function GatewayChatSidebar({
   )
 
   useSidebarReadReceipt(
-    selectedConversation, hydratedTranscriptRun, visible && !trajectoryOpen && isPageActive &&
+    selectedConversation, hydratedTranscriptRun, visible && readingDialogue && isPageActive &&
       (!manuallyUnreadRun || manuallyUnreadRun !== terminalRunKey(currentConversationId ?? "", selectedConversation?.current_run)) &&
       displayedConversationId === currentConversationId && hydratedConversationId === currentConversationId,
     updateSidebar, syncLatestConversationMessagesPage,
@@ -4252,6 +4263,13 @@ export function GatewayChatSidebar({
   }
 
   const trialBinding = agentEvolution?.trial_binding
+  const agentSelection = agentEvolution?.conversation_id === currentConversationId
+    ? agentEvolution.effective_selection : undefined
+  const selectedDefinition = agentSelection?.fingerprint
+    ? agentEvolution?.definitions?.find(definition => definition.fingerprint === agentSelection.fingerprint)
+    : undefined
+  const agentLabel = selectedDefinition?.display_name || selectedDefinition?.agent_profile_id ||
+    (agentSelection?.source === "system" ? i18n.t("workbench.defaultAgent") : null)
   const trialAnswer = findEligibleTrialAnswer(renderedEntries, agentEvolution)
   const canAcceptTrial = Boolean(
     agentEvolution?.actions.some(
@@ -4314,15 +4332,14 @@ export function GatewayChatSidebar({
         navigationTarget,
       ) : null}
       {visible && <ConversationHeading target={headerTarget} conversationId={currentConversationId} title={selectedConversationTitle}
+        agentLabel={agentLabel}
+        activity={dock && <SessionPanel dockTarget={viewStack} active={readingDialogue} openResource={dock.openResource} />}
         rename={accessToken ? renameConversation : undefined} />}
       {currentConversationId &&
-        <ConversationTabs active={trajectoryOpen ? "trajectory" : "chat"} select={view => {
-          if (view === "trajectory") openTrajectory(currentConversationId)
-          else openDialogue()
-        }} />}
-      <div className="relative min-h-0 flex-1">
+        <ConversationTabs active={activeView} extras={extraViews} select={view => selectView(currentConversationId, view)} />}
+      <div ref={setViewStack} className="relative min-h-0 flex-1" data-conversation-views>
         {currentConversationId && <div id="workbench-trajectory-view" role="tabpanel" aria-labelledby="workbench-trajectory-tab"
-          hidden={!trajectoryOpen} className={trajectoryOpen ? "absolute inset-0 flex flex-col" : "hidden"}>
+          hidden={!trajectoryOpen} className={trajectoryOpen ? "conversation-secondary-view" : "hidden"}>
           {trajectoryOpen && <ConversationView id="trajectory">
             {childView?.conversation === currentConversationId && <div className="max-h-[40%] overflow-auto border-b">
               <button type="button" className="float-right m-2" aria-label={i18n.t("common.close")} onClick={() => setChildView(null)}>×</button>
@@ -4330,7 +4347,7 @@ export function GatewayChatSidebar({
             </div>}
             <React.Suspense fallback={<p role="status" className="p-5 text-sm text-muted-foreground">{i18n.t("common.loading")}</p>}>
               <ConversationTrajectory key={currentConversationId} initialLoading={isLoadingMessages && !renderedEntries.length}
-                entries={renderedEntries} focus={trajectoryView?.focus} hasOlder={hasOlderEntries} loading={isLoadingOlderEntries}
+                entries={renderedEntries} focus={selectedView?.focus} hasOlder={hasOlderEntries} loading={isLoadingOlderEntries}
                 loadOlder={() => {
                   if (!hasHiddenLoadedEntries) return loadOlderConversationMessagesPage()
                   setRenderedEntryLimit(n => n + RENDERED_ENTRY_INCREMENT)
@@ -4349,12 +4366,14 @@ export function GatewayChatSidebar({
             </React.Suspense>
           </ConversationView>}
         </div>}
-      <ConversationView id="chat"><div id="workbench-chat-view" role={currentConversationId ? "tabpanel" : undefined}
-        aria-labelledby={currentConversationId ? "workbench-chat-tab" : undefined}
-        inert={trajectoryOpen} aria-hidden={trajectoryOpen || undefined}
-        className={trajectoryOpen ? "invisible absolute inset-0 flex flex-col" : "absolute inset-0 flex flex-col"}>
-      <SidebarContent className="overflow-hidden bg-background">
+      {extensionView && <section key={extensionView.id} aria-label={extensionView.label} className="conversation-secondary-view overflow-auto">
+        <ConversationView id={extensionView.id} />
+      </section>}
+      <SidebarContent className={`absolute inset-0 flex flex-col overflow-hidden ${readingDialogue ? "bg-background" : "pointer-events-none"}`}>
         <ChatScrollBody
+          reading={readingDialogue}
+          labelled={!!currentConversationId}
+          onComposerHeight={recordComposerHeight}
           empty={renderedEntries.length === 0 && !isAwaitingVisibleResponse && !isLoadingMessages}
           scrollViewportRef={scrollViewportRef}
           onViewportScroll={handleViewportScroll}
@@ -4456,11 +4475,11 @@ export function GatewayChatSidebar({
                 }}
               />
               {currentConversationId && <ConversationStatisticsDock
-                key={`${currentConversationId}:${visible && !trajectoryOpen}`} statistics={statistics} />}
+                key={`${currentConversationId}:${visible}`} statistics={statistics} />}
             </>
           }
         >
-          <ChatMessageList
+          <ConversationView id="chat"><ChatMessageList
             key={currentConversationId ?? "draft"}
             rowWindowRef={rowWindowRef}
             onOpenConversation={selectConversationTarget}
@@ -4501,9 +4520,9 @@ export function GatewayChatSidebar({
                   }
                 : null
             }
-          />
+          /></ConversationView>
         </ChatScrollBody>
-      </SidebarContent></div></ConversationView>
+      </SidebarContent>
       </div>
 
     </div>

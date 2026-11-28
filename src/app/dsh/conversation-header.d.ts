@@ -1,4 +1,4 @@
-import type { ComponentProps } from "react"
+import type { ComponentProps, ReactNode } from "react"
 import type { DshSessionList } from "./sidebar"
 
 type Navigation = ComponentProps<typeof DshSessionList>
@@ -13,5 +13,7 @@ export function ConversationHeading(props: {
   target?: HTMLElement | null
   conversationId: string | null
   title: string
+  agentLabel?: string | null
+  activity?: ReactNode
   rename?: (id: string, title: string) => Promise<void>
 }): import("react").ReactNode

@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from "react"
-import { List, ChevronRight, Terminal } from "lucide-react"
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react"
+import { createPortal } from "react-dom"
+import { List, ChevronDown, ChevronRight, FolderIcon, Terminal } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
@@ -90,8 +91,8 @@ function Contents({
   const { t } = useTranslation()
   const [pages, setPages] = useState<Partial<Record<Group, Page>>>({})
   const [error, setError] = useState("")
-  const [expanded, setExpanded] = useState<Group | null>(null)
-  const [focus, setFocus] = useState<Row | null>(null)
+  const [expanded, setExpanded] = useState<Partial<Record<Group, Page>>>({})
+  const [focus, setFocus] = useState<{ group: "mailboxes" | "commands"; row: Row } | null>(null)
   const [busy, setBusy] = useState(false)
   const lifetime = useRef<AbortController | null>(null)
   useEffect(() => {
@@ -115,20 +116,21 @@ function Contents({
           setError(normalizeAppError(e).message)
         }
       }
-      if (!abort.signal.aborted && !expanded) timer = setTimeout(() => void refresh(), 4000)
+      if (!abort.signal.aborted) timer = setTimeout(() => void refresh(), 4000)
     }
-    if (!expanded) void refresh()
+    setBusy(false)
+    if (accessToken) void refresh()
     return () => {
       abort.abort()
       clearTimeout(timer)
     }
-  }, [accessToken, conversation, expanded])
+  }, [accessToken, conversation])
   function open(target: FileTarget) {
     openResource(target)
     close()
   }
   async function more(group: Group) {
-    const page = pages[group],
+    const page = expanded[group] ?? pages[group],
       signal = lifetime.current?.signal
     if (!page || page.next === null || !signal || busy) return
     setBusy(true)
@@ -136,8 +138,7 @@ function Contents({
       const next = await loadActivity(accessToken!, conversation, group, page.next, undefined, signal)
       if (!signal.aborted) {
         const seen = new Set(page.items.map((row) => row.id))
-        setExpanded(group)
-        setPages((prev) => ({
+        setExpanded((prev) => ({
           ...prev,
           [group]: { ...next, items: [...page.items, ...next.items.filter((row) => !seen.has(row.id))] },
         }))
@@ -148,17 +149,17 @@ function Contents({
       if (!signal.aborted) setBusy(false)
     }
   }
-  const showMailbox = async (id: string) => {
+  const showDetails = async (group: "mailboxes" | "commands", row: Row) => {
     const signal = lifetime.current?.signal
-    if (!signal || signal.aborted) return
-    if (focus?.id === id) {
+    if (!signal || signal.aborted || busy) return
+    if (focus?.group === group && focus.row.id === row.id) {
       setFocus(null)
       return
     }
     setBusy(true)
     try {
-      const response = await loadActivity(accessToken!, conversation, "mailboxes", 0, id, signal)
-      if (!signal.aborted) setFocus(response.items[0] ?? null)
+      const response = await loadActivity(accessToken!, conversation, group, 0, row.id, signal)
+      if (!signal.aborted) setFocus(response.items[0] ? { group, row: response.items[0] } : { group, row })
     } catch (cause) {
       if (!signal.aborted) setError(normalizeAppError(cause).message)
     } finally {
@@ -196,16 +197,18 @@ function Contents({
     }
   }
   return (
-    <div className="max-h-[72dvh] space-y-3 overflow-y-auto" data-session-panel>
+    <div className="session-activity-content" data-session-panel>
       {env && (
         <Contribution name="conversation.session.panel.section" id="environment">
           <section>
             <h3 className="text-xs text-muted-foreground">{t("sessionPanel.lastEnvironment")}</h3>
-            <div className="flex items-center justify-between gap-2 py-1 text-sm">
+            <div className="flex items-center gap-2 py-1 text-sm">
+              <FolderIcon className="size-4 shrink-0" aria-hidden="true" />
               <span className="min-w-0 truncate" title={env.name}>{env.name}</span>
               <Button
                 size="icon-sm"
                 variant="ghost"
+                className="ms-auto"
                 aria-label={t("sessionPanel.terminal")}
                 disabled={busy}
                 onClick={() => void start()}
@@ -217,7 +220,7 @@ function Contents({
         </Contribution>
       )}
       {(["children", "commands", "mailboxes"] as const).map((group) => {
-        const page = pages[group]
+        const page = expanded[group] ?? pages[group]
         return page?.items.length ? (
           <Contribution name="conversation.session.panel.section" key={group} id={group}>
             <section className="border-t pt-2">
@@ -225,11 +228,15 @@ function Contents({
                 {t(`sessionPanel.${group}`)}
                 <span>{page.total}</span>
               </h3>
-              {page.items.map((row) => (
-                <div key={row.id} className="flex items-center gap-1 text-sm">
+              {page.items.map((row) => {
+                const detail = focus?.group === group && focus.row.id === row.id ? focus.row : null
+                return <div key={row.id}>
+                <div className="flex items-center gap-1 text-sm">
                   <button
                     type="button"
-                    className="flex min-w-0 flex-1 items-center gap-2 rounded py-1.5 text-left hover:bg-muted"
+                    aria-expanded={group === "children" ? undefined : Boolean(detail)}
+                    className="session-activity-row"
+                    title={row.title}
                     onClick={() => {
                       if (group === "children") {
                         window.dispatchEvent(
@@ -238,13 +245,13 @@ function Contents({
                           }),
                         )
                         close()
-                      } else if (group === "mailboxes") void showMailbox(row.id)
-                      else setFocus(focus?.id === row.id ? null : row)
+                      } else void showDetails(group, row)
                     }}
                   >
                     <span
                       aria-label={row.status}
-                      className="size-2 shrink-0 rounded-full bg-current"
+                      className="session-activity-status"
+                      data-status={row.status}
                       title={row.status}
                     />
                     <span className="min-w-0 flex-1 truncate">{row.title}</span>
@@ -278,33 +285,30 @@ function Contents({
                     </Button>
                   )}
                 </div>
-              ))}
-              {focus && group === "mailboxes" && page.items.some((row) => row.id === focus.id) && (
-                <p className="whitespace-pre-wrap break-words rounded bg-muted p-2 text-sm">
-                  {focus.result || t("sessionPanel.noReport")}
-                </p>
-              )}
-              {focus && group === "commands" && page.items.some((row) => row.id === focus.id) && (
-                <div className="rounded bg-muted p-2 text-xs">
-                  {focus.status}{" "}
-                  {focus.exit_code != null && t("sessionPanel.exit", { code: focus.exit_code })}{" "}
-                  <Button
-                    size="sm"
-                    variant="link"
-                    onClick={() =>
-                      focus.environment &&
-                      open({ kind: "terminal", environment: focus.environment, session: focus.id })
-                    }
-                  >
-                    {t("sessionPanel.follow")}
-                  </Button>
+                {detail && <div className="session-activity-detail">
+                  {group === "commands" ? <>
+                    <span>{detail.status}</span>
+                    {detail.exit_code != null && <span>{t("sessionPanel.exit", { code: detail.exit_code })}</span>}
+                    {detail.result && <pre>{detail.result}</pre>}
+                    {detail.environment && <Button size="sm" variant="link" className="px-0"
+                      onClick={() => open({ kind: "terminal", environment: detail.environment!, session: detail.id })}>
+                      {t("sessionPanel.follow")}
+                    </Button>}
+                  </> : <p>{detail.result || t("sessionPanel.noReport")}</p>}
+                </div>}
                 </div>
-              )}
+              })}
               {page.next !== null && (
-                <Button size="sm" variant="ghost" disabled={busy} onClick={() => void more(group)}>
+                <Button size="sm" variant="ghost" className="session-activity-fold" disabled={busy} onClick={() => void more(group)}>
+                  <ChevronDown aria-hidden="true" />
                   {t("sessionPanel.more", { count: Math.max(0, page.total - page.items.length) })}
                 </Button>
               )}
+              {expanded[group] && <Button size="sm" variant="ghost" className="session-activity-fold" disabled={busy}
+                onClick={() => {
+                  setExpanded(current => ({ ...current, [group]: undefined }))
+                  if (focus?.group === group) setFocus(null)
+                }}><ChevronDown className="rotate-180" aria-hidden="true" />{t("sessionPanel.collapse")}</Button>}
             </section>
           </Contribution>
         ) : null
@@ -323,40 +327,69 @@ function Contents({
     </div>
   )
 }
-export function SessionPanel({ openResource }: { openResource(target: FileTarget): void }) {
+export function SessionPanel({ openResource, active, dockTarget }: {
+  openResource(target: FileTarget): void
+  active: boolean
+  dockTarget: HTMLElement | null
+}) {
   const { currentConversationId } = useConversationSession()
-  const [owner, setOwner] = useState<string | null>(null)
   const { t } = useTranslation()
+  const [requested, setRequested] = useState(false)
+  const [docked, setDocked] = useState(false)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const panel = useRef<HTMLElement>(null)
+  const panelId = useId()
+  const open = requested && active && !!currentConversationId
+  if (requested && !active) setRequested(false)
+  const close = () => setRequested(false)
+
+  useLayoutEffect(() => {
+    if (!dockTarget) return
+    const measure = () => {
+      const width = dockTarget.clientWidth
+      const reading = Math.min(880, Math.max(680, width * 0.64))
+      const scroll = dockTarget.querySelector<HTMLElement>("[data-chat-scroll-region]")
+      const gutter = scroll ? scroll.offsetWidth - scroll.clientWidth : 0
+      dockTarget.style.setProperty("--chat-scrollbar-width", `${gutter}px`)
+      setDocked(width - gutter - reading >= 380)
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(dockTarget)
+    return () => observer.disconnect()
+  }, [dockTarget])
+
   useEffect(() => {
-    const close = () => setOwner(null)
-    window.addEventListener("ineffable:trajectory-open", close)
-    return () => window.removeEventListener("ineffable:trajectory-open", close)
-  }, [])
+    if (!open || !docked) return
+    const dismiss = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || !panel.current?.contains(document.activeElement)) return
+      event.preventDefault()
+      setRequested(false)
+      trigger.current?.focus({ preventScroll: true })
+    }
+    document.addEventListener("keydown", dismiss)
+    return () => document.removeEventListener("keydown", dismiss)
+  }, [open, docked])
+
+  const button = <Button ref={trigger} type="button" variant="ghost" size="icon-sm"
+    disabled={!active || !currentConversationId}
+    aria-label={t("sessionPanel.title")} title={t("sessionPanel.title")}
+    aria-expanded={docked ? open : undefined} aria-controls={docked && open ? panelId : undefined}
+    onClick={docked ? () => setRequested(value => !value) : undefined} className="conversation-header-action"
+  ><List aria-hidden="true" /></Button>
+  const contents = currentConversationId && <Contents key={currentConversationId} conversation={currentConversationId}
+    openResource={openResource} close={close} />
+  if (docked && dockTarget) return <>
+    {button}
+    {open && createPortal(<aside ref={panel} id={panelId} aria-label={t("sessionPanel.title")}
+      className="session-activity-dock" data-session-panel-docked>{contents}</aside>, dockTarget)}
+  </>
   return (
-    <Popover
-      open={!!currentConversationId && owner === currentConversationId}
-      onOpenChange={(v) => setOwner(v ? currentConversationId : null)}
-    >
-      <PopoverTrigger asChild>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          disabled={!currentConversationId}
-          aria-label={t("sessionPanel.title")}
-          className="conversation-header-action"
-        >
-          <List />
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent align="end" className="w-[min(20rem,calc(100dvw-1rem))]">
-        {currentConversationId && (
-          <Contents
-            key={currentConversationId}
-            conversation={currentConversationId}
-            openResource={openResource}
-            close={() => setOwner(null)}
-          />
-        )}
+    <Popover open={open} onOpenChange={setRequested}>
+      <PopoverTrigger asChild>{button}</PopoverTrigger>
+      <PopoverContent align="end" sideOffset={12} collisionPadding={8} aria-label={t("sessionPanel.title")}
+        className="w-[min(280px,calc(100dvw-16px))] rounded-xl p-0">
+        {contents}
       </PopoverContent>
     </Popover>
   )

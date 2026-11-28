@@ -8,14 +8,16 @@ import "./chat-scroll-body.css"
 
 /** One scroll seat for the transcript and composer. Reading/following and history
  * remain commands of the existing conversation owner, not a second scroll model. */
-export function ChatScrollBody({ children, composer, empty, scrollViewportRef,
+export function ChatScrollBody({ children, composer, empty, reading, labelled, scrollViewportRef,
   onViewportScroll, onViewportScrollIntent, hasOlderEntries, isLoadingOlderEntries,
   olderEntriesError, onLoadOlderConversationMessagesPage, showScrollToBottom,
-  onScrollToBottomClick, onStreamingContentProgress,
+  onScrollToBottomClick, onStreamingContentProgress, onComposerHeight,
 }: {
   children: React.ReactNode
   composer: React.ReactNode
   empty: boolean
+  reading: boolean
+  labelled: boolean
   scrollViewportRef: React.RefObject<HTMLDivElement | null>
   onViewportScroll: () => boolean | void
   onViewportScrollIntent: (direction: ChatScrollDirection) => void
@@ -26,6 +28,7 @@ export function ChatScrollBody({ children, composer, empty, scrollViewportRef,
   showScrollToBottom: boolean
   onScrollToBottomClick: () => void
   onStreamingContentProgress: () => void
+  onComposerHeight: (height: number) => void
 }) {
   const { t } = useTranslation()
   const boundaryRef = useChatScrollBoundary(scrollViewportRef, onViewportScrollIntent)
@@ -33,20 +36,29 @@ export function ChatScrollBody({ children, composer, empty, scrollViewportRef,
   React.useLayoutEffect(() => {
     const seat = seatRef.current
     if (!seat) return
-    const observer = new ResizeObserver(onStreamingContentProgress)
+    const resized = () => {
+      onComposerHeight(seat.offsetHeight)
+      if (reading) onStreamingContentProgress()
+    }
+    resized()
+    const observer = new ResizeObserver(resized)
     observer.observe(seat)
     return () => observer.disconnect()
-  }, [onStreamingContentProgress])
-  return <div ref={boundaryRef} data-chat-scroll-region data-empty={empty} className="chat-scroll-body"
+  }, [onComposerHeight, onStreamingContentProgress, reading])
+  return <div ref={boundaryRef} data-chat-scroll-region data-empty={empty && reading}
+    data-reading={reading} className="chat-scroll-body"
     onScroll={event => {
+      if (!reading) return
       const following = onViewportScroll() === true
       if (!following && hasOlderEntries && !isLoadingOlderEntries && !olderEntriesError && event.currentTarget.scrollTop < 96) {
         onLoadOlderConversationMessagesPage()
       }
     }}>
-    <div data-chat-reading-message className="chat-reading-message">{children}</div>
+    <div data-chat-reading-message className="chat-reading-message" id="workbench-chat-view"
+      role={labelled ? "tabpanel" : undefined} aria-labelledby={labelled ? "workbench-chat-tab" : undefined}
+      inert={!reading} aria-hidden={!reading || undefined}>{children}</div>
     <div ref={seatRef} data-chat-composer-seat className="chat-composer-seat">
-      {showScrollToBottom && <div className="chat-scroll-latest">
+      {reading && showScrollToBottom && <div className="chat-scroll-latest">
         <Tooltip><TooltipTrigger asChild><Button type="button" size="icon-lg" variant="outline"
           aria-label={t("chat.messages.latest")} onClick={onScrollToBottomClick}
           className="pointer-events-auto rounded-full bg-background text-muted-foreground shadow-sm hover:text-foreground">

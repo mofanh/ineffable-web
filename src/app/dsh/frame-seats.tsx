@@ -26,9 +26,9 @@ export function RightbarSeat({ width, viewportWidth, canShow }: { width: number;
 type RenderConversationView = (name: string, id: string, content: ReactNode) => ReactNode
 const ViewOutlet = createContext<RenderConversationView | null>(null)
 export function ConversationViewSeat({ content }: { content: ReactNode }) { return content }
-export function ConversationView({ id, children }: { id: "chat" | "trajectory"; children: ReactNode }) {
+export function ConversationView({ id, children }: { id: string; children?: ReactNode }) {
   const render = useContext(ViewOutlet)
-  return render ? render("conversation.view", id, children) : children
+  return render ? render("conversation.view", id, children ?? null) : children
 }
 
 export function Contribution({name,id,children}: {name: "conversation.session.panel.section" | "plugins.item"; id:string; children:ReactNode}) {
