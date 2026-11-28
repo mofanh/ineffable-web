@@ -176,7 +176,7 @@ try {
     const capability = page.getByRole("button", { name: /^Capability exposure:/ })
     const model = page.getByRole("button", { name: /^Choose a model:/, includeHidden: true })
     const sessionActions = page.getByRole("button", { name: "Conversation actions", exact: true })
-    const attachments = page.getByRole("button", { name: "Add images", exact: true })
+    const attachments = page.getByRole("button", { name: "Add attachments", exact: true })
     const temporaryLayers = page.locator('[data-slot="popover-content"], [role="menu"]')
     await input.fill("KEEP_CENTRAL_DRAFT")
     const originalInput = await input.elementHandle()

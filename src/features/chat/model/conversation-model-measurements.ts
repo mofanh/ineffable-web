@@ -1,7 +1,10 @@
 import type { ConversationModelAttempt } from "@/lib/api/api-client"
-import type { AssistantEntry } from "../gateway-chat-types"
+import { chatEntryIdentity, type AssistantEntry, type ChatEntry } from "../gateway-chat-types"
+import { isAgentReportInput } from "./agent-report-turns"
 
-export type ModelAttemptsByStep = ReadonlyMap<string, readonly ConversationModelAttempt[]>
+export type ModelAttemptGroup = readonly ConversationModelAttempt[]
+export type ModelAttemptsByStep = ReadonlyMap<string, ModelAttemptGroup>
+export type ModelAttemptsByAnchor = ReadonlyMap<string, readonly ModelAttemptGroup[]>
 
 export function modelStepKey(run: string, epoch: number, turn: number) {
   return JSON.stringify([run, epoch, turn])
@@ -16,6 +19,7 @@ export function indexModelAttempts(attempts?: readonly ConversationModelAttempt[
     if (step) step.push(attempt)
     else steps.set(key, [attempt])
   }
+  for (const step of steps.values()) step.sort((a, b) => a.attempt - b.attempt)
   return steps
 }
 
@@ -24,7 +28,7 @@ export function assistantStepKey(entry: AssistantEntry) {
   return entry.runId && identity ? modelStepKey(entry.runId, identity.execution_epoch, identity.turn) : null
 }
 
-export function modelRetryGroups(entry: AssistantEntry, steps: ModelAttemptsByStep) {
+function stepsForAssistant(entry: AssistantEntry) {
   const keys = new Set<string>()
   for (const section of entry.reportTurn ?? [entry]) {
     if (section.role !== "assistant") continue
@@ -33,8 +37,53 @@ export function modelRetryGroups(entry: AssistantEntry, steps: ModelAttemptsBySt
       if (key) keys.add(key)
     }
   }
-  return [...keys].flatMap(key => {
+  return keys
+}
+
+export function modelRetryGroups(entry: AssistantEntry, steps: ModelAttemptsByStep) {
+  return [...stepsForAssistant(entry)].flatMap(key => {
     const attempts = steps.get(key)
     return attempts?.some(attempt => attempt.attempt > 1) ? [attempts] : []
   })
+}
+
+/** A failed request can be settled without adding an assistant message.
+ * Attach its display step to the last visible run row or the original input. */
+export function unrepresentedModelAttempts(entries: readonly ChatEntry[], steps: ModelAttemptsByStep): ModelAttemptsByAnchor {
+  const represented = new Set<string>()
+  const runRows = new Map<string, string>()
+  const inputs = new Set<string>()
+  const byAnchor = new Map<string, ModelAttemptGroup[]>()
+  if (!steps.size) return byAnchor
+  for (const entry of entries) {
+    const row = chatEntryIdentity(entry)
+    if (entry.role === "assistant") {
+      for (const key of stepsForAssistant(entry)) represented.add(key)
+      for (const section of entry.reportTurn ?? [entry]) {
+        if (section.role === "assistant" && section.runId) runRows.set(section.runId, row)
+      }
+    } else if (entry.role === "user" && !isAgentReportInput(entry) && Number.isSafeInteger(entry.timelineSeq)) {
+      inputs.add(row)
+    }
+  }
+  for (const [step, attempts] of steps) {
+    const last = attempts[attempts.length - 1]
+    if (!last || represented.has(step) || last.run_epoch !== last.epoch ||
+      (last.run_status !== "failed" && last.run_status !== "cancelled") || last.status === "completed") continue
+    const trigger = last.trigger_message_id && `message:${last.trigger_message_id}`
+    const anchor = runRows.get(last.run_id) ?? (trigger && inputs.has(trigger) ? trigger : null)
+    if (!anchor) continue
+    const groups = byAnchor.get(anchor)
+    if (groups) groups.push(attempts)
+    else byAnchor.set(anchor, [attempts])
+  }
+  return byAnchor
+}
+
+export function modelAttemptsDuration(attempts: ModelAttemptGroup) {
+  const last = attempts[attempts.length - 1]
+  return last?.metrics?.elapsed_ms ??
+    (last && attempts.length === last.attempt && attempts.every(attempt => attempt.latency_ms != null)
+      ? attempts.reduce((sum, attempt) => sum + (attempt.latency_ms ?? 0), 0)
+      : null)
 }

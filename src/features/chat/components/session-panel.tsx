@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 import { List, ChevronDown, ChevronRight, FolderIcon, Terminal } from "lucide-react"
 import { useTranslation } from "react-i18next"
@@ -32,6 +32,8 @@ type Page = {
   environment: { id: string; name: string; status: string } | null
 }
 type Group = "children" | "commands" | "mailboxes"
+const activityGroups: readonly Group[] = ["children", "commands", "mailboxes"]
+const firstPageSize = 5
 export function loadActivity(
   token: string,
   conversation: string,
@@ -39,10 +41,26 @@ export function loadActivity(
   offset = 0,
   focus?: string,
   signal?: AbortSignal,
+  limit = firstPageSize,
 ) {
-  const query = new URLSearchParams({ conversation_id: conversation, group, offset: String(offset) })
+  const query = new URLSearchParams({ conversation_id: conversation, group, offset: String(offset), limit: String(limit) })
   if (focus) query.set("focus", focus)
   return requestApiJson<Page>("/gateway/v1/conversations/activity?" + query, { accessToken: token, signal })
+}
+
+async function loadActivityPrefix(token: string, conversation: string, group: Group, length: number, signal: AbortSignal) {
+  const first = await loadActivity(token, conversation, group, 0, undefined, signal, Math.min(length, 100))
+  if (first.next === null || first.next >= length) return first
+  const rows = new Map(first.items.map(row => [row.id, row]))
+  let next: number | null = first.next
+  let total = first.total
+  while (next !== null && next < length) {
+    const page = await loadActivity(token, conversation, group, next, undefined, signal, Math.min(length - next, 100))
+    for (const row of page.items) rows.set(row.id, row)
+    total = page.total
+    next = page.next !== null && page.next > next ? page.next : null
+  }
+  return { ...first, items: [...rows.values()], next, total }
 }
 export function ChildDocument({ conversation, agent }: { conversation: string; agent: string }) {
   const { accessToken } = useAuthSession()
@@ -92,29 +110,46 @@ function Contents({
   const { t } = useTranslation()
   const [pages, setPages] = useState<Partial<Record<Group, Page>>>({})
   const [error, setError] = useState("")
-  const [expanded, setExpanded] = useState<Partial<Record<Group, Page>>>({})
   const [focus, setFocus] = useState<{ group: "mailboxes" | "commands"; row: Row } | null>(null)
   const [busy, setBusy] = useState(false)
   const lifetime = useRef<AbortController | null>(null)
+  const visibleLimits = useRef<Record<Group, number>>({ children: firstPageSize, commands: firstPageSize, mailboxes: firstPageSize })
+  const pageRevisions = useRef<Record<Group, number>>({ children: 0, commands: 0, mailboxes: 0 })
+  const refreshFocus = useEffectEvent(async (signal: AbortSignal) => {
+    if (!focus || !accessToken) return
+    const { group, row } = focus
+    const response = await loadActivity(accessToken, conversation, group, 0, row.id, signal).catch(() => null)
+    if (signal.aborted) return
+    const next = response?.items[0]
+    setFocus(current => current?.group === group && current.row.id === row.id
+      ? next ? { group, row: next } : null
+      : current)
+  })
   useEffect(() => {
     const abort = new AbortController()
     lifetime.current = abort
     let timer: ReturnType<typeof setTimeout>
     async function refresh() {
+      const revisions = { ...pageRevisions.current }
       try {
-        const [children, commands, mailboxes] = await Promise.all([
-          loadActivity(accessToken!, conversation, "children", 0, undefined, abort.signal),
-          loadActivity(accessToken!, conversation, "commands", 0, undefined, abort.signal),
-          loadActivity(accessToken!, conversation, "mailboxes", 0, undefined, abort.signal),
-        ])
+        const fresh = await Promise.all(activityGroups.map(async group => ({
+          group,
+          page: await loadActivityPrefix(accessToken!, conversation, group, visibleLimits.current[group], abort.signal),
+        })))
         if (!abort.signal.aborted) {
-          setPages({ children, commands, mailboxes })
+          setPages(current => {
+            const result = { ...current }
+            for (const { group, page } of fresh) {
+              if (revisions[group] === pageRevisions.current[group]) result[group] = page
+            }
+            return result
+          })
           setError("")
+          await refreshFocus(abort.signal)
         }
       } catch (e) {
         if (!abort.signal.aborted) {
           setPages({})
-          setExpanded({})
           setFocus(null)
           setError(normalizeAppError(e).message)
         }
@@ -133,24 +168,32 @@ function Contents({
     close()
   }
   async function more(group: Group) {
-    const page = expanded[group] ?? pages[group],
+    const page = pages[group],
       signal = lifetime.current?.signal
     if (!page || page.next === null || !signal || busy) return
+    const requested = ++pageRevisions.current[group]
+    const limit = visibleLimits.current[group] + firstPageSize
     setBusy(true)
     try {
-      const next = await loadActivity(accessToken!, conversation, group, page.next, undefined, signal)
-      if (!signal.aborted) {
-        const seen = new Set(page.items.map((row) => row.id))
-        setExpanded((prev) => ({
-          ...prev,
-          [group]: { ...next, items: [...page.items, ...next.items.filter((row) => !seen.has(row.id))] },
-        }))
+      const next = await loadActivityPrefix(accessToken!, conversation, group, limit, signal)
+      if (!signal.aborted && requested === pageRevisions.current[group]) {
+        visibleLimits.current[group] = limit
+        pageRevisions.current[group]++
+        setPages(previous => ({ ...previous, [group]: next }))
       }
     } catch (e) {
       if (!signal.aborted) setError(normalizeAppError(e).message)
     } finally {
       if (!signal.aborted) setBusy(false)
     }
+  }
+  function collapse(group: Group, page: Page) {
+    visibleLimits.current[group] = firstPageSize
+    pageRevisions.current[group]++
+    setPages(previous => ({ ...previous, [group]: {
+      ...page, items: page.items.slice(0, firstPageSize), next: page.total > firstPageSize ? firstPageSize : null,
+    } }))
+    if (focus?.group === group && !page.items.slice(0, firstPageSize).some(row => row.id === focus.row.id)) setFocus(null)
   }
   const showDetails = async (group: "mailboxes" | "commands", row: Row) => {
     const signal = lifetime.current?.signal
@@ -162,7 +205,7 @@ function Contents({
     setBusy(true)
     try {
       const response = await loadActivity(accessToken!, conversation, group, 0, row.id, signal)
-      if (!signal.aborted) setFocus(response.items[0] ? { group, row: response.items[0] } : { group, row })
+      if (!signal.aborted) setFocus(response.items[0] ? { group, row: response.items[0] } : null)
     } catch (cause) {
       if (!signal.aborted) setError(normalizeAppError(cause).message)
     } finally {
@@ -222,8 +265,8 @@ function Contents({
           </section>
         </Contribution>
       )}
-      {(["children", "commands", "mailboxes"] as const).map((group) => {
-        const page = expanded[group] ?? pages[group]
+      {activityGroups.map((group) => {
+        const page = pages[group]
         return page?.items.length ? (
           <Contribution name="conversation.session.panel.section" key={group} id={group}>
             <section className="border-t pt-2">
@@ -299,11 +342,8 @@ function Contents({
                   {t("sessionPanel.more", { count: Math.max(0, page.total - page.items.length) })}
                 </Button>
               )}
-              {expanded[group] && <Button size="sm" variant="ghost" className="session-activity-fold" disabled={busy}
-                onClick={() => {
-                  setExpanded(current => ({ ...current, [group]: undefined }))
-                  if (focus?.group === group) setFocus(null)
-                }}><ChevronDown className="rotate-180" aria-hidden="true" />{t("sessionPanel.collapse")}</Button>}
+              {page.items.length > firstPageSize && <Button size="sm" variant="ghost" className="session-activity-fold" disabled={busy}
+                onClick={() => collapse(group, page)}><ChevronDown className="rotate-180" aria-hidden="true" />{t("sessionPanel.collapse")}</Button>}
             </section>
           </Contribution>
         ) : null

@@ -158,11 +158,20 @@ try {
   const emit = (event, content) => { for (const stream of streams) stream.write(`data: ${JSON.stringify({ type: "event", event: { event, seq: ++seq, run_id: "real-run", stream: "chat", content, scope: "main", metadata: { conversation_id: "first", conversation_run_id: "real-run", execution_epoch: 1, run_version: 1, transcript_segment: { id: "real-run:1:1", turn: 1, execution_epoch: 1 } } } })}\n\n`) }
   emit("run.started", null); emit("model.text.delta", "REAL_EXECUTION_RESULT")
   await page.getByText("REAL_EXECUTION_RESULT", { exact: true }).waitFor()
+  await composer.fill("/stop")
+  const stopCommand = page.getByRole("option", { name: /\/stop Stop the current run/ })
+  await stopCommand.waitFor()
+  assert.equal(await stopCommand.getAttribute("aria-disabled"), "false")
   messages = [{ id: "result", conversation_id: "first", run_id: "real-run", role: "assistant", message_type: "text", message_seq: 1, content: "REAL_EXECUTION_RESULT", metadata_json: {}, created_at: "2026-10-25T00:00:00Z" }]
   consuming = false
   run = { ...run, status: "completed", version: 2, lifecycle_seq: seq + 1, is_live: false, is_streaming: false }; revision++
   emit("run.completed", null)
   await page.getByRole("button", { name: "Stop", exact: true }).waitFor({ state: "hidden" })
+  await stopCommand.getByText("Unavailable now").waitFor()
+  assert.equal(await stopCommand.getAttribute("aria-disabled"), "true")
+  await composer.press("Enter")
+  await composer.evaluate(node => node.form.requestSubmit())
+  assert.equal(await composer.inputValue(), "/stop", "a command that lost eligibility retains its input")
   assert.equal(sends.length, 1, "observing and resuming never resends the original input")
   assert.deepEqual(errors, [])
   console.log("durable admission, NULL-run Stop/resume, stale queue GET and canonical SSE handoff checks passed")

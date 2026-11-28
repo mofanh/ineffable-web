@@ -8,7 +8,7 @@ import "./chat-scroll-body.css"
 
 /** One scroll seat for the transcript and composer. Reading/following and history
  * remain commands of the existing conversation owner, not a second scroll model. */
-export function ChatScrollBody({ children, composer, empty, reading, labelled, scrollViewportRef,
+export function ChatScrollBody({ children, composer, empty, reading = true, labelled = false, scrollViewportRef,
   onViewportScroll, onViewportScrollIntent, hasOlderEntries, isLoadingOlderEntries,
   olderEntriesError, onLoadOlderConversationMessagesPage, showScrollToBottom,
   onScrollToBottomClick, onStreamingContentProgress, onComposerHeight,
@@ -16,8 +16,8 @@ export function ChatScrollBody({ children, composer, empty, reading, labelled, s
   children: React.ReactNode
   composer: React.ReactNode
   empty: boolean
-  reading: boolean
-  labelled: boolean
+  reading?: boolean
+  labelled?: boolean
   scrollViewportRef: React.RefObject<HTMLDivElement | null>
   onViewportScroll: () => boolean | void
   onViewportScrollIntent: (direction: ChatScrollDirection) => void
@@ -28,7 +28,7 @@ export function ChatScrollBody({ children, composer, empty, reading, labelled, s
   showScrollToBottom: boolean
   onScrollToBottomClick: () => void
   onStreamingContentProgress: () => void
-  onComposerHeight: (height: number) => void
+  onComposerHeight?: (height: number) => void
 }) {
   const { t } = useTranslation()
   const boundaryRef = useChatScrollBoundary(scrollViewportRef, onViewportScrollIntent)
@@ -37,7 +37,7 @@ export function ChatScrollBody({ children, composer, empty, reading, labelled, s
     const seat = seatRef.current
     if (!seat) return
     const resized = () => {
-      onComposerHeight(seat.offsetHeight)
+      onComposerHeight?.(seat.offsetHeight)
       if (reading) onStreamingContentProgress()
     }
     resized()

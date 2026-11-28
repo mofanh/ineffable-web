@@ -171,6 +171,8 @@
 }
 .chat-composer-commands > button > code { min-width: 7em; }
 .chat-composer-commands > button > span { color: var(--muted-foreground); }
+.chat-composer-commands > button[aria-disabled="true"] { cursor: default; }
+.chat-composer-commands > button > small { color: var(--muted-foreground); margin-inline-start: auto; }
 
 .conversation-statistics {
   display: flex;

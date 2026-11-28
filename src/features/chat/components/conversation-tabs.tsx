@@ -5,9 +5,9 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuCheckboxItem, DropdownMe
 
 const views = ["chat", "trajectory"] as const
 
-export function ConversationTabs({ active, extras, select }: {
+export function ConversationTabs({ active, extras = [], select }: {
   active: string
-  extras: readonly { id: string; label: string }[]
+  extras?: readonly { id: string; label: string }[]
   select(view: string): void
 }) {
   const { t } = useTranslation()

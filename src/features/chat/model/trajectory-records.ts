@@ -4,7 +4,7 @@ import type { ImageReference } from "@/lib/image-reference"
 import { chatEntryIdentity, type AssistantEntry, type ChatEntry } from "../gateway-chat-types"
 import type { ToolCallView } from "../chat-pane-state"
 import { opensConversationTurn } from "./conversation-turns"
-import { assistantStepKey, type ModelAttemptsByStep } from "./conversation-model-measurements"
+import { assistantStepKey, modelAttemptsDuration, modelStepKey, type ModelAttemptsByAnchor, type ModelAttemptsByStep } from "./conversation-model-measurements"
 
 type SourceBlock = { type: string; content: string; callId?: string; toolName?: string; attachment?: { id: string; name: string; mimeType: string; width: number; height: number; bytes: number; image: ImageReference } }
 type RecordState = "complete" | "running" | "error" | "waiting" | "cancelled" | "not_started"
@@ -57,7 +57,8 @@ function assistantBlocks(entry: AssistantEntry, recordId: string, section: Assis
   return { blocks, calls }
 }
 
-export function trajectoryTurns(entries: ChatEntry[], stepLabel: (step: number) => string, statusLabel: (status: string) => string, attempts?: ModelAttemptsByStep): TraceTurn[] {
+export function trajectoryTurns(entries: ChatEntry[], stepLabel: (step: number) => string, statusLabel: (status: string) => string,
+  attempts?: ModelAttemptsByStep, unrepresented?: ModelAttemptsByAnchor): TraceTurn[] {
   const turns: TraceTurn[] = []
   let exchange: TraceTurn | undefined
   const timedRuns = new Set<string>()
@@ -67,6 +68,21 @@ export function trajectoryTurns(entries: ChatEntry[], stepLabel: (step: number) 
     index: ++index, recordId: id, row, kind, text: "", previewMarkdown: content, inputDetail: content,
     sourceBlocks: [{ type: "text", content }, ...images(refs)], timeSeconds: null,
   })
+  const appendUnrepresented = (target: TraceTurn, row: string) => {
+    for (const group of unrepresented?.get(row) ?? []) {
+      const last = group[group.length - 1]
+      if (!last || last.turn == null) continue
+      const state = last.status === "cancelled" ? "cancelled" : "error"
+      const duration = modelAttemptsDuration(group)
+      const label = statusLabel(last.status)
+      target.groups.push({ title: stepLabel(last.turn), cells: [{
+        index: ++index, recordId: JSON.stringify(["model", last.request_id]), row, kind: "message",
+        text: label, status: { state, label }, isError: state === "error",
+        timeSeconds: duration == null ? null : duration / 1000,
+        modelStep: modelStepKey(last.run_id, last.epoch, last.turn),
+      }] })
+    }
+  }
   for (const entry of entries) {
     if (needsReportSource(entry)) continue
     const row = chatEntryIdentity(entry)
@@ -83,6 +99,7 @@ export function trajectoryTurns(entries: ChatEntry[], stepLabel: (step: number) 
       cell.opensTurn = starts
       cell.sourceSeq = entry.timelineSeq ?? undefined
       exchange.groups.push({ title: report?.name ?? "", cells: [cell] })
+      appendUnrepresented(exchange, row)
       continue
     }
     const sections = entry.reportTurn ?? [entry]
@@ -138,6 +155,7 @@ export function trajectoryTurns(entries: ChatEntry[], stepLabel: (step: number) 
         exchange.groups.push({ title: segment.segmentIdentity ? stepLabel(segment.segmentIdentity.turn) : "", cells })
       }
     }
+    appendUnrepresented(exchange, row)
   }
   return turns
 }

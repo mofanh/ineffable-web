@@ -415,10 +415,11 @@ try {
   assert.notEqual(await tool.first().getAttribute("data-error"), "true", "a settled unstarted call is not a failed tool")
   const agent = "f0000000-0000-4000-8000-000000000005"
   const command = "f0000000-0000-4000-8000-000000000006"
+  let commandVisible = true
   await page.route("**/gateway/v1/conversations/activity?*", route => {
     const params = new URL(route.request().url()).searchParams
     const child = params.get("group") === "children"
-    const background = params.get("group") === "commands"
+    const background = commandVisible && params.get("group") === "commands"
     return route.fulfill({ json: {
       items: child ? [{ id: agent, run_id: run, title: "Review source notes", status: "completed", started_at: date, updated_at: date, result: "Child review is available." }] :
         background ? [{ id: command, run_id: run, title: "Read preview service status", status: "exited", started_at: date, updated_at: "2026-11-24T06:10:02Z",
@@ -442,6 +443,9 @@ try {
   await commandRow.press("Enter")
   await page.getByText("Preview service is ready.", { exact: true }).waitFor()
   await page.getByText("Exit code 0", { exact: true }).waitFor()
+  commandVisible = false
+  await page.getByText("Preview service is ready.", { exact: true }).waitFor({ state: "hidden", timeout: 10_000 })
+  await commandRow.waitFor({ state: "hidden" })
   await sessionPanel.click()
   await page.locator("[data-session-panel-docked]").waitFor({ state: "hidden" })
   await page.setViewportSize({ width: 300, height: 844 })
@@ -498,6 +502,29 @@ try {
   await stats.getByRole("button", { name: "Conversation usage 25.4K tok", exact: true }).click()
   await usageDetails.getByText("A hit rate requires a positive reported input count.", { exact: true }).waitFor()
   assert.equal(await usageDetails.getByText("0", { exact: true }).count(), 2)
+  const trigger = "f0000000-0000-4000-8000-000000000077"
+  const failingInput = { ...row(1, "user", "input", "Try the unavailable model"),
+    id: trigger, timeline_unit_id: "message:" + trigger }
+  messages.splice(0, messages.length, failingInput)
+  statistics.recent_model_attempts = [1, 2].map(attempt => ({
+    run_id: run, run_epoch: 2, run_status: "failed", trigger_message_id: trigger,
+    epoch: 2, turn: 1, request_id: run + ":2:model:1", attempt, status: "failed",
+    latency_ms: 600, metrics: null, output_tokens: null, error_code: "model_upstream_unavailable",
+  }))
+  statistics.recent_model_attempts.unshift({ ...statistics.recent_model_attempts[0], epoch: 1, request_id: run + ":1:model:1" })
+  await page.setViewportSize({ width: 1512, height: 914 })
+  await page.reload()
+  const anchored = page.locator("[data-model-attempt-anchor]")
+  await anchored.getByText("Run failed", { exact: true }).waitFor()
+  assert.equal(await anchored.count(), 1, "only the accepted run epoch appears at the authenticated input anchor")
+  await anchored.locator("summary").click()
+  await anchored.getByText("Attempt 2", { exact: true }).waitFor()
+  assert.equal(await page.locator('[data-chat-entry-role="assistant"]').count(), 0)
+  await trajectoryTab.click()
+  await ledger.locator('tr[data-kind="message"]').click()
+  const failedStep = ledger.locator("[data-model-attempts]")
+  await failedStep.locator("summary").click()
+  await failedStep.getByText("Attempt 2", { exact: true }).waitFor()
   assert.deepEqual(observedWrites, [])
   assert.deepEqual(fixture.errors, [])
   console.log("DSH trajectory, reading position, exact versions, session statistics, and the mobile session panel passed.")

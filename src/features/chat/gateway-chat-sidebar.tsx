@@ -48,7 +48,7 @@ import { ChatMessageList } from "@/features/chat/components/chat-message-list"
 import { ChatScrollBody } from "@/features/chat/components/chat-scroll-body"
 import { ConversationStatisticsDock } from "@/features/chat/components/conversation-statistics"
 import { ConversationTurnRail } from "@/features/chat/components/conversation-turn-rail"
-import { indexModelAttempts } from "@/features/chat/model/conversation-model-measurements"
+import { indexModelAttempts, unrepresentedModelAttempts } from "@/features/chat/model/conversation-model-measurements"
 import { ConversationHeading, ConversationNavigation } from "@/app/dsh/conversation-header"
 import { useConversationViews } from "@/app/dsh/workbench-profile"
 import { DockActions } from "@/app/dsh/resource-actions"
@@ -1619,6 +1619,9 @@ export function GatewayChatSidebar({
   const renderedEntries = React.useMemo(
     () => displayTurns.slice(Math.max(0, displayTurns.length - renderedEntryLimit)),
     [renderedEntryLimit, displayTurns]
+  )
+  const unrepresentedAttempts = React.useMemo(
+    () => unrepresentedModelAttempts(renderedEntries, modelAttempts), [renderedEntries, modelAttempts]
   )
   const currentPlanTool = React.useMemo(
     () => latestPlanTool(conversationEntries),
@@ -4363,6 +4366,7 @@ export function GatewayChatSidebar({
             <React.Suspense fallback={<p role="status" className="p-5 text-sm text-muted-foreground">{i18n.t("common.loading")}</p>}>
               <ConversationTrajectory key={currentConversationId} initialLoading={isLoadingMessages && !renderedEntries.length}
                 attempts={modelAttempts}
+                unrepresented={unrepresentedAttempts}
                 entries={renderedEntries} focus={selectedView?.focus} hasOlder={hasOlderEntries} loading={isLoadingOlderEntries}
                 loadOlder={() => {
                   if (!hasHiddenLoadedEntries) return loadOlderConversationMessagesPage()
@@ -4514,6 +4518,7 @@ export function GatewayChatSidebar({
             entries={renderedEntries}
             runUsage={statistics?.recent_runs}
             modelAttempts={modelAttempts}
+            unrepresentedAttempts={unrepresentedAttempts}
             modelDisplayNames={modelDisplayNames}
             sandboxDisplayNames={sandboxDisplayNames}
             hasOlderEntries={hasOlderEntries}

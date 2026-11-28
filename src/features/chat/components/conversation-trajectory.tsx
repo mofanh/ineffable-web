@@ -10,7 +10,7 @@ import { useApiResource } from "@/lib/app/use-api-resource"
 import { createEmptyAgentPane } from "../chat-pane-state"
 import { RunObservationContent } from "./run-observation-panel"
 import { ModelAttempts } from "./model-attempts"
-import type { ModelAttemptsByStep } from "../model/conversation-model-measurements"
+import type { ModelAttemptsByAnchor, ModelAttemptsByStep } from "../model/conversation-model-measurements"
 
 const emptyPane = createEmptyAgentPane()
 function FrozenSettings({token, conversation, run}:{token:string; conversation:string; run:string}) {
@@ -27,12 +27,13 @@ type Props = {
   accessToken: string | null; conversation: string | null; selectedRun?: string; inspect: boolean
   focus?: { row: string; call?: string }; selectRun(run?: string): void; returnTo(key: string): void
   attempts: ModelAttemptsByStep
+  unrepresented: ModelAttemptsByAnchor
 }
 
-export function ConversationTrajectory({ entries, hasOlder, loadOlder, loading, initialLoading, accessToken, conversation, selectedRun, focus, selectRun, inspect, returnTo, attempts }: Props) {
+export function ConversationTrajectory({ entries, hasOlder, loadOlder, loading, initialLoading, accessToken, conversation, selectedRun, focus, selectRun, inspect, returnTo, attempts, unrepresented }: Props) {
   const { t, i18n } = useTranslation()
   const [selection, setSelection] = useState<TraceRecord | null>(null)
-  const turns = useMemo(() => trajectoryTurns(entries, n => t("workbench.trajectoryStep", { n }), status => t(`trajectory.statuses.${status}`, { defaultValue: status }), attempts), [entries, t, attempts])
+  const turns = useMemo(() => trajectoryTurns(entries, n => t("workbench.trajectoryStep", { n }), status => t(`trajectory.statuses.${status}`, { defaultValue: status }), attempts, unrepresented), [entries, t, attempts, unrepresented])
   const rows = useMemo(() => new Map(entries.map(entry => [chatEntryIdentity(entry), entry])), [entries])
   const selected = selection && rows.get(selection.row)
   const assistant = selected?.role === "assistant" ? selected : null

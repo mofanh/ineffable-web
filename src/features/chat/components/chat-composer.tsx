@@ -198,17 +198,21 @@ export function ChatComposer({
   const editable = !isSubmittingInput && !inputDisabledReason
   const canInsertReference = editable && !!accessToken && (workspaces.length > 0 || conversations.length > 0)
   const commandList = React.useId()
-  const [commandIndex, setCommandIndex] = React.useState(0)
-  const slash = menuScope === draftScope && editable && !imageCount && !draft.references.length
-    ? draft.text.match(/^\/([a-z-]*)$/iu)?.[1]?.toLowerCase()
-    : undefined
+  const [selectedCommandId, setSelectedCommandId] = React.useState<string | null>(null)
+  const slash = draft.text.match(/^\/([a-z-]*)$/iu)?.[1]?.toLowerCase()
+  const canRunCommands = editable && !imageCount && !draft.references.length
   const commands = slash == null ? [] : [
-    ...(canInsertReference ? [{ id: "files", run: () => openReferenceMenu("", 0, 0) }] : []),
-    ...(onOpenTrajectory ? [{ id: "trace", run: onOpenTrajectory }] : []),
-    ...(canStop ? [{ id: "stop", run: onStop }] : []),
-    ...(canResumePreInputQueue && pendingQueueAction === "idle" ? [{ id: "resume", run: onResumePreInputQueue }] : []),
-  ].filter(command => command.id.startsWith(slash))
-  const activeCommand = commands.length ? commandIndex % commands.length : 0
+    { id: "files", run: canInsertReference ? () => openReferenceMenu("", 0, 0) : undefined },
+    { id: "trace", run: onOpenTrajectory },
+    { id: "stop", run: canStop ? onStop : undefined },
+    { id: "resume", run: canResumePreInputQueue && pendingQueueAction === "idle" ? onResumePreInputQueue : undefined },
+  ].filter(command => command.id.startsWith(slash)).map(command =>
+    canRunCommands ? command : { ...command, run: undefined })
+  const isCommand = commands.length > 0
+  const showCommands = isCommand && menuScope === draftScope && editable
+  const activeCommand = selectedCommandId === null
+    ? commands.length === 1 ? commands[0] : undefined
+    : commands.find(command => command.id === selectedCommandId)
   const modelPickerOptions = React.useMemo<ComposerSingleSelectOption[]>(
     () =>
       [...modelOptions.map((option) => ({
@@ -275,7 +279,7 @@ export function ChatComposer({
   function updateText(value: string, position: number) {
     onComposerChange(joinFileReferences(value, draft.references))
     setCursor(position)
-    setCommandIndex(0)
+    setSelectedCommandId(null)
     setMenuScope(fileMentionAt(value, position) || /^\/[a-z-]*$/iu.test(value) ? draftScope : null)
   }
   function focusComposer(position: number) {
@@ -293,6 +297,7 @@ export function ChatComposer({
     focusComposer(position)
   }
   function runCommand(command: (typeof commands)[number]) {
+    if (!showCommands || !command.run) return
     updateText("", 0)
     command.run()
   }
@@ -330,16 +335,18 @@ export function ChatComposer({
       // Loading/empty menus must never accidentally submit on selection keys.
       if (event.key === "Enter" || event.key === "Tab") { event.preventDefault(); return }
     }
-    if (commands.length) {
+    if (isCommand) {
       if (event.key === "Escape") { event.preventDefault(); setMenuScope(null); return }
-      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      if (showCommands && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
         event.preventDefault()
-        setCommandIndex((activeCommand + (event.key === "ArrowDown" ? 1 : commands.length - 1)) % commands.length)
+        const index = activeCommand ? commands.indexOf(activeCommand) : event.key === "ArrowDown" ? -1 : 0
+        const next = (index + (event.key === "ArrowDown" ? 1 : commands.length - 1)) % commands.length
+        setSelectedCommandId(commands[next].id)
         return
       }
-      if (event.key === "Enter" && !event.shiftKey && !event.metaKey && !event.ctrlKey) {
+      if (event.key === "Enter" && !event.shiftKey) {
         event.preventDefault()
-        runCommand(commands[activeCommand])
+        if (!event.metaKey && !event.ctrlKey && activeCommand) runCommand(activeCommand)
         return
       }
     }
@@ -476,7 +483,7 @@ export function ChatComposer({
         className="space-y-1.5"
         onSubmit={(event) => {
           event.preventDefault()
-          if (!inputDisabledReason) onSend()
+          if (!isCommand && !inputDisabledReason) onSend()
         }}
       >
         {imageCount > 0 && modelOptions.some(model => model.id === selectedModelProfileId && !model.supportsVision && model.supportsAuxiliaryVision) ? <Notice>{t("images.auxiliaryHint")}</Notice> : null}
@@ -489,10 +496,12 @@ export function ChatComposer({
           addReferences([], draft.text.slice(0, trigger.start) + link + draft.text.slice(trigger.end), trigger.start + link.length)
         }} />}
         {showFileMenu && referenceSource === "files" && <WorkspaceFileMenu key={scope} ref={menuRef} accessToken={accessToken!} workspaces={workspaces} currentWorkspaceId={currentWorkspaceId} query={trigger?.query ?? ""} onSelect={selectReference} />}
-        {commands.length > 0 && <div id={commandList} role="listbox" aria-label={t("chat.composer.commands")} className="chat-composer-commands">
-          {commands.map((command, index) => <button key={command.id} type="button" role="option" id={`${commandList}-${index}`}
-            aria-selected={index === activeCommand} onMouseDown={event => event.preventDefault()} onClick={() => runCommand(command)}>
+        {showCommands && <div id={commandList} role="listbox" aria-label={t("chat.composer.commands")} className="chat-composer-commands">
+          {commands.map(command => <button key={command.id} type="button" role="option" id={`${commandList}-${command.id}`}
+            aria-selected={command === activeCommand} aria-disabled={!command.run}
+            onMouseDown={event => event.preventDefault()} onClick={() => runCommand(command)}>
             <code>/{command.id}</code><span>{t(`chat.composer.command.${command.id}`)}</span>
+            {!command.run && <small>{t("chat.composer.commandUnavailable")}</small>}
           </button>)}
         </div>}
 
@@ -503,8 +512,8 @@ export function ChatComposer({
             key={`${accessToken}:${inputIdentity ?? fileReferenceScope}:${currentWorkspaceId}`}
             ref={textareaRef}
             aria-label={t("chat.composer.messageLabel")}
-            aria-controls={commands.length ? commandList : undefined}
-            aria-activedescendant={commands.length ? `${commandList}-${activeCommand}` : undefined}
+            aria-controls={showCommands ? commandList : undefined}
+            aria-activedescendant={showCommands && activeCommand ? `${commandList}-${activeCommand.id}` : undefined}
             placeholder={t("chat.composer.placeholder")}
             rows={1}
             value={draft.text}
@@ -600,7 +609,7 @@ export function ChatComposer({
                   className="chat-composer-send rounded-full"
                   data-queueing={isSending || undefined}
                   data-submitting={isSubmittingInput || undefined}
-                  disabled={Boolean(inputDisabledReason) || (!composer.trim() && imageCount === 0) || !imagesReady || isSubmittingInput || (imageCount > 0 && !modelOptions.some((model) => model.id === selectedModelProfileId && (model.supportsVision || model.supportsAuxiliaryVision)))}
+                  disabled={isCommand || Boolean(inputDisabledReason) || (!composer.trim() && imageCount === 0) || !imagesReady || isSubmittingInput || (imageCount > 0 && !modelOptions.some((model) => model.id === selectedModelProfileId && (model.supportsVision || model.supportsAuxiliaryVision)))}
                   title={
                     isSubmittingInput
                       ? t("chat.composer.submitting")

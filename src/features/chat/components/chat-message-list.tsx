@@ -50,7 +50,8 @@ import { cn } from "@/lib/utils"
 import type { ConversationTokenReading } from "@/lib/api/api-client"
 import { RunUsageReading } from "./conversation-statistics"
 import { formatConversationDuration } from "../model/conversation-duration"
-import { modelRetryGroups, type ModelAttemptsByStep } from "../model/conversation-model-measurements"
+import { modelRetryGroups, type ModelAttemptGroup, type ModelAttemptsByStep, type ModelAttemptsByAnchor } from "../model/conversation-model-measurements"
+import { ModelAttempts } from "./model-attempts"
 
 const EMPTY_DISPLAY_NAMES: Record<string, string> = {}
 
@@ -106,6 +107,7 @@ type ChatMessageListProps = {
   entries: ChatEntry[]
   runUsage?: Readonly<Record<string, ConversationTokenReading>>
   modelAttempts?: ModelAttemptsByStep
+  unrepresentedAttempts?: ModelAttemptsByAnchor
   modelDisplayNames?: Record<string, string>
   sandboxDisplayNames?: Record<string, string>
   hasOlderEntries: boolean
@@ -218,6 +220,7 @@ export const ChatMessageList = React.memo(function ChatMessageList({
   entries,
   runUsage,
   modelAttempts,
+  unrepresentedAttempts,
   modelDisplayNames = EMPTY_DISPLAY_NAMES,
   sandboxDisplayNames = EMPTY_DISPLAY_NAMES,
   hasOlderEntries,
@@ -343,6 +346,7 @@ export const ChatMessageList = React.memo(function ChatMessageList({
             usage={entry.role === "assistant" && entry.runId && runRows.get(entry.runId) === entryKey(entry) &&
               canAutoCollapseAssistantProcess(entry) ? runUsage?.[entry.runId] : undefined}
             modelAttempts={modelAttempts}
+            missingAttempts={unrepresentedAttempts?.get(entryKey(entry))}
             trialVerdict={trialVerdict} compactingRunId={compactingRunId} accessToken={accessToken}
             onImageReference={onImageReference} modelDisplayNames={modelDisplayNames} sandboxDisplayNames={sandboxDisplayNames}
             onOpenConversation={onOpenConversation} onInspectRun={onInspectRun} onApproveApproval={onApproveApproval}
@@ -357,7 +361,7 @@ export const ChatMessageList = React.memo(function ChatMessageList({
 
 const estimateEntry = (entry: ChatEntry) => entry.role === "assistant" ? 320 : 88
 const ChatMessageRow = React.memo(function ChatMessageRow({
-  entry, isLast, lastInRun, latestAnswer, usage, modelAttempts, trialVerdict, compactingRunId, accessToken, onImageReference,
+  entry, isLast, lastInRun, latestAnswer, usage, modelAttempts, missingAttempts, trialVerdict, compactingRunId, accessToken, onImageReference,
   modelDisplayNames = EMPTY_DISPLAY_NAMES, sandboxDisplayNames = EMPTY_DISPLAY_NAMES, onOpenConversation, onInspectRun,
   onApproveApproval, onRejectApproval, activeHumanRunId, activeHumanNeedId, activeHumanNeedKind,
   onSubmitUserInput, prefersReducedMotion,
@@ -366,9 +370,11 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
   "onApproveApproval" | "onRejectApproval" | "activeHumanRunId" | "activeHumanNeedId" | "activeHumanNeedKind" | "onSubmitUserInput"> & {
     entry: ChatEntry; isLast: boolean; lastInRun: boolean; latestAnswer: boolean; prefersReducedMotion: boolean; usage?: ConversationTokenReading
     modelAttempts?: ModelAttemptsByStep
+    missingAttempts?: readonly ModelAttemptGroup[]
   }) {
   const { t } = useTranslation()
-  const retries = React.useMemo(() => entry.role === "assistant" && modelAttempts ? modelRetryGroups(entry, modelAttempts) : undefined, [entry, modelAttempts])
+  const retries = React.useMemo(() => entry.role === "assistant" && modelAttempts
+    ? [...modelRetryGroups(entry, modelAttempts), ...(missingAttempts ?? [])] : undefined, [entry, modelAttempts, missingAttempts])
           const showStreamingTail =
             entry.role === "assistant" &&
             entry.status === "streaming" &&
@@ -400,9 +406,9 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
                 key={entryKey(entry)}
                 data-chat-row-key={entryKey(entry)}
                 data-chat-entry-role="user"
-                className="flex justify-end"
+                className="flex flex-col"
               >
-                <div className="flex min-w-0 max-w-[82%] flex-col items-end">
+                <div className="flex min-w-0 max-w-[82%] flex-col items-end self-end">
                   {entry.inputProgress?.task_source ? <span className="mb-1 text-xs text-muted-foreground">{t("chat.header.taskInstruction")}</span> : null}
                   <div data-input-waiting={isWaitingGuidedInput(entry) || undefined}
                     className={cn("flex min-w-0 max-w-full flex-col items-end gap-2 transition-opacity", isWaitingGuidedInput(entry) && "opacity-50")}>
@@ -434,6 +440,13 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
                       onClick={() => { void copyTextToClipboard(entry.content) }}><CopyIcon aria-hidden="true" className="size-3.5" /></Button>}
                   </div>
                 </div>
+                {missingAttempts?.map(attempts => {
+                  const attempt = attempts[attempts.length - 1]
+                  return <div key={attempt.request_id} className="mt-3" data-model-attempt-anchor>
+                    <div className="chat-turn-summary" data-chat-turn-state={attempt.run_status}>{t(`chat.turnState.${attempt.run_status}`)}</div>
+                    <ModelAttempts attempts={attempts} />
+                  </div>
+                })}
               </div>
             )
           }

@@ -158,6 +158,9 @@ export type ConversationInputEstimate = {
 
 export type ConversationModelAttempt = {
   run_id: string
+  trigger_message_id?: string | null
+  run_epoch?: number
+  run_status?: string
   epoch: number
   turn: number | null
   request_id: string
@@ -171,7 +174,7 @@ export type ConversationModelAttempt = {
     started_at_ms: number
     elapsed_ms: number
     first_token_ms: number | null
-    input_estimate: ConversationInputEstimate
+    input_estimate?: ConversationInputEstimate
   } | null
 }
 
