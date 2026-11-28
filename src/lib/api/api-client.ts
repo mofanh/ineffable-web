@@ -141,10 +141,47 @@ export type ConversationWorkingDirectory = {
   created_at: string
 }
 
+export type ConversationCacheReading = {
+  read_tokens: number | null
+  input_tokens: number | null
+  partial: boolean
+  write_tokens?: number
+  write_input_tokens?: number
+  uncached_tokens?: number
+}
+
+export type ConversationInputEstimate = {
+  system_tokens: number
+  tool_tokens: number
+  message_tokens: number
+}
+
+export type ConversationModelAttempt = {
+  run_id: string
+  epoch: number
+  turn: number | null
+  request_id: string
+  attempt: number
+  status: "completed" | "failed" | "cancelled"
+  latency_ms: number | null
+  output_tokens: number | null
+  error_code: string | null
+  metrics: {
+    turn: number
+    started_at_ms: number
+    elapsed_ms: number
+    first_token_ms: number | null
+    input_estimate: ConversationInputEstimate
+  } | null
+}
+
 export type ConversationTokenReading = {
   total_tokens: number
   estimated: boolean
   partial: boolean
+  input_tokens?: number
+  output_tokens?: number
+  cache?: ConversationCacheReading | null
 }
 
 export type ConversationUsageStatistics = ConversationTokenReading & {
@@ -153,9 +190,13 @@ export type ConversationUsageStatistics = ConversationTokenReading & {
   input_tokens: number
   output_tokens: number
   average_output_tokens_per_second: number | null
-  cache?: { read_tokens: number; input_tokens: number; partial: boolean } | null
-  context: { input_tokens: number; window_tokens: number | null } | null
+  model_time_ms?: number | null
+  tool_time_ms?: number | null
+  average_first_token_ms?: number | null
+  average_generation_tokens_per_second?: number | null
+  context: { input_tokens: number; window_tokens: number | null; input_estimate?: ConversationInputEstimate } | null
   recent_runs: Record<string, ConversationTokenReading>
+  recent_model_attempts?: ConversationModelAttempt[]
 }
 
 export type Conversation = {

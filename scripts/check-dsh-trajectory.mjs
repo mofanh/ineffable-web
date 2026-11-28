@@ -31,12 +31,17 @@ try {
   })
   await page.route(url => url.hostname === previewHost, route => route.fulfill({ contentType: "text/html", body: "<h1>Home preview</h1>" }))
   const date = "2026-11-24T06:10:00Z"
-  const usage = { total_tokens: 25_400, estimated: false, partial: false }
+  const usage = { total_tokens: 25_400, input_tokens: 25_000, output_tokens: 400, estimated: false, partial: false,
+    cache: { read_tokens: 19_800, input_tokens: 25_000, write_tokens: 250, write_input_tokens: 25_000, uncached_tokens: 4_950, partial: false },
+  }
   const conversation = { id, title: "Review the workspace report", updated_at: date }
   const statistics = {
     ...usage, rounds: 1, steps: 3, input_tokens: 25_000, output_tokens: 400,
-    average_output_tokens_per_second: 119, context: { input_tokens: 24_000, window_tokens: 240_000 },
-    cache: { read_tokens: 19_800, input_tokens: 25_000, partial: true },
+    average_output_tokens_per_second: 119, average_generation_tokens_per_second: 146,
+    model_time_ms: 163_000, tool_time_ms: 21_700, average_first_token_ms: 4_400,
+    context: { input_tokens: 24_000, window_tokens: 240_000,
+      input_estimate: { system_tokens: 1_600, tool_tokens: 3_200, message_tokens: 12_000 } },
+    cache: { ...usage.cache, partial: true },
     recent_runs: { [run]: usage },
   }
   const other = { id: "a0000000-0000-4000-8000-000000000002", title: "Independent review", updated_at: date }
@@ -141,27 +146,49 @@ try {
     await page.locator("[data-chat-turn-summary]").filter({ hasText: /^Completed$/ }).waitFor()
     await chosen.click()
     await page.getByText("The report contains 17 lines.", { exact: true }).first().waitFor()
-    await stats.getByRole("button", { name: /Execution statistics.*119 tok\/s/ }).waitFor({ timeout: 5000 })
+    await stats.getByRole("button", { name: /Session statistics.*146 tok\/s/ }).waitFor({ timeout: 5000 })
     await composer.fill("Keep this draft")
   } finally {
     releaseOldStatistics()
   }
+  const activityButton = stats.getByRole("button", { name: /Session statistics.*146 tok\/s/ })
+  await activityButton.press("Enter")
+  const activityDetails = page.getByRole("dialog", { name: "Session statistics", exact: true })
+  await activityDetails.getByText("Average time to first token (TTFT)", { exact: true }).waitFor()
+  await activityDetails.getByText("21.7 sec", { exact: true }).waitFor()
+  await activityDetails.getByText("146 tok/s", { exact: true }).waitFor()
+  await activityDetails.getByText("Runs 1 · steps 3", { exact: true }).waitFor()
+  await activityDetails.evaluate(node => Promise.all(node.getAnimations().map(animation => animation.finished.catch(() => {}))))
+  const triggerBox = await activityButton.boundingBox()
+  const detailBox = await activityDetails.boundingBox()
+  assert.ok(Math.abs(triggerBox.x - detailBox.x) <= 1 &&
+    Math.abs(triggerBox.y - detailBox.y - detailBox.height - 8) <= 1 && detailBox.width >= 299,
+  "activity details anchor above the button and align their left edges")
   await stats.getByRole("button", { name: /Conversation usage.*25\.4K tok.*Cache hit 79\.2%/ }).click()
+  await activityDetails.waitFor({ state: "hidden" })
   const usageDetails = page.getByRole("dialog", { name: "Conversation usage", exact: true })
-  await usageDetails.getByText("25,400", { exact: true }).waitFor()
+  await usageDetails.getByText("25,400 tok", { exact: true }).waitFor()
   await usageDetails.getByText("19,800", { exact: true }).waitFor()
+  await usageDetails.getByText("250", { exact: true }).waitFor()
   await usageDetails.getByText("The hit rate covers requests with cache reporting.", { exact: true }).waitFor()
   await page.keyboard.press("Escape")
   await usageDetails.waitFor({ state: "hidden" })
   await stats.getByRole("button", { name: "Context occupancy 10%", exact: true }).click()
   const contextDetails = page.getByRole("dialog", { name: "Context occupancy", exact: true })
   await contextDetails.getByText("240,000", { exact: true }).waitFor()
+  await contextDetails.getByText("System prompt", { exact: true }).waitFor()
+  assert.equal(await contextDetails.locator(".conversation-context-bar span").count(), 3)
   await page.keyboard.press("Escape")
   await contextDetails.waitFor({ state: "hidden" })
   assert.deepEqual(await page.evaluate(() => window.deniedConversationReads), [], "an abandoned read cannot revoke the current resource scope")
   assert.equal(await composer.inputValue(), "Keep this draft", "an abandoned read cannot discard the new draft")
   await page.locator('[data-chat-turn-summary]').filter({ hasText: /Completed in 4/ }).waitFor()
   assert.equal(await page.locator('[data-answer-run-usage]').count(), 1, "a completed run has one usage reading")
+  await page.locator("[data-answer-run-usage]").click()
+  const runUsage = page.getByRole("dialog", { name: "Run token usage", exact: true })
+  await runUsage.getByText("4,950", { exact: true }).waitFor()
+  await page.keyboard.press("Escape")
+  await runUsage.waitFor({ state: "hidden" })
   assert.equal(await page.locator('[data-chat-entry-role="user"] time').getAttribute("datetime"), date)
   await page.getByRole("button", { name: "Copy message", exact: true }).click()
   assert.equal(await page.evaluate(() => window.copiedMessage), "Compare the two reports.")

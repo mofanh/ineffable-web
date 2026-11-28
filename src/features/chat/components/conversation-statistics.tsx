@@ -1,112 +1,169 @@
-import { memo, type CSSProperties, type ReactNode } from "react"
+import { memo, useState, type CSSProperties, type ReactNode } from "react"
 import { CircleDashedIcon, DatabaseIcon, GaugeIcon } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
-import type { ConversationTokenReading, ConversationUsageStatistics } from "@/lib/api/api-client"
+import type { ConversationCacheReading, ConversationTokenReading, ConversationUsageStatistics } from "@/lib/api/api-client"
+import { formatConversationDuration } from "../model/conversation-duration"
 
-function tokens(value: number, locale: string, compact = false) {
-  if (!compact || value < 1_000) return value.toLocaleString(locale)
-  const scale = value < 1_000_000 ? 1_000 : 1_000_000
-  const count = (value / scale).toLocaleString(locale, { maximumFractionDigits: 1 })
-  return count + (scale === 1_000 ? "K" : "M")
+type MetricId = "activity" | "usage" | "context"
+
+function count(value: number | null | undefined): value is number {
+  return value != null && Number.isSafeInteger(value) && value >= 0
 }
 
-function cachePercent(read: number, input: number, locale: string | undefined) {
+function tokens(value: number, locale?: string, compact = false) {
+  if (!compact || value < 1_000) return value.toLocaleString(locale)
+  const scale = value < 1_000_000 ? 1_000 : 1_000_000
+  return (value / scale).toLocaleString(locale, { maximumFractionDigits: 1 }) + (scale === 1_000 ? "K" : "M")
+}
+
+function cachePercent(cache: ConversationCacheReading | null | undefined, locale?: string) {
+  const read = cache?.read_tokens
+  const input = cache?.input_tokens
+  if (!count(read) || !count(input) || input <= 0 || read > input) return null
   const format = new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 1 })
   const ratio = read / input
-  if (read > 0 && ratio < 0.001) return `<${format.format(0.001)}`
-  if (read < input && ratio > 0.999) return `>${format.format(0.999)}`
+  if (read > 0 && ratio < 0.001) return "<" + format.format(0.001)
+  if (read < input && ratio > 0.999) return ">" + format.format(0.999)
   return format.format(ratio)
 }
 
-function Metric({ id, icon, label, title, children }: {
-  id: string; icon: ReactNode; label: string; title: string; children: ReactNode
+function Detail({ label, value }: { label: ReactNode; value: ReactNode }) {
+  if (value == null) return null
+  return <><dt>{label}</dt><dd>{value}</dd></>
+}
+
+function Metric({ id, icon, label, title, value, active, select, children }: {
+  id: MetricId | "run"
+  icon: ReactNode
+  label: string
+  title: string
+  value?: string
+  active?: MetricId | null
+  select?: (id: MetricId, open: boolean) => void
+  children: ReactNode
 }) {
-  return <Popover>
+  return <Popover
+    open={id === "run" ? undefined : active === id}
+    onOpenChange={id === "run" || !select ? undefined : open => select(id, open)}>
     <PopoverTrigger asChild>
-      <button type="button" data-composer-stat={id} className="conversation-statistic" title={title} aria-label={`${title} ${label}`}>
+      <button type="button" data-composer-stat={id === "run" ? undefined : id}
+        data-answer-run-usage={id === "run" || undefined}
+        className="conversation-statistic" title={label} aria-label={title + " " + label}>
         {icon}
         <span>{label}</span>
       </button>
     </PopoverTrigger>
-    <PopoverContent side="top" sideOffset={8} aria-label={title}
-      className="w-60 max-w-[calc(100vw-2rem)] p-3 text-xs">
-      <h3 className="mb-2 font-medium">{title}</h3>
+    <PopoverContent side="top" align="start" sideOffset={8} collisionPadding={12} aria-label={title}
+      className="conversation-stat-dialog" data-stat-detail={id}>
+      <header className="conversation-stat-heading">
+        <h3>{icon}{title}</h3>
+        {value && <span>{value}</span>}
+      </header>
       {children}
     </PopoverContent>
   </Popover>
 }
 
+function UsageDetails({ reading, hit }: { reading: ConversationTokenReading; hit: string | null }) {
+  const { t, i18n } = useTranslation()
+  const cache = reading.cache
+  const exact = (value?: number | null) => count(value) ? tokens(value, i18n.resolvedLanguage) : null
+  const writePartial = count(cache?.write_input_tokens) && count(reading.input_tokens) &&
+    cache.write_input_tokens < reading.input_tokens
+  return <>
+    <dl className="conversation-stat-details">
+      <Detail label={t("chat.statistics.cacheRate")} value={hit} />
+      <Detail label={t("chat.statistics.input")} value={exact(reading.input_tokens)} />
+      <Detail label={t("chat.statistics.uncached")} value={exact(cache?.uncached_tokens)} />
+      <Detail label={t("chat.statistics.cacheRead")} value={exact(cache?.read_tokens)} />
+      <Detail label={t("chat.statistics.cacheWrite")} value={exact(cache?.write_tokens)} />
+      <Detail label={t("chat.statistics.output")} value={exact(reading.output_tokens)} />
+      {cache?.partial && <Detail label={t("chat.statistics.cacheSampleInput")} value={exact(cache.input_tokens)} />}
+    </dl>
+    {!count(cache?.read_tokens) && <p>{t("chat.statistics.cacheUnavailable")}</p>}
+    {cache?.input_tokens === 0 && <p>{t("chat.statistics.cacheZeroInput")}</p>}
+    {hit !== null && cache?.partial && <p>{t("chat.statistics.cachePartial")}</p>}
+    {writePartial && <p>{t("chat.statistics.cacheWritePartial")}</p>}
+    {reading.estimated && <p>{t("chat.statistics.estimated")}</p>}
+    {reading.partial && <p>{t("chat.statistics.partial")}</p>}
+  </>
+}
+
+const contextParts = [
+  { key: "system_tokens", label: "chat.statistics.contextSystem", color: "system" },
+  { key: "tool_tokens", label: "chat.statistics.contextTools", color: "tools" },
+  { key: "message_tokens", label: "chat.statistics.contextMessages", color: "messages" },
+] as const
+
 export const ConversationStatisticsDock = memo(function ConversationStatisticsDock({ statistics }: {
   statistics: ConversationUsageStatistics | null
 }) {
   const { t, i18n } = useTranslation()
+  const [active, setActive] = useState<MetricId | null>(null)
   if (!statistics || statistics.steps <= 0) return <div className="conversation-statistics" aria-hidden="true" />
 
   const locale = i18n.resolvedLanguage
-  const rate = statistics.average_output_tokens_per_second
-  const speed = typeof rate === "number" && Number.isFinite(rate) && rate >= 0
-    ? t("chat.statistics.speed", { count: Math.round(rate) }) : null
+  const rate = statistics.average_generation_tokens_per_second
+  const legacyRate = statistics.average_output_tokens_per_second
+  const speed = (value: number | null | undefined) => value != null && Number.isFinite(value) && value >= 0
+    ? t("chat.statistics.speed", { count: Math.round(value) }) : null
+  const generationSpeed = speed(rate)
+  const requestSpeed = generationSpeed === null ? speed(legacyRate) : null
+  const readingSpeed = generationSpeed ?? requestSpeed
   const counts = t("chat.statistics.counts", { rounds: statistics.rounds, steps: statistics.steps })
-  const reportedCache = statistics.cache
-  const cache = reportedCache && Number.isSafeInteger(reportedCache.read_tokens) &&
-      Number.isSafeInteger(reportedCache.input_tokens) &&
-      reportedCache.read_tokens >= 0 && reportedCache.read_tokens <= reportedCache.input_tokens
-    ? reportedCache : null
-  const cacheHit = cache && cache.input_tokens > 0 ? cachePercent(cache.read_tokens, cache.input_tokens, locale) : null
+  const hit = cachePercent(statistics.cache, locale)
   const context = statistics.context
-  const contextInput = context && Number.isSafeInteger(context.input_tokens) && context.input_tokens >= 0
-    ? context.input_tokens : null
-  const windowTokens = context?.window_tokens
-  const capacity = typeof windowTokens === "number" && Number.isSafeInteger(windowTokens) && windowTokens > 0
-    ? windowTokens : null
+  const contextInput = count(context?.input_tokens) ? context.input_tokens : null
+  const capacity = count(context?.window_tokens) && context.window_tokens > 0 ? context.window_tokens : null
+  const pressure = contextInput !== null && capacity !== null ? Math.min(100, 100 * contextInput / capacity) : null
   const exceedsWindow = contextInput !== null && capacity !== null && contextInput > capacity
-  const pressure = contextInput !== null && capacity !== null
-    ? Math.min(100, Math.round(contextInput * 100 / capacity)) : null
-  const total = tokens(statistics.total_tokens, locale ?? "", true)
-  const usageLabel = t("chat.statistics.tokenCount", { count: statistics.estimated ? `≈${total}` : total })
+  const contextLabel = pressure === null ? null : exceedsWindow ? ">100%" : Math.round(pressure) + "%"
+  const parts = contextParts.flatMap(part => {
+    const value = context?.input_estimate?.[part.key]
+    return count(value) ? [{ ...part, value }] : []
+  })
+  const partTotal = parts.reduce((total, part) => total + part.value, 0)
+  const total = tokens(statistics.total_tokens, locale, true)
+  const usageLabel = t("chat.statistics.tokenCount", { count: statistics.estimated ? "≈" + total : total })
+  const select = (id: MetricId, open: boolean) => setActive(previous => open ? id : previous === id ? null : previous)
+
   return <div role="group" aria-label={t("chat.statistics.label")} className="conversation-statistics" data-conversation-statistics>
     <Metric id="activity" icon={<GaugeIcon aria-hidden="true" />} title={t("chat.statistics.activity")}
-      label={speed ? `${counts} · ${speed}` : counts}>
+      label={readingSpeed ? counts + " · " + readingSpeed : counts} value={counts} active={active} select={select}>
       <dl className="conversation-stat-details">
-        <dt>{t("chat.statistics.rounds")}</dt><dd>{statistics.rounds}</dd>
-        <dt>{t("chat.statistics.steps")}</dt><dd>{statistics.steps}</dd>
-        {speed && <><dt>{t("chat.statistics.averageSpeed")}</dt><dd>{speed}</dd></>}
+        <Detail label={t("chat.statistics.modelTime")} value={formatConversationDuration(statistics.model_time_ms, true)} />
+        <Detail label={t("chat.statistics.toolTime")} value={formatConversationDuration(statistics.tool_time_ms, true)} />
+        <Detail label={t("chat.statistics.firstToken")} value={formatConversationDuration(statistics.average_first_token_ms, true)} />
+        <Detail label={t("chat.statistics.generationSpeed")} value={generationSpeed} />
+        <Detail label={t("chat.statistics.averageSpeed")} value={requestSpeed} />
       </dl>
-      {speed && <p className="mt-2 text-muted-foreground">{t("chat.statistics.speedHint")}</p>}
+      {requestSpeed && <p>{t("chat.statistics.speedHint")}</p>}
     </Metric>
-    {(statistics.total_tokens > 0 || cache) && <Metric id="usage" icon={<DatabaseIcon aria-hidden="true" />}
-      title={t("chat.statistics.usage")}
-      label={cacheHit === null ? usageLabel : `${usageLabel} · ${t("chat.statistics.cacheHit", { percent: cacheHit })}`}>
-      <dl className="conversation-stat-details">
-        <dt>{t("chat.statistics.input")}</dt><dd>{tokens(statistics.input_tokens, locale ?? "")}</dd>
-        <dt>{t("chat.statistics.output")}</dt><dd>{tokens(statistics.output_tokens, locale ?? "")}</dd>
-        <dt>{t("chat.statistics.total")}</dt><dd>{tokens(statistics.total_tokens, locale ?? "")}</dd>
-        {cache && <>
-          <dt>{t("chat.statistics.cacheRead")}</dt><dd>{tokens(cache.read_tokens, locale ?? "")}</dd>
-          <dt>{t("chat.statistics.cacheSampleInput")}</dt><dd>{tokens(cache.input_tokens, locale ?? "")}</dd>
-        </>}
-      </dl>
-      {!cache && <p className="mt-2 text-muted-foreground">{t("chat.statistics.cacheUnavailable")}</p>}
-      {cache?.input_tokens === 0 && <p className="mt-2 text-muted-foreground">{t("chat.statistics.cacheZeroInput")}</p>}
-      {cacheHit !== null && cache?.partial && <p className="mt-2 text-muted-foreground">{t("chat.statistics.cachePartial")}</p>}
-      {statistics.estimated && <p className="mt-2 text-muted-foreground">{t("chat.statistics.estimated")}</p>}
-      {statistics.partial && <p className="mt-2 text-muted-foreground">{t("chat.statistics.partial")}</p>}
+    {(statistics.total_tokens > 0 || statistics.cache) && <Metric id="usage" icon={<DatabaseIcon aria-hidden="true" />}
+      title={t("chat.statistics.usage")} active={active} select={select}
+      label={hit === null ? usageLabel : usageLabel + " · " + t("chat.statistics.cacheHit", { percent: hit })}
+      value={t("chat.statistics.tokenCount", { count: tokens(statistics.total_tokens, locale) })}>
+      <UsageDetails reading={statistics} hit={hit} />
     </Metric>}
-    {contextInput !== null && <Metric id="context"
+    {contextInput !== null && <Metric id="context" active={active} select={select}
       icon={pressure === null ? <CircleDashedIcon aria-hidden="true" /> :
         <span aria-hidden="true" className="conversation-context-ring"
-          style={{ "--context-used": `${pressure}%` } as CSSProperties} />}
-      title={t("chat.statistics.context")}
-      label={pressure === null
-        ? t("chat.statistics.contextTokens", { count: tokens(contextInput, locale ?? "", true) })
-        : exceedsWindow ? ">100%" : `${pressure}%`}>
+          style={{ "--context-used": pressure + "%" } as CSSProperties} />}
+      title={t("chat.statistics.context")} value={contextLabel ?? undefined}
+      label={contextLabel ?? t("chat.statistics.contextTokens", { count: tokens(contextInput, locale, true) })}>
+      {pressure !== null && <div className="conversation-context-bar" aria-hidden="true">
+        {partTotal > 0 ? parts.filter(part => part.value > 0).map(part =>
+          <span key={part.key} data-context-part={part.color} style={{ width: pressure * part.value / partTotal + "%" }} />)
+          : <span style={{ width: pressure + "%" }} />}
+      </div>}
       <dl className="conversation-stat-details">
-        <dt>{t("chat.statistics.input")}</dt><dd>{tokens(contextInput, locale ?? "")}</dd>
-        <dt>{t("chat.statistics.capacity")}</dt>
-        <dd>{capacity === null ? t("chat.statistics.capacityUnavailable") : tokens(capacity, locale ?? "")}</dd>
+        <Detail label={t("chat.statistics.input")} value={tokens(contextInput, locale)} />
+        <Detail label={t("chat.statistics.capacity")} value={capacity === null ? t("chat.statistics.capacityUnavailable") : tokens(capacity, locale)} />
+        {parts.map(part => <Detail key={part.key} label={<><i data-context-part={part.color} aria-hidden="true" />{t(part.label)}</>}
+          value={"≈" + tokens(part.value, locale)} />)}
       </dl>
-      <p className="mt-2 text-muted-foreground">{t("chat.statistics.contextHint")}</p>
+      <p>{t("chat.statistics.contextHint")}</p>
     </Metric>}
   </div>
 })
@@ -114,14 +171,11 @@ export const ConversationStatisticsDock = memo(function ConversationStatisticsDo
 export function RunUsageReading({ reading }: { reading: ConversationTokenReading }) {
   const { t, i18n } = useTranslation()
   if (reading.total_tokens <= 0) return null
-  const locale = i18n.resolvedLanguage ?? ""
+  const locale = i18n.resolvedLanguage
   const amount = tokens(reading.total_tokens, locale, true)
-  const label = t("chat.statistics.runTokens", { count: reading.estimated ? `≈${amount}` : amount })
-  const title = [t("chat.statistics.runTokens", { count: tokens(reading.total_tokens, locale) }),
-    reading.estimated ? t("chat.statistics.estimated") : "",
-    reading.partial ? t("chat.statistics.partial") : ""].filter(Boolean).join(" · ")
-  return <span className="inline-flex items-center gap-1.5 text-xs" title={title} data-answer-run-usage>
-    <DatabaseIcon aria-hidden="true" className="size-3.5" />
-    {label}
-  </span>
+  const label = t("chat.statistics.runTokens", { count: reading.estimated ? "≈" + amount : amount })
+  return <Metric id="run" icon={<DatabaseIcon aria-hidden="true" />} label={label}
+    title={t("chat.statistics.runUsage")} value={t("chat.statistics.tokenCount", { count: tokens(reading.total_tokens, locale) })}>
+    <UsageDetails reading={reading} hit={cachePercent(reading.cache, locale)} />
+  </Metric>
 }

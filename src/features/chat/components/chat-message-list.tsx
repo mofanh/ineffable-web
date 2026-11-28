@@ -49,6 +49,7 @@ import type { AgentUserInputResponse } from "@/features/chat/components/agent-to
 import { cn } from "@/lib/utils"
 import type { ConversationTokenReading } from "@/lib/api/api-client"
 import { RunUsageReading } from "./conversation-statistics"
+import { formatConversationDuration } from "../model/conversation-duration"
 
 const EMPTY_DISPLAY_NAMES: Record<string, string> = {}
 
@@ -126,24 +127,6 @@ type ChatMessageListProps = {
     onAccept: () => void
     onRollback: () => void
   } | null
-}
-
-function formatRunDuration(durationMs: number | null | undefined) {
-  if (!Number.isFinite(durationMs) || durationMs == null || durationMs < 0) {
-    return null
-  }
-  const locale = getCurrentLocale()
-  const format = (value: number, unit: string) => new Intl.NumberFormat(locale, {
-    style: "unit", unit, unitDisplay: "short", maximumFractionDigits: 1,
-  }).format(value)
-  if (durationMs < 1_000) return format(durationMs, "millisecond")
-  if (durationMs < 60_000) {
-    const seconds = durationMs / 1_000
-    return format(seconds >= 10 ? Math.round(seconds) : seconds, "second")
-  }
-  const minutes = Math.floor(durationMs / 60_000)
-  const seconds = Math.floor((durationMs % 60_000) / 1_000)
-  return `${format(minutes, "minute")} ${format(seconds, "second")}`
 }
 
 function formatCompletionTime(value: string | null | undefined) {
@@ -392,7 +375,7 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
             entry.role === "assistant" &&
             entry.status === "done" &&
             Boolean(answerText)
-          const duration = entry.role === "assistant" ? formatRunDuration(entry.runDurationMs) : null
+          const duration = entry.role === "assistant" ? formatConversationDuration(entry.runDurationMs) : null
 
           if (needsReportSource(entry)) return null
           if (isAgentReportInput(entry)) {
