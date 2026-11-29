@@ -15,6 +15,7 @@ const other = "a0000000-0000-4000-8000-000000000102"
 const run = "a0000000-0000-4000-8000-000000000103"
 const injection = "a0000000-0000-4000-8000-000000000104"
 const compaction = "a0000000-0000-4000-8000-000000000105"
+const manual = "a0000000-0000-4000-8000-000000000106"
 const date = "2026-11-30T08:00:00Z"
 const streams = new Set()
 const eventLog = []
@@ -71,6 +72,8 @@ try {
     id: run, execution_epoch: 1, version: completed ? 2 : 1, status: completed ? "completed" : "streaming",
     is_streaming: !completed, is_live: !completed,
   })
+  const requestedCompactions = []
+  let manualRecord
   let summaries = 0
   await page.route("**/gateway/v1/conversations/list*", route => route.fulfill({
     json: { conversations: [{ ...selected, current_run_id: run, current_run: currentRun() }, independent] },
@@ -120,10 +123,38 @@ try {
       { seq: 8, execution_epoch: 1, id: "auto_compact_execute", turn: 1, stage: "before_model", duration_ms: 4, outcome: "succeeded" },
     ], next_seq: null } })
   })
+  await page.route("**/gateway/v1/conversations/compact", route => {
+    assert.equal(route.request().method(), "POST")
+    assert.equal(route.request().headers().authorization, "Bearer fixture-token")
+    const body = route.request().postDataJSON()
+    assert.equal(body.conversation_id, conversation)
+    assert.match(body.request_id, /^[0-9a-f-]{36}$/)
+    assert.deepEqual(Object.keys(body).sort(), ["conversation_id", "request_id"])
+    requestedCompactions.push(body)
+    if (manualRecord) {
+      assert.equal(body.request_id, requestedCompactions[0].request_id)
+      return route.fulfill({ json: manualRecord })
+    }
+    manualRecord = {
+      id: manual, conversation_id: conversation, run_id: null, seq: ++seq, anchor_message_seq: 2,
+      kind: "compaction", data: { manual: true, changed: true, tokens_before: 5000, tokens_after: 1000 },
+      summary_available: false,
+    }
+    records.push(manualRecord)
+    // The result commits, but the first response is lost before the client can observe it.
+    return route.abort("failed")
+  })
   // Real EventSource-compatible HTTP transport, with an independently served history snapshot.
   await page.route("**/gateway/v1/conversations/subscribe?*", route => route.continue())
   await page.goto(origin + "/chat/" + conversation)
   await page.getByText("Check context provenance", { exact: true }).waitFor()
+  const composer = page.locator('[data-slot="chat-workbench"] textarea').first()
+  const compactOption = page.getByRole("option", { name: /\/compact Compact conversation history/ })
+  await composer.fill("/compact")
+  assert.equal(await compactOption.getAttribute("aria-disabled"), "true", "manual compaction is unavailable for an active run")
+  await composer.press("Enter")
+  assert.equal(requestedCompactions.length, 0)
+  await composer.fill("")
   const started = Date.now()
   while (streams.size === 0) {
     assert.ok(Date.now() - started < 10_000, "the browser subscribed to this conversation")
@@ -159,12 +190,27 @@ try {
   await trajectory.getByText("auto_compact_execute", { exact: true }).waitFor()
   await trajectory.getByText("4 ms", { exact: true }).waitFor()
 
+  await page.getByRole("tab", { name: "Chat", exact: true }).click()
+  await composer.fill("/compact")
+  assert.equal(await compactOption.getAttribute("aria-disabled"), "false")
+  await composer.press("Enter")
+  await page.waitForFunction(() => window.__shellNotifications.some(item => item.title === "Could not compact context"))
+  await composer.fill("/compact")
+  await composer.press("Enter")
+  const manualRow = page.locator('[data-context-record="' + manual + '"]')
+  await manualRow.getByText("Context compacted manually", { exact: true }).waitFor()
+  assert.equal(requestedCompactions.length, 2)
+  assert.equal(await page.getByText("/compact", { exact: true }).count(), 0, "the command never becomes a user message")
+  await page.reload()
+  await manualRow.waitFor()
+  assert.equal(await manualRow.count(), 1)
+
   await page.getByRole("treeitem").filter({ hasText: independent.title }).click()
   await page.getByText("Independent context", { exact: true }).waitFor()
   assert.equal(await summary.isVisible(), false, "the preview belongs to its source conversation")
   assert.equal(await compacted.isVisible(), false)
   assert.deepEqual(fixture.errors, [])
-  console.log("live context, canonical recovery, private dock preview, and node trajectory passed")
+  console.log("live context, canonical recovery, private preview, node trajectory, and manual compaction retry passed")
 } finally {
   for (const response of streams) response.end()
   await browser?.close()

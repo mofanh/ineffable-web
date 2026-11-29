@@ -933,7 +933,8 @@ export const resources = {
         turnRail: { label: "轮次导航", earlier: "加载更早的轮次", jump: "跳到已加载的第 {{number}} 轮" },
         contextRecords: {
           injected: "已注入上下文", sourceCount: "{{count}} 项", openVersion: "查看使用的版本",
-          compacted: "已压缩上下文", manualCompleted: "已手动压缩上下文", noChange: "暂无可压缩的历史",
+          compacted: "已压缩上下文", manualCompleted: "已手动压缩上下文", noChange: "历史上下文已在压缩目标内",
+          manualRunning: "正在手动压缩上下文…", failed: "上下文压缩失败", invalidReceipt: "无法确认上下文压缩结果",
           estimatedTokens: "约 {{before}} → {{after}} tok", openSummary: "打开摘要", summary: "压缩摘要",
           nodes: "节点执行", noNodes: "暂无节点执行记录",
           sources: {
@@ -1027,7 +1028,7 @@ export const resources = {
           insertReference: "引用文件或会话",
           commands: "会话指令",
           commandUnavailable: "当前不可用",
-          command: { files: "引用文件或会话", trace: "打开轨迹", stop: "停止当前执行", resume: "恢复发送队列" },
+          command: { files: "引用文件或会话", trace: "打开轨迹", compact: "压缩历史上下文", stop: "停止当前执行", resume: "恢复发送队列" },
           model: "模型",
           noModelSelected: "未选择模型",
           noModel: "无可使用的模型",
@@ -3023,7 +3024,8 @@ export const resources = {
         turnRail: { label: "Turn navigation", earlier: "Load earlier turns", jump: "Jump to loaded turn {{number}}" },
         contextRecords: {
           injected: "Context injected", sourceCount: "{{count}} sources", openVersion: "Open exact version",
-          compacted: "Context compacted", manualCompleted: "Context compacted manually", noChange: "No compactable history",
+          compacted: "Context compacted", manualCompleted: "Context compacted manually", noChange: "History already within the compaction target",
+          manualRunning: "Compacting conversation history…", failed: "Could not compact context", invalidReceipt: "Could not confirm the compaction result",
           estimatedTokens: "About {{before}} → {{after}} tok", openSummary: "Open summary", summary: "Compaction summary",
           nodes: "Node execution", noNodes: "No node executions recorded",
           sources: {
@@ -3119,7 +3121,7 @@ export const resources = {
           insertReference: "Reference a file or conversation",
           commands: "Conversation commands",
           commandUnavailable: "Unavailable now",
-          command: { files: "Reference a file or conversation", trace: "Open trajectory", stop: "Stop the current run", resume: "Resume queued inputs" },
+          command: { files: "Reference a file or conversation", trace: "Open trajectory", compact: "Compact conversation history", stop: "Stop the current run", resume: "Resume queued inputs" },
           model: "Model",
           noModelSelected: "No model selected",
           noModel: "No model available",

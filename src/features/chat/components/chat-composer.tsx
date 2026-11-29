@@ -69,6 +69,7 @@ type ChatComposerProps = {
   inputDisabledReason?: string
   renderAttachmentActions?: (insertReference?: () => void) => React.ReactNode
   onOpenTrajectory?: () => void
+  onCompact?: () => void
   imageAttachments?: React.ReactNode
   attachedImages?: ImageReference[]
   imageCount?: number
@@ -131,7 +132,7 @@ type ChatComposerProps = {
 }
 
 export function ChatComposer({
-  attachedImages = [], renderAttachmentActions, onOpenTrajectory, imageAttachments, imageCount = 0, imagesReady = true, onImageFiles,
+  attachedImages = [], renderAttachmentActions, onOpenTrajectory, onCompact, imageAttachments, imageCount = 0, imagesReady = true, onImageFiles,
   composer,
   isSending,
   canStop = isSending,
@@ -204,6 +205,7 @@ export function ChatComposer({
   const commands = slash == null ? [] : [
     { id: "files", run: canInsertReference ? () => openReferenceMenu("", 0, 0) : undefined },
     { id: "trace", run: onOpenTrajectory },
+    { id: "compact", run: onCompact },
     { id: "stop", run: canStop ? onStop : undefined },
     { id: "resume", run: canResumePreInputQueue && pendingQueueAction === "idle" ? onResumePreInputQueue : undefined },
   ].filter(command => command.id.startsWith(slash)).map(command =>

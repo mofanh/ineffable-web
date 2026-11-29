@@ -79,6 +79,7 @@ import {
   reconcilePendingApproval,
 } from "@/features/chat/model/chat-history"
 import { contextRecordEntry, readContextRecordEvent } from "@/features/chat/model/context-records"
+import { compactConversation } from "@/features/chat/api/context-records"
 import {
   hasCanonicalAssistantHandoff,
   projectAcceptedRunStatus,
@@ -404,6 +405,8 @@ export function GatewayChatSidebar({
     sessionId: string; version: number; messageSeq: number
   } | null>(null)
   const forkRequestRef = React.useRef<typeof forkingReply>(null)
+  const manualCompactionRequest = React.useRef<{ conversation: string; session: string; id: string; pending: boolean } | null>(null)
+  const [compactingConversation, setCompactingConversation] = React.useState<string | null>(null)
   const runtimePreferenceRevisionRef = React.useRef(0)
   React.useLayoutEffect(() => {
     submissionLifecycleRef.current += 1
@@ -1528,6 +1531,9 @@ export function GatewayChatSidebar({
 
   const isSending = Boolean(selectedLiveRun)
   const canStop = isSending || hasUnsettledConversationInput(selectedRuntime?.admission)
+  const canManuallyCompact = Boolean(accessToken && currentConversationId && hydratedConversationId === currentConversationId &&
+    selectedConversation?.status !== "archived" && !canStop && !isSubmittingInput && !compactingConversation &&
+    !["running", "awaiting_human", "suspended"].includes(selectedRuntime?.lifecycle ?? "idle"))
   // Admission and transport activity never imply that the Agent is executing.
   const isAwaitingVisibleResponse = selectedRuntime?.lifecycle === "running"
   const selectedConversationTitle =
@@ -3451,6 +3457,40 @@ export function GatewayChatSidebar({
     }
   }
 
+  async function handleManualCompaction() {
+    const conversation = currentConversationId
+    const selection = getConversationSelectionIdentity()
+    const session = selection.sessionId
+    const previous = manualCompactionRequest.current
+    if (!canManuallyCompact || !conversation || !session || previous?.pending || !accessToken ||
+        session !== currentSessionId || displayedConversationIdRef.current !== conversation) return
+    const ownsNavigation = captureConversationNavigation()
+    const ownsSelection = () => {
+      const current = getConversationSelectionIdentity()
+      return ownsNavigation() && currentConversationIdRef.current === conversation &&
+        current.sessionId === session && current.version === selection.version
+    }
+    const id = previous?.conversation === conversation && previous.session === session ? previous.id : crypto.randomUUID()
+    const request = { conversation, session, id, pending: true }
+    manualCompactionRequest.current = request
+    setCompactingConversation(conversation)
+    let retry = false
+    try {
+      const record = await compactConversation(accessToken, conversation, id, session)
+      const entry = record.conversation_id === conversation ? contextRecordEntry(record) : null
+      if (!entry) throw new Error(i18n.t("chat.contextRecords.invalidReceipt"))
+      if (ownsSelection()) setEntries(current => ownsSelection() ? reduceCurrentTimeline(current, { type: "context-record", entry }) : current)
+    } catch (error) {
+      const problem = normalizeAppError(error)
+      retry = Boolean(problem.recoverable)
+      if (ownsSelection()) notify.error({ title: i18n.t("chat.contextRecords.failed"), description: problem.message })
+    } finally {
+      request.pending = false
+      if (!retry) manualCompactionRequest.current = null
+      setCompactingConversation(null)
+    }
+  }
+
   const handleForkReply = React.useCallback(async (messageSeq: number) => {
     const source = currentConversationId
     const selection = getConversationSelectionIdentity()
@@ -4461,6 +4501,10 @@ export function GatewayChatSidebar({
           composer={
             <>
               <AgentPlanPanel tool={currentPlanTool} isFullScreen={isFullScreen} />
+              {currentConversationId && compactingConversation === currentConversationId &&
+                <div role="status" className="px-4 pb-1 text-center text-xs text-muted-foreground">
+                  {i18n.t("chat.contextRecords.manualRunning")}
+                </div>}
 
               <ChatComposer
                 conversations={conversations}
@@ -4479,6 +4523,7 @@ export function GatewayChatSidebar({
                 onOpenTrajectory={currentConversationId ? () => {
                   if (currentConversationIdRef.current === currentConversationId) openTrajectory(currentConversationId)
                 } : undefined}
+                onCompact={canManuallyCompact ? () => { void handleManualCompaction() } : undefined}
                 imageAttachments={<ImageAttachments items={imageDraft.items} accessToken={accessToken} onRemove={id => {
                   const image = imageDraft.items.find(item => item.id === id)?.image
                   if (image) setComposer(removeImageFileReference(composer, image))

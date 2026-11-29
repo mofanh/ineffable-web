@@ -1,4 +1,5 @@
 import { requestApiJson } from "@/lib/api/base-client"
+import type { ContextRecord } from "../model/context-records"
 import { ConversationPageLoader } from "../model/conversation-page-loader"
 
 const path = "/gateway/v1/conversations/"
@@ -27,4 +28,11 @@ export function getCompactionSummary(accessToken: string, conversation: string, 
   return summaryReads.load(
     JSON.stringify([accessToken, url]), () => requestApiJson<{ summary: string }>(url, { accessToken }),
   )
+}
+
+export function compactConversation(accessToken: string, conversationId: string, requestId: string, sessionId: string) {
+  return requestApiJson<ContextRecord>(path + "compact", {
+    accessToken, expectedSessionId: sessionId, method: "POST",
+    body: { conversation_id: conversationId, request_id: requestId },
+  })
 }
