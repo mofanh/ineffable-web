@@ -9,7 +9,7 @@ import { i18n } from "@/lib/i18n/i18n"
 import { isWorkspaceResourceId } from "@/lib/workspace-file-reference"
 import {
   openTerminalSocket, parseTerminalFrame, requestTerminalTicket,
-  type TerminalObservation, type TerminalOutput, type TerminalPosition,
+  type TerminalObservation, type TerminalOutput, type TerminalPosition, type TerminalSnapshot,
 } from "./sandbox-terminal-stream"
 
 type Size = { cols: number; rows: number }
@@ -34,6 +34,7 @@ type Connection = {
   acquiredAt: number
   autoAcquire: boolean
   takeOver: boolean
+  fallback?: TerminalSnapshot
   controlSequence: number
   outputSequence: number
   control?: TerminalControlAction
@@ -43,6 +44,7 @@ const LIMIT_BYTES = 16_384
 const LEASE_REFRESH_MS = 18_000
 const RESPONSE_TIMEOUT_MS = 8_000
 const encoder = new TextEncoder()
+const decoder = new TextDecoder("utf-8", { fatal: true })
 
 function initialState(): TerminalState {
   return {
@@ -194,10 +196,11 @@ export class TerminalController {
       const view = await getSandboxExecutionSession(this.accessToken(), null, id, signal)
       signal.throwIfAborted()
       const revoked = view.metadata_json?.provider_revocation as { native_terminal_unavailable?: boolean } | undefined
-      if (view.environment_id !== this.env || view.execution_session_id !== id ||
-        revoked?.native_terminal_unavailable === true) throw new MissingTerminal()
-      if (view.status === "completed") {
-        if ((view.metadata_json?.result as { kind?: string } | undefined)?.kind !== "terminal")
+      const terminal = (view.metadata_json?.result as { kind?: string } | undefined)?.kind === "terminal"
+      if (view.environment_id !== this.env || view.execution_session_id !== id) throw new MissingTerminal()
+      // Reauthorization on attach distinguishes committed history from a revoked running process.
+      if (view.status === "completed" || (id === this.original && revoked?.native_terminal_unavailable === true)) {
+        if (!terminal)
           throw new MissingTerminal()
         return
       }
@@ -232,7 +235,7 @@ export class TerminalController {
       }
       this.expectResponse(connection)
       const attachment = await requestTerminalTicket(
-        this.accessToken(), this.loginSession, this.conversation, this.original, this.position, signal,
+        this.accessToken(), this.loginSession, this.conversation, this.original, this.settled ? undefined : this.position, signal,
       )
       signal.throwIfAborted()
       if (this.settled) {
@@ -240,16 +243,11 @@ export class TerminalController {
         return
       }
       if ("snapshot" in attachment) {
-        const {text, state} = attachment.snapshot
-        this.settled = true
-        this.detach()
-        this.update({
-          phase: "closed", info: terminalInfo(state), stopping: false, writable: false,
-          render: { revision: ++this.revision, frame: { type: "snapshot", screen: text, info: terminalInfo(state) } },
-        })
+        this.applyStoredSnapshot(attachment.snapshot)
         return
       }
       connection.autoAcquire = attachment.auto_acquire || this.hadControl
+      connection.fallback = attachment.fallback ?? undefined
       const socket = openTerminalSocket()
       connection.socket = socket
       socket.addEventListener("open", () => this.send(connection, { ticket: attachment.ticket }))
@@ -296,7 +294,8 @@ export class TerminalController {
     try {
       const frame = parseTerminalFrame(data)
       if (frame.type === "error") {
-        if (frame.reason === "access_revoked" || (frame.reason === "unavailable" && !this.settled)) this.markUnavailable()
+        if (frame.reason === "unavailable" && connection.fallback) this.applyStoredSnapshot(connection.fallback)
+        else if (frame.reason === "access_revoked" || (frame.reason === "unavailable" && !this.settled)) this.markUnavailable()
         else if (frame.reason === "reauthenticate" && !this.reauthenticating) {
           this.reauthenticating = true
           this.disconnected(connection)
@@ -312,6 +311,35 @@ export class TerminalController {
     } catch {
       this.disconnected(connection)
     }
+  }
+
+  private applyStoredSnapshot(snapshot: TerminalSnapshot) {
+    const info = terminalInfo(snapshot.state)
+    const bytes = encoder.encode(snapshot.text)
+    const position = snapshot.position
+    const start = position ? position.cursor - bytes.byteLength : undefined
+    let frame: Frame | undefined
+    let partial = start !== undefined && start > 0
+    if (!this.position) {
+      frame = { type: "snapshot", screen: snapshot.text, info }
+    } else if (position && start !== undefined && start >= 0 &&
+      this.position.generation <= position.generation) {
+      const offset = this.position.cursor - start
+      try {
+        const data = offset < 0 ? "\r\n\r\n" + snapshot.text : decoder.decode(bytes.subarray(offset))
+        if (data) frame = { type: "output", data }
+        partial = offset < 0
+      } catch {
+        partial = true
+      }
+    } else partial = true
+    this.settled = true
+    this.detach()
+    this.update({
+      phase: "closed", info, stopping: false, writable: false,
+      ...(frame && { render: { revision: ++this.revision, frame } }),
+      error: partial ? i18n.t("terminalView.partialHistory") : this.state.error,
+    })
   }
 
   private project(data: TerminalObservation, render?: TerminalState["render"]) {

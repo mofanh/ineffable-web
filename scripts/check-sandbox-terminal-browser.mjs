@@ -97,17 +97,24 @@ try {
     const terminal = terminals.get(input.execution_session_id)
     assert.ok(terminal, "attachment uses the original Gateway handle")
     if (terminal.id === deniedTerminal) return route.fulfill({ status: 403, json: { error: "Access revoked" } })
-    if (terminal.status === "interrupted") return route.fulfill({ json: {
+    if (terminal.status === "interrupted" || terminal.historicalTail) return route.fulfill({ json: {
       snapshot: {
-        text: terminal.output,
-        state: { status: terminal.status, cols: terminal.cols, rows: terminal.rows, tty: true, writable: false, control_available: false },
+        text: terminal.historicalTail ?? terminal.output,
+        position: { cursor: terminal.output.length, generation: terminal.generation },
+        state: { status: terminal.status, exit_code: terminal.status === "exited" ? 0 : undefined,
+          cols: terminal.cols, rows: terminal.rows, tty: true, writable: false, control_available: false },
       },
     } })
     const ticket = uuid(1000 + attachments.length)
     const binding = { terminal, position: input.position }
     attachments.push(binding)
     tickets.set(ticket, binding)
-    return route.fulfill({ json: { ticket, auto_acquire: true } })
+    const fallback = terminal.status === "exited" ? {
+      text: terminal.output.slice(-4096),
+      position: { cursor: terminal.output.length, generation: terminal.generation },
+      state: { status: "exited", exit_code: 0, cols: terminal.cols, rows: terminal.rows, tty: true, writable: false, control_available: false },
+    } : undefined
+    return route.fulfill({ json: { ticket, auto_acquire: true, fallback } })
   })
   await page.routeWebSocket("**/gateway/v1/sandbox/terminals/stream", ws => {
     let terminal
@@ -399,6 +406,16 @@ try {
   await thirdTab.click()
   await see("Terminal 3 ready")
   const lastScreen = await screen.elementHandle()
+  await hide.click()
+  await eventually(() => !connected.has(thirdId), "hidden terminal disconnects")
+  const third = terminals.get(thirdId)
+  third.status = "exited"
+  third.historicalTail = "Persisted final line\r\n"
+  third.output += "Part of the output no longer retained\r\n" + third.historicalTail
+  await opener.click()
+  await see("Persisted final line")
+  await see("Terminal 3 ready")
+  await terminal.getByText("Some terminal output is outside the retention window.", { exact: true }).waitFor()
   await thirdTab.hover()
   await thirdTab.locator("[data-dockkit-tab-close]").click()
   await thirdTab.waitFor({ state: "detached" })

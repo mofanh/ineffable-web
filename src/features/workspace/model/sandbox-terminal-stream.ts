@@ -23,14 +23,16 @@ const frame = z.discriminatedUnion("type", [
   z.object({ type: z.literal("ack"), sequence, state: terminalState, accepted: z.boolean() }),
   z.object({ type: z.literal("error"), reason: z.enum(["unavailable", "access_revoked", "reauthenticate", "disconnected", "protocol"]) }),
 ])
+const snapshot = z.object({ text: z.string(), state: terminalState, position: position.nullish() })
 const attachment = z.union([
-  z.object({ ticket: z.uuid(), auto_acquire: z.boolean() }),
-  z.object({ snapshot: z.object({ text: z.string(), state: terminalState }) }),
+  z.object({ ticket: z.uuid(), auto_acquire: z.boolean(), fallback: snapshot.nullish() }),
+  z.object({ snapshot }),
 ])
 
 export type TerminalPosition = z.infer<typeof position>
 export type TerminalObservation = z.infer<typeof terminalState>
 export type TerminalOutput = z.infer<typeof output>
+export type TerminalSnapshot = z.infer<typeof snapshot>
 
 export function parseTerminalFrame(data: unknown) {
   if (typeof data !== "string" || data.length > MAX_FRAME_CHARS) throw Error("Invalid terminal frame")
