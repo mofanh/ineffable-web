@@ -70,7 +70,11 @@ function Metric({ id, icon, label, secondary, title, value, active, select, chil
   </Popover>
 }
 
-function UsageDetails({ reading, hit }: { reading: ConversationTokenReading; hit: string | null }) {
+function UsageDetails({ reading, hit, model }: {
+  reading: ConversationTokenReading
+  hit: string | null
+  model?: ReactNode
+}) {
   const { t, i18n } = useTranslation()
   const cache = reading.cache
   const exact = (value?: number | null) => count(value) ? tokens(value, i18n.resolvedLanguage) : null
@@ -78,6 +82,7 @@ function UsageDetails({ reading, hit }: { reading: ConversationTokenReading; hit
     cache.write_input_tokens < reading.input_tokens
   return <>
     <dl className="conversation-stat-details">
+      <Detail label={t("presentation.model")} value={model} />
       <Detail label={t("chat.statistics.cacheRate")} value={hit ?? "—"} />
       <Detail label={t("chat.statistics.input")} value={exact(reading.input_tokens)} />
       <Detail label={t("chat.statistics.uncached")} value={exact(cache?.uncached_tokens)} />
@@ -191,21 +196,36 @@ export const ConversationStatisticsDock = memo(function ConversationStatisticsDo
   </div>
 })
 
-export function AnswerDetails({ reading, metadata }: { reading?: ConversationTokenReading; metadata?: ReactNode }) {
+export function AnswerDetails({ reading, model, metadata }: {
+  reading?: ConversationTokenReading
+  model?: ReactNode
+  metadata?: ReactNode
+}) {
   const { t, i18n } = useTranslation()
   const usage = reading && reading.total_tokens > 0 ? reading : undefined
-  if (!usage && !metadata) return null
+  if (!usage && !model && !metadata) return null
 
   const locale = i18n.resolvedLanguage
+  const prefix = usage?.estimated ? "≈" : ""
   const label = usage ? t("chat.statistics.runTokens", {
-    count: (usage.estimated ? "≈" : "") + tokens(usage.total_tokens, locale, true),
+    count: prefix + tokens(usage.total_tokens, locale, true),
   }) : undefined
   return <Metric id="run" label={label}
     icon={usage ? <DatabaseIcon aria-hidden="true" /> : <InfoIcon aria-hidden="true" />}
     title={usage ? t("chat.statistics.runUsage") : t("presentation.answerDetails")}
-    value={usage ? t("chat.statistics.tokenCount", { count: tokens(usage.total_tokens, locale) }) : undefined}>
-    {usage && <UsageDetails reading={usage} hit={cachePercent(usage.cache, locale)} />}
-    {usage && metadata && <hr className="my-3 border-border" />}
-    {metadata}
+    value={usage ? t("chat.statistics.tokenCount", { count: prefix + tokens(usage.total_tokens, locale) }) : undefined}>
+    {usage ? (
+      <UsageDetails reading={usage} hit={cachePercent(usage.cache, locale)} model={model} />
+    ) : model && (
+      <dl className="conversation-stat-details">
+        <Detail label={t("presentation.model")} value={model} />
+      </dl>
+    )}
+    {usage && metadata ? (
+      <details className="conversation-answer-extra">
+        <summary>{t("presentation.answerDetails")}</summary>
+        {metadata}
+      </details>
+    ) : metadata}
   </Metric>
 }

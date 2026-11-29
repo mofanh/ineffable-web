@@ -7,7 +7,6 @@ import { OpenResource } from "@/app/dsh/resource-actions"
 import { isWorkspaceResourceId } from "@/lib/workspace-file-reference"
 import { WorkspaceFileTags } from "./workspace-file-tags"
 import { copyTextToClipboard } from "@/lib/app/clipboard"
-import { getCurrentLocale } from "@/lib/i18n/i18n"
 import { ImageGallery } from "@/components/app/image-gallery"
 import type { ImageReference } from "@/lib/api/images"
 import { inputProgressLabel, isWaitingGuidedInput } from "@/features/chat/model/input-progress"
@@ -30,7 +29,6 @@ import {
   CheckIcon,
   Clock3Icon,
   CopyIcon,
-  CpuIcon,
   Loader2Icon,
   ShieldAlertIcon,
   SparklesIcon,
@@ -46,6 +44,7 @@ import type { AgentUserInputResponse } from "@/features/chat/components/agent-to
 import { cn } from "@/lib/utils"
 import type { ConversationTokenReading } from "@/lib/api/api-client"
 import { AnswerDetails } from "./conversation-statistics"
+import { CopyAnswerButton, MessageTime, formatCompletionTime, useMessageDay } from "./chat-message-chrome"
 import { formatConversationDuration } from "../model/conversation-duration"
 import { modelRetryGroups, type ModelAttemptGroup, type ModelAttemptsByStep, type ModelAttemptsByAnchor } from "../model/conversation-model-measurements"
 import { ModelAttempts } from "./model-attempts"
@@ -128,26 +127,6 @@ type ChatMessageListProps = {
     onAccept: () => void
     onRollback: () => void
   } | null
-}
-
-function formatCompletionTime(value: string | null | undefined) {
-  if (!value) return null
-  const completedAt = new Date(value)
-  if (!Number.isFinite(completedAt.getTime())) return null
-  return new Intl.DateTimeFormat(getCurrentLocale(), {
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(completedAt)
-}
-
-function MessageTime({ value }: { value?: string | null }) {
-  if (!value) return null
-  const title = formatCompletionTime(value)
-  if (!title) return null
-  const time = new Date(value).toLocaleTimeString(getCurrentLocale(), { hour: "2-digit", minute: "2-digit" })
-  return <time className="whitespace-nowrap text-xs" dateTime={value} title={title}>{time}</time>
 }
 
 const RunActivity = React.memo(function RunActivity({ compacting = false }: { compacting?: boolean }) {
@@ -238,6 +217,7 @@ export const ChatMessageList = React.memo(function ChatMessageList({
 }: ChatMessageListProps) {
   const { t } = useTranslation()
   const prefersReducedMotion = usePrefersReducedMotion()
+  const today = useMessageDay()
   const messageContentRef = React.useRef<HTMLDivElement | null>(null)
   const hasEntries = entries.length > 0
   const lastEntry = entries.at(-1)
@@ -338,7 +318,7 @@ export const ChatMessageList = React.memo(function ChatMessageList({
         <ChatRowWindow items={entries} getKey={entryKey} estimateSize={estimateEntry} gap={28} windowRef={rowWindowRef}
           pinnedKeys={activeHumanRunId ? entries.filter((entry) => entry.role === "assistant" && entry.runId === activeHumanRunId && Object.values(entry.pane.tools).some((tool) => (tool.needId ?? tool.protocolId) === activeHumanNeedId)).map(entryKey) : []}>
           {(entry, index) => <ChatMessageRow entry={entry} isLast={index === entries.length - 1}
-            latestAnswer={entry === latestAnswer}
+            latestAnswer={entry === latestAnswer} today={today}
             lastInRun={entry.role === "assistant" && (!entry.runId || runRows.get(entry.runId) === entryKey(entry))}
             usage={entry.role === "assistant" && entry.runId && runRows.get(entry.runId) === entryKey(entry) &&
               canAutoCollapseAssistantProcess(entry) ? runUsage?.[entry.runId] : undefined}
@@ -358,14 +338,14 @@ export const ChatMessageList = React.memo(function ChatMessageList({
 
 const estimateEntry = (entry: ChatEntry) => entry.role === "assistant" ? 320 : 88
 const ChatMessageRow = React.memo(function ChatMessageRow({
-  entry, isLast, lastInRun, latestAnswer, usage, modelAttempts, missingAttempts, trialVerdict, compactingRunId, accessToken, onImageReference,
+  entry, isLast, lastInRun, latestAnswer, today, usage, modelAttempts, missingAttempts, trialVerdict, compactingRunId, accessToken, onImageReference,
   modelDisplayNames = EMPTY_DISPLAY_NAMES, sandboxDisplayNames = EMPTY_DISPLAY_NAMES, onOpenConversation, onInspectRun,
   onApproveApproval, onRejectApproval, activeHumanRunId, activeHumanNeedId, activeHumanNeedKind,
   onSubmitUserInput, prefersReducedMotion,
 }: Pick<ChatMessageListProps, "trialVerdict" | "compactingRunId" | "accessToken" | "onImageReference" |
   "modelDisplayNames" | "sandboxDisplayNames" | "onOpenConversation" | "onInspectRun" |
   "onApproveApproval" | "onRejectApproval" | "activeHumanRunId" | "activeHumanNeedId" | "activeHumanNeedKind" | "onSubmitUserInput"> & {
-    entry: ChatEntry; isLast: boolean; lastInRun: boolean; latestAnswer: boolean; prefersReducedMotion: boolean; usage?: ConversationTokenReading
+    entry: ChatEntry; isLast: boolean; lastInRun: boolean; latestAnswer: boolean; today: number; prefersReducedMotion: boolean; usage?: ConversationTokenReading
     modelAttempts?: ModelAttemptsByStep
     missingAttempts?: readonly ModelAttemptGroup[]
   }) {
@@ -430,7 +410,7 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
                     </div> : null}
                   </div>
                   <div className="chat-answer-footer flex items-center gap-1.5 pt-1">
-                    <MessageTime value={entry.createdAt} />
+                    <MessageTime value={entry.createdAt} today={today} />
                     {progressLabel && <InputStatusIcon label={progressLabel} phase={entry.inputProgress?.phase ?? entry.deliveryStatus} />}
                     {entry.content.trim() && <Button type="button" variant="ghost" size="icon-xs"
                       aria-label={t("presentation.copyMessage")} title={t("presentation.copyMessage")}
@@ -549,7 +529,7 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
 
           const completedAt = showAnswerFooter ? formatCompletionTime(entry.runCompletedAt) : null
           const hasAnswerMetadata = Boolean(
-            entry.modelProfileId || entry.sandboxEnvironmentId || entry.agentId ||
+            entry.sandboxEnvironmentId || entry.agentId ||
             entry.definitionFingerprint || entry.capabilityExposure || duration || completedAt
           )
           return (
@@ -590,26 +570,14 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
                     data-agent-trial-verdict={showTrialVerdict || undefined}
                   >
                     <div className="flex shrink-0 items-center gap-1">
-                      <Button
-                        type="button"
-                        size="icon-sm"
-                        variant="ghost"
-                        className="rounded-full"
-                        aria-label={t("presentation.copy")}
-                        title={t("presentation.copy")}
-                        onClick={() => {
-                          void copyTextToClipboard(answerText)
-                        }}
-                      >
-                        <CopyIcon className="size-4" />
-                      </Button>
+                      <CopyAnswerButton text={answerText} />
                       {showTrialVerdict ? (
                         <>
                           <Button
                             type="button"
                             size="icon-sm"
                             variant="ghost"
-                            className="rounded-full hover:text-emerald-600"
+                            className="chat-answer-action hover:text-emerald-600"
                             disabled={!trialVerdict.canAccept || trialVerdict.busyAction !== null}
                             aria-label={t("presentation.keepAgent")}
                             title={t("presentation.keepAgentHint")}
@@ -625,7 +593,7 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
                             type="button"
                             size="icon-sm"
                             variant="ghost"
-                            className="rounded-full hover:text-destructive"
+                            className="chat-answer-action hover:text-destructive"
                             disabled={!trialVerdict.canRollback || trialVerdict.busyAction !== null}
                             aria-label={t("presentation.restoreAgent")}
                             title={t("presentation.restoreAgentHint")}
@@ -643,20 +611,14 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
 
                     <AnswerDetails
                       reading={usage}
+                      model={entry.modelProfileId ? (
+                        <span title={entry.modelProfileId}>{modelDisplayNames[entry.modelProfileId] ?? entry.modelProfileId}</span>
+                      ) : null}
                       metadata={hasAnswerMetadata ? (
                         <div
                           className="flex min-w-0 flex-col gap-2 wrap-anywhere [&_svg]:shrink-0"
                           data-answer-run-metadata
                         >
-                          {entry.modelProfileId ? (
-                            <span
-                              className="inline-flex items-center gap-1"
-                              title={`${t("presentation.model")}: ${entry.modelProfileId}`}
-                            >
-                              <CpuIcon className="size-3" />
-                              {modelDisplayNames[entry.modelProfileId] ?? entry.modelProfileId}
-                            </span>
-                          ) : null}
                           {entry.sandboxEnvironmentId ? (
                             <span
                               className="inline-flex items-center gap-1"
@@ -722,7 +684,7 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
                         </div>
                       ) : null}
                     />
-                    <MessageTime value={entry.createdAt ?? entry.runCompletedAt} />
+                    <MessageTime value={entry.createdAt ?? entry.runCompletedAt} today={today} />
                   </div>
                 ) : null}
               </div>
