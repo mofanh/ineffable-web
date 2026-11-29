@@ -6,7 +6,6 @@ import { ConversationReferenceText } from "./conversation-references"
 import { OpenResource } from "@/app/dsh/resource-actions"
 import { isWorkspaceResourceId } from "@/lib/workspace-file-reference"
 import { WorkspaceFileTags } from "./workspace-file-tags"
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { copyTextToClipboard } from "@/lib/app/clipboard"
 import { getCurrentLocale } from "@/lib/i18n/i18n"
 import { ImageGallery } from "@/components/app/image-gallery"
@@ -21,8 +20,6 @@ import { Button } from "@/components/ui/button"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { chatEntryIdentity as entryKey, type AssistantEntry, type ChatEntry } from "@/features/chat/gateway-chat-types"
 import {
-  ListTreeIcon,
-  InfoIcon,
   ListCollapseIcon,
   CircleAlertIcon,
   CircleHelpIcon,
@@ -48,7 +45,7 @@ import { isAgentReportInput, needsReportSource } from "../model/agent-report-tur
 import type { AgentUserInputResponse } from "@/features/chat/components/agent-tool-renderers"
 import { cn } from "@/lib/utils"
 import type { ConversationTokenReading } from "@/lib/api/api-client"
-import { RunUsageReading } from "./conversation-statistics"
+import { AnswerDetails } from "./conversation-statistics"
 import { formatConversationDuration } from "../model/conversation-duration"
 import { modelRetryGroups, type ModelAttemptGroup, type ModelAttemptsByStep, type ModelAttemptsByAnchor } from "../model/conversation-model-measurements"
 import { ModelAttempts } from "./model-attempts"
@@ -103,7 +100,7 @@ type ChatMessageListProps = {
   compactingRunId?: string | null
   accessToken?: string | null
   onImageReference?: (image: ImageReference) => void
-  onInspectRun?: (runId: string, rowKey: string, call?: string) => void
+  onInspectRun?: (runId: string, rowKey: string, call: string) => void
   entries: ChatEntry[]
   runUsage?: Readonly<Record<string, ConversationTokenReading>>
   modelAttempts?: ModelAttemptsByStep
@@ -550,6 +547,11 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
             )
           }
 
+          const completedAt = showAnswerFooter ? formatCompletionTime(entry.runCompletedAt) : null
+          const hasAnswerMetadata = Boolean(
+            entry.modelProfileId || entry.sandboxEnvironmentId || entry.agentId ||
+            entry.definitionFingerprint || entry.capabilityExposure || duration || completedAt
+          )
           return (
             <div
               key={entryKey(entry)}
@@ -580,16 +582,14 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
                   </div>
                 ) : null}
 
-                {!showAnswerFooter && entry.runId && onInspectRun && <div className="pt-1"><Button type="button" size="sm" variant="ghost" className="text-muted-foreground" onClick={() => onInspectRun(entry.runId!, entryKey(entry))}><ListTreeIcon className="size-4" />{t("workbench.inspectTrajectory")}</Button></div>}
                 {showAnswerFooter ? (
                   <div
-                    className="chat-answer-footer flex min-w-0 flex-wrap items-center gap-1.5 pt-1"
+                    className="chat-answer-footer flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 tabular-nums"
                     data-assistant-answer-footer
                     data-archived-answer={!latestAnswer && !showTrialVerdict || undefined}
                     data-agent-trial-verdict={showTrialVerdict || undefined}
                   >
                     <div className="flex shrink-0 items-center gap-1">
-                      {entry.runId && onInspectRun && <Button type="button" size="icon-sm" variant="ghost" className="rounded-full" aria-label={t("workbench.inspectTrajectory")} title={t("workbench.inspectTrajectory")} onClick={() => onInspectRun(entry.runId!, entryKey(entry))}><ListTreeIcon className="size-4" /></Button>}
                       <Button
                         type="button"
                         size="icon-sm"
@@ -641,98 +641,88 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
                       ) : null}
                     </div>
 
-                    {usage && <RunUsageReading reading={usage} />}
+                    <AnswerDetails
+                      reading={usage}
+                      metadata={hasAnswerMetadata ? (
+                        <div
+                          className="flex min-w-0 flex-col gap-2 wrap-anywhere [&_svg]:shrink-0"
+                          data-answer-run-metadata
+                        >
+                          {entry.modelProfileId ? (
+                            <span
+                              className="inline-flex items-center gap-1"
+                              title={`${t("presentation.model")}: ${entry.modelProfileId}`}
+                            >
+                              <CpuIcon className="size-3" />
+                              {modelDisplayNames[entry.modelProfileId] ?? entry.modelProfileId}
+                            </span>
+                          ) : null}
+                          {entry.sandboxEnvironmentId ? (
+                            <span
+                              className="inline-flex items-center gap-1"
+                              title={t("chat.answerMetadata.sandboxTitle", {
+                                id: entry.sandboxEnvironmentId,
+                              })}
+                            >
+                              <BoxIcon className="size-3" />
+                              {sandboxDisplayNames[entry.sandboxEnvironmentId] ??
+                                entry.sandboxEnvironmentId}
+                            </span>
+                          ) : null}
+                          {entry.agentId || entry.definitionFingerprint ? (
+                            <span
+                              className="inline-flex items-center gap-1"
+                              title={`${t("presentation.agent")}: ${entry.agentId ?? "unknown"}${entry.definitionFingerprint ? ` (${entry.definitionFingerprint})` : ""}`}
+                            >
+                              <BotIcon className="size-3" />
+                              {entry.agentId ?? "Agent"}
+                              {entry.definitionFingerprint
+                                ? ` · ${entry.definitionFingerprint}`
+                                : ""}
+                            </span>
+                          ) : null}
+                          {entry.capabilityExposure ? (
+                            <span
+                              className="inline-flex items-center gap-1"
+                              title={t("chat.answerMetadata.capabilityTitle", {
+                                authorized: entry.capabilityExposure.authorizedCount,
+                                initial: entry.capabilityExposure.initialExposedCount,
+                                prefetched: entry.capabilityExposure.prefetchedCount,
+                                activated: entry.capabilityExposure.activatedCount,
+                                final: entry.capabilityExposure.finalExposedCount,
+                                deferred: entry.capabilityExposure.deferredCount,
+                                stable: entry.capabilityExposure.stableCount,
+                                dynamic: entry.capabilityExposure.dynamicCount,
+                                bytes: entry.capabilityExposure.schemaBytes,
+                                hash: entry.capabilityExposure.planHash,
+                              })}
+                            >
+                              <SparklesIcon className="size-3" />
+                              {t("chat.answerMetadata.capability", {
+                                mode: ({ clean: t("presentation.modeClean"), smart: t("presentation.modeSmart"), full: t("presentation.modeFull"), custom: t("presentation.modeCustom") } as Record<string, string>)[entry.capabilityExposure.mode] ?? entry.capabilityExposure.mode,
+                                count: entry.capabilityExposure.finalExposedCount,
+                              })}
+                            </span>
+                          ) : null}
+                          {duration ? (
+                            <span className="inline-flex items-center gap-1" title={t("presentation.duration")}>
+                              <TimerIcon className="size-3" />
+                              {duration}
+                            </span>
+                          ) : null}
+                          {completedAt ? (
+                            <span
+                              className="inline-flex items-center gap-1"
+                              title={`${t("presentation.completedAt")}: ${entry.runCompletedAt}`}
+                            >
+                              <Clock3Icon className="size-3" />
+                              {completedAt}
+                            </span>
+                          ) : null}
+                        </div>
+                      ) : null}
+                    />
                     <MessageTime value={entry.createdAt ?? entry.runCompletedAt} />
-                    {entry.modelProfileId && <span className="inline-flex min-w-0 max-w-48 items-center gap-1 text-xs" title={modelDisplayNames[entry.modelProfileId] ?? entry.modelProfileId}><CpuIcon className="size-3 shrink-0" /><span className="truncate">{modelDisplayNames[entry.modelProfileId] ?? entry.modelProfileId}</span></span>}
-                    {entry.modelProfileId ||
-                    entry.sandboxEnvironmentId ||
-                    entry.agentId ||
-                    entry.definitionFingerprint ||
-                    entry.capabilityExposure ||
-                    entry.runDurationMs != null ||
-                    entry.runCompletedAt ? (
-                      <Popover>
-                        <PopoverTrigger asChild><Button variant="ghost" size="icon-sm" className="rounded-full" aria-label={t("presentation.answerDetails")} title={t("presentation.answerDetails")}><InfoIcon className="size-4" /></Button></PopoverTrigger>
-                        <PopoverContent align="end" className="w-80 max-w-[calc(100vw-2rem)] p-3">
-                          <div
-                            className="flex min-w-0 flex-col gap-3 text-xs wrap-anywhere text-muted-foreground"
-                            data-answer-run-metadata
-                          >
-                            {entry.modelProfileId ? (
-                              <span
-                                className="inline-flex items-center gap-1"
-                                title={`${t("presentation.model")}: ${entry.modelProfileId}`}
-                              >
-                                <CpuIcon className="size-3" />
-                                {modelDisplayNames[entry.modelProfileId] ?? entry.modelProfileId}
-                              </span>
-                            ) : null}
-                            {entry.sandboxEnvironmentId ? (
-                              <span
-                                className="inline-flex items-center gap-1"
-                                title={t("chat.answerMetadata.sandboxTitle", {
-                                  id: entry.sandboxEnvironmentId,
-                                })}
-                              >
-                                <BoxIcon className="size-3" />
-                                {sandboxDisplayNames[entry.sandboxEnvironmentId] ??
-                                  entry.sandboxEnvironmentId}
-                              </span>
-                            ) : null}
-                            {entry.agentId || entry.definitionFingerprint ? (
-                              <span
-                                className="inline-flex items-center gap-1"
-                                title={`${t("presentation.agent")}: ${entry.agentId ?? "unknown"}${entry.definitionFingerprint ? ` (${entry.definitionFingerprint})` : ""}`}
-                              >
-                                <BotIcon className="size-3" />
-                                {entry.agentId ?? "Agent"}
-                                {entry.definitionFingerprint
-                                  ? ` · ${entry.definitionFingerprint}`
-                                  : ""}
-                              </span>
-                            ) : null}
-                            {entry.capabilityExposure ? (
-                              <span
-                                className="inline-flex items-center gap-1"
-                                title={t("chat.answerMetadata.capabilityTitle", {
-                                  authorized: entry.capabilityExposure.authorizedCount,
-                                  initial: entry.capabilityExposure.initialExposedCount,
-                                  prefetched: entry.capabilityExposure.prefetchedCount,
-                                  activated: entry.capabilityExposure.activatedCount,
-                                  final: entry.capabilityExposure.finalExposedCount,
-                                  deferred: entry.capabilityExposure.deferredCount,
-                                  stable: entry.capabilityExposure.stableCount,
-                                  dynamic: entry.capabilityExposure.dynamicCount,
-                                  bytes: entry.capabilityExposure.schemaBytes,
-                                  hash: entry.capabilityExposure.planHash,
-                                })}
-                              >
-                                <SparklesIcon className="size-3" />
-                                {t("chat.answerMetadata.capability", {
-                                  mode: ({ clean: t("presentation.modeClean"), smart: t("presentation.modeSmart"), full: t("presentation.modeFull"), custom: t("presentation.modeCustom") } as Record<string, string>)[entry.capabilityExposure.mode] ?? entry.capabilityExposure.mode,
-                                  count: entry.capabilityExposure.finalExposedCount,
-                                })}
-                              </span>
-                            ) : null}
-                            {duration ? (
-                              <span className="inline-flex items-center gap-1" title={t("presentation.duration")}>
-                                <TimerIcon className="size-3" />
-                                {duration}
-                              </span>
-                            ) : null}
-                            {formatCompletionTime(entry.runCompletedAt) ? (
-                              <span
-                                className="inline-flex items-center gap-1"
-                                title={`${t("presentation.completedAt")}: ${entry.runCompletedAt}`}
-                              >
-                                <Clock3Icon className="size-3" />
-                                {formatCompletionTime(entry.runCompletedAt)}
-                              </span>
-                            ) : null}
-                          </div>
-                        </PopoverContent>
-                      </Popover>
-                    ) : null}
                   </div>
                 ) : null}
               </div>

@@ -1,5 +1,5 @@
 import { memo, useState, type ReactNode } from "react"
-import { DatabaseIcon, GaugeIcon } from "lucide-react"
+import { DatabaseIcon, GaugeIcon, InfoIcon } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import type { ConversationCacheReading, ConversationTokenReading, ConversationUsageStatistics } from "@/lib/api/api-client"
@@ -36,7 +36,7 @@ function Detail({ label, value }: { label: ReactNode; value: ReactNode }) {
 function Metric({ id, icon, label, secondary, title, value, active, select, children }: {
   id: MetricId | "run"
   icon: ReactNode
-  label: string
+  label?: string
   secondary?: string
   title: string
   value?: string
@@ -44,19 +44,19 @@ function Metric({ id, icon, label, secondary, title, value, active, select, chil
   select?: (id: MetricId, open: boolean) => void
   children: ReactNode
 }) {
-  const reading = secondary ? `${label} · ${secondary}` : label
+  const reading = label && secondary ? `${label} · ${secondary}` : label
   return <Popover
     open={id === "run" ? undefined : active === id}
     onOpenChange={id === "run" || !select ? undefined : open => select(id, open)}>
     <PopoverTrigger asChild>
       <button type="button" data-composer-stat={id === "run" ? undefined : id}
-        data-answer-run-usage={id === "run" || undefined}
-        className="conversation-statistic" title={reading} aria-label={title + " " + reading}>
+        data-answer-run-usage={(id === "run" && Boolean(reading)) || undefined}
+        className="conversation-statistic" title={reading ?? title} aria-label={reading ? `${title} ${reading}` : title}>
         {icon}
-        <span className="conversation-stat-label">
+        {label && <span className="conversation-stat-label">
           {label}
           {secondary && <><span className="conversation-stat-separator" aria-hidden="true">·</span>{secondary}</>}
-        </span>
+        </span>}
       </button>
     </PopoverTrigger>
     <PopoverContent side="top" align="start" sideOffset={8} collisionPadding={12} aria-label={title}
@@ -191,14 +191,21 @@ export const ConversationStatisticsDock = memo(function ConversationStatisticsDo
   </div>
 })
 
-export function RunUsageReading({ reading }: { reading: ConversationTokenReading }) {
+export function AnswerDetails({ reading, metadata }: { reading?: ConversationTokenReading; metadata?: ReactNode }) {
   const { t, i18n } = useTranslation()
-  if (reading.total_tokens <= 0) return null
+  const usage = reading && reading.total_tokens > 0 ? reading : undefined
+  if (!usage && !metadata) return null
+
   const locale = i18n.resolvedLanguage
-  const amount = tokens(reading.total_tokens, locale, true)
-  const label = t("chat.statistics.runTokens", { count: reading.estimated ? "≈" + amount : amount })
-  return <Metric id="run" icon={<DatabaseIcon aria-hidden="true" />} label={label}
-    title={t("chat.statistics.runUsage")} value={t("chat.statistics.tokenCount", { count: tokens(reading.total_tokens, locale) })}>
-    <UsageDetails reading={reading} hit={cachePercent(reading.cache, locale)} />
+  const label = usage ? t("chat.statistics.runTokens", {
+    count: (usage.estimated ? "≈" : "") + tokens(usage.total_tokens, locale, true),
+  }) : undefined
+  return <Metric id="run" label={label}
+    icon={usage ? <DatabaseIcon aria-hidden="true" /> : <InfoIcon aria-hidden="true" />}
+    title={usage ? t("chat.statistics.runUsage") : t("presentation.answerDetails")}
+    value={usage ? t("chat.statistics.tokenCount", { count: tokens(usage.total_tokens, locale) }) : undefined}>
+    {usage && <UsageDetails reading={usage} hit={cachePercent(usage.cache, locale)} />}
+    {usage && metadata && <hr className="my-3 border-border" />}
+    {metadata}
   </Metric>
 }

@@ -1642,6 +1642,7 @@ const legacyAnswer = {
 }
 const answerListProps = {
   entries: [legacyAnswer, canonicalWatermarkEntries[0]],
+  onInspectRun() {},
   modelDisplayNames: { "glm-5.3": "GLM 5.3" },
   sandboxDisplayNames: { "sandbox-alpha": "开发 Sandbox" },
   hasOlderEntries: false,
@@ -1714,24 +1715,15 @@ assert.equal(
   1,
   "only the eligible trial answer gets a rollback action"
 )
-assert.match(JSON.stringify(answerFooterTree.toJSON()), /GLM 5\.3/)
+assert.equal(answerFooterTree.root.findAll((node) => node.type === "button" && node.props["aria-label"] === "在轨迹中查看").length, 0,
+  "a reply footer does not duplicate trajectory navigation")
 assert.equal(answerFooterTree.root.findAll((node) => node.type === "button" && node.props["aria-label"] === "回答信息").length, 1,
   "only answers with provenance expose a details action")
-await act(async () => {
-  answerFooterTree.update(
-    React.createElement(ChatMessageList, {
-      ...answerListProps,
-      modelDisplayNames: {},
-      sandboxDisplayNames: {},
-    })
-  )
-})
-assert.match(
+assert.doesNotMatch(
   JSON.stringify(answerFooterTree.toJSON()),
-  /glm-5\.3/,
-  "unknown or archived profiles must fall back to the persisted model id"
+  /GLM 5\.3|glm-5\.3|sandbox-alpha/,
+  "model and sandbox metadata stay behind the answer details action"
 )
-assert.doesNotMatch(JSON.stringify(answerFooterTree.toJSON()), /sandbox-alpha/, "sandbox metadata is not part of the default footer")
 await act(async () => answerFooterTree.unmount())
 
 const trialProjection = {

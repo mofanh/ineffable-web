@@ -389,6 +389,11 @@ button.chat-turn-summary:not(:disabled) { cursor: pointer; }
   cursor: pointer;
 }
 
+[data-assistant-answer-footer] > .conversation-statistic {
+  min-height: 28px;
+  padding-inline: 6px;
+}
+
 .conversation-stat-label {
   overflow: hidden;
   white-space: nowrap;

@@ -17,6 +17,7 @@ assistant.pane = applyTextDeltaToPane(assistant.pane, "整理完成。\n\n```js\
 Object.assign(assistant, {
   modelProfileId: "fixture-model", agentId: "default", definitionFingerprint: "sha256:1234567890abcdef",
   sandboxEnvironmentId: "sandbox", runDurationMs: 12345, runCompletedAt: "2026-09-20T01:02:00Z",
+  runStatus: "completed", canonicalMessageSeqEnd: 2,
   capabilityExposure: { mode: "smart", finalExposedCount: 4 },
 })
 assistant.pane.blocks.artifact = { id: "artifact", type: "tool", toolId: "artifact" }
@@ -28,6 +29,13 @@ const entries: ChatEntry[] = [
   { id: "message:ordinary", role: "user", content: instructions },
 ]
 const params = new URLSearchParams(location.search)
+const withoutUsage = params.has("withoutUsage")
+const runUsage = {
+  "presentation-run": {
+    total_tokens: 58_400, input_tokens: 58_000, output_tokens: 400, estimated: false, partial: false,
+    cache: { read_tokens: 29_000, input_tokens: 58_000, partial: false },
+  },
+}
 const approvalMode = params.has("approval")
 const approval: ApprovalEntry = {
   id: "approval-entry", role: "approval", needId: "approval-need", runId: "approval-run",
@@ -47,7 +55,9 @@ function Fixture() {
         showScrollToBottom={false} onViewportScroll={() => {}} onViewportScrollIntent={() => {}}
         onLoadOlderConversationMessagesPage={() => {}} onScrollToBottomClick={() => {}}
         onStreamingContentProgress={() => {}}>
-        <ChatMessageList entries={approvalMode ? [approval] : entries} modelDisplayNames={{"fixture-model":"Model with a very long display name for mobile"}}
+        <ChatMessageList entries={approvalMode ? [approval] : entries}
+      modelDisplayNames={withoutUsage ? undefined : {"fixture-model":"Model with a very long display name for mobile"}}
+      runUsage={withoutUsage ? undefined : runUsage} onInspectRun={() => {}}
       hasOlderEntries={false} isLoadingOlderEntries={false} olderEntriesError={null} isAwaitingResponse={false}
       isLoadingInitial={false}
       onStreamingContentProgress={() => {}} onApproveApproval={id => recordApproval("approve", id)} onRejectApproval={id => recordApproval("reject", id)}
