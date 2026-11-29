@@ -27,7 +27,7 @@ export { Toast } from "@deepseek-ai/dsh-client-ui-primitives/src/Toast.tsx"
 export { isBehindModal, useModalLayer } from "@deepseek-ai/dsh-client-ui-primitives/src/useModalLayer.ts"
 export { isDarwinDesktop } from "@deepseek-ai/dsh-client-ui-primitives/src/darwin-desktop.ts"
 export {
-  IconApiOutlineRegular, IconAppsAddOutlineRegular, IconCheckOutlineRegular, IconChevronRightOutlineRegular,
+  IconApiOutlineRegular, IconAppsAddOutlineRegular, IconBranchOutlineRegular, IconCheckOutlineRegular, IconChevronRightOutlineRegular,
   IconCodeOutlineRegular, IconCopyOutlineRegular, IconNewChatOutlineMedium, IconNewChatOutlineRegular,
   IconPinFillRegular, IconSearchOutlineRegular, IconSettingsOutlineRegular, IconSparkleRegular,
   IconUserOutlineRegular, IconWrapLinesOutlineRegular,

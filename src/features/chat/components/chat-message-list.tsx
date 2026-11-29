@@ -13,6 +13,7 @@ import { inputProgressLabel, isWaitingGuidedInput } from "@/features/chat/model/
 import * as React from "react"
 import { ChatRowWindow, type ChatRowWindowHandle } from "./chat-row-window"
 import { useTranslation } from "react-i18next"
+import { IconBranchOutlineRegular } from "@/app/dsh/document-primitives.js"
 
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import { Button } from "@/components/ui/button"
@@ -29,7 +30,6 @@ import {
   CheckIcon,
   Clock3Icon,
   CopyIcon,
-  GitForkIcon,
   Loader2Icon,
   ShieldAlertIcon,
   SparklesIcon,
@@ -625,7 +625,7 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
                             disabled={forkingReplySeq != null} onClick={() => onForkReply?.(forkMessageSeq)}>
                             {forkingReplySeq === forkMessageSeq
                               ? <Loader2Icon className="size-4 motion-safe:animate-spin" aria-hidden="true" />
-                              : <GitForkIcon className="size-4" aria-hidden="true" />}
+                              : <IconBranchOutlineRegular className="size-4" />}
                           </Button>
                         )}
                       </div>
