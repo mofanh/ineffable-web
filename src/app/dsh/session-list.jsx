@@ -51,7 +51,7 @@ function SessionList({ items, selected, onSelect, onStartDirectory, onRefresh, t
   const { key: locationKey, pathname } = useLocation()
   const labels = viewLocale(i18n.language, zh, en)
   const { renameConversation, forkConversation, updateSidebar, workingDirectories, refreshConversations, hasMoreActiveConversations,
-    loadMoreActiveConversations, getConversationSelectionIdentity, selectionVersion } = useConversationSession()
+    loadingMoreActiveConversations, loadMoreActiveConversations, getConversationSelectionIdentity, selectionVersion } = useConversationSession()
   const dock = useContext(DockActions)
   const [query, setQuery] = useState("")
   const [searching, setSearching] = useState(false)
@@ -70,7 +70,6 @@ function SessionList({ items, selected, onSelect, onStartDirectory, onRefresh, t
   const [picker, setPicker] = useState(false)
   const [directoryAction, setDirectoryAction] = useState(null)
   const [removingDirectory, setRemovingDirectory] = useState(false)
-  const [loadingOlder, setLoadingOlder] = useState(false)
   const grouped = view !== "flat"
   const preferences = useSidebarOrder(owner)
   const [drag, setDrag] = useState(null)
@@ -324,17 +323,6 @@ function SessionList({ items, selected, onSelect, onStartDirectory, onRefresh, t
       if (owns()) setRemovingDirectory(false)
     }
   }
-  async function loadOlder() {
-    const owns = captureAuthSession(token, session)
-    setLoadingOlder(true)
-    try {
-      await loadMoreActiveConversations()
-    } catch (error) {
-      if (owns()) notify.error({ title: normalizeAppError(error).message })
-    } finally {
-      if (owns()) setLoadingOlder(false)
-    }
-  }
   function renderSearchResult(item) {
     const selectedRow = selected === item.id
     return <div key={item.id} role="treeitem" tabIndex={0} aria-selected={selectedRow}
@@ -415,8 +403,8 @@ function SessionList({ items, selected, onSelect, onStartDirectory, onRefresh, t
       {history.error && <div role="alert" className={section.searchStatus}>{history.error} <button type="button" onClick={history.load}>{t("common.retry")}</button></div>}
       {!history.pending && !history.error && !results.length && <div className={section.searchStatus}>{labels(term ? "empty.noMatches" : archived ? "empty.noneArchived" : "empty.none")}</div>}
       {history.cursor && !history.pending && !history.error && <button type="button" className={section.searchStatus} onClick={history.load}>{t("common.loadMore")}</button>}
-      {!term && !archived && hasMoreActiveConversations && <button type="button" disabled={loadingOlder}
-        className={section.sessionOverflowButton} onClick={() => void loadOlder()}>{t("sidebarDirectory.older")}</button>}
+      {!term && !archived && hasMoreActiveConversations && <button type="button" disabled={loadingMoreActiveConversations}
+        className={section.sessionOverflowButton} onClick={() => void loadMoreActiveConversations()}>{t("sidebarDirectory.older")}</button>}
     </div>
     {menu && <Menu open portal contextual autoFocus anchor={null} anchorPoint={menu.point} returnFocus={() => menu.trigger}
       items={directory ? folderActions : actions} onClose={() => setMenu(null)} onSelect={action => {

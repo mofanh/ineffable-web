@@ -409,27 +409,38 @@ try {
   const active = { id: "last-active", title: "Last active session", status: "active" }
   const archived = { id: "first-archive", title: "Recently archived", status: "archived" }
   const olderArchive = { id: "older-archive", title: "Older archived session", status: "archived" }
-  let hasActiveContinuation = true
+  let activeContinuation = "before-archive"
   let legacyListResponse = false
-  let releaseContinuation
-  let continuationStarted
-  const continuationGate = new Promise(resolve => { releaseContinuation = resolve })
-  const continuationRequest = new Promise(resolve => { continuationStarted = resolve })
+  const continuations = new Map()
+  function holdPage(cursor, response) {
+    const started = Promise.withResolvers()
+    const release = Promise.withResolvers()
+    continuations.set(cursor, { started, release, response })
+    return { started: started.promise, async finish() {
+      const delivered = archiveRemainder.waitForResponse(result => new URL(result.url()).searchParams.get("cursor") === cursor)
+      release.resolve()
+      await (await delivered).finished()
+    } }
+  }
+  const lateSuccess = holdPage("before-archive", { json: {
+    conversations: [{ id: "stale-active", title: "Stale active session", status: "active" }],
+    has_more: true, has_more_active: true, next_cursor: "stale-cursor",
+  } })
   await archiveRemainder.route("**/gateway/v1/conversations/list*", async route => {
     const params = new URL(route.request().url()).searchParams
-    if (params.get("cursor") === "before-archive") {
-      continuationStarted()
-      await continuationGate
-      return route.fulfill({ json: {
-        conversations: [{ id: "stale-active", title: "Stale active session", status: "active" }],
-        has_more: true, has_more_active: true, next_cursor: "stale-cursor",
-      } })
+    const cursor = params.get("cursor")
+    if (cursor) {
+      const held = continuations.get(cursor)
+      assert.ok(held, "expected an active conversation continuation")
+      held.started.resolve()
+      await held.release.promise
+      return route.fulfill(held.response)
     }
     return route.fulfill({ json: {
-      conversations: hasActiveContinuation ? [active] : [active, archived],
+      conversations: activeContinuation ? [active] : [active, archived],
       has_more: true,
-      ...(legacyListResponse ? {} : { has_more_active: hasActiveContinuation }),
-      next_cursor: hasActiveContinuation ? "before-archive" : "archive-remainder",
+      ...(legacyListResponse ? {} : { has_more_active: activeContinuation !== null }),
+      next_cursor: activeContinuation ?? "archive-remainder",
     } })
   })
   await archiveRemainder.route("**/gateway/v1/conversations/search", route => {
@@ -443,16 +454,16 @@ try {
   const archiveNav = archiveRemainder.getByRole("navigation", { name: "Conversations", exact: true })
   const loadActive = archiveNav.getByRole("button", { name: "Load more conversations", exact: true })
   const archiveOptions = archiveNav.getByRole("button", { name: "View options" })
+  async function refreshActivePage(cursor) {
+    activeContinuation = cursor
+    await archiveOptions.click()
+    await archiveRemainder.getByRole("menuitem", { name: "Refresh", exact: true }).click()
+  }
   await loadActive.click()
-  await continuationRequest
-  hasActiveContinuation = false
-  await archiveOptions.click()
-  await archiveRemainder.getByRole("menuitem", { name: "Refresh", exact: true }).click()
+  await lateSuccess.started
+  await refreshActivePage(null)
   await loadActive.waitFor({ state: "hidden" })
-  const receivedContinuation = archiveRemainder.waitForResponse(response =>
-    new URL(response.url()).searchParams.get("cursor") === "before-archive")
-  releaseContinuation()
-  await (await receivedContinuation).finished()
+  await lateSuccess.finish()
 
   await archiveOptions.click()
   await archiveRemainder.getByRole("menuitem", { name: "Archived only", exact: true }).click()
@@ -465,12 +476,93 @@ try {
   assert.equal(await archiveNav.getByText("Stale active session", { exact: true }).count(), 0)
   assert.equal(await loadActive.count(), 0, "a late active page cannot reopen an exhausted list")
 
+  const lateFailure = holdPage("late-failure", { status: 503, json: { error: "Obsolete page failed" } })
+  const currentFailure = holdPage("current-failure", { status: 503, json: { error: "Current page failed" } })
+  await refreshActivePage("late-failure")
+  await loadActive.click()
+  await lateFailure.started
+  await refreshActivePage(null)
+  await loadActive.waitFor({ state: "hidden" })
+  await refreshActivePage("current-failure")
+  await loadActive.click({ timeout: 5000 })
+  await currentFailure.started
+  await lateFailure.finish()
+  assert.equal(await loadActive.isDisabled(), true, "the obsolete request cannot release the current button")
+  await currentFailure.finish()
+  await archiveRemainder.getByText("Current page failed", { exact: true }).waitFor()
+  assert.equal(await loadActive.isEnabled(), true, "the current request releases the button for retry")
+  assert.deepEqual(await archiveRemainder.evaluate(() => window.__shellNotifications.map(item => item.title)),
+    ["Current page failed"], "only the current continuation can show an error")
+
+  activeContinuation = null
   legacyListResponse = true
   await archiveRemainder.reload()
   await archiveNav.getByText(active.title, { exact: true }).waitFor()
   assert.equal(await loadActive.count(), 0, "a mixed page ending in archives proves older gateways have no active continuation")
   assert.deepEqual(archiveFixture.errors, [])
   await archiveRemainder.close()
+
+  const restorePage = await browser.newPage({ viewport: { width: 1280, height: 850 } })
+  const restoreFixture = await installShellFixture(restorePage, false)
+  const recentActive = Array.from({ length: 200 }, (_, index) => ({
+    id: "active-" + index, title: "Active conversation " + index, status: "active",
+    updated_at: new Date(Date.UTC(2025, 0, 1, 0, -index)).toISOString(),
+  }))
+  const restoredDirectory = { id: "restored-directory", environment_id: "machine", path: "old", title: "Earlier project" }
+  const oldArchive = { id: "old-archive", title: "Old archive outside loaded pages", status: "archived",
+    working_directory_id: restoredDirectory.id, updated_at: "2020-01-01T00:00:00Z" }
+  await restorePage.route("**/gateway/v1/conversations/list*", route => {
+    const params = new URL(route.request().url()).searchParams
+    const offset = Number(params.get("cursor") ?? params.get("offset"))
+    const ordered = oldArchive.status === "archived" ? [...recentActive, archived, oldArchive] : [...recentActive, oldArchive, archived]
+    const conversations = ordered.slice(offset, offset + 100)
+    const lookahead = ordered[offset + 100]
+    const observedIds = new Set(params.get("observed_ids")?.split(","))
+    const observedConversations = ordered.filter(item => observedIds.has(item.id) && !conversations.includes(item))
+    return route.fulfill({ json: {
+      conversations, working_directories: [restoredDirectory],
+      has_more: Boolean(lookahead), has_more_active: Boolean(lookahead && lookahead.status === "active"),
+      next_cursor: lookahead ? String(offset + 100) : null, observed_conversations: observedConversations,
+    } })
+  })
+  await restorePage.route("**/gateway/v1/conversations/search", route => {
+    const { cursor, archived: archivedOnly } = route.request().postDataJSON()
+    assert.equal(archivedOnly, true)
+    const hasOldArchive = oldArchive.status === "archived"
+    return route.fulfill({ json: {
+      matches: hits(cursor && hasOldArchive ? [oldArchive] : [archived]),
+      next_cursor: !cursor && hasOldArchive ? "older-archive" : null,
+    } })
+  })
+  await restorePage.route("**/gateway/v1/conversations/old-archive/sidebar", route => {
+    assert.deepEqual(route.request().postDataJSON(), { action: "restore" })
+    oldArchive.status = "active"
+    return route.fulfill({ json: { ok: true } })
+  })
+  await restorePage.route("**/gateway/v1/conversations/get*", route => {
+    assert.equal(new URL(route.request().url()).searchParams.get("conversation_id"), oldArchive.id)
+    assert.equal(oldArchive.status, "active")
+    return route.fulfill({ json: oldArchive })
+  })
+  await restorePage.goto(root + "/chat/new")
+  const restoreNav = restorePage.getByRole("navigation", { name: "Conversations", exact: true })
+  const restoreOptions = restoreNav.getByRole("button", { name: "View options" })
+  const restoreMore = restoreNav.getByRole("button", { name: "Load more conversations", exact: true })
+  const restoreRow = restoreNav.getByRole("treeitem").getByText(oldArchive.title, { exact: true })
+  await restoreMore.click()
+  await restoreMore.waitFor({ state: "hidden" })
+  await restoreOptions.click()
+  await restorePage.getByRole("menuitem", { name: "Archived only", exact: true }).click()
+  await restoreNav.getByRole("button", { name: "Load more", exact: true }).click()
+  await restoreRow.click({ button: "right" })
+  await restorePage.getByRole("menuitem", { name: "Unarchive session", exact: true }).click()
+  await restoreRow.waitFor({ state: "hidden" })
+  await restoreOptions.click()
+  await restorePage.getByRole("menuitem", { name: "Hide archived", exact: true }).click()
+  await restoreRow.waitFor()
+  assert.equal(await restoreMore.count(), 0, "restoring the last session makes it visible without reopening pagination")
+  assert.deepEqual(restoreFixture.errors, [])
+  await restorePage.close()
 
   const grouped = await browser.newPage({ viewport: { width: 1280, height: 850 } })
   const directoryFixture = await installShellFixture(grouped, false)

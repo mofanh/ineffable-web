@@ -33,7 +33,7 @@ import {
   type ReturnRouteState,
 } from "@/lib/app/return-route"
 import { clearApiResourceCache } from "@/lib/app/use-api-resource"
-import { ApiRequestError } from "@/lib/app/api-errors"
+import { ApiRequestError, normalizeAppError } from "@/lib/app/api-errors"
 import { notify } from "@/lib/app/notifications"
 import {
   captureAuthSession,
@@ -93,6 +93,7 @@ type ConversationSessionContextValue = {
   workingDirectories: ConversationWorkingDirectory[]
   manuallyUnreadRun: string | null
   hasMoreActiveConversations: boolean
+  loadingMoreActiveConversations: boolean
   loadMoreActiveConversations: () => Promise<void>
   currentConversationId: string | null
   selectionVersion: number
@@ -229,6 +230,7 @@ export function AppSessionProvider({
   const observationOffset = React.useRef(0)
   const [workingDirectories, setWorkingDirectories] = React.useState<ConversationWorkingDirectory[]>([])
   const [hasMoreActiveConversations, setHasMoreActiveConversations] = React.useState(false)
+  const [loadingMoreActiveConversations, setLoadingMoreActiveConversations] = React.useState(false)
   const nextActiveConversationPageRef = React.useRef<ConversationPageLink | null>(null)
   const hasLoadedEarlierConversations = React.useRef(false)
   const loadMoreRequest = React.useRef<Promise<void> | null>(null)
@@ -283,6 +285,7 @@ export function AppSessionProvider({
     setWorkingDirectories([])
     setManualUnread(null)
     setHasMoreActiveConversations(false)
+    setLoadingMoreActiveConversations(false)
     nextActiveConversationPageRef.current = null
     hasLoadedEarlierConversations.current = false
     recentConversationIds.current.clear()
@@ -369,6 +372,9 @@ export function AppSessionProvider({
         setConversations([])
         setWorkingDirectories([])
         setHasMoreActiveConversations(false)
+        setLoadingMoreActiveConversations(false)
+        nextActiveConversationPageRef.current = null
+        loadMoreRequest.current = null
         updateConversationSelection({ conversationId: null })
         writeStorage(STORAGE_KEYS.conversationId, null)
         return false
@@ -415,7 +421,10 @@ export function AppSessionProvider({
       const keepEarlier = hasLoadedEarlierConversations.current && nextActivePage !== null
       hasLoadedEarlierConversations.current = keepEarlier
       // A complete active head supersedes previous pages and any in-flight continuation.
-      if (!nextActivePage) loadMoreRequest.current = null
+      if (!nextActivePage && loadMoreRequest.current) {
+        loadMoreRequest.current = null
+        setLoadingMoreActiveConversations(false)
+      }
       recentConversationIds.current = new Set(response.conversations.map(row => row.id))
       if (response.observed_conversations) observationOffset.current = start + observedIds.length
       setConversations(previous => {
@@ -758,21 +767,28 @@ export function AppSessionProvider({
     if (!accessToken || !page) return
     const generation = sessionGenerationRef.current
     const identity = sessionIdentityRef.current
+    const ownsPage = () => isCurrentSession(generation, identity) && nextActiveConversationPageRef.current === page
     const request = listConversations(accessToken, {
       limit: CONVERSATION_LIST_PAGE,
       cursor: page.cursor,
       offset: page.cursor ? undefined : page.offset,
     }).then(response => {
-      if (!isCurrentSession(generation, identity) || nextActiveConversationPageRef.current !== page) return
+      if (!ownsPage()) return
       hasLoadedEarlierConversations.current = true
       const nextPage = nextConversationPage(response, page.offset)
       nextActiveConversationPageRef.current = nextPage?.hasActive ? nextPage : null
       setHasMoreActiveConversations(nextActiveConversationPageRef.current !== null)
       setConversations(items => appendUnlistedConversations(items, response.conversations))
+    }, error => {
+      if (ownsPage()) notify.error({ title: normalizeAppError(error).message })
     })
     loadMoreRequest.current = request
+    setLoadingMoreActiveConversations(true)
     try { await request } finally {
-      if (loadMoreRequest.current === request) loadMoreRequest.current = null
+      if (loadMoreRequest.current === request) {
+        loadMoreRequest.current = null
+        setLoadingMoreActiveConversations(false)
+      }
     }
   }, [accessToken, isCurrentSession])
 
@@ -818,29 +834,40 @@ export function AppSessionProvider({
   const updateSidebar = React.useCallback(async (id: string, action: SidebarAction) => {
     if (!accessToken) throw new Error(i18n.t("error.unauthorized"))
     const generation = sessionGenerationRef.current
+    const identity = sessionIdentityRef.current
     const selectionAtRequest = conversationSelectionRef.current
     const key = generation + "/" + id
     const previous = pendingSidebarActions.current.get(key)
     const apply = async () => {
-      if (generation !== sessionGenerationRef.current) return
+      if (!isCurrentSession(generation, identity)) return
       await saveSidebarAction(accessToken, id, action)
-      if (generation !== sessionGenerationRef.current) return
+      if (!isCurrentSession(generation, identity)) return
+      // Restore preserves the activity time, so an uncached row can still sort outside the first page.
+      const detail = action.action === "restore" && !conversationsRef.current.some(item => item.id === id)
+        ? await getConversation(accessToken, id)
+        : null
+      if (!isCurrentSession(generation, identity)) return
       if (action.action === "unread" && selectionAtRequest === conversationSelectionRef.current &&
           selectionAtRequest.conversationId === id) {
         setManualUnread({ key: [id, action.run_id, action.execution_epoch].join("/"), selectionVersion: selectionAtRequest.version })
       }
       conversationRefreshRequestRef.current += 1
-      setConversations(items => items.map(item => {
-        if (item.id !== id) return item
-        switch (action.action) {
-          case "read": return { ...item, read_run_id: action.run_id, read_execution_epoch: action.execution_epoch }
-          case "unread": return { ...item, read_run_id: null, read_execution_epoch: null }
-          case "pin": return { ...item, sidebar_pinned: action.pinned }
-          case "archive": return { ...item, status: "archived" }
-          case "restore": return { ...item, status: "active" }
-          case "move": return { ...item, working_directory_id: action.working_directory_id }
-        }
-      }))
+      if (detail?.id === id) {
+        hasLoadedEarlierConversations.current = true
+        setConversations(items => [...items.filter(item => item.id !== id), detail])
+      } else {
+        setConversations(items => items.map(item => {
+          if (item.id !== id) return item
+          switch (action.action) {
+            case "read": return { ...item, read_run_id: action.run_id, read_execution_epoch: action.execution_epoch }
+            case "unread": return { ...item, read_run_id: null, read_execution_epoch: null }
+            case "pin": return { ...item, sidebar_pinned: action.pinned }
+            case "archive": return { ...item, status: "archived" }
+            case "restore": return { ...item, status: "active" }
+            case "move": return { ...item, working_directory_id: action.working_directory_id }
+          }
+        }))
+      }
       if (action.action !== "read" && action.action !== "unread") await refreshConversations()
     }
     // Preserve mutation order when the visible transcript and a row action both acknowledge a run.
@@ -849,7 +876,7 @@ export function AppSessionProvider({
     try { await request } finally {
       if (pendingSidebarActions.current.get(key) === request) pendingSidebarActions.current.delete(key)
     }
-  }, [accessToken, refreshConversations])
+  }, [accessToken, isCurrentSession, refreshConversations])
 
   const renameConversation = React.useCallback(async (conversationId: string, title: string) => {
     if (!accessToken) throw new Error(i18n.t("chat.header.renameFailed"))
@@ -886,6 +913,7 @@ export function AppSessionProvider({
       workingDirectories,
       manuallyUnreadRun: manualUnread?.selectionVersion === selectionVersion ? manualUnread.key : null,
       hasMoreActiveConversations,
+      loadingMoreActiveConversations,
       loadMoreActiveConversations,
       currentConversationId,
       selectionVersion,
@@ -903,6 +931,7 @@ export function AppSessionProvider({
       workingDirectories,
       manualUnread,
       hasMoreActiveConversations,
+      loadingMoreActiveConversations,
       loadMoreActiveConversations,
       createConversationForWorkspace,
       forkConversation,
