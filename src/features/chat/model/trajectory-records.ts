@@ -5,6 +5,7 @@ import { chatEntryIdentity, type AssistantEntry, type ChatEntry } from "../gatew
 import type { ToolCallView } from "../chat-pane-state"
 import { opensConversationTurn } from "./conversation-turns"
 import { assistantStepKey, modelAttemptsDuration, modelStepKey, type ModelAttemptsByAnchor, type ModelAttemptsByStep } from "./conversation-model-measurements"
+import type { ContextRecord } from "./context-records"
 
 type SourceBlock = { type: string; content: string; callId?: string; toolName?: string; attachment?: { id: string; name: string; mimeType: string; width: number; height: number; bytes: number; image: ImageReference } }
 type RecordState = "complete" | "running" | "error" | "waiting" | "cancelled" | "not_started"
@@ -58,7 +59,7 @@ function assistantBlocks(entry: AssistantEntry, recordId: string, section: Assis
 }
 
 export function trajectoryTurns(entries: ChatEntry[], stepLabel: (step: number) => string, statusLabel: (status: string) => string,
-  attempts?: ModelAttemptsByStep, unrepresented?: ModelAttemptsByAnchor): TraceTurn[] {
+  attempts?: ModelAttemptsByStep, unrepresented?: ModelAttemptsByAnchor, contextLabel?: (record: ContextRecord) => string): TraceTurn[] {
   const turns: TraceTurn[] = []
   let exchange: TraceTurn | undefined
   const timedRuns = new Set<string>()
@@ -94,11 +95,12 @@ export function trajectoryTurns(entries: ChatEntry[], stepLabel: (step: number) 
       turns.push(exchange)
     }
     if (entry.role !== "assistant") {
-      const body = report?.content ?? (entry.role === "approval" ? entry.action : entry.content)
+      const context = entry.role === "system" ? entry.contextRecord : undefined
+      const body = context ? contextLabel?.(context) ?? "" : report?.content ?? (entry.role === "approval" ? entry.action : entry.content)
       const cell = textCell(row, row, entry.role === "user" && !report ? "user" : "context", body, entry.role === "user" ? entry.images : undefined)
       cell.opensTurn = starts
       cell.sourceSeq = entry.timelineSeq ?? undefined
-      exchange.groups.push({ title: report?.name ?? "", cells: [cell] })
+      exchange.groups.push({ title: context?.data.turn ? stepLabel(context.data.turn) : report?.name ?? "", cells: [cell] })
       appendUnrepresented(exchange, row)
       continue
     }

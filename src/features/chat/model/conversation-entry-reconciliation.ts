@@ -53,6 +53,12 @@ function sortTimeline(entries: ChatEntry[]) {
       if (left.seq != null && right.seq != null && left.seq !== right.seq) {
         return left.seq - right.seq
       }
+      if (left.seq != null && left.seq === right.seq) {
+        const leftRecord = left.entry.role === "system" ? left.entry.contextRecord : undefined
+        const rightRecord = right.entry.role === "system" ? right.entry.contextRecord : undefined
+        if (leftRecord && rightRecord) return leftRecord.seq - rightRecord.seq
+        if (leftRecord || rightRecord) return leftRecord ? 1 : -1
+      }
       // An answer anchored at input.seq + 1 precedes a later user input
       // allocated that same sequence. Never let arrival order decide ownership.
       if (left.seq != null && left.seq === right.seq && left.entry.role !== right.entry.role) {
@@ -103,6 +109,7 @@ export function hasCanonicalAssistantHandoff(
 
 export type ConversationTimelineAction =
   | { type: "assistant-entry"; entry: AssistantEntry }
+  | { type: "context-record"; entry: Extract<ChatEntry, { role: "system" }> }
   | { type: "user-entry"; entry: Extract<ChatEntry, { role: "user" }> }
   | { type: "pending-inputs"; inputs: QueuedInputIdentity[]; progress?: InputProgress[] }
   | { type: "input-receipt"; optimisticId: string; messageId: string }
@@ -125,6 +132,11 @@ export function reduceConversationTimeline(
   action: ConversationTimelineAction,
   queuedInputs: readonly QueuedInputIdentity[] = []
 ) {
+  if (action.type === "context-record") {
+    const entry = action.entry
+    if (current.some(existing => timelineIdentity(existing) === timelineIdentity(entry))) return current
+    return sortTimeline([...current, entry])
+  }
   if (action.type === "user-entry") {
     const entry = action.entry
     // Ordinary HTTP envelopes can lag behind canonical history or acceptance.

@@ -10,6 +10,8 @@ import { useApiResource } from "@/lib/app/use-api-resource"
 import { createEmptyAgentPane } from "../chat-pane-state"
 import { RunObservationContent } from "./run-observation-panel"
 import { ModelAttempts } from "./model-attempts"
+import { ContextRecordRow } from "./context-record-row"
+import { RunNodeDetails } from "./run-node-details"
 import type { ModelAttemptsByAnchor, ModelAttemptsByStep } from "../model/conversation-model-measurements"
 
 const emptyPane = createEmptyAgentPane()
@@ -33,10 +35,14 @@ type Props = {
 export function ConversationTrajectory({ entries, hasOlder, loadOlder, loading, initialLoading, accessToken, conversation, selectedRun, focus, selectRun, inspect, returnTo, attempts, unrepresented }: Props) {
   const { t, i18n } = useTranslation()
   const [selection, setSelection] = useState<TraceRecord | null>(null)
-  const turns = useMemo(() => trajectoryTurns(entries, n => t("workbench.trajectoryStep", { n }), status => t(`trajectory.statuses.${status}`, { defaultValue: status }), attempts, unrepresented), [entries, t, attempts, unrepresented])
+  const [nodeRun, setNodeRun] = useState<string | null>(null)
+  const turns = useMemo(() => trajectoryTurns(entries, n => t("workbench.trajectoryStep", { n }), status => t(`trajectory.statuses.${status}`, { defaultValue: status }), attempts, unrepresented,
+    record => t(record.kind === "injection" ? "chat.contextRecords.injected" : record.data.changed === false ? "chat.contextRecords.noChange" : "chat.contextRecords.compacted")), [entries, t, attempts, unrepresented])
   const rows = useMemo(() => new Map(entries.map(entry => [chatEntryIdentity(entry), entry])), [entries])
   const selected = selection && rows.get(selection.row)
   const assistant = selected?.role === "assistant" ? selected : null
+  const context = selected?.role === "system" ? selected.contextRecord : undefined
+  const run = assistant?.runId ?? context?.run_id
   const selectedAttempts = selection?.modelStep ? attempts.get(selection.modelStep) : undefined
   const earlier = async () => { if (!hasOlder || loading) return false; return loadOlder() }
   return <section data-slot="conversation-trajectory" className="flex min-h-0 flex-1 flex-col">
@@ -45,11 +51,16 @@ export function ConversationTrajectory({ entries, hasOlder, loadOlder, loading, 
     {selected && <div className="flex shrink-0 flex-wrap items-center gap-2 border-t px-3" data-trajectory-actions="">
       <Button size="sm" variant="ghost" onClick={() => returnTo(chatEntryIdentity(selected))}>{t("workbench.dialogue")}</Button>
       {selection?.protocolId && <code className="select-all text-xs">{t("workbench.callId")} · {selection.protocolId}</code>}
+      {run && accessToken && conversation && <Button size="sm" variant="ghost" aria-expanded={nodeRun === run}
+        onClick={() => setNodeRun(current => current === run ? null : run)}>{t("chat.contextRecords.nodes")}</Button>}
       {assistant?.runId && accessToken && conversation && <>
         <FrozenSettings key={assistant.runId} token={accessToken} conversation={conversation} run={assistant.runId} />
         {inspect && <Button size="sm" variant="ghost" onClick={() => selectRun(selectedRun === assistant.runId ? undefined : assistant.runId!)}>{t("workbench.modelObservation")}</Button>}
       </>}
     </div>}
+    {context && <div className="shrink-0 border-t px-3"><ContextRecordRow record={context} /></div>}
+    {run && nodeRun === run && accessToken && conversation &&
+      <RunNodeDetails key={run} accessToken={accessToken} conversation={conversation} run={run} />}
     {selectedAttempts && <div className="max-h-36 shrink-0 overflow-auto border-t px-3"><ModelAttempts key={selection?.modelStep} attempts={selectedAttempts} /></div>}
     {assistant && assistant.subagentOrder.length > 0 && <div className="max-h-40 overflow-auto"><WebNodeList pane={emptyPane} accessToken={accessToken} subagentOrder={assistant.subagentOrder} subagents={assistant.subagents} /></div>}
     {inspect && selectedRun && selectedRun === assistant?.runId && accessToken && conversation && <section data-slot="trajectory-model" className="max-h-[45%] overflow-auto border-t">

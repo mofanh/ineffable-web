@@ -21,6 +21,7 @@ export type UserEntry = {
 
 export type SystemEntry = {
   taskResult?: { conversationId: string; runId: string; outcome: string; title: string }
+  contextRecord?: import("./model/context-records").ContextRecord
   id: string
   role: "system"
   content: string

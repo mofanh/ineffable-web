@@ -78,6 +78,7 @@ import {
   reconcilePendingUserInput,
   reconcilePendingApproval,
 } from "@/features/chat/model/chat-history"
+import { contextRecordEntry, readContextRecordEvent } from "@/features/chat/model/context-records"
 import {
   hasCanonicalAssistantHandoff,
   projectAcceptedRunStatus,
@@ -1588,6 +1589,7 @@ export function GatewayChatSidebar({
           return Boolean(entry.needId || entry.approvalId)
         }
 
+        if (entry.role === "system" && entry.contextRecord) return true
         return Boolean(entry.content.trim() || (entry.role === "user" &&
           (entry.images?.length || entry.inputProgress?.phase === "accepted" || isAgentReportInput(entry))))
       }),
@@ -1875,7 +1877,7 @@ export function GatewayChatSidebar({
         }
 
         notifyWorkspaceOutputMessages(response.messages, observedWorkspaceChanges)
-        const olderEntries = mapConversationMessagesToEntries(response.messages)
+        const olderEntries = mapConversationMessagesToEntries(response.messages, response.context_records)
         setEntries((current) =>
           reduceCurrentTimeline(current, {
             type: "prepend-history",
@@ -2014,7 +2016,7 @@ export function GatewayChatSidebar({
         )
         if (sendViewRef.current.session !== session) return false
         notifyWorkspaceOutputMessages(response.messages, observedWorkspaceChanges)
-        const latestEntries = mapConversationMessagesToEntries(response.messages).map((entry) =>
+        const latestEntries = mapConversationMessagesToEntries(response.messages, response.context_records).map((entry) =>
           entry.role === "assistant" ? { ...entry, eventCoverage: response.next_seq ?? 0 } : entry
         )
         const latestRuntimeSelection =
@@ -2775,6 +2777,12 @@ export function GatewayChatSidebar({
       return
     }
 
+    const contextRecord = readContextRecordEvent(event)
+    if (contextRecord) {
+      const entry = contextRecordEntry(contextRecord)
+      if (entry) setEntries(current => reduceCurrentTimeline(current, { type: "context-record", entry }))
+      return
+    }
     if (event.event === "conversation.task_result") {
       void syncLatestConversationMessagesPage(identity.conversationId, null, "coalesce").catch(() => {})
       return

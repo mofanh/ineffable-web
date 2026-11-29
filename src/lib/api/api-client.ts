@@ -397,6 +397,7 @@ export type ConversationEventsResponse = {
 
 export type ConversationMessagesResponse = {
   run_activities?: Array<{ run_id: string; execution_epoch: number; seq: number; activity_seq: number; compacting: boolean }>
+  context_records?: import("@/features/chat/model/context-records").ContextRecord[]
   messages: ConversationMessageRecord[]
   next_seq?: number | null
   page?: {

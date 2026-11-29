@@ -931,6 +931,17 @@ export const resources = {
           attempt: "第 {{number}} 次", completed: "完成", failed: "失败", cancelled: "已取消",
         },
         turnRail: { label: "轮次导航", earlier: "加载更早的轮次", jump: "跳到已加载的第 {{number}} 轮" },
+        contextRecords: {
+          injected: "已注入上下文", sourceCount: "{{count}} 项", openVersion: "查看使用的版本",
+          compacted: "已压缩上下文", manualCompleted: "已手动压缩上下文", noChange: "暂无可压缩的历史",
+          estimatedTokens: "约 {{before}} → {{after}} tok", openSummary: "打开摘要", summary: "压缩摘要",
+          nodes: "节点执行", noNodes: "暂无节点执行记录",
+          sources: {
+            workspace_rule: "工作区规则", workspace_notes: "笔记目录", system_policy: "系统指令",
+            tool_catalog: "工具目录", skill_catalog: "技能目录", skill_content: "技能内容",
+            mcp_catalog: "MCP 目录", compact_summary: "压缩摘要", runtime_instruction: "运行时指令",
+          },
+        },
         statistics: {
           label: "会话统计",
           activity: "会话统计",
@@ -3010,6 +3021,17 @@ export const resources = {
           attempt: "Attempt {{number}}", completed: "Completed", failed: "Failed", cancelled: "Cancelled",
         },
         turnRail: { label: "Turn navigation", earlier: "Load earlier turns", jump: "Jump to loaded turn {{number}}" },
+        contextRecords: {
+          injected: "Context injected", sourceCount: "{{count}} sources", openVersion: "Open exact version",
+          compacted: "Context compacted", manualCompleted: "Context compacted manually", noChange: "No compactable history",
+          estimatedTokens: "About {{before}} → {{after}} tok", openSummary: "Open summary", summary: "Compaction summary",
+          nodes: "Node execution", noNodes: "No node executions recorded",
+          sources: {
+            workspace_rule: "Workspace rule", workspace_notes: "Notes directory", system_policy: "System instructions",
+            tool_catalog: "Tool catalog", skill_catalog: "Skill catalog", skill_content: "Skill content",
+            mcp_catalog: "MCP catalog", compact_summary: "Compaction summary", runtime_instruction: "Runtime instructions",
+          },
+        },
         statistics: {
           label: "Conversation statistics",
           activity: "Session statistics",

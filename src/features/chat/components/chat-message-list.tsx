@@ -49,6 +49,7 @@ import { CopyAnswerButton, MessageTime, formatCompletionTime, useMessageDay } fr
 import { formatConversationDuration } from "../model/conversation-duration"
 import { modelRetryGroups, type ModelAttemptGroup, type ModelAttemptsByStep, type ModelAttemptsByAnchor } from "../model/conversation-model-measurements"
 import { ModelAttempts } from "./model-attempts"
+import { ContextRecordRow } from "./context-record-row"
 
 const EMPTY_DISPLAY_NAMES: Record<string, string> = {}
 
@@ -436,6 +437,11 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
             )
           }
 
+          if (entry.role === "system" && entry.contextRecord) {
+            return <div data-chat-row-key={entryKey(entry)} data-chat-entry-role="context">
+              <ContextRecordRow record={entry.contextRecord} />
+            </div>
+          }
           if (entry.role === "system" && entry.taskResult) {
             const result = entry.taskResult
             return <div key={entryKey(entry)} data-chat-row-key={entryKey(entry)} data-chat-entry-role="system" className="rounded-xl border border-border/60 px-4 py-3 text-sm">

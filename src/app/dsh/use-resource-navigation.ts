@@ -106,6 +106,7 @@ export function useResourceNavigation(tabs: WorkspaceTabs) {
   }, [scope, tabs])
   const openResource = useCallback<ResourceActions["openResource"]>((target, options) => {
     if (activeScope.current !== scope) return false
+    if (target.kind === "compaction" && target.conversation !== currentConversationId) return false
     const layout = tabs.getSnapshot()
     if (!layout) return false
     const origin = options?.origin
@@ -131,7 +132,7 @@ export function useResourceNavigation(tabs: WorkspaceTabs) {
       ? { scope, tabId: opened.id, address, hash: options.anchor }
       : null)
     return opened?.contentId === address
-  }, [scope, tabs])
+  }, [currentConversationId, scope, tabs])
   const compare = useCallback((before: FileTarget, after: FileTarget) => {
     if (activeScope.current !== scope) return
     tabs.open(fileAddress(before))
