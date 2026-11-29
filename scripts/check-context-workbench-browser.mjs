@@ -38,7 +38,7 @@ const server = await createServer({
       })
     },
   }],
-  server: { host: "127.0.0.1", port: 0, hmr: false, watch: null },
+  server: { host: "127.0.0.1", port: 0, hmr: false, ws: false, watch: null },
 })
 function emit(event, metadata = {}) {
   const envelope = { type: "event", event: {
