@@ -15,7 +15,7 @@ const conversation = { id: "a0000000-0000-4000-8000-000000000001", title: "Termi
 const environment = "50000000-0000-4000-8000-000000000001"
 const terminals = new Map()
 const receipts = new Map()
-const requests = []
+const executionRequests = []
 const reads = []
 const launches = []
 const controlsSent = []
@@ -76,19 +76,8 @@ try {
     return route.fulfill({ json: { environment_id: environment, execution_session_id: id, status: "queued" } })
   })
   await page.route("**/gateway/v1/sandbox/execution-requests/file", route => {
-    assert.equal(route.request().headers().authorization, "Bearer fixture-token")
-    const payload = route.request().postDataJSON()
-    assert.equal(payload.environment_id, environment)
-    const op = payload.operation
-    const terminal = terminals.get(op.session_id)
-    assert.ok(terminal, "terminal commands use an original Gateway handle")
-    const id = uuid(requests.length + 100)
-    requests.push({ id, ...op })
-    assert.equal(op.operation, "terminal_stop", "only stop uses durable execution requests")
-    terminal.status = "interrupted"
-    receipts.set(id, { terminal: terminal.id, status: "completed", result: terminalSnapshot(terminal) })
-    connected.get(terminal.id)?.pump()
-    return route.fulfill({ json: { environment_id: environment, execution_session_id: id, status: "queued" } })
+    executionRequests.push(route.request().postDataJSON()?.operation?.operation)
+    return route.fulfill({ status: 400, json: { error: "Unexpected terminal execution request" } })
   })
   await page.route("**/gateway/v1/sandbox/terminals/attach", route => {
     assert.equal(route.request().headers().authorization, "Bearer fixture-token")
@@ -242,7 +231,6 @@ try {
   const activeTab = dock.getByRole("tab", { name: terminalTabName, selected: true })
   const hide = dock.getByRole("button", { name: "Hide resource", exact: true })
   const controls = (id, kind) => controlsSent.filter(op => op.id === id && op.action.kind === kind)
-  const stopPosts = () => requests.filter(op => op.operation === "terminal_stop")
   const see = text => terminal.locator(".xterm-rows").getByText(text, { exact: true }).waitFor()
   const create = async () => {
     await dock.locator('[data-sidebar-right-guide-entry="terminal"]').click()
@@ -259,6 +247,11 @@ try {
   const firstScreen = await screen.elementHandle()
   await eventually(() => controls(firstId, "resize").length > 0, "initial PTY fits the pane")
   assert.equal(controls(firstId, "acquire")[0].action.take_over, false)
+  assert.equal(await terminal.getByRole("button", { name: "Stop process", exact: true }).count(), 0)
+  const pane = await terminal.boundingBox()
+  const body = await terminal.locator("[data-sidebar-terminal]").boundingBox()
+  assert.ok(pane && body && Math.abs(pane.y + pane.height - body.y - body.height) <= 1,
+    "a running terminal fills the pane down to the bottom edge")
   await eventually(() => input.evaluate(node => document.activeElement === node), "the opened terminal receives keyboard focus")
   await page.keyboard.type("echo fixture")
   await page.keyboard.press("Enter")
@@ -347,14 +340,9 @@ try {
   assert.equal(launches.length, 2, "reload attaches the saved terminal ID")
   assert.equal(reads.filter(id => id === firstId).length, 2)
   assert.equal(reads.filter(id => id === secondId).length, 1, "the inactive terminal stays lazy after reload")
-  const stopButton = terminal.getByRole("button", { name: "Stop process", exact: true })
-  await stopButton.click()
-  await terminal.getByRole("button", { name: "Cancel", exact: true }).click()
-  assert.equal(stopPosts().length, 0)
-  await stopButton.click()
-  await terminal.getByRole("button", { name: "Confirm stop", exact: true }).click()
+  first.status = "interrupted"
+  connected.get(firstId).pump(true)
   await terminal.getByRole("status").filter({ hasText: "Process stopped" }).waitFor()
-  assert.deepEqual(stopPosts().map(op => op.session_id), [firstId])
   const firstAttachments = attachments.filter(item => item.terminal === first).length
   await page.reload()
   await terminal.getByRole("status").filter({ hasText: "Process stopped" }).waitFor()
@@ -421,9 +409,9 @@ try {
   await thirdTab.waitFor({ state: "detached" })
   assert.ok(await lastScreen.evaluate(node => !node.isConnected))
   await eventually(() => !connected.has(thirdId), "closing the tab releases its socket")
-  assert.equal(stopPosts().length, 1, "closing the view issues no stop")
+  assert.deepEqual(executionRequests, [], "terminal interactions and tab closure issue no durable execution requests")
   assert.deepEqual(fixture.errors, [])
-  console.log("Sandbox terminal input, retention, sizing, reconnection, recovery, stop and access checks passed.")
+  console.log("Sandbox terminal layout, input, retention, reconnection, recovery, process status and access checks passed.")
 } finally {
   await browser.close()
   await new Promise(resolve => server.httpServer.close(resolve))

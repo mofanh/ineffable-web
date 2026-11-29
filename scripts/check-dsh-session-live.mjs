@@ -194,9 +194,14 @@ try {
     404,
   )
   await page.reload()
-  await page.locator("[data-sidebar-terminal] .xterm").waitFor({ timeout: 45000 })
-  await page.getByRole("button", { name: "Stop process", exact: true }).click()
-  await page.getByRole("button", { name: "Confirm stop", exact: true }).click()
+  await input.waitFor({ timeout: 45000 })
+  await page.waitForFunction(() => {
+    const el = document.querySelector("[data-sidebar-terminal] textarea.xterm-helper-textarea")
+    return el && !el.readOnly
+  })
+  await input.pressSequentially("exit 0")
+  await input.press("Enter")
+  await tty.getByRole("status").filter({ hasText: "Exited (0)" }).waitFor()
   const end = Date.now() + 60000
   let status
   while (Date.now() < end) {
@@ -207,7 +212,7 @@ try {
     if (["interrupted", "exited", "failed"].includes(status)) break
     await page.waitForTimeout(500)
   }
-  assert.ok(["interrupted", "exited", "failed"].includes(status), status)
+  assert.equal(status, "exited")
   assert.equal(
     (
       await request(a, "plugins/builtins/subagents", "PUT", {

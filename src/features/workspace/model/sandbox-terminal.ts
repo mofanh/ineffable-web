@@ -1,12 +1,7 @@
-import {
-  createSandboxFileExecutionRequest,
-  getSandboxExecutionSession,
-  type TerminalControlAction,
-} from "@/lib/api/api-client"
+import { getSandboxExecutionSession, type TerminalControlAction } from "@/lib/api/api-client"
 import { getSessionAccessToken } from "@/lib/api/auth-session-runtime"
 import { ApiRequestError } from "@/lib/app/api-errors"
 import { i18n } from "@/lib/i18n/i18n"
-import { isWorkspaceResourceId } from "@/lib/workspace-file-reference"
 import {
   openTerminalSocket, parseTerminalFrame, requestTerminalTicket,
   type TerminalObservation, type TerminalOutput, type TerminalPosition, type TerminalSnapshot,
@@ -18,7 +13,6 @@ type Frame = { type: "snapshot"; screen: string; info: Info } | { type: "output"
 export type TerminalState = {
   phase: "loading" | "connecting" | "connected" | "failed" | "disconnected" | "closed"
   writable: boolean
-  stopping: boolean
   info?: Info
   error?: string
   issue?: "missingTerminal"
@@ -48,7 +42,7 @@ const decoder = new TextDecoder("utf-8", { fatal: true })
 
 function initialState(): TerminalState {
   return {
-    phase: "loading", writable: false, stopping: false,
+    phase: "loading", writable: false,
     info: undefined, render: undefined, error: undefined, issue: undefined,
     environment: { maxCols: 1000, maxRows: 1000, scrollback: 1500 },
   }
@@ -177,7 +171,7 @@ export class TerminalController {
     this.pendingRender = undefined
     this.update({
       phase: "failed", issue: "missingTerminal", info: undefined, render: undefined,
-      writable: false, stopping: false, error: undefined,
+      writable: false, error: undefined,
     })
   }
 
@@ -186,28 +180,26 @@ export class TerminalController {
     const unconfirmed = connection.control?.kind === "input" || this.pendingInput.length > 0
     this.detach()
     this.update({
-      phase: this.settled ? "closed" : "disconnected", writable: false, stopping: false,
+      phase: this.settled ? "closed" : "disconnected", writable: false,
       error: unconfirmed ? i18n.t("terminalView.inputUnconfirmed") : this.state.error,
     })
   }
 
-  private async receipt(id: string, signal: AbortSignal) {
+  private async waitForStart(signal: AbortSignal) {
     for (let i = 0; i < 30; i++) {
-      const view = await getSandboxExecutionSession(this.accessToken(), null, id, signal)
+      const view = await getSandboxExecutionSession(this.accessToken(), null, this.original, signal)
       signal.throwIfAborted()
       const revoked = view.metadata_json?.provider_revocation as { native_terminal_unavailable?: boolean } | undefined
       const terminal = (view.metadata_json?.result as { kind?: string } | undefined)?.kind === "terminal"
-      if (view.environment_id !== this.env || view.execution_session_id !== id) throw new MissingTerminal()
+      if (view.environment_id !== this.env || view.execution_session_id !== this.original) throw new MissingTerminal()
       // Reauthorization on attach distinguishes committed history from a revoked running process.
-      if (view.status === "completed" || (id === this.original && revoked?.native_terminal_unavailable === true)) {
+      if (view.status === "completed" || revoked?.native_terminal_unavailable === true) {
         if (!terminal)
           throw new MissingTerminal()
         return
       }
-      if (["failed", "interrupted", "recoverable_disconnected"].includes(view.status)) {
-        if (id === this.original && view.status !== "recoverable_disconnected") throw new MissingTerminal()
-        throw Error(view.status)
-      }
+      if (view.status === "failed" || view.status === "interrupted") throw new MissingTerminal()
+      if (view.status === "recoverable_disconnected") throw Error(view.status)
       await sleep(Math.min(750, 80 * (i + 1)), signal)
     }
     throw Error(i18n.t("sessionPanel.pending"))
@@ -229,7 +221,7 @@ export class TerminalController {
     try {
       if (!this.loginSession || !this.conversation) throw new MissingTerminal()
       if (!this.confirmedStart) {
-        await this.receipt(this.original, signal)
+        await this.waitForStart(signal)
         signal.throwIfAborted()
         this.confirmedStart = true
       }
@@ -336,7 +328,7 @@ export class TerminalController {
     this.settled = true
     this.detach()
     this.update({
-      phase: "closed", info, stopping: false, writable: false,
+      phase: "closed", info, writable: false,
       ...(frame && { render: { revision: ++this.revision, frame } }),
       error: partial ? i18n.t("terminalView.partialHistory") : this.state.error,
     })
@@ -345,17 +337,15 @@ export class TerminalController {
   private project(data: TerminalObservation, render?: TerminalState["render"]) {
     const info = terminalInfo(data)
     const previous = this.state.info
-    const running = info.state === "running"
-    const writable = running && data.writable && !this.state.stopping
+    const writable = info.state === "running" && data.writable
     this.tty = data.tty
     this.hadControl ||= writable
     if (!writable) this.clearQueue()
-    const stopping = running && this.state.stopping
     if (render || this.state.phase !== "connected" || this.state.writable !== writable ||
-      this.state.stopping !== stopping || !previous || previous.state !== info.state ||
+      !previous || previous.state !== info.state ||
       previous.exitCode !== info.exitCode || previous.endReason !== info.endReason ||
       previous.cols !== info.cols || previous.rows !== info.rows) {
-      this.update({ phase: "connected", info, writable, stopping, ...(render && { render }) })
+      this.update({ phase: "connected", info, writable, ...(render && { render }) })
     }
   }
 
@@ -371,7 +361,7 @@ export class TerminalController {
       this.position = frame.position
       if (frame.complete) {
         this.settled = true
-        this.update({ phase: "closed", writable: false, stopping: false })
+        this.update({ phase: "closed", writable: false })
       }
       if (this.connection !== connection) {
         if (this.state.phase !== "disconnected") this.refresh()
@@ -427,7 +417,7 @@ export class TerminalController {
 
   private control(connection: Connection, action: TerminalControlAction) {
     if (connection !== this.connection || connection.control || !this.visible ||
-      this.state.phase !== "connected" || this.state.info?.state !== "running" || this.state.stopping ||
+      this.state.phase !== "connected" || this.state.info?.state !== "running" ||
       (action.kind !== "acquire" && !this.state.writable)) return
     connection.control = action
     if (this.send(connection, { type: "control", sequence: ++connection.controlSequence, action }))
@@ -479,29 +469,5 @@ export class TerminalController {
     if (!this.visible || !this.tty || !this.state.writable || !this.connection) return
     this.wantedSize = { cols, rows }
     this.flush(this.connection)
-  }
-
-  stop = async () => {
-    const signal = this.lifetime?.signal
-    if (!this.visible || !signal || signal.aborted || this.state.phase !== "connected" ||
-      this.state.info?.state !== "running" || this.state.stopping) return
-    this.clearQueue()
-    this.update({ stopping: true, writable: false, error: undefined })
-    try {
-      const response = await createSandboxFileExecutionRequest(
-        this.accessToken(), null, { environment_id: this.env, operation: { operation: "terminal_stop", session_id: this.original } }, signal,
-      )
-      signal.throwIfAborted()
-      if (response.environment_id !== this.env || !isWorkspaceResourceId(response.execution_session_id))
-        throw new MissingTerminal()
-      await this.receipt(response.execution_session_id, signal)
-      // The stream retains the terminal's final output and reports the actual exit.
-      if (this.state.phase === "connected" && this.state.stopping && this.connection)
-        this.expectResponse(this.connection)
-    } catch (error) {
-      if (signal.aborted) return
-      if (inaccessible(error)) this.markUnavailable()
-      else this.update({ stopping: false, error: i18n.t("terminalView.stopUnconfirmed") })
-    }
   }
 }

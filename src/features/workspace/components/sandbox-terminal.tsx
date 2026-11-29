@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react"
+import { useLayoutEffect, useMemo, useSyncExternalStore } from "react"
 import { useTranslation } from "react-i18next"
 import { useAuthSession, useConversationSession } from "@/features/auth/app-session"
 import { TerminalBody } from "@/app/dsh/terminal-body.js"
@@ -35,14 +35,12 @@ export function SandboxTerminal({ tabId, environment, session, visible, focused 
   const dark = useSyncExternalStore(subscribeTheme, readDarkTheme)
   const theme = useMemo(() => ({ dark, fontFamilies: { terminal: "" }, fontSizes: { terminal: 13 } }), [dark])
   const newTerminal = useWorkbenchTerminal(tabId, visible && focused)
-  const [confirm, setConfirm] = useState(false)
 
   useLayoutEffect(() => {
     model.setVisible(visible)
     return () => { model.setVisible(false) }
   }, [model, visible])
 
-  const canStop = state.phase === "connected" && state.info?.state === "running"
   const disconnected = state.phase === "disconnected"
   const exited = state.info?.state === "exited"
   return (
@@ -60,7 +58,7 @@ export function SandboxTerminal({ tabId, environment, session, visible, focused 
         })}
         t={(key, options) => t(`terminalView.${key === "unavailable" ? state.info?.endReason ?? key : key}`, options)}
       />
-      {(canStop || disconnected || newTerminal.starting || newTerminal.failure) && (
+      {(disconnected || newTerminal.starting || newTerminal.failure) && (
         <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t px-2 py-1.5">
           {newTerminal.starting && <p role="status" className="text-xs text-muted-foreground">{t("terminalView.creating")}</p>}
           {newTerminal.failure && <p role="alert" className="mr-auto min-w-0 break-words text-xs text-destructive">{newTerminal.failure}</p>}
@@ -72,22 +70,6 @@ export function SandboxTerminal({ tabId, environment, session, visible, focused 
             size="sm" variant="ghost" disabled={newTerminal.starting} onClick={() => void newTerminal.start(environment)}
           >
             {t("terminalView.new")}
-          </Button>}
-          {canStop && <Button
-            size="sm"
-            variant={confirm ? "destructive" : "ghost"}
-            disabled={state.stopping}
-            onClick={() => {
-              if (confirm) {
-                setConfirm(false)
-                void model.stop()
-              } else setConfirm(true)
-            }}
-          >
-            {t(state.stopping ? "terminalView.stopping" : confirm ? "sessionPanel.confirmStop" : "sessionPanel.stop")}
-          </Button>}
-          {canStop && confirm && <Button size="sm" variant="ghost" onClick={() => setConfirm(false)}>
-            {t("common.cancel")}
           </Button>}
         </div>
       )}
