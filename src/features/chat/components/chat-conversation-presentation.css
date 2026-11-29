@@ -386,10 +386,9 @@ button.chat-turn-summary:not(:disabled) { cursor: pointer; }
 
 .conversation-statistics {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   justify-content: center;
-  gap: 2px 12px;
+  gap: 12px;
   min-height: 26px;
   padding-top: 4px;
   color: var(--dsw-alias-label-tertiary, var(--muted-foreground));
@@ -408,6 +407,14 @@ button.chat-turn-summary:not(:disabled) { cursor: pointer; }
   line-height: calc(20px + var(--dsh-content-font-delta-secondary, 0px));
   font-variant-numeric: tabular-nums;
   cursor: pointer;
+}
+
+.conversation-statistics > .conversation-statistic {
+  min-inline-size: 36px;
+}
+
+.conversation-statistics > [data-composer-stat="context"] {
+  flex-shrink: 0;
 }
 
 .conversation-stat-label {
@@ -439,6 +446,20 @@ button.chat-turn-summary:not(:disabled) { cursor: pointer; }
 }
 
 @container chat-conversation (max-width: 480px) {
+  .conversation-statistics {
+    gap: 4px;
+  }
+
+  .conversation-statistics > .conversation-statistic {
+    min-inline-size: 26px;
+    gap: 4px;
+    padding-inline: 4px;
+  }
+
+  .conversation-statistics .conversation-stat-separator {
+    margin-inline: 4px;
+  }
+
   [data-assistant-answer-footer] > .conversation-statistic {
     width: calc(28px + var(--dsh-content-font-delta, 0px));
     justify-content: center;
