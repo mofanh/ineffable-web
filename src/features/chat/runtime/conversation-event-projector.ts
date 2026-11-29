@@ -33,6 +33,7 @@ import type {
 } from "@/features/chat/gateway-chat-types"
 import type { UserInputNeed } from "@/features/chat/model/chat-parsing"
 import type { GatewayChatStreamEvent } from "@/lib/api/chat/gateway-events"
+import { imageReferences } from "@/lib/image-reference"
 import { projectDeclaredWebNode } from "@/features/chat/runtime/plugin-web-node-projection"
 
 function projectPaneEvent(
@@ -157,9 +158,13 @@ export function projectConversationOutputEvent(
     }], { stream: "history", phase: "history", defaultRunId: runId })
     for (const projected of converted) draft = projectConversationOutputFragment(draft, projected, runId)
     const canonicalReplyMessageSeq = event.event === "assistant.snapshot" && event.role === "assistant" &&
-      metadata.assistant_phase !== "commentary" && event.content?.trim() && Number.isSafeInteger(sequence)
+      metadata.assistant_phase !== "commentary" && (event.content?.trim() || imageReferences(metadata.images).length > 0) &&
+      Number.isSafeInteger(sequence)
       ? sequence : undefined
-    draft = { ...draft, segmentIdentity: identity, canonicalMessageSeqEnd: sequence, canonicalReplyMessageSeq, eventCoverage: event.seq,
+    const replyTime = canonicalReplyMessageSeq !== undefined ? new Date(event.ts_ms ?? Number.NaN) : undefined
+    const createdAt = replyTime && Number.isFinite(replyTime.getTime())
+      ? replyTime.toISOString() : draft.createdAt
+    draft = { ...draft, segmentIdentity: identity, canonicalMessageSeqEnd: sequence, canonicalReplyMessageSeq, eventCoverage: event.seq, createdAt,
       canonicalReplyTo: canonicalReplyTo(metadata) ?? draft.canonicalReplyTo }
     if (event.metadata.transcript_segment_complete === true) {
       draft.pane = finalizePane(draft.pane)

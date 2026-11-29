@@ -3458,11 +3458,12 @@ export function GatewayChatSidebar({
     if (pending?.sessionId === selection.sessionId && pending.version === selection.version) return
     const request = { sessionId: selection.sessionId, version: selection.version, messageSeq }
     const lifecycle = submissionLifecycleRef.current
+    const ownsNavigation = captureConversationNavigation()
     forkRequestRef.current = request
     setForkingReply(request)
     const ownsSelection = () => {
       const current = getConversationSelectionIdentity()
-      return current.sessionId === request.sessionId && current.version === request.version &&
+      return ownsNavigation() && current.sessionId === request.sessionId && current.version === request.version &&
         currentConversationIdRef.current === source && lifecycle === submissionLifecycleRef.current
     }
     try {

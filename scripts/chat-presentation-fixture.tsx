@@ -26,7 +26,7 @@ assistant.pane.tools.artifact = { id: "artifact", name: "workspace_write_file", 
 const entries: ChatEntry[] = [
   { id: "message:automated", role: "user", content: instructions, inputProgress: parseInputProgress({ message_id:"automated", conversation_id:"fixture", kind:"pre_input", phase:"accepted", run_state:"completed", automation_source:{automation_id:"automation",occurrence_id:"occurrence",name:"每日整理",summary:"整理昨天的会话"} }) },
   assistant,
-  { id: "message:ordinary", role: "user", content: instructions },
+  { id: "message:ordinary", role: "user", content: instructions, createdAt: "2026-09-20T01:03:00Z" },
 ]
 const params = new URLSearchParams(location.search)
 const withoutUsage = params.has("withoutUsage")

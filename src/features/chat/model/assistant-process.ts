@@ -12,6 +12,10 @@ export function assistantAnswerText(entry: AssistantEntry) {
   }).join("\n\n").trim()
 }
 
+export function hasAssistantReply(entry: AssistantEntry, text = assistantAnswerText(entry)) {
+  return Boolean(text) || Object.values(entry.pane.blocks).some(block => block.type === "text" && block.images?.length)
+}
+
 function hasCanonicalCoverage(entry: AssistantEntry) {
   // Every loaded live segment must have completed its canonical handoff. A
   // terminal run event, one canonical tail or transport EOF is insufficient.
@@ -20,7 +24,7 @@ function hasCanonicalCoverage(entry: AssistantEntry) {
     Number.isSafeInteger(segment.canonicalMessageSeqEnd) && !segment.canonicalDraft)
 }
 
-export function assistantForkMessageSeq(entry: AssistantEntry) {
+export function assistantCanonicalReply(entry: AssistantEntry) {
   if (entry.status !== "done" || (entry.runId && entry.runStatus !== "completed")) return undefined
   if (entry.reportTurn?.some(part => part.role === "assistant" && !hasCanonicalCoverage(part))) return undefined
   const answer = entry.reportTurn?.at(-1) ?? entry
@@ -29,7 +33,8 @@ export function assistantForkMessageSeq(entry: AssistantEntry) {
   const segments = Object.values(answer.segments ?? { answer })
   const tail = segments.reduce((latest, segment) =>
     segment.canonicalMessageSeqEnd! > latest.canonicalMessageSeqEnd! ? segment : latest)
-  return tail.canonicalReplyMessageSeq
+  if (tail.canonicalReplyMessageSeq === undefined) return undefined
+  return { messageSeq: tail.canonicalReplyMessageSeq, createdAt: tail.createdAt }
 }
 
 export function canAutoCollapseAssistantProcess(entry: AssistantEntry) {

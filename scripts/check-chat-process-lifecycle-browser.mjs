@@ -117,7 +117,10 @@ try {
   assert.equal(await page.getByText("INTERMEDIATE 2",{exact:true}).isVisible(),true,"running prose is still visible")
   assert.equal(await page.locator("[data-chat-process-mode]").getAttribute("data-chat-process-mode"),"stages")
   status="completed"
-  for (const event of events.slice(split)) publish(event)
+  const replyTime = "2026-10-21T01:02:00.000Z"
+  for (const event of events.slice(split)) {
+    publish(event.event === "assistant.snapshot" ? { ...event, role: "assistant", ts_ms: Date.parse(replyTime) } : event)
+  }
   publish({run_id:"refresh-run",seq:events.at(-1).seq+1,ts_ms:1,stream:"run",scope:"run",event:"run.completed",content:null,
     metadata:{conversation_id:"refresh-conversation",execution_epoch:1,run_version:2,canonical_message_seq_end:6,canonical_reconcile_message_seq_end:6}})
   await page.waitForFunction(()=>document.querySelector("[data-chat-process-mode]")?.getAttribute("data-chat-process-mode")==="completed")
@@ -128,6 +131,10 @@ try {
   assert.equal(await page.getByText("INTERMEDIATE 2",{exact:true}).count(),0)
   assert.equal(await page.getByText("Full final paragraph.",{exact:true}).isVisible(),true)
   assert.equal(await page.locator("table").isVisible(),true,"the entire final Markdown remains visible")
+  const replyFooter = page.locator("[data-assistant-answer-footer]")
+  await replyFooter.getByRole("button",{name:/Branch into a new conversation|在新对话中分支/}).waitFor()
+  assert.equal(await replyFooter.locator("time").getAttribute("datetime"),replyTime,
+    "canonical SSE owns the reply clock before history succeeds")
   if (process.env.CHAT_PROCESS_COMPLETION_SCREENSHOT) await page.screenshot({path:process.env.CHAT_PROCESS_COMPLETION_SCREENSHOT})
   await page.waitForFunction(()=>document.querySelector("[data-chat-process-mode]")?.getAttribute("data-chat-process-mode")==="completed")
   assert.ok(terminalMessages>0,"inline handoff completed while terminal history was unavailable")

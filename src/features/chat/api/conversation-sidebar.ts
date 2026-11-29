@@ -34,8 +34,9 @@ export function saveSidebarAction(token: string, id: string, action: SidebarActi
   })
 }
 
-export function forkConversationHistory(token: string, id: string, messageSeq: number) {
-  return requestApiJson<Conversation>(`/gateway/v1/conversations/${encodeURIComponent(id)}/fork/${messageSeq}`, {
+export function forkConversationHistory(token: string, id: string, messageSeq?: number) {
+  const path = `/gateway/v1/conversations/${encodeURIComponent(id)}/fork`
+  return requestApiJson<Conversation>(messageSeq === undefined ? path : `${path}/${messageSeq}`, {
     method: "POST", accessToken: token,
   })
 }

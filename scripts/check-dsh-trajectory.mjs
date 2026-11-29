@@ -638,10 +638,14 @@ try {
       run_id: historicalRun, timeline_seq: 4, timeline_unit_id: "run:" + historicalRun + ":anchor:4" },
   )
   statistics.recent_model_attempts = []
+  conversation.last_message_at = date
   const forks = new Map()
+  const legacyFork = { ...conversation, id: "a0000000-0000-4000-8000-000000000009", title: "Fork of entire conversation" }
   let forkRequests = 0
   let allowDelayedFork
   const delayedFork = new Promise(resolve => { allowDelayedFork = resolve })
+  let allowGlobalFork
+  const globalFork = new Promise(resolve => { allowGlobalFork = resolve })
   await page.route("**/gateway/v1/conversations/list*", route =>
     route.fulfill({ json: { conversations: [...forks.values(), conversation, other] } }))
   await page.route("**/gateway/v1/conversations/get?*", route => {
@@ -651,7 +655,7 @@ try {
   await page.route(url => ["/workbench/v1/session/history", "/gateway/v1/conversations/messages"].includes(url.pathname), route => {
     const fork = forks.get(new URL(route.request().url()).searchParams.get("conversation_id"))
     if (!fork) return route.fallback()
-    const prefix = messages.slice(0, 2).map(message => {
+    const prefix = (fork.id === legacyFork.id ? messages : messages.slice(0, 2)).map(message => {
       const id = fork.id + ":" + message.canonical_seq
       return { ...message, id, conversation_id: fork.id, run_id: null, timeline_unit_id: "message:" + id, metadata_json: {} }
     })
@@ -663,6 +667,7 @@ try {
     const request = ++forkRequests
     if (request === 1) return route.fulfill({ status: 409, json: { error: "Reply is unavailable." } })
     if (request === 3) await delayedFork
+    if (request === 4) await globalFork
     const fork = {
       id: "a0000000-0000-4000-8000-00000000000" + (request + 4),
       title: "Fork of first reply " + request,
@@ -695,7 +700,40 @@ try {
   allowDelayedFork()
   await sidebar.getByText("Fork of first reply 3", { exact: true }).waitFor()
   assert.equal(page.url(), otherUrl, "the completed fork can enter the list without taking over a later selection")
-  assert.equal(forkRequests, 3)
+
+  await sidebar.getByText(conversation.title, { exact: true }).click()
+  await page.waitForURL(conversationUrl)
+  const globalRequest = page.waitForRequest(request => request.method() === "POST" && request.url().endsWith("/fork/2"))
+  await forkButton.click()
+  await globalRequest
+  await page.getByRole("button", { name: "Automation", exact: true }).click()
+  const globalUrl = origin + "/automation"
+  await page.waitForURL(globalUrl)
+  allowGlobalFork()
+  await sidebar.getByText("Fork of first reply 4", { exact: true }).waitFor()
+  assert.equal(page.url(), globalUrl, "the reply branch does not take over a global page")
+  assert.equal(forkRequests, 4)
+
+  let oldForkCalls = 0
+  await page.route("**/gateway/v1/conversations/" + id + "/fork", route => {
+    assert.equal(route.request().method(), "POST")
+    oldForkCalls++
+    forks.set(legacyFork.id, legacyFork)
+    return route.fulfill({ json: legacyFork })
+  })
+  await sidebar.getByText(conversation.title, { exact: true }).click({ button: "right" })
+  await page.getByRole("menuitem", { name: "Fork session", exact: true }).click()
+  await page.waitForURL(origin + "/chat/" + legacyFork.id)
+  await page.getByText("Later completed reply", { exact: true }).waitFor()
+  assert.equal(oldForkCalls, 1, "the existing sidebar fork uses the original endpoint")
+
+  messages.splice(1, 1, row(2, "assistant", "output", "", { ...segment(1), images: [nextImage] }))
+  await page.goto(conversationUrl)
+  const imageReply = page.locator(`[data-chat-row-key="run:${run}:anchor:1"]`)
+  await imageReply.getByRole("button", { name: "Branch into a new conversation", exact: true }).waitFor()
+  await imageReply.locator("time").waitFor()
+  assert.equal(await imageReply.locator("time").getAttribute("datetime"), date)
+  assert.equal(await imageReply.getByRole("button", { name: "Copy", exact: true }).count(), 0)
   assert.deepEqual(fixture.errors, [])
   console.log("DSH trajectory, reading layout, exact versions, statistics, and reply branching passed.")
 } finally {

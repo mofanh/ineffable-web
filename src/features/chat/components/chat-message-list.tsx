@@ -1,5 +1,5 @@
 import { ToolTrajectoryLink } from "./tool-trajectory-link"
-import { assistantAnswerText, assistantForkMessageSeq, canAutoCollapseAssistantProcess } from "../model/assistant-process"
+import { assistantAnswerText, assistantCanonicalReply, canAutoCollapseAssistantProcess, hasAssistantReply } from "../model/assistant-process"
 import { ChatProcessDisclosureProvider } from "./chat-process"
 import { splitFileReferences } from "@/lib/workspace-file-reference"
 import { ConversationReferenceText } from "./conversation-references"
@@ -233,7 +233,7 @@ export const ChatMessageList = React.memo(function ChatMessageList({
       const entry = entries[index]
       if (entry.role !== "assistant") continue
       if (entry.runId && !rows.has(entry.runId)) rows.set(entry.runId, entryKey(entry))
-      if (!answer && entry.status === "done" && assistantAnswerText(entry)) answer = entry
+      if (!answer && entry.status === "done" && hasAssistantReply(entry)) answer = entry
     }
     return { runRows: rows, latestAnswer: answer }
   }, [entries])
@@ -374,7 +374,7 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
           const showAnswerFooter =
             entry.role === "assistant" &&
             entry.status === "done" &&
-            Boolean(answerText)
+            hasAssistantReply(entry, answerText)
           const duration = entry.role === "assistant" ? formatConversationDuration(entry.runDurationMs) : null
 
           if (needsReportSource(entry)) return null
@@ -536,7 +536,8 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
           }
 
           const completedAt = showAnswerFooter ? formatCompletionTime(entry.runCompletedAt) : null
-          const forkMessageSeq = onForkReply && showAnswerFooter && lastInRun ? assistantForkMessageSeq(entry) : undefined
+          const reply = showAnswerFooter ? assistantCanonicalReply(entry) : undefined
+          const forkMessageSeq = onForkReply && lastInRun ? reply?.messageSeq : undefined
           const hasAnswerMetadata = Boolean(
             entry.sandboxEnvironmentId || entry.agentId ||
             entry.definitionFingerprint || entry.capabilityExposure || duration || completedAt
@@ -578,55 +579,57 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
                     data-archived-answer={!latestAnswer && !showTrialVerdict || undefined}
                     data-agent-trial-verdict={showTrialVerdict || undefined}
                   >
-                    <div className="flex shrink-0 items-center gap-1">
-                      <CopyAnswerButton text={answerText} />
-                      {showTrialVerdict ? (
-                        <>
-                          <Button
-                            type="button"
-                            size="icon-sm"
-                            variant="ghost"
-                            className="chat-answer-action hover:text-emerald-600"
-                            disabled={!trialVerdict.canAccept || trialVerdict.busyAction !== null}
-                            aria-label={t("presentation.keepAgent")}
-                            title={t("presentation.keepAgentHint")}
-                            onClick={trialVerdict.onAccept}
-                          >
-                            {trialVerdict.busyAction === "accept" ? (
-                              <Loader2Icon className="size-4 animate-spin" />
-                            ) : (
-                              <ThumbsUpIcon className="size-4" />
-                            )}
+                    {(answerText || showTrialVerdict || forkMessageSeq !== undefined) && (
+                      <div className="flex shrink-0 items-center gap-1">
+                        {answerText && <CopyAnswerButton text={answerText} />}
+                        {showTrialVerdict ? (
+                          <>
+                            <Button
+                              type="button"
+                              size="icon-sm"
+                              variant="ghost"
+                              className="chat-answer-action hover:text-emerald-600"
+                              disabled={!trialVerdict.canAccept || trialVerdict.busyAction !== null}
+                              aria-label={t("presentation.keepAgent")}
+                              title={t("presentation.keepAgentHint")}
+                              onClick={trialVerdict.onAccept}
+                            >
+                              {trialVerdict.busyAction === "accept" ? (
+                                <Loader2Icon className="size-4 animate-spin" />
+                              ) : (
+                                <ThumbsUpIcon className="size-4" />
+                              )}
+                            </Button>
+                            <Button
+                              type="button"
+                              size="icon-sm"
+                              variant="ghost"
+                              className="chat-answer-action hover:text-destructive"
+                              disabled={!trialVerdict.canRollback || trialVerdict.busyAction !== null}
+                              aria-label={t("presentation.restoreAgent")}
+                              title={t("presentation.restoreAgentHint")}
+                              onClick={trialVerdict.onRollback}
+                            >
+                              {trialVerdict.busyAction === "rollback" ? (
+                                <Loader2Icon className="size-4 animate-spin" />
+                              ) : (
+                                <ThumbsDownIcon className="size-4" />
+                              )}
+                            </Button>
+                          </>
+                        ) : null}
+                        {forkMessageSeq !== undefined && (
+                          <Button type="button" size="icon-sm" variant="ghost" className="chat-answer-action"
+                            aria-label={t("presentation.forkReply")} title={t("presentation.forkReply")}
+                            aria-busy={forkingReplySeq === forkMessageSeq}
+                            disabled={forkingReplySeq != null} onClick={() => onForkReply?.(forkMessageSeq)}>
+                            {forkingReplySeq === forkMessageSeq
+                              ? <Loader2Icon className="size-4 motion-safe:animate-spin" aria-hidden="true" />
+                              : <GitForkIcon className="size-4" aria-hidden="true" />}
                           </Button>
-                          <Button
-                            type="button"
-                            size="icon-sm"
-                            variant="ghost"
-                            className="chat-answer-action hover:text-destructive"
-                            disabled={!trialVerdict.canRollback || trialVerdict.busyAction !== null}
-                            aria-label={t("presentation.restoreAgent")}
-                            title={t("presentation.restoreAgentHint")}
-                            onClick={trialVerdict.onRollback}
-                          >
-                            {trialVerdict.busyAction === "rollback" ? (
-                              <Loader2Icon className="size-4 animate-spin" />
-                            ) : (
-                              <ThumbsDownIcon className="size-4" />
-                            )}
-                          </Button>
-                        </>
-                      ) : null}
-                      {forkMessageSeq !== undefined && (
-                        <Button type="button" size="icon-sm" variant="ghost" className="chat-answer-action"
-                          aria-label={t("presentation.forkReply")} title={t("presentation.forkReply")}
-                          aria-busy={forkingReplySeq === forkMessageSeq}
-                          disabled={forkingReplySeq != null} onClick={() => onForkReply?.(forkMessageSeq)}>
-                          {forkingReplySeq === forkMessageSeq
-                            ? <Loader2Icon className="size-4 motion-safe:animate-spin" aria-hidden="true" />
-                            : <GitForkIcon className="size-4" aria-hidden="true" />}
-                        </Button>
-                      )}
-                    </div>
+                        )}
+                      </div>
+                    )}
 
                     <AnswerDetails
                       reading={usage}
@@ -703,7 +706,7 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
                         </div>
                       ) : null}
                     />
-                    <MessageTime value={entry.createdAt ?? entry.runCompletedAt} today={today} showDate />
+                    <MessageTime value={reply?.createdAt ?? entry.createdAt ?? entry.runCompletedAt} today={today} showDate />
                   </div>
                 ) : null}
               </div>

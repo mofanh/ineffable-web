@@ -40,10 +40,13 @@ try {
   }
   assert.equal(await footer.getByRole("button").count(), 2, "reply offers only copy and its usage detail trigger")
   const clock = footer.locator("time")
+  const inputClock = page.locator('[data-chat-entry-role="user"] time')
   assert.equal(await clock.getAttribute("datetime"), "2026-09-20T01:02:00Z")
   assert.equal(await clock.innerText(), "9月20日 09:02", "the reply clock includes the date on the same day")
+  assert.equal(await inputClock.innerText(), "09:03")
   await page.clock.fastForward(60_000)
   await clock.getByText("9月20日 09:02", {exact:true}).waitFor()
+  await inputClock.getByText("9月20日 09:03", {exact:true}).waitFor()
   assert.doesNotMatch(await footer.innerText(), /Model with a very long display name/)
   const metadata = page.locator("[data-answer-run-metadata]")
   assert.equal(await metadata.count(), 0)

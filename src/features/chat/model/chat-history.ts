@@ -391,7 +391,8 @@ function buildAssistantEntryFromMessages(
     undefined
   )
   const canonicalReplyMessageSeq = canonicalTail?.role === "assistant" && canonicalTail.message_type === "output" &&
-    canonicalTail.metadata_json?.assistant_phase !== "commentary" && canonicalTail.content.trim()
+    canonicalTail.metadata_json?.assistant_phase !== "commentary" &&
+    (canonicalTail.content.trim() || imageReferences(canonicalTail.metadata_json?.images).length > 0)
     ? canonicalTail.canonical_seq ?? undefined : undefined
   let pane = createEmptyAgentPane()
   const subagents: Record<string, SubagentView> = {}
@@ -478,7 +479,7 @@ function buildAssistantEntryFromMessages(
     runDurationMs,
     runStatus: messages.find(message => message.run_status)?.run_status ?? null,
     capabilityExposure,
-    createdAt,
+    createdAt: canonicalReplyMessageSeq !== undefined ? canonicalTail?.created_at ?? createdAt : createdAt,
     canonicalMessageSeqEnd: canonicalTail?.canonical_seq ?? null,
     canonicalReplyMessageSeq,
     canonicalReplyTo: canonicalReplyTo(messages.find(message => Number.isSafeInteger(message.canonical_seq) &&
