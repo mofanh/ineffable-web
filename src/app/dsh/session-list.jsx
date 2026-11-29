@@ -50,8 +50,8 @@ function SessionList({ items, selected, onSelect, onStartDirectory, onRefresh, t
   const { t, i18n } = useTranslation()
   const { key: locationKey, pathname } = useLocation()
   const labels = viewLocale(i18n.language, zh, en)
-  const { renameConversation, forkConversation, updateSidebar, workingDirectories, refreshConversations, hasMoreConversations,
-    loadMoreConversations, getConversationSelectionIdentity, selectionVersion } = useConversationSession()
+  const { renameConversation, forkConversation, updateSidebar, workingDirectories, refreshConversations, hasMoreActiveConversations,
+    loadMoreActiveConversations, getConversationSelectionIdentity, selectionVersion } = useConversationSession()
   const dock = useContext(DockActions)
   const [query, setQuery] = useState("")
   const [searching, setSearching] = useState(false)
@@ -328,7 +328,7 @@ function SessionList({ items, selected, onSelect, onStartDirectory, onRefresh, t
     const owns = captureAuthSession(token, session)
     setLoadingOlder(true)
     try {
-      await loadMoreConversations()
+      await loadMoreActiveConversations()
     } catch (error) {
       if (owns()) notify.error({ title: normalizeAppError(error).message })
     } finally {
@@ -415,7 +415,7 @@ function SessionList({ items, selected, onSelect, onStartDirectory, onRefresh, t
       {history.error && <div role="alert" className={section.searchStatus}>{history.error} <button type="button" onClick={history.load}>{t("common.retry")}</button></div>}
       {!history.pending && !history.error && !results.length && <div className={section.searchStatus}>{labels(term ? "empty.noMatches" : archived ? "empty.noneArchived" : "empty.none")}</div>}
       {history.cursor && !history.pending && !history.error && <button type="button" className={section.searchStatus} onClick={history.load}>{t("common.loadMore")}</button>}
-      {!term && !archived && hasMoreConversations && <button type="button" disabled={loadingOlder}
+      {!term && !archived && hasMoreActiveConversations && <button type="button" disabled={loadingOlder}
         className={section.sessionOverflowButton} onClick={() => void loadOlder()}>{t("sidebarDirectory.older")}</button>}
     </div>
     {menu && <Menu open portal contextual autoFocus anchor={null} anchorPoint={menu.point} returnFocus={() => menu.trigger}

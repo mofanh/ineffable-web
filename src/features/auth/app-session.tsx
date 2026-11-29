@@ -45,12 +45,17 @@ import {
 
 export type SessionStatus = "loading" | "authenticated" | "unauthenticated"
 const CONVERSATION_LIST_PAGE = 100
-type ConversationPageLink = { offset: number; cursor?: string }
+type ConversationPageLink = { offset: number; cursor?: string; hasActive: boolean }
 
 function nextConversationPage(response: Awaited<ReturnType<typeof listConversations>>, offset: number): ConversationPageLink | null {
   const count = response.conversations.length
   if (!(response.has_more ?? count >= CONVERSATION_LIST_PAGE) || count === 0) return null
-  return { offset: offset + count, cursor: response.next_cursor ?? undefined }
+  return {
+    offset: offset + count,
+    cursor: response.next_cursor ?? undefined,
+    // Older Gateways also put all unarchived rows before the first archived row.
+    hasActive: response.has_more_active ?? response.conversations.every(row => row.status !== "archived"),
+  }
 }
 
 function appendUnlistedConversations(current: Conversation[], additional: Conversation[]) {
@@ -87,8 +92,8 @@ type ConversationSessionContextValue = {
   conversations: Conversation[]
   workingDirectories: ConversationWorkingDirectory[]
   manuallyUnreadRun: string | null
-  hasMoreConversations: boolean
-  loadMoreConversations: () => Promise<void>
+  hasMoreActiveConversations: boolean
+  loadMoreActiveConversations: () => Promise<void>
   currentConversationId: string | null
   selectionVersion: number
   refreshConversations: () => Promise<void>
@@ -223,8 +228,8 @@ export function AppSessionProvider({
   const recentConversationIds = React.useRef(new Set<string>())
   const observationOffset = React.useRef(0)
   const [workingDirectories, setWorkingDirectories] = React.useState<ConversationWorkingDirectory[]>([])
-  const [hasMoreConversations, setHasMoreConversations] = React.useState(false)
-  const nextConversationPageRef = React.useRef<ConversationPageLink | null>(null)
+  const [hasMoreActiveConversations, setHasMoreActiveConversations] = React.useState(false)
+  const nextActiveConversationPageRef = React.useRef<ConversationPageLink | null>(null)
   const hasLoadedEarlierConversations = React.useRef(false)
   const loadMoreRequest = React.useRef<Promise<void> | null>(null)
   const [manualUnread, setManualUnread] = React.useState<{ key: string; selectionVersion: number } | null>(null)
@@ -277,8 +282,8 @@ export function AppSessionProvider({
     setConversations([])
     setWorkingDirectories([])
     setManualUnread(null)
-    setHasMoreConversations(false)
-    nextConversationPageRef.current = null
+    setHasMoreActiveConversations(false)
+    nextActiveConversationPageRef.current = null
     hasLoadedEarlierConversations.current = false
     recentConversationIds.current.clear()
     observationOffset.current = 0
@@ -363,7 +368,7 @@ export function AppSessionProvider({
       if (!token) {
         setConversations([])
         setWorkingDirectories([])
-        setHasMoreConversations(false)
+        setHasMoreActiveConversations(false)
         updateConversationSelection({ conversationId: null })
         writeStorage(STORAGE_KEYS.conversationId, null)
         return false
@@ -394,6 +399,7 @@ export function AppSessionProvider({
 
       let items = response.conversations
       const nextPage = nextConversationPage(response, 0)
+      const nextActivePage = nextPage?.hasActive ? nextPage : null
       let inaccessible: string | null = null
       if (selected && (nextPage || hasLoadedEarlierConversations.current) && !items.some(item => item.id === selected)) {
         try {
@@ -406,7 +412,10 @@ export function AppSessionProvider({
         if (!isCurrentSession(generation, identity) || requestId !== conversationRefreshRequestRef.current ||
             selectionVersionAtRequest !== conversationSelectionRef.current.version) return false
       }
-      const keepEarlier = hasLoadedEarlierConversations.current
+      const keepEarlier = hasLoadedEarlierConversations.current && nextActivePage !== null
+      hasLoadedEarlierConversations.current = keepEarlier
+      // A complete active head supersedes previous pages and any in-flight continuation.
+      if (!nextActivePage) loadMoreRequest.current = null
       recentConversationIds.current = new Set(response.conversations.map(row => row.id))
       if (response.observed_conversations) observationOffset.current = start + observedIds.length
       setConversations(previous => {
@@ -424,8 +433,8 @@ export function AppSessionProvider({
       })
       setWorkingDirectories(response.working_directories ?? [])
       if (!keepEarlier && !loadMoreRequest.current) {
-        nextConversationPageRef.current = nextPage
-        setHasMoreConversations(nextPage !== null)
+        nextActiveConversationPageRef.current = nextActivePage
+        setHasMoreActiveConversations(nextActivePage !== null)
       }
       const nextId = reconcileConversationSelection({
         currentConversationId: conversationSelectionRef.current.conversationId,
@@ -743,9 +752,9 @@ export function AppSessionProvider({
     async () => { await refreshConversations() },
     [refreshConversations],
   )
-  const loadMoreConversations = React.useCallback(async () => {
+  const loadMoreActiveConversations = React.useCallback(async () => {
     if (loadMoreRequest.current) return loadMoreRequest.current
-    const page = nextConversationPageRef.current
+    const page = nextActiveConversationPageRef.current
     if (!accessToken || !page) return
     const generation = sessionGenerationRef.current
     const identity = sessionIdentityRef.current
@@ -754,10 +763,11 @@ export function AppSessionProvider({
       cursor: page.cursor,
       offset: page.cursor ? undefined : page.offset,
     }).then(response => {
-      if (!isCurrentSession(generation, identity) || nextConversationPageRef.current !== page) return
+      if (!isCurrentSession(generation, identity) || nextActiveConversationPageRef.current !== page) return
       hasLoadedEarlierConversations.current = true
-      nextConversationPageRef.current = nextConversationPage(response, page.offset)
-      setHasMoreConversations(nextConversationPageRef.current !== null)
+      const nextPage = nextConversationPage(response, page.offset)
+      nextActiveConversationPageRef.current = nextPage?.hasActive ? nextPage : null
+      setHasMoreActiveConversations(nextActiveConversationPageRef.current !== null)
       setConversations(items => appendUnlistedConversations(items, response.conversations))
     })
     loadMoreRequest.current = request
@@ -875,8 +885,8 @@ export function AppSessionProvider({
       conversations,
       workingDirectories,
       manuallyUnreadRun: manualUnread?.selectionVersion === selectionVersion ? manualUnread.key : null,
-      hasMoreConversations,
-      loadMoreConversations,
+      hasMoreActiveConversations,
+      loadMoreActiveConversations,
       currentConversationId,
       selectionVersion,
       refreshConversations: refreshConversationList,
@@ -892,8 +902,8 @@ export function AppSessionProvider({
       conversations,
       workingDirectories,
       manualUnread,
-      hasMoreConversations,
-      loadMoreConversations,
+      hasMoreActiveConversations,
+      loadMoreActiveConversations,
       createConversationForWorkspace,
       forkConversation,
       currentConversationId,

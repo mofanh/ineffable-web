@@ -1307,7 +1307,7 @@ export function listConversations(
   const suffix = params.toString() ? `?${params.toString()}` : ""
 
   return requestApiJson<{ conversations: Conversation[]; working_directories?: ConversationWorkingDirectory[];
-    has_more?: boolean; next_cursor?: string | null; observed_conversations?: Conversation[] }>(
+    has_more?: boolean; has_more_active?: boolean; next_cursor?: string | null; observed_conversations?: Conversation[] }>(
     `/gateway/v1/conversations/list${suffix}`,
     {
       accessToken,
