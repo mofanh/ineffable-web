@@ -229,6 +229,7 @@ try {
   await rightClick()
   await menuAction("Archive session")
   await betaRow().waitFor({ state: "detached" })
+  assert.equal(new URL(page.url()).pathname, "/chat/alpha", "archiving another conversation keeps the current view")
   assert.ok(await page.evaluate(() => window.sidebarMotion.exits.some(exit => exit.inert && exit.title.includes("Renamed beta"))))
   const viewOptions = nav.getByRole("button", { name: "View options" })
   await viewOptions.click()

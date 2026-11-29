@@ -682,11 +682,30 @@ try {
   await forkButton.click()
   await page.waitForFunction(() => window.__shellNotifications.some(notice => notice.title === "Could not branch the conversation"))
   assert.equal(page.url(), conversationUrl)
+  const branchSuccess = "Conversation branch created"
+  assert.equal(await page.getByText(branchSuccess, { exact: true }).count(), 0)
   await forkButton.click()
   const childId = "a0000000-0000-4000-8000-000000000006"
   await page.waitForURL(origin + "/chat/" + childId)
+  await page.getByText(branchSuccess, { exact: true }).waitFor()
   await firstReply.waitFor()
   await page.getByText("Later completed reply", { exact: true }).waitFor({ state: "hidden" })
+
+  await page.route("**/gateway/v1/conversations/archive", route => {
+    assert.equal(route.request().postDataJSON().conversation_id, childId)
+    const fork = { ...forks.get(childId), status: "archived" }
+    forks.set(childId, fork)
+    return route.fulfill({ json: fork })
+  })
+  const childRow = sidebar.getByText(forks.get(childId).title, { exact: true })
+  await childRow.click({ button: "right" })
+  await page.getByRole("menuitem", { name: "Archive session", exact: true }).click()
+  await page.waitForURL(origin + "/chat/new")
+  await composer.waitFor()
+  assert.equal(await composer.inputValue(), "")
+  await firstReply.waitFor({ state: "hidden" })
+  await childRow.waitFor({ state: "hidden" })
+  assert.equal(await page.evaluate(() => localStorage.getItem("ineffable.chat.conversation_id")), null)
 
   await sidebar.getByText(conversation.title, { exact: true }).click()
   await page.waitForURL(conversationUrl)
@@ -725,6 +744,9 @@ try {
   await page.getByRole("menuitem", { name: "Fork session", exact: true }).click()
   await page.waitForURL(origin + "/chat/" + legacyFork.id)
   await page.getByText("Later completed reply", { exact: true }).waitFor()
+  await page.waitForFunction(({ title, description }) => window.__shellNotifications.some(notice =>
+    notice.tone === "success" && notice.title === title && notice.description === description),
+  { title: branchSuccess, description: legacyFork.title })
   assert.equal(oldForkCalls, 1, "the existing sidebar fork uses the original endpoint")
 
   messages.splice(1, 1, row(2, "assistant", "output", "", { ...segment(1), images: [nextImage] }))

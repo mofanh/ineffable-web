@@ -34,6 +34,7 @@ import {
 } from "@/lib/app/return-route"
 import { clearApiResourceCache } from "@/lib/app/use-api-resource"
 import { ApiRequestError } from "@/lib/app/api-errors"
+import { notify } from "@/lib/app/notifications"
 import {
   captureAuthSession,
   ensureAuthSessionFresh,
@@ -94,7 +95,7 @@ type ConversationSessionContextValue = {
   updateSidebar: (conversationId: string, action: SidebarAction) => Promise<void>
   renameConversation: (conversationId: string, title: string) => Promise<void>
   createConversation: (title: string, options?: { select?: boolean; workingDirectoryId?: string }) => Promise<Conversation>
-  forkConversation: (conversationId: string, messageSeq: number) => Promise<Conversation>
+  forkConversation: (conversationId: string, messageSeq?: number) => Promise<Conversation>
   getConversationSelectionIdentity: () => { sessionId: string | null; version: number }
   selectConversation: (conversationId: string | null, replaceDraft?: boolean) => void
   restoreConversation: (id: string | null, verified?: Conversation) => void
@@ -852,7 +853,7 @@ export function AppSessionProvider({
     ))
   }, [accessToken])
 
-  const forkConversation = React.useCallback(async (conversationId: string, messageSeq: number) => {
+  const forkConversation = React.useCallback(async (conversationId: string, messageSeq?: number) => {
     if (!accessToken) throw new Error(i18n.t("common.sessionExpired.signedOut"))
     const generation = sessionGenerationRef.current
     const session = sessionIdentityRef.current
@@ -860,6 +861,7 @@ export function AppSessionProvider({
     if (!isCurrentSession(generation, session)) throw new Error(i18n.t("common.sessionExpired.signedOut"))
     conversationRefreshRequestRef.current += 1
     setConversations(current => [fork, ...current.filter(item => item.id !== fork.id)])
+    notify.success({ title: i18n.t("presentation.forkSucceeded"), description: fork.title })
     return fork
   }, [accessToken, isCurrentSession])
 

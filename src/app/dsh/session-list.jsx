@@ -16,7 +16,7 @@ import { useAuthSession, useConversationSession } from "@/features/auth/app-sess
 import { ConversationTitleEditor } from "@/features/chat/components/conversation-title-editor"
 import { useSidebarSearch } from "@/features/chat/model/use-sidebar-search"
 import { getConversation } from "@/lib/api/api-client"
-import { addConversationDirectory, forkConversationHistory, removeConversationDirectory, renameConversationDirectory } from "@/features/chat/api/conversation-sidebar"
+import { addConversationDirectory, removeConversationDirectory, renameConversationDirectory } from "@/features/chat/api/conversation-sidebar"
 import { getConversationRuntimeStatus } from "@/features/chat/model/conversation-runtime-status"
 import { captureAuthSession } from "@/lib/api/auth-session-runtime"
 import { copyTextToClipboard } from "@/lib/app/clipboard"
@@ -50,7 +50,7 @@ function SessionList({ items, selected, onSelect, onStartDirectory, onRefresh, t
   const { t, i18n } = useTranslation()
   const { key: locationKey, pathname } = useLocation()
   const labels = viewLocale(i18n.language, zh, en)
-  const { renameConversation, updateSidebar, workingDirectories, refreshConversations, hasMoreConversations,
+  const { renameConversation, forkConversation, updateSidebar, workingDirectories, refreshConversations, hasMoreConversations,
     loadMoreConversations, getConversationSelectionIdentity, selectionVersion } = useConversationSession()
   const dock = useContext(DockActions)
   const [query, setQuery] = useState("")
@@ -184,9 +184,7 @@ function SessionList({ items, selected, onSelect, onStartDirectory, onRefresh, t
     busy.current.add(item.id)
     try {
       if (action === "fork") {
-        const fork = await forkConversationHistory(token, item.id)
-        if (!owns()) return
-        await refreshConversations()
+        const fork = await forkConversation(item.id)
         if (owns() && ownsNavigation() && getConversationSelectionIdentity().version === selection.version) onSelect(fork.id)
         return
       }

@@ -187,8 +187,6 @@ try {
         await page.waitForFunction(() => localStorage.getItem("ineffable.chat.conversation_id") === null)
       }
       if (scenario === "reconcile") {
-        const back = page.getByRole("link", { name: "Conversations", exact: true })
-        await back.click()
         await page.waitForURL(url + "/chat/new")
       }
       if (scenario === "selection") await page.evaluate(() => window.__shellSelectConversation(null))
