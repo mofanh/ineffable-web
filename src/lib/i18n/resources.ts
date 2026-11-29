@@ -936,11 +936,12 @@ export const resources = {
           compacted: "已压缩上下文", manualCompleted: "已手动压缩上下文", noChange: "历史上下文已在压缩目标内",
           manualRunning: "正在手动压缩上下文…", failed: "上下文压缩失败", invalidReceipt: "无法确认上下文压缩结果",
           estimatedTokens: "约 {{before}} → {{after}} tok", openSummary: "打开摘要", summary: "压缩摘要",
-          nodes: "节点执行", noNodes: "暂无节点执行记录",
+          summaryTruncated: "摘要较长，此处展示开头部分。",
+          nodes: "节点执行", noNodes: "暂无节点执行记录", loadOlder: "展开更早的上下文记录",
           sources: {
             workspace_rule: "工作区规则", workspace_notes: "笔记目录", system_policy: "系统指令",
             tool_catalog: "工具目录", skill_catalog: "技能目录", skill_content: "技能内容",
-            mcp_catalog: "MCP 目录", compact_summary: "压缩摘要", runtime_instruction: "运行时指令",
+            mcp_catalog: "MCP 目录", capability_catalog: "能力目录", compact_summary: "压缩摘要", runtime_instruction: "运行时指令",
           },
         },
         statistics: {
@@ -3027,11 +3028,12 @@ export const resources = {
           compacted: "Context compacted", manualCompleted: "Context compacted manually", noChange: "History already within the compaction target",
           manualRunning: "Compacting conversation history…", failed: "Could not compact context", invalidReceipt: "Could not confirm the compaction result",
           estimatedTokens: "About {{before}} → {{after}} tok", openSummary: "Open summary", summary: "Compaction summary",
-          nodes: "Node execution", noNodes: "No node executions recorded",
+          summaryTruncated: "This preview shows the beginning of a longer summary.",
+          nodes: "Node execution", noNodes: "No node executions recorded", loadOlder: "Show earlier context records",
           sources: {
             workspace_rule: "Workspace rule", workspace_notes: "Notes directory", system_policy: "System instructions",
             tool_catalog: "Tool catalog", skill_catalog: "Skill catalog", skill_content: "Skill content",
-            mcp_catalog: "MCP catalog", compact_summary: "Compaction summary", runtime_instruction: "Runtime instructions",
+            mcp_catalog: "MCP catalog", capability_catalog: "Capability catalog", compact_summary: "Compaction summary", runtime_instruction: "Runtime instructions",
           },
         },
         statistics: {

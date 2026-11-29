@@ -69,7 +69,7 @@ type ChatComposerProps = {
   inputDisabledReason?: string
   renderAttachmentActions?: (insertReference?: () => void) => React.ReactNode
   onOpenTrajectory?: () => void
-  onCompact?: () => void
+  onCompact?: () => boolean
   imageAttachments?: React.ReactNode
   attachedImages?: ImageReference[]
   imageCount?: number
@@ -202,7 +202,7 @@ export function ChatComposer({
   const [selectedCommandId, setSelectedCommandId] = React.useState<string | null>(null)
   const slash = draft.text.match(/^\/([a-z-]*)$/iu)?.[1]?.toLowerCase()
   const canRunCommands = editable && !imageCount && !draft.references.length
-  const commands = slash == null ? [] : [
+  const commands: { id: string; run?: () => boolean | void }[] = slash == null ? [] : [
     { id: "files", run: canInsertReference ? () => openReferenceMenu("", 0, 0) : undefined },
     { id: "trace", run: onOpenTrajectory },
     { id: "compact", run: onCompact },
@@ -300,8 +300,11 @@ export function ChatComposer({
   }
   function runCommand(command: (typeof commands)[number]) {
     if (!showCommands || !command.run) return
-    updateText("", 0)
-    command.run()
+    if (command.id === "files") {
+      command.run()
+    } else if (command.run() !== false) {
+      updateText("", 0)
+    }
   }
   function addReferences(references: WorkspaceFileReference[], text: string, position: number) {
     if (!editable) return

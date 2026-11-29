@@ -3,7 +3,8 @@ import { mergeAssistantSegments } from "./assistant-segments"
 import { prependAssistantHistory } from "./chat-history.ts"
 import { mergeInputProgress, type InputProgress } from "./input-progress.ts"
 import { reconcileHumanInputAnswers } from "./human-input-timeline.ts"
-import { chatEntryIdentity as timelineIdentity, type AssistantEntry, type ChatEntry } from "../gateway-chat-types.ts"
+import { isEarlierContextCursor, type ContextRecordCursor } from "./context-records"
+import { chatEntryIdentity as timelineIdentity, type AssistantEntry, type ChatEntry, type SystemEntry } from "../gateway-chat-types.ts"
 
 /** Display projection of the run reducer's accepted fact, never a new verdict.
  * Compose at the read boundary, including lifecycle changes without new content. */
@@ -24,6 +25,10 @@ function isLocalAssistantEntry(entry: ChatEntry): entry is AssistantEntry {
 
 function timelineSequence(entry: ChatEntry) {
   return Number.isSafeInteger(entry.timelineSeq) ? entry.timelineSeq! : null
+}
+
+function contextOrder(entry: ChatEntry) {
+  return entry.role === "system" ? entry.contextRecord?.seq ?? (entry.contextRecordPage ? 0 : null) : null
 }
 
 export type QueuedInputIdentity = { messageId: string; runId: string | null; pendingId?: number; cancelled?: boolean; inTimeline?: boolean }
@@ -54,10 +59,10 @@ function sortTimeline(entries: ChatEntry[]) {
         return left.seq - right.seq
       }
       if (left.seq != null && left.seq === right.seq) {
-        const leftRecord = left.entry.role === "system" ? left.entry.contextRecord : undefined
-        const rightRecord = right.entry.role === "system" ? right.entry.contextRecord : undefined
-        if (leftRecord && rightRecord) return leftRecord.seq - rightRecord.seq
-        if (leftRecord || rightRecord) return leftRecord ? 1 : -1
+        const leftContext = contextOrder(left.entry)
+        const rightContext = contextOrder(right.entry)
+        if (leftContext !== null && rightContext !== null) return leftContext - rightContext
+        if (leftContext !== null || rightContext !== null) return leftContext !== null ? 1 : -1
       }
       // An answer anchored at input.seq + 1 precedes a later user input
       // allocated that same sequence. Never let arrival order decide ownership.
@@ -110,6 +115,7 @@ export function hasCanonicalAssistantHandoff(
 export type ConversationTimelineAction =
   | { type: "assistant-entry"; entry: AssistantEntry }
   | { type: "context-record"; entry: Extract<ChatEntry, { role: "system" }> }
+  | { type: "context-page"; id: string; cursor: ContextRecordCursor; next: ContextRecordCursor | null; entries: SystemEntry[] }
   | { type: "user-entry"; entry: Extract<ChatEntry, { role: "user" }> }
   | { type: "pending-inputs"; inputs: QueuedInputIdentity[]; progress?: InputProgress[] }
   | { type: "input-receipt"; optimisticId: string; messageId: string }
@@ -136,6 +142,17 @@ export function reduceConversationTimeline(
     const entry = action.entry
     if (current.some(existing => timelineIdentity(existing) === timelineIdentity(entry))) return current
     return sortTimeline([...current, entry])
+  }
+  if (action.type === "context-page") {
+    const { id, cursor } = action
+    const index = current.findIndex(entry => entry.role === "system" &&
+      entry.id === id && entry.contextRecordPage?.cursor === cursor)
+    if (index < 0) return current
+    const known = new Set(current.map(timelineIdentity))
+    const entries = action.entries.filter(entry => !known.has(timelineIdentity(entry)))
+    const next = current.slice()
+    next[index] = { ...(current[index] as SystemEntry), contextRecordPage: { cursor: action.next } }
+    return sortTimeline([...next, ...entries])
   }
   if (action.type === "user-entry") {
     const entry = action.entry
@@ -186,7 +203,16 @@ export function reduceConversationTimeline(
   }
   current = bindRequestMessages(current, action.entries.flatMap(entry => entry.role === "user" && entry.inputProgress ? [entry.inputProgress] : []))
   const previousUsers = new Map(current.filter((entry) => entry.role === "user").map((entry) => [timelineIdentity(entry), entry]))
+  const previousContextPages = new Map(current.flatMap(entry =>
+    entry.role === "system" && entry.contextRecordPage ? [[entry.id, entry] as const] : []))
   action = { ...action, entries: action.entries.map((entry) => {
+    if (entry.role === "system" && entry.contextRecordPage?.cursor) {
+      const previous = previousContextPages.get(entry.id)
+      if (previous) {
+        const cursor = previous.contextRecordPage?.cursor
+        if (!cursor || !isEarlierContextCursor(entry.contextRecordPage.cursor, cursor)) return previous
+      }
+    }
     if (entry.role !== "user") return entry
     const previous = previousUsers.get(timelineIdentity(entry))
     return previous?.role === "user" ? { ...entry, inputProgress: mergeInputProgress(previous.inputProgress, entry.inputProgress) } : entry

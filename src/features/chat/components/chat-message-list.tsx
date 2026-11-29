@@ -49,7 +49,7 @@ import { CopyAnswerButton, MessageTime, formatCompletionTime, useMessageDay } fr
 import { formatConversationDuration } from "../model/conversation-duration"
 import { modelRetryGroups, type ModelAttemptGroup, type ModelAttemptsByStep, type ModelAttemptsByAnchor } from "../model/conversation-model-measurements"
 import { ModelAttempts } from "./model-attempts"
-import { ContextRecordRow } from "./context-record-row"
+import { ContextRecordPageRow, ContextRecordRow } from "./context-record-row"
 
 const EMPTY_DISPLAY_NAMES: Record<string, string> = {}
 
@@ -116,6 +116,7 @@ type ChatMessageListProps = {
   isAwaitingResponse: boolean
   isLoadingInitial: boolean
   onLoadOlderConversationMessagesPage: () => void
+  onLoadOlderContextRecords?: (entry: import("../gateway-chat-types").SystemEntry) => Promise<void>
   onStreamingContentProgress: () => void
   onApproveApproval: (entryId: string) => void
   onRejectApproval: (entryId: string) => void
@@ -209,6 +210,7 @@ export const ChatMessageList = React.memo(function ChatMessageList({
   isAwaitingResponse,
   isLoadingInitial,
   onLoadOlderConversationMessagesPage,
+  onLoadOlderContextRecords,
   onStreamingContentProgress,
   onApproveApproval,
   onRejectApproval,
@@ -333,6 +335,7 @@ export const ChatMessageList = React.memo(function ChatMessageList({
             trialVerdict={trialVerdict} compactingRunId={compactingRunId} accessToken={accessToken}
             onImageReference={onImageReference} modelDisplayNames={modelDisplayNames} sandboxDisplayNames={sandboxDisplayNames}
             onOpenConversation={onOpenConversation} onInspectRun={onInspectRun} onApproveApproval={onApproveApproval}
+            onLoadOlderContextRecords={onLoadOlderContextRecords}
             onForkReply={onForkReply} forkingReplySeq={forkingReplySeq}
             onRejectApproval={onRejectApproval} activeHumanRunId={activeHumanRunId} activeHumanNeedId={activeHumanNeedId} activeHumanNeedKind={activeHumanNeedKind}
             onSubmitUserInput={onSubmitUserInput} prefersReducedMotion={prefersReducedMotion} />}
@@ -347,12 +350,12 @@ const estimateEntry = (entry: ChatEntry) => entry.role === "assistant" ? 320 : 8
 const ChatMessageRow = React.memo(function ChatMessageRow({
   entry, isLast, lastInRun, latestAnswer, today, usage, modelAttempts, missingAttempts, trialVerdict, compactingRunId, accessToken, onImageReference,
   modelDisplayNames = EMPTY_DISPLAY_NAMES, sandboxDisplayNames = EMPTY_DISPLAY_NAMES, onOpenConversation, onInspectRun,
-  onForkReply, forkingReplySeq,
+  onForkReply, forkingReplySeq, onLoadOlderContextRecords,
   onApproveApproval, onRejectApproval, activeHumanRunId, activeHumanNeedId, activeHumanNeedKind,
   onSubmitUserInput, prefersReducedMotion,
 }: Pick<ChatMessageListProps, "trialVerdict" | "compactingRunId" | "accessToken" | "onImageReference" |
   "modelDisplayNames" | "sandboxDisplayNames" | "onOpenConversation" | "onInspectRun" |
-  "onForkReply" | "forkingReplySeq" |
+  "onForkReply" | "forkingReplySeq" | "onLoadOlderContextRecords" |
   "onApproveApproval" | "onRejectApproval" | "activeHumanRunId" | "activeHumanNeedId" | "activeHumanNeedKind" | "onSubmitUserInput"> & {
     entry: ChatEntry; isLast: boolean; lastInRun: boolean; latestAnswer: boolean; today: number; prefersReducedMotion: boolean; usage?: ConversationTokenReading
     modelAttempts?: ModelAttemptsByStep
@@ -440,6 +443,11 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
           if (entry.role === "system" && entry.contextRecord) {
             return <div data-chat-row-key={entryKey(entry)} data-chat-entry-role="context">
               <ContextRecordRow record={entry.contextRecord} />
+            </div>
+          }
+          if (entry.role === "system" && entry.contextRecordPage?.cursor && onLoadOlderContextRecords) {
+            return <div data-chat-row-key={entryKey(entry)} data-chat-entry-role="context">
+              <ContextRecordPageRow onLoad={() => onLoadOlderContextRecords(entry)} />
             </div>
           }
           if (entry.role === "system" && entry.taskResult) {

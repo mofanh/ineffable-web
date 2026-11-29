@@ -1,8 +1,25 @@
+import { useState } from "react"
 import { useTranslation } from "react-i18next"
 import { ArrowUpRightIcon, ChevronRightIcon, ListCollapseIcon, LogInIcon } from "lucide-react"
 import { OpenResource } from "@/app/dsh/resource-actions"
 import { isWorkspaceResourceId } from "@/lib/workspace-file-reference"
 import type { ContextRecord } from "../model/context-records"
+
+export function ContextRecordPageRow({ onLoad }: { onLoad: () => Promise<void> }) {
+  const { t } = useTranslation()
+  const [loading, setLoading] = useState(false)
+  async function load() {
+    setLoading(true)
+    try {
+      await onLoad()
+    } finally {
+      setLoading(false)
+    }
+  }
+  return <button type="button" disabled={loading} aria-busy={loading}
+    className="rounded-md py-1.5 text-sm text-muted-foreground hover:text-foreground"
+    onClick={() => void load()}>{t("chat.contextRecords.loadOlder")}</button>
+}
 
 export function ContextRecordRow({ record }: { record: ContextRecord }) {
   const { t, i18n } = useTranslation()

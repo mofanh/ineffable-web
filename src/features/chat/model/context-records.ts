@@ -31,6 +31,25 @@ export type ContextRecord = {
   summary_available: boolean
 }
 
+export type ContextRecordCursor = {
+  from_anchor: number
+  until_anchor?: number | null
+  through_seq: number
+  before_anchor: number
+  before_seq: number
+}
+
+export function contextRecordPageEntry(cursor: ContextRecordCursor): SystemEntry {
+  const id = `context-page:${cursor.from_anchor}:${cursor.until_anchor ?? ""}`
+  return { role: "system", id, timelineUnitId: id, timelineSeq: cursor.from_anchor,
+    content: "", contextRecordPage: { cursor } }
+}
+
+export function isEarlierContextCursor(left: ContextRecordCursor, right: ContextRecordCursor) {
+  return left.before_anchor < right.before_anchor ||
+    (left.before_anchor === right.before_anchor && left.before_seq < right.before_seq)
+}
+
 export function contextRecordEntry(record: ContextRecord): SystemEntry | null {
   if (!isWorkspaceResourceId(record.id) || !isWorkspaceResourceId(record.conversation_id) || !Number.isSafeInteger(record.seq) ||
       !Number.isSafeInteger(record.anchor_message_seq) || record.anchor_message_seq < 0) return null

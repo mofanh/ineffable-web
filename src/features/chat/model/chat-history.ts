@@ -2,7 +2,7 @@ import type { ApprovalEntry } from "../gateway-chat-types"
 import { imageReferences } from "@/lib/image-reference"
 import { mergeAssistantSegments, transcriptSegment, updateUserInputTool } from "./assistant-segments"
 import { parseInputProgress } from "./input-progress"
-import { contextRecordEntry, type ContextRecord } from "./context-records"
+import { contextRecordEntry, contextRecordPageEntry, type ContextRecord, type ContextRecordCursor } from "./context-records"
 import { canonicalReplyTo } from "./agent-report-turns"
 import { humanInputResponseIdentity, reconcileHumanInputAnswers, inputBoundaryForRun } from "./human-input-timeline"
 import {
@@ -525,6 +525,7 @@ export function prependAssistantHistory(current: AssistantEntry, older: Assistan
 export function mapConversationMessagesToEntries(
   messages: ConversationMessageRecord[],
   contextRecords: ContextRecord[] = [],
+  contextRecordCursor?: ContextRecordCursor,
 ): ChatEntry[] {
   const entries: ChatEntry[] = []
   let pendingAssistantMessages: ConversationMessageRecord[] = []
@@ -632,6 +633,7 @@ export function mapConversationMessagesToEntries(
     const entry = contextRecordEntry(record)
     if (entry) entries.push(entry)
   }
+  if (contextRecordCursor) entries.push(contextRecordPageEntry(contextRecordCursor))
   return reconcileHumanInputAnswers(entries)
 }
 

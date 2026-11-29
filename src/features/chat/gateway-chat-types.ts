@@ -22,6 +22,7 @@ export type UserEntry = {
 export type SystemEntry = {
   taskResult?: { conversationId: string; runId: string; outcome: string; title: string }
   contextRecord?: import("./model/context-records").ContextRecord
+  contextRecordPage?: { cursor: import("./model/context-records").ContextRecordCursor | null }
   id: string
   role: "system"
   content: string

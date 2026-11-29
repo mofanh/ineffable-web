@@ -16,6 +16,7 @@ const run = "a0000000-0000-4000-8000-000000000103"
 const injection = "a0000000-0000-4000-8000-000000000104"
 const compaction = "a0000000-0000-4000-8000-000000000105"
 const manual = "a0000000-0000-4000-8000-000000000106"
+const earlier = "a0000000-0000-4000-8000-000000000107"
 const date = "2026-11-30T08:00:00Z"
 const streams = new Set()
 const eventLog = []
@@ -75,6 +76,8 @@ try {
   const requestedCompactions = []
   let manualRecord
   let summaries = 0
+  let includeEarlier = false
+  let earlierReads = 0
   await page.route("**/gateway/v1/conversations/list*", route => route.fulfill({
     json: { conversations: [{ ...selected, current_run_id: run, current_run: currentRun() }, independent] },
   }))
@@ -96,7 +99,24 @@ try {
     return route.fulfill({ json: {
       messages: id === conversation && completed ? [message, answer] : [message],
       context_records: id === conversation ? records : [],
+      context_record_cursor: id === conversation && includeEarlier
+        ? { from_anchor: 0, until_anchor: null, through_seq: seq, before_anchor: 1, before_seq: records[0].seq }
+        : undefined,
       next_seq: id === conversation ? seq : 0, page: { has_older: false },
+    } })
+  })
+  await page.route("**/gateway/v1/conversations/context-records?*", route => {
+    const params = new URL(route.request().url()).searchParams
+    assert.equal(params.get("conversation_id"), conversation)
+    assert.equal(params.get("before_seq"), String(records[0].seq))
+    assert.equal(route.request().headers().authorization, "Bearer fixture-token")
+    earlierReads++
+    return route.fulfill({ json: {
+      records: [
+        { id: earlier, kind: "compaction", data: { tokens_before: 7000, tokens_after: 3000 },
+          seq: 5, anchor_message_seq: 1, conversation_id: conversation, run_id: run, summary_available: false },
+      ],
+      next: null,
     } })
   })
   await page.route("**/gateway/v1/conversations/events?*", route => {
@@ -113,7 +133,7 @@ try {
     assert.equal(params.get("record_id"), compaction)
     assert.equal(route.request().headers().authorization, "Bearer fixture-token")
     summaries++
-    return route.fulfill({ json: { summary: "## Preserved decision\n\nUse the exact dated report." } })
+    return route.fulfill({ json: { summary: "## Preserved decision\n\nUse the exact dated report.", truncated: true } })
   })
   await page.route("**/gateway/v1/conversations/run-nodes?*", route => {
     const params = new URL(route.request().url()).searchParams
@@ -172,6 +192,7 @@ try {
   await summaryLink.click()
   const summary = page.locator('[data-slot="resource-dock"] [data-compaction-preview="' + compaction + '"]')
   await summary.getByRole("heading", { name: "Preserved decision" }).waitFor()
+  await summary.getByText("This preview shows the beginning of a longer summary.").waitFor()
   assert.equal(summaries, 1)
   assert.equal(new URL(page.url()).pathname, "/chat/" + conversation)
 
@@ -191,26 +212,41 @@ try {
   await trajectory.getByText("4 ms", { exact: true }).waitFor()
 
   await page.getByRole("tab", { name: "Chat", exact: true }).click()
+  await page.evaluate(() => Object.defineProperty(window.crypto, "randomUUID", { value: undefined, configurable: true }))
   await composer.fill("/compact")
   assert.equal(await compactOption.getAttribute("aria-disabled"), "false")
   await composer.press("Enter")
-  await page.waitForFunction(() => window.__shellNotifications.some(item => item.title === "Could not compact context"))
+  assert.equal(await composer.inputValue(), "/compact", "unsupported browsers preserve the command")
+  assert.equal(requestedCompactions.length, 0)
+  await page.waitForFunction(() => window.__shellNotifications.some(item => item.description?.includes("This browser lacks a feature")))
+  await page.evaluate(() => { delete window.crypto.randomUUID })
+  await composer.press("Enter")
+  await page.waitForFunction(() => window.__shellNotifications.filter(item => item.title === "Could not compact context").length === 2)
   await composer.fill("/compact")
   await composer.press("Enter")
   const manualRow = page.locator('[data-context-record="' + manual + '"]')
   await manualRow.getByText("Context compacted manually", { exact: true }).waitFor()
   assert.equal(requestedCompactions.length, 2)
   assert.equal(await page.getByText("/compact", { exact: true }).count(), 0, "the command never becomes a user message")
+  includeEarlier = true
   await page.reload()
   await manualRow.waitFor()
   assert.equal(await manualRow.count(), 1)
+  const loadOlder = page.getByRole("button", { name: "Show earlier context records" })
+  await loadOlder.click()
+  const earlierRow = page.locator('[data-context-record="' + earlier + '"]')
+  await earlierRow.waitFor()
+  assert.equal(earlierReads, 1)
+  assert.equal(await loadOlder.count(), 0)
+  assert.equal(await injected.count(), 1)
 
   await page.getByRole("treeitem").filter({ hasText: independent.title }).click()
   await page.getByText("Independent context", { exact: true }).waitFor()
   assert.equal(await summary.isVisible(), false, "the preview belongs to its source conversation")
   assert.equal(await compacted.isVisible(), false)
+  assert.equal(await earlierRow.isVisible(), false)
   assert.deepEqual(fixture.errors, [])
-  console.log("live context, canonical recovery, private preview, node trajectory, and manual compaction retry passed")
+  console.log("live context, paged recovery, private preview, node trajectory, and manual compaction retry passed")
 } finally {
   for (const response of streams) response.end()
   await browser?.close()

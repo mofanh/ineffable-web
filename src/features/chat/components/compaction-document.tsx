@@ -22,6 +22,7 @@ export function CompactionDocument({ conversation, record }: { conversation: str
   }, () => undefined) : null, [summary, t])
   return <section className="mx-auto max-w-3xl px-6 py-5" data-compaction-preview={record} aria-label={title}>
     <DataState state={resource.state} error={resource.error} onRetry={() => void resource.reload()}>
+      {resource.data?.truncated && <p className="mb-4 text-sm text-muted-foreground">{t("chat.contextRecords.summaryTruncated")}</p>}
       <article className={documentClass}>{body}</article>
     </DataState>
   </section>

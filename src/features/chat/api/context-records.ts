@@ -1,9 +1,21 @@
 import { requestApiJson } from "@/lib/api/base-client"
-import type { ContextRecord } from "../model/context-records"
+import type { ContextRecord, ContextRecordCursor } from "../model/context-records"
 import { ConversationPageLoader } from "../model/conversation-page-loader"
 
 const path = "/gateway/v1/conversations/"
-const summaryReads = new ConversationPageLoader<{ summary: string }>()
+type CompactionSummary = { summary: string; truncated?: boolean }
+const summaryReads = new ConversationPageLoader<CompactionSummary>()
+const contextPages = new ConversationPageLoader<{ records: ContextRecord[]; next: ContextRecordCursor | null }>()
+
+export function getContextRecords(accessToken: string, conversation: string, cursor: ContextRecordCursor) {
+  const query = new URLSearchParams({ conversation_id: conversation })
+  for (const [key, value] of Object.entries(cursor)) {
+    if (value != null) query.set(key, String(value))
+  }
+  const url = path + "context-records?" + query
+  return contextPages.load(JSON.stringify([accessToken, url]),
+    () => requestApiJson<{ records: ContextRecord[]; next: ContextRecordCursor | null }>(url, { accessToken }))
+}
 
 export type RunNode = {
   seq: number
@@ -26,7 +38,7 @@ export function getRunNodes(accessToken: string, conversation: string, run: stri
 export function getCompactionSummary(accessToken: string, conversation: string, record: string) {
   const url = path + "compaction-summary?" + new URLSearchParams({ conversation_id: conversation, record_id: record })
   return summaryReads.load(
-    JSON.stringify([accessToken, url]), () => requestApiJson<{ summary: string }>(url, { accessToken }),
+    JSON.stringify([accessToken, url]), () => requestApiJson<CompactionSummary>(url, { accessToken }),
   )
 }
 

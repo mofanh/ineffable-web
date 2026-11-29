@@ -68,6 +68,7 @@ import type {
   ChatEntry,
   StreamStatus,
   SubagentView,
+  SystemEntry,
 } from "@/features/chat/gateway-chat-types"
 import {
   createAssistantEntry,
@@ -79,7 +80,7 @@ import {
   reconcilePendingApproval,
 } from "@/features/chat/model/chat-history"
 import { contextRecordEntry, readContextRecordEvent } from "@/features/chat/model/context-records"
-import { compactConversation } from "@/features/chat/api/context-records"
+import { compactConversation, getContextRecords } from "@/features/chat/api/context-records"
 import {
   hasCanonicalAssistantHandoff,
   projectAcceptedRunStatus,
@@ -1595,7 +1596,7 @@ export function GatewayChatSidebar({
           return Boolean(entry.needId || entry.approvalId)
         }
 
-        if (entry.role === "system" && entry.contextRecord) return true
+        if (entry.role === "system" && (entry.contextRecord || entry.contextRecordPage?.cursor)) return true
         return Boolean(entry.content.trim() || (entry.role === "user" &&
           (entry.images?.length || entry.inputProgress?.phase === "accepted" || isAgentReportInput(entry))))
       }),
@@ -1823,6 +1824,30 @@ export function GatewayChatSidebar({
     [persistResumeState]
   )
 
+  const loadOlderContextRecords = React.useCallback(async (entry: SystemEntry) => {
+    const cursor = entry.contextRecordPage?.cursor
+    const conversation = currentConversationId
+    if (!cursor || !conversation || !accessToken || displayedConversationIdRef.current !== conversation) return
+    const view = sendViewRef.current
+    const ownsNavigation = captureConversationNavigation()
+    const ownsView = () => ownsNavigation() && currentConversationIdRef.current === conversation &&
+      sendViewRef.current.generation === view.generation && sendViewRef.current.session === view.session
+    try {
+      const page = await getContextRecords(accessToken, conversation, cursor)
+      if (!ownsView()) return
+      const records = page.records.flatMap(record => {
+        const candidate = record.conversation_id === conversation ? contextRecordEntry(record) : null
+        return candidate ? [candidate] : []
+      })
+      setEntries(current => ownsView() ? reduceCurrentTimeline(current, {
+        type: "context-page", id: entry.id, cursor, next: page.next, entries: records,
+      }) : current)
+      setRenderedEntryLimit(current => ownsView() ? current + records.length : current)
+    } catch (error) {
+      if (ownsView()) reportChatError(error, i18n.t("chat.gateway.loadFailed"), i18n.t("chat.gateway.loadHistoryFailed"))
+    }
+  }, [accessToken, currentConversationId, reduceCurrentTimeline, reportChatError])
+
   const loadOlderConversationMessagesPage = React.useCallback(() => {
     if (
       !hasOlderEntries ||
@@ -1883,7 +1908,7 @@ export function GatewayChatSidebar({
         }
 
         notifyWorkspaceOutputMessages(response.messages, observedWorkspaceChanges)
-        const olderEntries = mapConversationMessagesToEntries(response.messages, response.context_records)
+        const olderEntries = mapConversationMessagesToEntries(response.messages, response.context_records, response.context_record_cursor)
         setEntries((current) =>
           reduceCurrentTimeline(current, {
             type: "prepend-history",
@@ -2022,7 +2047,7 @@ export function GatewayChatSidebar({
         )
         if (sendViewRef.current.session !== session) return false
         notifyWorkspaceOutputMessages(response.messages, observedWorkspaceChanges)
-        const latestEntries = mapConversationMessagesToEntries(response.messages, response.context_records).map((entry) =>
+        const latestEntries = mapConversationMessagesToEntries(response.messages, response.context_records, response.context_record_cursor).map((entry) =>
           entry.role === "assistant" ? { ...entry, eventCoverage: response.next_seq ?? 0 } : entry
         )
         const latestRuntimeSelection =
@@ -3457,38 +3482,44 @@ export function GatewayChatSidebar({
     }
   }
 
-  async function handleManualCompaction() {
+  function handleManualCompaction() {
     const conversation = currentConversationId
     const selection = getConversationSelectionIdentity()
     const session = selection.sessionId
     const previous = manualCompactionRequest.current
     if (!canManuallyCompact || !conversation || !session || previous?.pending || !accessToken ||
-        session !== currentSessionId || displayedConversationIdRef.current !== conversation) return
+        session !== currentSessionId || displayedConversationIdRef.current !== conversation) return false
+    const reusable = previous?.conversation === conversation && previous.session === session
+    if (!reusable && !requireRequestIdSupport("chat.contextRecords.failed")) return false
     const ownsNavigation = captureConversationNavigation()
     const ownsSelection = () => {
       const current = getConversationSelectionIdentity()
       return ownsNavigation() && currentConversationIdRef.current === conversation &&
         current.sessionId === session && current.version === selection.version
     }
-    const id = previous?.conversation === conversation && previous.session === session ? previous.id : crypto.randomUUID()
+    const id = reusable ? previous.id : globalThis.crypto.randomUUID()
     const request = { conversation, session, id, pending: true }
     manualCompactionRequest.current = request
     setCompactingConversation(conversation)
-    let retry = false
-    try {
-      const record = await compactConversation(accessToken, conversation, id, session)
-      const entry = record.conversation_id === conversation ? contextRecordEntry(record) : null
-      if (!entry) throw new Error(i18n.t("chat.contextRecords.invalidReceipt"))
-      if (ownsSelection()) setEntries(current => ownsSelection() ? reduceCurrentTimeline(current, { type: "context-record", entry }) : current)
-    } catch (error) {
-      const problem = normalizeAppError(error)
-      retry = Boolean(problem.recoverable)
-      if (ownsSelection()) notify.error({ title: i18n.t("chat.contextRecords.failed"), description: problem.message })
-    } finally {
-      request.pending = false
-      if (!retry) manualCompactionRequest.current = null
-      setCompactingConversation(null)
+    async function submit(token: string, target: string, sessionId: string) {
+      let retry = false
+      try {
+        const record = await compactConversation(token, target, id, sessionId)
+        const entry = record.conversation_id === target ? contextRecordEntry(record) : null
+        if (!entry) throw new Error(i18n.t("chat.contextRecords.invalidReceipt"))
+        if (ownsSelection()) setEntries(current => ownsSelection() ? reduceCurrentTimeline(current, { type: "context-record", entry }) : current)
+      } catch (error) {
+        const problem = normalizeAppError(error)
+        retry = Boolean(problem.recoverable)
+        if (ownsSelection()) notify.error({ title: i18n.t("chat.contextRecords.failed"), description: problem.message })
+      } finally {
+        request.pending = false
+        if (!retry) manualCompactionRequest.current = null
+        setCompactingConversation(null)
+      }
     }
+    void submit(accessToken, conversation, session)
+    return true
   }
 
   const handleForkReply = React.useCallback(async (messageSeq: number) => {
@@ -3695,6 +3726,16 @@ export function GatewayChatSidebar({
     }
   }
 
+  function requireRequestIdSupport(title: string) {
+    if (typeof globalThis.crypto?.randomUUID === "function") return true
+    notify.error({
+      title: i18n.t(title),
+      description: i18n.t(window.isSecureContext ? "chat.gateway.unsupportedBrowser" : "chat.gateway.httpsRequired"),
+      duration: 6000,
+    })
+    return false
+  }
+
   // 普通输入始终交给后端裁决立即执行或入队；前端不再推断 run 是否活跃。
   async function sendContentToApi(
     content: string,
@@ -3705,14 +3746,7 @@ export function GatewayChatSidebar({
     if (!accessToken || (!content.trim() && images.length === 0)) {
       return
     }
-    if (typeof globalThis.crypto?.randomUUID !== "function") {
-      notify.error({
-        title: i18n.t("chat.gateway.sendFailedTitle"),
-        description: i18n.t(window.isSecureContext ? "chat.gateway.unsupportedBrowser" : "chat.gateway.httpsRequired"),
-        duration: 6000,
-      })
-      return false
-    }
+    if (!requireRequestIdSupport("chat.gateway.sendFailedTitle")) return false
     if (selectedModelProfileId && !isModelCatalogLoaded) {
       notify.error({ title: i18n.t("chat.gateway.sendFailedTitle"), description: i18n.t(modelCatalog.error ? "chat.composer.modelCatalogFailed" : "chat.composer.catalogLoading") })
       return false
@@ -4523,7 +4557,7 @@ export function GatewayChatSidebar({
                 onOpenTrajectory={currentConversationId ? () => {
                   if (currentConversationIdRef.current === currentConversationId) openTrajectory(currentConversationId)
                 } : undefined}
-                onCompact={canManuallyCompact ? () => { void handleManualCompaction() } : undefined}
+                onCompact={canManuallyCompact ? handleManualCompaction : undefined}
                 imageAttachments={<ImageAttachments items={imageDraft.items} accessToken={accessToken} onRemove={id => {
                   const image = imageDraft.items.find(item => item.id === id)?.image
                   if (image) setComposer(removeImageFileReference(composer, image))
@@ -4633,6 +4667,7 @@ export function GatewayChatSidebar({
               isLoadingMessages && displayedConversationId === currentConversationId
             }
             onLoadOlderConversationMessagesPage={loadOlderConversationMessagesPage}
+            onLoadOlderContextRecords={loadOlderContextRecords}
             onStreamingContentProgress={handleStreamingContentProgress}
             onApproveApproval={handleApproveApproval}
             onRejectApproval={handleRejectApproval}
