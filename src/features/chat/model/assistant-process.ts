@@ -20,6 +20,18 @@ function hasCanonicalCoverage(entry: AssistantEntry) {
     Number.isSafeInteger(segment.canonicalMessageSeqEnd) && !segment.canonicalDraft)
 }
 
+export function assistantForkMessageSeq(entry: AssistantEntry) {
+  if (entry.status !== "done" || (entry.runId && entry.runStatus !== "completed")) return undefined
+  if (entry.reportTurn?.some(part => part.role === "assistant" && !hasCanonicalCoverage(part))) return undefined
+  const answer = entry.reportTurn?.at(-1) ?? entry
+  if (answer.role !== "assistant" || !hasCanonicalCoverage(answer)) return undefined
+
+  const segments = Object.values(answer.segments ?? { answer })
+  const tail = segments.reduce((latest, segment) =>
+    segment.canonicalMessageSeqEnd! > latest.canonicalMessageSeqEnd! ? segment : latest)
+  return tail.canonicalReplyMessageSeq
+}
+
 export function canAutoCollapseAssistantProcess(entry: AssistantEntry) {
   if (entry.runStatus !== "completed" || entry.status !== "done") return false
   if (entry.reportTurn && (entry.reportTurn.at(-1)?.role !== "assistant" ||

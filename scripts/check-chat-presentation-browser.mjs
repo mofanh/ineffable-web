@@ -41,7 +41,7 @@ try {
   assert.equal(await footer.getByRole("button").count(), 2, "reply offers only copy and its usage detail trigger")
   const clock = footer.locator("time")
   assert.equal(await clock.getAttribute("datetime"), "2026-09-20T01:02:00Z")
-  assert.equal(await clock.innerText(), "09:02")
+  assert.equal(await clock.innerText(), "9月20日 09:02", "the reply clock includes the date on the same day")
   await page.clock.fastForward(60_000)
   await clock.getByText("9月20日 09:02", {exact:true}).waitFor()
   assert.doesNotMatch(await footer.innerText(), /Model with a very long display name/)

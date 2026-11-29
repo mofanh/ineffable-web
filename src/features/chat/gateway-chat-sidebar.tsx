@@ -372,6 +372,7 @@ export function GatewayChatSidebar({
     manuallyUnreadRun,
     currentConversationId,
     createConversation,
+    forkConversation,
     getConversationSelectionIdentity,
     selectionVersion: imageReferenceSelectionVersion,
     selectConversation,
@@ -398,6 +399,10 @@ export function GatewayChatSidebar({
     key: string; conversation: Promise<{ id: string }>; input?: { key: string; id: string }
   } | null>(null)
   const submissionLifecycleRef = React.useRef(0)
+  const [forkingReply, setForkingReply] = React.useState<{
+    sessionId: string; version: number; messageSeq: number
+  } | null>(null)
+  const forkRequestRef = React.useRef<typeof forkingReply>(null)
   const runtimePreferenceRevisionRef = React.useRef(0)
   React.useLayoutEffect(() => {
     submissionLifecycleRef.current += 1
@@ -3442,6 +3447,41 @@ export function GatewayChatSidebar({
     }
   }
 
+  const handleForkReply = React.useCallback(async (messageSeq: number) => {
+    const source = currentConversationId
+    const selection = getConversationSelectionIdentity()
+    if (!source || !accessToken || !selection.sessionId || selection.sessionId !== currentSessionId ||
+        selection.version !== imageReferenceSelectionVersion || currentConversationIdRef.current !== source ||
+        displayedConversationIdRef.current !== source) return
+
+    const pending = forkRequestRef.current
+    if (pending?.sessionId === selection.sessionId && pending.version === selection.version) return
+    const request = { sessionId: selection.sessionId, version: selection.version, messageSeq }
+    const lifecycle = submissionLifecycleRef.current
+    forkRequestRef.current = request
+    setForkingReply(request)
+    const ownsSelection = () => {
+      const current = getConversationSelectionIdentity()
+      return current.sessionId === request.sessionId && current.version === request.version &&
+        currentConversationIdRef.current === source && lifecycle === submissionLifecycleRef.current
+    }
+    try {
+      const fork = await forkConversation(source, messageSeq)
+      if (ownsSelection()) {
+        selectConversationTarget(fork.id)
+        onReveal?.(fork.id)
+      }
+    } catch (error) {
+      if (ownsSelection()) notify.error({ title: i18n.t("presentation.forkFailed"), description: normalizeAppError(error).message })
+    } finally {
+      if (forkRequestRef.current === request) {
+        forkRequestRef.current = null
+        if (lifecycle === submissionLifecycleRef.current) setForkingReply(null)
+      }
+    }
+  }, [accessToken, currentConversationId, currentSessionId, forkConversation, getConversationSelectionIdentity,
+    imageReferenceSelectionVersion, onReveal, selectConversationTarget])
+
   async function handleStop() {
     const conversationId =
       activeStreamConversationIdRef.current ?? currentConversationIdRef.current
@@ -4527,6 +4567,9 @@ export function GatewayChatSidebar({
             onInspectRun={currentConversationId ? (_runId, row, call) => {
               openTrajectory(currentConversationId, { row, call })
             } : undefined}
+            onForkReply={accessToken && currentConversationId && displayedConversationId === currentConversationId ? handleForkReply : undefined}
+            forkingReplySeq={forkingReply && forkingReply.sessionId === currentSessionId &&
+              forkingReply.version === imageReferenceSelectionVersion ? forkingReply.messageSeq : null}
             entries={renderedEntries}
             runUsage={statistics?.recent_runs}
             modelAttempts={modelAttempts}

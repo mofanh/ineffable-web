@@ -1,5 +1,5 @@
 import * as React from "react"
-import { saveSidebarAction, type SidebarAction } from "@/features/chat/api/conversation-sidebar"
+import { forkConversationHistory, saveSidebarAction, type SidebarAction } from "@/features/chat/api/conversation-sidebar"
 import { renameConversation as persistConversationTitle } from "@/lib/api/api-client"
 import type { ConversationWorkingDirectory } from "@/lib/api/api-client"
 import { Navigate, useLocation } from "react-router-dom"
@@ -94,6 +94,7 @@ type ConversationSessionContextValue = {
   updateSidebar: (conversationId: string, action: SidebarAction) => Promise<void>
   renameConversation: (conversationId: string, title: string) => Promise<void>
   createConversation: (title: string, options?: { select?: boolean; workingDirectoryId?: string }) => Promise<Conversation>
+  forkConversation: (conversationId: string, messageSeq: number) => Promise<Conversation>
   getConversationSelectionIdentity: () => { sessionId: string | null; version: number }
   selectConversation: (conversationId: string | null, replaceDraft?: boolean) => void
   restoreConversation: (id: string | null, verified?: Conversation) => void
@@ -851,6 +852,17 @@ export function AppSessionProvider({
     ))
   }, [accessToken])
 
+  const forkConversation = React.useCallback(async (conversationId: string, messageSeq: number) => {
+    if (!accessToken) throw new Error(i18n.t("common.sessionExpired.signedOut"))
+    const generation = sessionGenerationRef.current
+    const session = sessionIdentityRef.current
+    const fork = await forkConversationHistory(accessToken, conversationId, messageSeq)
+    if (!isCurrentSession(generation, session)) throw new Error(i18n.t("common.sessionExpired.signedOut"))
+    conversationRefreshRequestRef.current += 1
+    setConversations(current => [fork, ...current.filter(item => item.id !== fork.id)])
+    return fork
+  }, [accessToken, isCurrentSession])
+
   const getConversationSelectionIdentity = React.useCallback(() => ({
     sessionId: sessionIdentityRef.current,
     version: conversationSelectionRef.current.version,
@@ -869,6 +881,7 @@ export function AppSessionProvider({
       renameConversation,
       updateSidebar,
       createConversation: createConversationForWorkspace,
+      forkConversation,
       selectConversation,
       getConversationSelectionIdentity,
       restoreConversation,
@@ -880,6 +893,7 @@ export function AppSessionProvider({
       hasMoreConversations,
       loadMoreConversations,
       createConversationForWorkspace,
+      forkConversation,
       currentConversationId,
       selectionVersion,
       refreshConversationList,

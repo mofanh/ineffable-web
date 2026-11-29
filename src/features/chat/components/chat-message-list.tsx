@@ -1,5 +1,5 @@
 import { ToolTrajectoryLink } from "./tool-trajectory-link"
-import { assistantAnswerText, canAutoCollapseAssistantProcess } from "../model/assistant-process"
+import { assistantAnswerText, assistantForkMessageSeq, canAutoCollapseAssistantProcess } from "../model/assistant-process"
 import { ChatProcessDisclosureProvider } from "./chat-process"
 import { splitFileReferences } from "@/lib/workspace-file-reference"
 import { ConversationReferenceText } from "./conversation-references"
@@ -29,6 +29,7 @@ import {
   CheckIcon,
   Clock3Icon,
   CopyIcon,
+  GitForkIcon,
   Loader2Icon,
   ShieldAlertIcon,
   SparklesIcon,
@@ -100,6 +101,8 @@ type ChatMessageListProps = {
   accessToken?: string | null
   onImageReference?: (image: ImageReference) => void
   onInspectRun?: (runId: string, rowKey: string, call: string) => void
+  onForkReply?: (messageSeq: number) => void
+  forkingReplySeq?: number | null
   entries: ChatEntry[]
   runUsage?: Readonly<Record<string, ConversationTokenReading>>
   modelAttempts?: ModelAttemptsByStep
@@ -214,6 +217,8 @@ export const ChatMessageList = React.memo(function ChatMessageList({
   onSubmitUserInput,
   trialVerdict,
   onInspectRun,
+  onForkReply,
+  forkingReplySeq,
 }: ChatMessageListProps) {
   const { t } = useTranslation()
   const prefersReducedMotion = usePrefersReducedMotion()
@@ -327,6 +332,7 @@ export const ChatMessageList = React.memo(function ChatMessageList({
             trialVerdict={trialVerdict} compactingRunId={compactingRunId} accessToken={accessToken}
             onImageReference={onImageReference} modelDisplayNames={modelDisplayNames} sandboxDisplayNames={sandboxDisplayNames}
             onOpenConversation={onOpenConversation} onInspectRun={onInspectRun} onApproveApproval={onApproveApproval}
+            onForkReply={onForkReply} forkingReplySeq={forkingReplySeq}
             onRejectApproval={onRejectApproval} activeHumanRunId={activeHumanRunId} activeHumanNeedId={activeHumanNeedId} activeHumanNeedKind={activeHumanNeedKind}
             onSubmitUserInput={onSubmitUserInput} prefersReducedMotion={prefersReducedMotion} />}
         </ChatRowWindow>
@@ -340,10 +346,12 @@ const estimateEntry = (entry: ChatEntry) => entry.role === "assistant" ? 320 : 8
 const ChatMessageRow = React.memo(function ChatMessageRow({
   entry, isLast, lastInRun, latestAnswer, today, usage, modelAttempts, missingAttempts, trialVerdict, compactingRunId, accessToken, onImageReference,
   modelDisplayNames = EMPTY_DISPLAY_NAMES, sandboxDisplayNames = EMPTY_DISPLAY_NAMES, onOpenConversation, onInspectRun,
+  onForkReply, forkingReplySeq,
   onApproveApproval, onRejectApproval, activeHumanRunId, activeHumanNeedId, activeHumanNeedKind,
   onSubmitUserInput, prefersReducedMotion,
 }: Pick<ChatMessageListProps, "trialVerdict" | "compactingRunId" | "accessToken" | "onImageReference" |
   "modelDisplayNames" | "sandboxDisplayNames" | "onOpenConversation" | "onInspectRun" |
+  "onForkReply" | "forkingReplySeq" |
   "onApproveApproval" | "onRejectApproval" | "activeHumanRunId" | "activeHumanNeedId" | "activeHumanNeedKind" | "onSubmitUserInput"> & {
     entry: ChatEntry; isLast: boolean; lastInRun: boolean; latestAnswer: boolean; today: number; prefersReducedMotion: boolean; usage?: ConversationTokenReading
     modelAttempts?: ModelAttemptsByStep
@@ -528,6 +536,7 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
           }
 
           const completedAt = showAnswerFooter ? formatCompletionTime(entry.runCompletedAt) : null
+          const forkMessageSeq = onForkReply && showAnswerFooter && lastInRun ? assistantForkMessageSeq(entry) : undefined
           const hasAnswerMetadata = Boolean(
             entry.sandboxEnvironmentId || entry.agentId ||
             entry.definitionFingerprint || entry.capabilityExposure || duration || completedAt
@@ -607,6 +616,16 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
                           </Button>
                         </>
                       ) : null}
+                      {forkMessageSeq !== undefined && (
+                        <Button type="button" size="icon-sm" variant="ghost" className="chat-answer-action"
+                          aria-label={t("presentation.forkReply")} title={t("presentation.forkReply")}
+                          aria-busy={forkingReplySeq === forkMessageSeq}
+                          disabled={forkingReplySeq != null} onClick={() => onForkReply?.(forkMessageSeq)}>
+                          {forkingReplySeq === forkMessageSeq
+                            ? <Loader2Icon className="size-4 motion-safe:animate-spin" aria-hidden="true" />
+                            : <GitForkIcon className="size-4" aria-hidden="true" />}
+                        </Button>
+                      )}
                     </div>
 
                     <AnswerDetails
@@ -684,7 +703,7 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
                         </div>
                       ) : null}
                     />
-                    <MessageTime value={entry.createdAt ?? entry.runCompletedAt} today={today} />
+                    <MessageTime value={entry.createdAt ?? entry.runCompletedAt} today={today} showDate />
                   </div>
                 ) : null}
               </div>

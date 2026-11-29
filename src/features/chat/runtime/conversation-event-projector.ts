@@ -156,7 +156,10 @@ export function projectConversationOutputEvent(
       content: event.content ?? "", metadata, runId, reasoningContent: firstForMessage && typeof metadata.reasoning_content === "string" ? metadata.reasoning_content : null,
     }], { stream: "history", phase: "history", defaultRunId: runId })
     for (const projected of converted) draft = projectConversationOutputFragment(draft, projected, runId)
-    draft = { ...draft, segmentIdentity: identity, canonicalMessageSeqEnd: sequence, eventCoverage: event.seq,
+    const canonicalReplyMessageSeq = event.event === "assistant.snapshot" && event.role === "assistant" &&
+      metadata.assistant_phase !== "commentary" && event.content?.trim() && Number.isSafeInteger(sequence)
+      ? sequence : undefined
+    draft = { ...draft, segmentIdentity: identity, canonicalMessageSeqEnd: sequence, canonicalReplyMessageSeq, eventCoverage: event.seq,
       canonicalReplyTo: canonicalReplyTo(metadata) ?? draft.canonicalReplyTo }
     if (event.metadata.transcript_segment_complete === true) {
       draft.pane = finalizePane(draft.pane)

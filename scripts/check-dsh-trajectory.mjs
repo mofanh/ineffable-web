@@ -569,6 +569,8 @@ try {
   await earlierAnswer.locator("time").waitFor()
   assert.equal(await earlierAnswer.locator("time").getAttribute("datetime"), earlierAnswerTime)
   assert.equal(await earlierAnswer.locator("[data-chat-turn-summary]").filter({ hasText: /Completed in / }).count(), 0)
+  assert.equal(await earlierAnswer.getByRole("button", { name: "Branch into a new conversation", exact: true }).count(), 0)
+  await lastAnswer.getByRole("button", { name: "Branch into a new conversation", exact: true }).waitFor()
   assert.equal(await page.locator("[data-answer-run-usage]").count(), 1)
   statistics.cache = { read_tokens: 0, input_tokens: 25_000, partial: false }
   await page.reload()
@@ -627,8 +629,75 @@ try {
   await failedStep.locator("summary").click()
   await failedStep.getByText("Attempt 2", { exact: true }).waitFor()
   assert.deepEqual(observedWrites, [])
+
+  messages.splice(0, messages.length,
+    row(1, "user", "input", "First question"),
+    row(2, "assistant", "output", "First completed reply", segment(1)),
+    { ...row(3, "user", "input", "Later question"), timeline_seq: 3, timeline_unit_id: "message:later" },
+    { ...row(4, "assistant", "output", "Later completed reply"),
+      run_id: historicalRun, timeline_seq: 4, timeline_unit_id: "run:" + historicalRun + ":anchor:4" },
+  )
+  statistics.recent_model_attempts = []
+  const forks = new Map()
+  let forkRequests = 0
+  let allowDelayedFork
+  const delayedFork = new Promise(resolve => { allowDelayedFork = resolve })
+  await page.route("**/gateway/v1/conversations/list*", route =>
+    route.fulfill({ json: { conversations: [...forks.values(), conversation, other] } }))
+  await page.route("**/gateway/v1/conversations/get?*", route => {
+    const fork = forks.get(new URL(route.request().url()).searchParams.get("conversation_id"))
+    return fork ? route.fulfill({ json: fork }) : route.fallback()
+  })
+  await page.route(url => ["/workbench/v1/session/history", "/gateway/v1/conversations/messages"].includes(url.pathname), route => {
+    const fork = forks.get(new URL(route.request().url()).searchParams.get("conversation_id"))
+    if (!fork) return route.fallback()
+    const prefix = messages.slice(0, 2).map(message => {
+      const id = fork.id + ":" + message.canonical_seq
+      return { ...message, id, conversation_id: fork.id, run_id: null, timeline_unit_id: "message:" + id, metadata_json: {} }
+    })
+    return route.fulfill({ json: { messages: prefix, page: { has_more: false } } })
+  })
+  await page.route("**/gateway/v1/conversations/*/fork/*", async route => {
+    assert.equal(route.request().method(), "POST")
+    assert.equal(new URL(route.request().url()).pathname, `/gateway/v1/conversations/${id}/fork/2`)
+    const request = ++forkRequests
+    if (request === 1) return route.fulfill({ status: 409, json: { error: "Reply is unavailable." } })
+    if (request === 3) await delayedFork
+    const fork = {
+      id: "a0000000-0000-4000-8000-00000000000" + (request + 4),
+      title: "Fork of first reply " + request,
+      updated_at: date, last_message_at: date,
+    }
+    forks.set(fork.id, fork)
+    await route.fulfill({ json: fork })
+  })
+  await page.goto(conversationUrl)
+  const firstReply = page.locator('[data-chat-entry-role="assistant"]').filter({ hasText: "First completed reply" })
+  const forkButton = firstReply.getByRole("button", { name: "Branch into a new conversation", exact: true })
+  await forkButton.click()
+  await page.waitForFunction(() => window.__shellNotifications.some(notice => notice.title === "Could not branch the conversation"))
+  assert.equal(page.url(), conversationUrl)
+  await forkButton.click()
+  const childId = "a0000000-0000-4000-8000-000000000006"
+  await page.waitForURL(origin + "/chat/" + childId)
+  await firstReply.waitFor()
+  await page.getByText("Later completed reply", { exact: true }).waitFor({ state: "hidden" })
+
+  await sidebar.getByText(conversation.title, { exact: true }).click()
+  await page.waitForURL(conversationUrl)
+  const delayedRequest = page.waitForRequest(request => request.method() === "POST" && request.url().endsWith("/fork/2"))
+  await forkButton.click()
+  await delayedRequest
+  assert.equal(await forkButton.isDisabled(), true)
+  await otherRow.click()
+  const otherUrl = origin + "/chat/" + other.id
+  await page.waitForURL(otherUrl)
+  allowDelayedFork()
+  await sidebar.getByText("Fork of first reply 3", { exact: true }).waitFor()
+  assert.equal(page.url(), otherUrl, "the completed fork can enter the list without taking over a later selection")
+  assert.equal(forkRequests, 3)
   assert.deepEqual(fixture.errors, [])
-  console.log("DSH trajectory, reading position and width, exact versions, session statistics, and the mobile session panel passed.")
+  console.log("DSH trajectory, reading layout, exact versions, statistics, and reply branching passed.")
 } finally {
   await browser.close()
   if (development) await server.close()

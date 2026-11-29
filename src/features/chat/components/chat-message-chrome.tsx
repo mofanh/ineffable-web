@@ -46,7 +46,11 @@ export function formatCompletionTime(value?: string | null) {
   }) ?? null
 }
 
-export function MessageTime({ value, today }: { value?: string | null; today: number }) {
+export function MessageTime({ value, today, showDate = false }: {
+  value?: string | null
+  today: number
+  showDate?: boolean
+}) {
   const { i18n } = useTranslation()
   const date = parseTimestamp(value)
   if (!date) return null
@@ -57,7 +61,7 @@ export function MessageTime({ value, today }: { value?: string | null; today: nu
   const dateLabel = date.getFullYear() === new Date(today).getFullYear()
     ? date.toLocaleDateString(locale, dateOptions)
     : fullDate
-  const label = localMidnight(date) === today ? clock : `${dateLabel} ${clock}`
+  const label = !showDate && localMidnight(date) === today ? clock : `${dateLabel} ${clock}`
   return <time className="chat-message-clock" dateTime={value ?? undefined} title={`${fullDate} ${clock}`}>{label}</time>
 }
 

@@ -97,6 +97,7 @@ export type AssistantEntry = {
   capabilityExposure?: CapabilityExposureSummary | null
   createdAt?: string | null
   canonicalMessageSeqEnd?: number | null
+  canonicalReplyMessageSeq?: number
   timelineSeq?: number | null
   timelineUnitId?: string | null
   status: "streaming" | "done" | "error"

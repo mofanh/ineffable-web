@@ -381,15 +381,18 @@ function buildAssistantEntryFromMessages(
         : earliest,
     null
   )
-  const canonicalMessageSeqEnd = messages.reduce<number | null>(
+  const canonicalTail = messages.reduce<ConversationMessageRecord | undefined>(
     (latest, message) => {
       const sequence = message.canonical_seq ?? Number.NaN
-      return Number.isSafeInteger(sequence) && (latest == null || sequence > latest)
-        ? sequence
+      return Number.isSafeInteger(sequence) && sequence > (latest?.canonical_seq ?? -1)
+        ? message
         : latest
     },
-    null
+    undefined
   )
+  const canonicalReplyMessageSeq = canonicalTail?.role === "assistant" && canonicalTail.message_type === "output" &&
+    canonicalTail.metadata_json?.assistant_phase !== "commentary" && canonicalTail.content.trim()
+    ? canonicalTail.canonical_seq ?? undefined : undefined
   let pane = createEmptyAgentPane()
   const subagents: Record<string, SubagentView> = {}
   const subagentOrder: string[] = []
@@ -476,7 +479,8 @@ function buildAssistantEntryFromMessages(
     runStatus: messages.find(message => message.run_status)?.run_status ?? null,
     capabilityExposure,
     createdAt,
-    canonicalMessageSeqEnd,
+    canonicalMessageSeqEnd: canonicalTail?.canonical_seq ?? null,
+    canonicalReplyMessageSeq,
     canonicalReplyTo: canonicalReplyTo(messages.find(message => Number.isSafeInteger(message.canonical_seq) &&
       message.metadata_json?.response_to_message_seq != null)?.metadata_json),
     historyMessages: messages,
