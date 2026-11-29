@@ -26,7 +26,7 @@ const TerminalDocument = lazy(async () => ({default:(await import("@/features/wo
 const ChildDocument = lazy(async () => ({default:(await import("@/features/chat/components/session-panel")).ChildDocument}))
 const LiveDocument = lazy(async () => ({ default: (await import("@/pages/workspace-object-editor-page")).LiveWorkspaceObjectEditor }))
 
-const TerminalLayout = createContext<LayoutState | null>(null)
+const DockPresentation = createContext<LayoutState | null>(null)
 
 function retainTab(tab: TabRecord) {
   return tab.kind === "files" || tab.kind === "workspace-file" || tab.kind === "sandbox-file" || tab.kind === "terminal"
@@ -38,11 +38,21 @@ function visiblePane(layout: LayoutState | null, tabId: TabRecord["id"]) {
   if (pane.host === "float" || (layout.expanded && pane.activeTabId === tabId)) return pane
 }
 
-function TerminalPane({ id, environment, session }: { id: TabRecord["id"]; environment: string; session: string }) {
-  const layout = useContext(TerminalLayout)
+function usePanePresentation(id: TabRecord["id"]) {
+  const layout = useContext(DockPresentation)
   const pane = visiblePane(layout, id)
+  return { visible: pane !== undefined, focused: pane !== undefined && pane.id === layout?.activePaneId }
+}
+
+function TerminalPane({ id, environment, session }: { id: TabRecord["id"]; environment: string; session: string }) {
+  const presentation = usePanePresentation(id)
   return <TerminalDocument tabId={id} environment={environment} session={session}
-    visible={pane !== undefined} focused={pane !== undefined && pane.id === layout?.activePaneId} />
+    {...presentation} />
+}
+
+function FileLocationsPane({ id }: { id: TabRecord["id"] }) {
+  const { focused } = usePanePresentation(id)
+  return <FileLocations terminalForeground={focused} />
 }
 
 function ResourceBreadcrumbs({ crumbs }: { crumbs: BreadcrumbEntry[] }) {
@@ -72,7 +82,7 @@ function DocumentPane({ tab, scope, navigationAnchor, consumeAnchor, registerRea
   navigationAnchor: ResourceAnchor | null
   consumeAnchor: ResourceNavigation["consumeAnchor"]
   registerReader: ResourceNavigation["registerReader"]
-  canNavigateFrom: (tabId: TabRecord["id"], address: string) => boolean
+  canNavigateFrom: (tabId: TabRecord["id"], address: string, requireFocus?: boolean) => boolean
 }) {
   const { t } = useTranslation()
   const { headerContent } = useAppHeader()
@@ -82,7 +92,8 @@ function DocumentPane({ tab, scope, navigationAnchor, consumeAnchor, registerRea
   const { id: tabId, contentId: address } = tab
   const tabActions = useMemo<ResourceActions | null>(() => openResource && compare ? {
     openResource(target, options) {
-      if (canNavigateFrom(tabId, address)) openResource(target, {
+      if (!canNavigateFrom(tabId, address, target.kind === "terminal")) return false
+      return openResource(target, {
         ...options, origin: { tabId, address },
       })
     },
@@ -192,7 +203,7 @@ function DocumentPane({ tab, scope, navigationAnchor, consumeAnchor, registerRea
   else if (target.kind === "automation") body = <AutomationDocument key={tab.contentId} id={target.id} />
   else if (target.kind === "preview") body = <PreviewDocument key={tab.contentId} exposure={target.exposure} />
   else if (target.kind === "child") body = <ChildDocument key={tab.contentId} conversation={target.conversation} agent={target.agent} />
-  else if (target.kind === "locations") body = <FileLocations />
+  else if (target.kind === "locations") body = <FileLocationsPane id={tab.id} />
   else if (target.kind === "machine") body = <MachineFiles key={tab.contentId} target={target} />
   else if (target.kind === "invalid") body = <p role="status" className="p-4">{t("fileReferences.unavailable")}</p>
   else if (pinned) body = <PinnedWorkspaceDocumentView file={pinned} />
@@ -229,10 +240,11 @@ export function ResourceDock({ navigation, chrome, visible }: { navigation: Reso
   useLayoutEffect(() => { liveScope.current = scope; return () => { liveScope.current = "" } }, [scope])
   const shown = useRef(visible)
   useLayoutEffect(() => { shown.current = visible; return () => { shown.current = false } }, [visible])
-  const canNavigateFrom = useCallback((tabId: TabRecord["id"], address: string) => {
+  const canNavigateFrom = useCallback((tabId: TabRecord["id"], address: string, requireFocus = false) => {
     const current = tabs.getSnapshot(scope)
     if (!shown.current || !current || current.tabs[tabId]?.contentId !== address) return false
-    return Boolean(visiblePane(current, tabId))
+    const pane = visiblePane(current, tabId)
+    return pane !== undefined && (!requireFocus || pane.id === current.activePaneId)
   }, [scope, tabs])
   const documentKey = useCallback((address: string) => {
     const target = targetOf(address)
@@ -328,11 +340,11 @@ export function ResourceDock({ navigation, chrome, visible }: { navigation: Reso
           }
         }}>{t("workspace.actions.save")}</Button></div>
     </AppDialog>
-    <TerminalLayout.Provider value={visible ? layout : null}>
+    <DockPresentation.Provider value={visible ? layout : null}>
       <DockLayout key={scope} state={layout} active={visible} keepMounted={retainTab}
         intents={intents} labels={labels} canSplit={dockPaneIds(layout).length < 2} dropZones="horizontal" chrome={chrome}
         canAddTab={pane => !getPane(layout, pane).tabs.some(id => layout.tabs[id]?.kind === "guide")} canCloseTab={tabs.canClose}
         renderTab={renderTab} renderTabTitle={renderTabTitle} onRoom={fits => tabs.measure(pane => fits.get(pane)?.row ?? true)} />
-    </TerminalLayout.Provider>
+    </DockPresentation.Provider>
   </div>
 }

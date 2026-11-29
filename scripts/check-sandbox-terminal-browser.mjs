@@ -20,6 +20,7 @@ const reads = []
 const launches = []
 let reconnectProbe
 let deniedTerminal
+let launchBarrier
 function uuid(index) {
   return "60000000-0000-4000-8000-" + String(index).padStart(12, "0")
 }
@@ -56,7 +57,7 @@ try {
     },
   }))
 
-  await page.route("**/gateway/v1/conversations/terminal", route => {
+  await page.route("**/gateway/v1/conversations/terminal", async route => {
     assert.equal(route.request().headers().authorization, "Bearer fixture-token")
     assert.deepEqual(route.request().postDataJSON(), { conversation_id: conversation.id, environment_id: environment })
     const id = uuid(launches.length + 1)
@@ -68,6 +69,7 @@ try {
     launches.push(id)
     const result = terminalSnapshot(terminal, 0)
     receipts.set(id, { terminal: id, result, metadata: { workbench_conversation: conversation.id } })
+    if (launchBarrier) await launchBarrier.promise
     return route.fulfill({ json: { environment_id: environment, execution_session_id: id, status: "queued" } })
   })
   await page.route("**/gateway/v1/sandbox/execution-requests/file", route => {
@@ -100,7 +102,8 @@ try {
     }
     const cursor = op.operation === "terminal_read" ? op.cursor : terminal.output.length
     receipts.set(id, { terminal: terminal.id, status, result: terminalSnapshot(terminal, cursor, op.max_bytes) })
-    if (op.operation === "terminal_read" && reconnectProbe?.armed && terminal.id === reconnectProbe.terminal) {
+    if (op.operation === "terminal_read" && reconnectProbe?.armed &&
+      terminal.id === reconnectProbe.terminal && op.cursor >= (reconnectProbe.minCursor ?? 0)) {
       reconnectProbe.id = id
       reconnectProbe.armed = false
     }
@@ -129,7 +132,9 @@ try {
   const terminal = dock.locator("[data-sandbox-terminal]").filter({ visible: true })
   const screen = terminal.locator(".xterm")
   const input = terminal.getByLabel("Sandbox terminal", { exact: true })
-  const tabs = dock.getByRole("tab", { name: /^Sandbox terminal(?: Close tab)?$/ })
+  const terminalTabName = /^Sandbox terminal(?: Close tab)?$/
+  const tabs = dock.getByRole("tab", { name: terminalTabName })
+  const activeTab = dock.getByRole("tab", { name: terminalTabName, selected: true })
   const hide = dock.getByRole("button", { name: "Hide resource", exact: true })
   const readPosts = id => requests.filter(op => op.operation === "terminal_read" && op.session_id === id)
   const controls = (id, kind) => requests.filter(op => op.operation === "terminal_control" && op.session_id === id && op.action.kind === kind)
@@ -162,6 +167,8 @@ try {
   await see("Terminal 2 ready")
   await terminal.getByRole("button", { name: "Take control", exact: true }).click()
   const secondId = launches[1]
+  const secondTabId = await activeTab.getAttribute("data-dockkit-tab")
+  const secondTab = dock.locator(`[data-dockkit-tab="${secondTabId}"]`)
   await eventually(() => controls(secondId, "resize").length > 0, "takeover enables the selected terminal")
   assert.deepEqual(controls(secondId, "acquire").map(op => op.action.take_over), [false, true])
 
@@ -208,12 +215,14 @@ try {
   await retry.waitFor()
   await see("Output while hidden")
   const failedReceipt = reconnectProbe.id
+  const previousSizes = controls(firstId, "resize").length
   first.output += "Output after reconnect\r\n"
   await retry.click()
   await see("Output after reconnect")
   assert.equal(reads.filter(id => id === failedReceipt).length, 2, "retry observes the pending read receipt before requesting output again")
   assert.equal(launches.length, 2, "reconnection opens no replacement process")
   assert.ok(await firstScreen.evaluate(node => node.isConnected))
+  await eventually(() => controls(firstId, "resize").length > previousSizes, "reacquiring input resends the current grid")
 
   await page.reload()
   await see("Output after reconnect")
@@ -229,16 +238,59 @@ try {
   await terminal.getByRole("status").filter({ hasText: "Process stopped" }).waitFor()
   assert.deepEqual(stopPosts().map(op => op.session_id), [firstId])
 
+  launchBarrier = Promise.withResolvers()
+  const launchUrl = "**/gateway/v1/conversations/terminal"
+  const launchRequest = page.waitForRequest(launchUrl)
   await terminal.getByRole("button", { name: "New terminal", exact: true }).click()
+  const request = await launchRequest
+  await secondTab.click()
+  await see("Terminal 2 ready")
+  await hide.click()
+  launchBarrier.resolve()
+  await (await request.response()).finished()
+  launchBarrier = undefined
+  await dock.waitFor({ state: "hidden" })
+  await opener.click()
+  await see("Terminal 2 ready")
+  await firstTab.click()
   await see("Terminal 3 ready")
   assert.equal(await tabs.count(), 2, "explicit launch replaces the ended tab in its pane")
   assert.equal(page.url(), address)
-  deniedTerminal = launches[2]
+  const thirdId = launches[2]
+  const thirdTabId = await activeTab.getAttribute("data-dockkit-tab")
+  const thirdTab = dock.locator(`[data-dockkit-tab="${thirdTabId}"]`)
+
+  const second = terminals.get(secondId)
+  const priorBytes = second.output.length
+  // Leave more than one bounded output slice available after the process exits.
+  reconnectProbe = { terminal: secondId, armed: true, failed: false, minCursor: priorBytes + 16000 }
+  second.output += "Buffered terminal output before the final observation.\r\n".repeat(320) + "Last line after exit\r\n"
+  second.status = "exited"
+  await secondTab.click()
+  await retry.waitFor()
+  const failedTail = reconnectProbe.id
+  await retry.click()
+  await see("Last line after exit")
+  await terminal.getByRole("status").filter({ hasText: "Exited (0)" }).waitFor()
+  assert.equal(reads.filter(id => id === failedTail).length, 2, "exited output also resumes the pending receipt")
+  assert.equal(launches.length, 3)
+
+  await hide.click()
+  deniedTerminal = secondId
+  await opener.click()
   await terminal.getByText("Terminal unavailable", { exact: true }).waitFor()
-  assert.equal(await screen.count(), 0, "access loss clears the screen")
-  const selected = dock.getByRole("tab", { name: /^Sandbox terminal(?: Close tab)?$/, selected: true })
-  await selected.hover()
-  await selected.locator("[data-dockkit-tab-close]").click()
+  assert.equal(await screen.count(), 0, "access loss clears even a retained exited screen")
+
+  await thirdTab.click()
+  await see("Terminal 3 ready")
+  const lastScreen = await screen.elementHandle()
+  await thirdTab.hover()
+  await thirdTab.locator("[data-dockkit-tab-close]").click()
+  await thirdTab.waitFor({ state: "detached" })
+  assert.ok(await lastScreen.evaluate(node => !node.isConnected))
+  const readsAtClose = readPosts(thirdId).length
+  await delay(900)
+  assert.equal(readPosts(thirdId).length, readsAtClose, "closing the tab releases its observation")
   assert.equal(stopPosts().length, 1, "closing the view issues no stop")
   assert.deepEqual(fixture.errors, [])
   console.log("Sandbox terminal input, retention, sizing, reconnection, recovery, stop and access checks passed.")

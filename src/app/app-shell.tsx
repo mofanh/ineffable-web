@@ -125,9 +125,10 @@ function WorkbenchContent({ frame, dock, geometry }: {
   const { openResource: openInDock, compare: compareInDock, openFilesShortcut } = dock
   const actions = useMemo<ResourceActions>(() => ({
     openResource(target, options) {
-      openInDock(target, options)
+      if (!openInDock(target, options)) return false
       setCompactChat(null)
       if (global) void navigate(conversationPath(currentConversationId))
+      return true
     },
     compare(before, after) {
       compareInDock(before, after)

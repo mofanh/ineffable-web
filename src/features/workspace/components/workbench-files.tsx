@@ -19,12 +19,12 @@ import { readMachinePage, type MachineFileOperation, type MachineFilePage } from
 import { FileBrowserMessage, FileEntryIcon, FileRefreshButton } from "./file-browser-ui"
 import styles from "./file-browser.module.css"
 
-export function FileLocations() {
+export function FileLocations({ terminalForeground }: { terminalForeground: boolean }) {
   const { t } = useTranslation()
   const { accessToken, currentSessionId } = useAuthSession()
   const { workspaces } = useWorkspaceSession()
   const { conversations, currentConversationId, workingDirectories } = useConversationSession()
-  const terminal = useWorkbenchTerminal()
+  const terminal = useWorkbenchTerminal(undefined, terminalForeground)
   const [machineWorkspace, setMachineWorkspace] = useState("")
   const machineScope = workspaces.some(space => space.id === machineWorkspace) ? machineWorkspace : null
   const machines = useApiResource({

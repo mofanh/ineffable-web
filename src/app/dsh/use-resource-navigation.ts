@@ -105,12 +105,12 @@ export function useResourceNavigation(tabs: WorkspaceTabs) {
     setAnchor(null)
   }, [scope, tabs])
   const openResource = useCallback<ResourceActions["openResource"]>((target, options) => {
-    if (activeScope.current !== scope) return
+    if (activeScope.current !== scope) return false
     const layout = tabs.getSnapshot()
-    if (!layout) return
+    if (!layout) return false
     const origin = options?.origin
     const source = origin && layout.tabs[origin.tabId as TabId]
-    if (origin && source?.contentId !== origin.address) return
+    if (origin && source?.contentId !== origin.address) return false
     const originPane = source && findTabPane(layout, source.id)
     const active = source ?? tabs.active()
     const directory = target.kind === "workspace" || target.kind === "locations" || (target.kind === "machine" && target.directory)
@@ -130,6 +130,7 @@ export function useResourceNavigation(tabs: WorkspaceTabs) {
     setAnchor(options?.anchor && opened?.contentId === address
       ? { scope, tabId: opened.id, address, hash: options.anchor }
       : null)
+    return opened?.contentId === address
   }, [scope, tabs])
   const compare = useCallback((before: FileTarget, after: FileTarget) => {
     if (activeScope.current !== scope) return

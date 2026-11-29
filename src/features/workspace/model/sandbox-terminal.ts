@@ -93,6 +93,7 @@ export class TerminalController {
   private flushing = false
   private wantedSize?: Size
   private resizing = false
+  private sizeConfirmed = false
   private readonly loginSession: string | null
   private readonly conversation: string | null
   private readonly env: string
@@ -225,7 +226,13 @@ export class TerminalController {
   }
   private async observe(signal: AbortSignal) {
     this.activeRead = signal
+    const closed = this.state.phase === "closed"
     try {
+      if (closed) {
+        // Reopening an exited screen rechecks access without polling the old process.
+        await this.receipt(this.original, signal)
+        return
+      }
       if (this.cursor === undefined) {
         const first = await this.receipt(this.original, signal)
         this.tty = first.data.tty === true
@@ -259,7 +266,7 @@ export class TerminalController {
     } catch (error) {
       if (!signal.aborted) {
         if (inaccessible(error)) this.markUnavailable()
-        else {
+        else if (!closed) {
           this.autoAcquire ||= this.state.writable
           this.clearControl()
           this.update({ phase: "disconnected", writable: false, stopping: false })
@@ -273,6 +280,7 @@ export class TerminalController {
     this.controlEpoch++
     this.pendingInput = ""
     this.wantedSize = undefined
+    this.sizeConfirmed = false
   }
   private markUnavailable() {
     this.lifetime?.abort()
@@ -284,8 +292,7 @@ export class TerminalController {
   }
   refresh = () => {
     const signal = this.lifetime?.signal
-    if (!this.visible || !signal || signal.aborted || this.activeRead === signal ||
-      this.state.phase === "closed" || this.state.issue) return
+    if (!this.visible || !signal || signal.aborted || this.activeRead === signal || this.state.issue) return
     if (this.state.phase === "disconnected")
       this.update({ phase: this.state.info ? "connecting" : "loading", error: undefined })
     void this.observe(signal)
@@ -296,7 +303,7 @@ export class TerminalController {
     else if (!this.state.writable) this.acquire(true)
   }
   private acquire(takeOver: boolean) {
-    if (this.acquiring || this.state.info?.state !== "running" || this.state.stopping) return
+    if (this.state.phase !== "connected" || this.acquiring || this.state.info?.state !== "running" || this.state.stopping) return
     this.acquiring = true
     this.autoAcquire = false
     void this.control({ kind: "acquire", take_over: takeOver }).finally(() => { this.acquiring = false })
@@ -319,8 +326,10 @@ export class TerminalController {
       if (!current() || data.status !== "running") return
       this.acquiredAt = startedAt
       if (action.kind === "acquire") this.update({ writable: true, error: undefined })
-      if (action.kind === "resize" && this.state.info)
+      if (action.kind === "resize" && this.state.info) {
+        this.sizeConfirmed = true
         this.update({ info: { ...this.state.info, cols: action.cols, rows: action.rows } })
+      }
     }).catch(error => {
       if (signal.aborted) return
       if (inaccessible(error)) this.markUnavailable()
@@ -362,7 +371,7 @@ export class TerminalController {
       while (this.wantedSize && this.state.writable) {
         const size = this.wantedSize
         this.wantedSize = undefined
-        if (size.cols !== this.state.info?.cols || size.rows !== this.state.info?.rows)
+        if (!this.sizeConfirmed || size.cols !== this.state.info?.cols || size.rows !== this.state.info?.rows)
           await this.control({ kind: "resize", ...size })
       }
       this.resizing = false

@@ -7,7 +7,7 @@ export type ResourceActions = {
     anchor?: string
     focus?: boolean
     origin?: { tabId: string; address: string }
-  }): void
+  }): boolean
   compare(before: FileTarget, after: FileTarget): void
 }
 export const DockActions = createContext<ResourceActions | null>(null)

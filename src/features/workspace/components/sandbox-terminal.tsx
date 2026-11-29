@@ -34,7 +34,7 @@ export function SandboxTerminal({ tabId, environment, session, visible, focused 
   const state = useSyncExternalStore(model.subscribe, model.getSnapshot)
   const dark = useSyncExternalStore(subscribeTheme, readDarkTheme)
   const theme = useMemo(() => ({ dark, fontFamilies: { terminal: "" }, fontSizes: { terminal: 13 } }), [dark])
-  const newTerminal = useWorkbenchTerminal(tabId)
+  const newTerminal = useWorkbenchTerminal(tabId, visible && focused)
   const [confirm, setConfirm] = useState(false)
 
   useLayoutEffect(() => {
@@ -43,6 +43,8 @@ export function SandboxTerminal({ tabId, environment, session, visible, focused 
   }, [model, visible])
 
   const canStop = state.phase === "connected" && state.info?.state === "running"
+  const disconnected = state.phase === "disconnected"
+  const exited = state.info?.state === "exited"
   return (
     <section className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden" data-sandbox-terminal>
       <TerminalBody
@@ -58,10 +60,18 @@ export function SandboxTerminal({ tabId, environment, session, visible, focused 
         })}
         t={(key, options) => t(`terminalView.${key === "unavailable" ? state.info?.endReason ?? key : key}`, options)}
       />
-      {(canStop || newTerminal.starting || newTerminal.failure) && (
+      {(canStop || disconnected || newTerminal.starting || newTerminal.failure) && (
         <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t px-2 py-1.5">
           {newTerminal.starting && <p role="status" className="text-xs text-muted-foreground">{t("terminalView.creating")}</p>}
           {newTerminal.failure && <p role="alert" className="mr-auto min-w-0 break-words text-xs text-destructive">{newTerminal.failure}</p>}
+          {disconnected && exited && <Button size="sm" variant="outline" onClick={model.refresh}>
+            {t("terminalView.reconnect")}
+          </Button>}
+          {disconnected && !exited && <Button
+            size="sm" variant="ghost" disabled={newTerminal.starting} onClick={() => void newTerminal.start(environment)}
+          >
+            {t("terminalView.new")}
+          </Button>}
           {canStop && <Button
             size="sm"
             variant={confirm ? "destructive" : "ghost"}
