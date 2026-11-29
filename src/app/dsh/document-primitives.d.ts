@@ -19,5 +19,6 @@ export const CodeBlock: ComponentType<{
 
 type IconProps = { size?: number; className?: string; "aria-hidden"?: "true" }
 export const FileTypeIcon: ComponentType<IconProps & ({ path: string } | { kind: "folder" })>
+export const IconApiOutlineRegular: ComponentType<IconProps>
 export const IconFolderCloseRegular: ComponentType<IconProps>
 export const IconFolderOpenRegular: ComponentType<IconProps>

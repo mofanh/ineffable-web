@@ -115,9 +115,13 @@ jobs:
         run: |
           node scripts/check-dsh-resource-dock.mjs
           npm run check:code-preview
+          node scripts/check-sandbox-terminal-browser.mjs
 
       - name: Production chunk recovery
         run: npm run check:chunk-recovery -- --production
 
       - name: Build the DSH workbench profile
         run: npm run build:workbench
+
+      - name: DSH workbench terminal continuity
+        run: node scripts/check-sandbox-terminal-browser.mjs

@@ -1,10 +1,10 @@
 import { notify } from "@/lib/app/notifications"
-import { lazy, Suspense, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { createContext, lazy, Suspense, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { FolderOpenIcon } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { PreviewDocument } from "@/features/sandbox-preview/preview-document"
 import { DockActions, DocumentAnchor, OpenResource, type ResourceActions } from "./resource-actions"
-import { DockLayout, dockPaneIds, findTabPane, getPane, type DockIntents, type DockLabels, type TabRecord } from "@deepseek-ai/dsh-client-ui-dockkit"
+import { DockLayout, dockPaneIds, findTabPane, getPane, type DockIntents, type DockLabels, type LayoutState, type TabRecord } from "@deepseek-ai/dsh-client-ui-dockkit"
 import { AppDialog } from "@/components/app"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
@@ -16,7 +16,7 @@ import { RouteLoading } from "@/components/app/route-loading"
 import { FileLocations, MachineFiles } from "@/features/workspace/components/workbench-files"
 import { PinnedWorkspaceDocumentView } from "@/features/workspace/components/pinned-workspace-document"
 import { targetOf } from "./resource-address"
-import { CompassGlyph, FileTypeIcon, PathLabel } from "./document-primitives.js"
+import { CompassGlyph, FileTypeIcon, IconApiOutlineRegular, PathLabel } from "./document-primitives.js"
 import type { ResourceAnchor, ResourceNavigation } from "./use-resource-navigation"
 import type { BreadcrumbEntry } from "@/routes/navigation"
 import { ResourceGuide } from "./resource-guide"
@@ -26,8 +26,23 @@ const TerminalDocument = lazy(async () => ({default:(await import("@/features/wo
 const ChildDocument = lazy(async () => ({default:(await import("@/features/chat/components/session-panel")).ChildDocument}))
 const LiveDocument = lazy(async () => ({ default: (await import("@/pages/workspace-object-editor-page")).LiveWorkspaceObjectEditor }))
 
-function retainFileTab(tab: TabRecord) {
-  return tab.kind === "files" || tab.kind === "workspace-file" || tab.kind === "sandbox-file"
+const TerminalLayout = createContext<LayoutState | null>(null)
+
+function retainTab(tab: TabRecord) {
+  return tab.kind === "files" || tab.kind === "workspace-file" || tab.kind === "sandbox-file" || tab.kind === "terminal"
+}
+
+function visiblePane(layout: LayoutState | null, tabId: TabRecord["id"]) {
+  if (!layout?.tabs[tabId]) return
+  const pane = findTabPane(layout, tabId)
+  if (pane.host === "float" || (layout.expanded && pane.activeTabId === tabId)) return pane
+}
+
+function TerminalPane({ id, environment, session }: { id: TabRecord["id"]; environment: string; session: string }) {
+  const layout = useContext(TerminalLayout)
+  const pane = visiblePane(layout, id)
+  return <TerminalDocument tabId={id} environment={environment} session={session}
+    visible={pane !== undefined} focused={pane !== undefined && pane.id === layout?.activePaneId} />
 }
 
 function ResourceBreadcrumbs({ crumbs }: { crumbs: BreadcrumbEntry[] }) {
@@ -98,9 +113,10 @@ function DocumentPane({ tab, scope, navigationAnchor, consumeAnchor, registerRea
     consumeAnchor(navigationAnchor)
   }, [navigationAnchor, consumeAnchor])
   const positionKey = "ineffable.read." + scope + "." + tab.id
+  const terminal = target.kind === "terminal"
   useLayoutEffect(() => {
     const node = scroll.current
-    if (!node || scope.includes(".draft.")) return
+    if (!node || terminal || scope.includes(".draft.")) return
     let position = 0
     try {
       const saved = JSON.parse(localStorage.getItem(positionKey) ?? "null")
@@ -170,9 +186,9 @@ function DocumentPane({ tab, scope, navigationAnchor, consumeAnchor, registerRea
       node.removeEventListener("scrollend", rememberPosition)
       window.removeEventListener("pagehide", rememberPosition)
     }
-  }, [positionKey, scope, tab.contentId, registerReader])
+  }, [positionKey, scope, tab.contentId, registerReader, terminal])
   let body
-  if (target.kind === "terminal") body = <TerminalDocument key={tab.contentId} environment={target.environment} session={target.session} />
+  if (target.kind === "terminal") body = <TerminalPane id={tab.id} environment={target.environment} session={target.session} />
   else if (target.kind === "automation") body = <AutomationDocument key={tab.contentId} id={target.id} />
   else if (target.kind === "preview") body = <PreviewDocument key={tab.contentId} exposure={target.exposure} />
   else if (target.kind === "child") body = <ChildDocument key={tab.contentId} conversation={target.conversation} agent={target.agent} />
@@ -192,8 +208,8 @@ function DocumentPane({ tab, scope, navigationAnchor, consumeAnchor, registerRea
         </nav>
         {headerContent?.trailing}
       </header>}
-      <div ref={scroll} data-resource-scroll className="min-h-0 min-w-0 flex-1 overflow-auto">
-        <div className={target.kind === "preview" ? "h-full" : "min-h-full"}>
+      <div ref={scroll} data-resource-scroll className={"min-h-0 min-w-0 flex-1 " + (terminal ? "overflow-hidden" : "overflow-auto")}>
+        <div className={terminal || target.kind === "preview" ? "h-full" : "min-h-full"}>
           <DocumentAnchor.Provider value={navigationAnchor ? followAnchor : null}>
             <Suspense fallback={<RouteLoading />}>{body}</Suspense>
           </DocumentAnchor.Provider>
@@ -216,8 +232,7 @@ export function ResourceDock({ navigation, chrome, visible }: { navigation: Reso
   const canNavigateFrom = useCallback((tabId: TabRecord["id"], address: string) => {
     const current = tabs.getSnapshot(scope)
     if (!shown.current || !current || current.tabs[tabId]?.contentId !== address) return false
-    const pane = findTabPane(current, tabId)
-    return pane.host === "float" || (current.expanded && pane.activeTabId === tabId)
+    return Boolean(visiblePane(current, tabId))
   }, [scope, tabs])
   const documentKey = useCallback((address: string) => {
     const target = targetOf(address)
@@ -282,6 +297,10 @@ export function ResourceDock({ navigation, chrome, visible }: { navigation: Reso
       <FileTypeIcon kind="folder" size={16} className="shrink-0" aria-hidden="true" />
       {tab.title}
     </>
+    if (tab.kind === "terminal") return <>
+      <IconApiOutlineRegular size={16} className="shrink-0" aria-hidden="true" />
+      {t("terminalView.title")}
+    </>
     const target = targetOf(tab.contentId)
     if (target.kind === "document" && tab.title === t("workbench.files")) return <span title={tab.contentId}>{target.object.slice(0, 8)}{target.version && " · " + target.version.slice(0, 6)}</span>
     return tab.title
@@ -309,9 +328,11 @@ export function ResourceDock({ navigation, chrome, visible }: { navigation: Reso
           }
         }}>{t("workspace.actions.save")}</Button></div>
     </AppDialog>
-    <DockLayout key={scope} state={layout} active={visible} keepMounted={retainFileTab}
-      intents={intents} labels={labels} canSplit={dockPaneIds(layout).length < 2} dropZones="horizontal" chrome={chrome}
-      canAddTab={pane => !getPane(layout, pane).tabs.some(id => layout.tabs[id]?.kind === "guide")} canCloseTab={tabs.canClose}
-      renderTab={renderTab} renderTabTitle={renderTabTitle} onRoom={fits => tabs.measure(pane => fits.get(pane)?.row ?? true)} />
+    <TerminalLayout.Provider value={visible ? layout : null}>
+      <DockLayout key={scope} state={layout} active={visible} keepMounted={retainTab}
+        intents={intents} labels={labels} canSplit={dockPaneIds(layout).length < 2} dropZones="horizontal" chrome={chrome}
+        canAddTab={pane => !getPane(layout, pane).tabs.some(id => layout.tabs[id]?.kind === "guide")} canCloseTab={tabs.canClose}
+        renderTab={renderTab} renderTabTitle={renderTabTitle} onRoom={fits => tabs.measure(pane => fits.get(pane)?.row ?? true)} />
+    </TerminalLayout.Provider>
   </div>
 }

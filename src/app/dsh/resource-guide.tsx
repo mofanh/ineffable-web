@@ -79,7 +79,7 @@ function TerminalEntry({ tabId }: { tabId: string }) {
             </span>
             <span className={guide.entryDescription}>
               {t(!terminal.available ? "resourceGuide.terminalNeedsConversation"
-                : terminal.starting ? "common.loading" : "resourceGuide.terminalDescription")}
+                : terminal.starting ? "terminalView.creating" : "resourceGuide.terminalDescription")}
             </span>
           </span>
         </button>
