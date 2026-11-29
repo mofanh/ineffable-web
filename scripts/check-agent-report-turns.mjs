@@ -6,6 +6,7 @@ import { isAgentReportInput, needsReportSource, projectAgentReportTurns } from "
 import { bindAssistantToHumanBoundary } from "../src/features/chat/model/human-input-timeline.ts"
 import { projectConversationOutputEvent } from "../src/features/chat/runtime/conversation-event-projector.ts"
 import { reduceConversationTimeline } from "../src/features/chat/model/conversation-entry-reconciliation.ts"
+import { contextRecordPageEntry } from "../src/features/chat/model/context-records.ts"
 import { projectAssistantProcessLayout, assistantAnswerText } from "../src/features/chat/model/assistant-process.ts"
 import { WebNodeProjectionCache } from "../src/features/chat/runtime/web-node-projection.ts"
 
@@ -37,6 +38,8 @@ assert.equal(turn.reportTurn.length,5)
 assert.equal(assistantAnswerText(turn),"answer 6")
 const trace = list => trajectoryTurns(projectAgentReportTurns(list), String, String)
 const [exchange] = trace(rows)
+const contextPage = contextRecordPageEntry({ from_anchor: 0, before_anchor: 1, before_seq: 3, through_seq: 4 })
+assert.deepEqual(trace([contextPage, ...rows]), [exchange], "chat's context continuation must not create a trajectory record")
 assert.equal(trace(rows).length, 1)
 const cells = exchange.groups.flatMap(group => group.cells)
 assert.deepEqual(cells.map(cell => cell.previewMarkdown), [envelope, "answer 4", "report 2", "answer 5", "report 3", "answer 6"])

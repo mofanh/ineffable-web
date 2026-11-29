@@ -85,7 +85,7 @@ export function trajectoryTurns(entries: ChatEntry[], stepLabel: (step: number) 
     }
   }
   for (const entry of entries) {
-    if (needsReportSource(entry)) continue
+    if (needsReportSource(entry) || (entry.role === "system" && entry.contextRecordPage)) continue
     const row = chatEntryIdentity(entry)
     const report = isAgentReportInput(entry) ? entry.inputProgress.agent_report : null
     const starts = opensConversationTurn(entry)
