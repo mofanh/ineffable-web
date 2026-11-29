@@ -58,6 +58,8 @@ const scope = {
   getConversation: () => { details++; return new Promise(() => {}) },
   catchupInFlightRef: { current: false }, activeStreamConversationIdRef: { current: null },
   streamStatusRef: { current: "idle" }, conversationSeqRef: { current: new Map() }, hydratedConversationIdRef: { current: null },
+  i18n: { t: key => key },
+  reportChatError(error) { throw error },
 }
 scope.syncLatestConversationMessagesPage = callback("syncLatestConversationMessagesPage", scope)
 void scope.syncLatestConversationMessagesPage("a", null, "coalesce")
@@ -79,7 +81,8 @@ const projectionScope = {
   findLatestConversationRuntimeSelection: () => null,
   hasCanonicalAssistantHandoff: entries => entries.some(entry => entry.id === "canonical"),
   setConversationLastSeq() {},
-  setStatisticsSnapshot() {},
+  acceptStatistics: (_scope, data) => Boolean(data),
+  requestStatistics() { throw new Error("unexpected statistics catch-up") },
   shouldApplyConversationProjection: ({ conversationId, selectedConversationId, requestId, latestRequestId }) => conversationId === selectedConversationId && requestId === latestRequestId,
   capabilityExposureSelectionRef: { current: null }, setCapabilityExposureSelection() {}, setCapabilityExposurePolicy() {},
   capabilityExposureConfirmedRef: { current: null }, capabilityExposureConfirmedRevisionRef: { current: 0 },
@@ -117,7 +120,11 @@ const selectionScope = {
   }),
   getConversation: async () => ({ id: "a", statistics: { steps: selectionReads } }),
   setConversationLastSeq: (_conversation, seq) => { appliedWatermarks.push(seq) },
-  setStatisticsSnapshot: snapshot => { appliedStatistics.push(snapshot.data.steps) },
+  acceptStatistics: (_scope, data) => {
+    if (!data) return false
+    appliedStatistics.push(data.steps)
+    return true
+  },
 }
 const syncSelection = callback("syncLatestConversationMessagesPage", selectionScope)
 const abandoned = syncSelection("a", null, "coalesce")

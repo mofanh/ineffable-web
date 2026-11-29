@@ -502,10 +502,22 @@ try {
   await page.waitForURL(url => url.pathname.startsWith("/chat/"))
   assert.ok(!fixture.requests.some(r => r.path.includes(retired) && r.path.includes("/gateway/")))
   const blocked = "dddddddd-0000-4000-8000-000000000008"
-  await page.route("**/gateway/v1/conversations/get?*"+blocked+"*", route => route.fulfill({ status: 404, json: { error: "Conversation not found" } }))
+  let blockedLookups = 0
+  await page.route("**/gateway/v1/conversations/get?*" + blocked + "*", route => {
+    const transient = ++blockedLookups === 1
+    return route.fulfill({
+      status: transient ? 503 : 404,
+      json: { error: transient ? "Conversation lookup unavailable" : "Conversation not found" },
+    })
+  })
   await page.goto(new URL("/chat/" + blocked, page.url()).href)
-  await page.getByRole("button", { name: "Retry" }).waitFor()
+  const retryLookup = page.getByRole("button", { name: "Retry" })
+  await retryLookup.waitFor()
   assert.equal(await page.locator("[data-slot=chat-workbench]").isVisible(), false)
+  await retryLookup.click()
+  await page.waitForURL("**/chat/new")
+  assert.equal(blockedLookups, 2)
+  assert.equal(await dock.isVisible(), false, "a missing conversation cannot restore its resource dock")
   assert.ok(!fixture.requests.some(r => /conversations\/(create|send)$/.test(r.path)))
   assert.deepEqual(fixture.errors, [])
   assert.ok(team !== workspace)
