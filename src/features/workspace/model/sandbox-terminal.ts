@@ -1,13 +1,16 @@
 import {
   createSandboxFileExecutionRequest,
   getSandboxExecutionSession,
-  type SandboxFileOperation,
   type TerminalControlAction,
 } from "@/lib/api/api-client"
 import { getSessionAccessToken } from "@/lib/api/auth-session-runtime"
 import { ApiRequestError } from "@/lib/app/api-errors"
 import { i18n } from "@/lib/i18n/i18n"
 import { isWorkspaceResourceId } from "@/lib/workspace-file-reference"
+import {
+  openTerminalSocket, parseTerminalFrame, requestTerminalTicket,
+  type TerminalObservation, type TerminalOutput, type TerminalPosition,
+} from "./sandbox-terminal-stream"
 
 type Size = { cols: number; rows: number }
 type Info = Size & { state: "running" | "exited" | "failed"; exitCode?: number; endReason?: "stopped" | "timedOut" }
@@ -22,22 +25,32 @@ export type TerminalState = {
   environment: { maxCols: number; maxRows: number; scrollback: number }
   render?: { revision: number; frame: Frame }
 }
-type Snapshot = {
-  kind: "terminal"
-  status: "running" | "exited" | "failed" | "timed_out" | "interrupted"
-  stdout?: string
-  output_tail: string
-  cursor?: number
-  next_cursor: number
-  cursor_generation?: number
-  cursor_gap?: boolean
-  available_bytes?: number
-  exit_code?: number
-  tty?: boolean
+
+type Connection = {
+  abort: AbortController
+  socket?: WebSocket
+  deadline?: ReturnType<typeof setTimeout>
+  renewal?: ReturnType<typeof setInterval>
+  acquiredAt: number
+  autoAcquire: boolean
+  takeOver: boolean
+  controlSequence: number
+  outputSequence: number
+  control?: TerminalControlAction
 }
+
+const LIMIT_BYTES = 16_384
 const LEASE_REFRESH_MS = 18_000
-const OUTPUT_BYTES = 16_000
-const TERMINAL_STATES = new Set(["running", "exited", "failed", "timed_out", "interrupted"])
+const RESPONSE_TIMEOUT_MS = 8_000
+const encoder = new TextEncoder()
+
+function initialState(): TerminalState {
+  return {
+    phase: "loading", writable: false, stopping: false,
+    info: undefined, render: undefined, error: undefined, issue: undefined,
+    environment: { maxCols: 1000, maxRows: 1000, scrollback: 1500 },
+  }
+}
 
 class MissingTerminal extends Error {}
 
@@ -61,39 +74,31 @@ function sleep(ms: number, signal: AbortSignal) {
   })
 }
 
-function hasMoreOutput(data: Snapshot) {
-  const bytes = data.next_cursor - (data.cursor ?? data.next_cursor)
-  return bytes > 0 && bytes < (data.available_bytes ?? 0)
+function terminalInfo(data: TerminalObservation): Info {
+  return {
+    cols: data.cols,
+    rows: data.rows,
+    state: data.status === "running" ? "running" : data.status === "exited" ? "exited" : "failed",
+    exitCode: data.exit_code ?? undefined,
+    endReason: data.status === "timed_out" ? "timedOut" : data.status === "interrupted" ? "stopped" : undefined,
+  }
 }
 
 export class TerminalController {
-  private state: TerminalState = {
-    phase: "loading",
-    writable: false,
-    stopping: false,
-    environment: { maxCols: 1000, maxRows: 1000, scrollback: 1500 },
-  }
+  private state = initialState()
   private listeners = new Set<() => void>()
   private lifetime?: AbortController
+  private connection?: Connection
   private visible = false
+  private confirmedStart = false
+  private settled = false
+  private hadControl = false
   private tty = false
-  private readonly controller = crypto.randomUUID()
-  private cursor?: number
-  private generation?: number
+  private position?: TerminalPosition
   private revision = 0
-  private pendingFrame?: { revision: number; resolve(): void }
-  private readReceipt?: string
-  private activeRead?: AbortSignal
-  private queue: Promise<void> = Promise.resolve()
-  private controlEpoch = 0
-  private acquiredAt = 0
-  private autoAcquire = false
-  private acquiring = false
+  private pendingRender?: { revision: number; done(): void }
   private pendingInput = ""
-  private flushing = false
   private wantedSize?: Size
-  private resizing = false
-  private sizeConfirmed = false
   private readonly loginSession: string | null
   private readonly conversation: string | null
   private readonly env: string
@@ -111,43 +116,78 @@ export class TerminalController {
     if (!token) throw new MissingTerminal()
     return token
   }
+
   getSnapshot = () => this.state
   subscribe = (fn: () => void) => {
     this.listeners.add(fn)
-    return () => {
-      this.listeners.delete(fn)
-    }
+    return () => { this.listeners.delete(fn) }
   }
   private update(change: Partial<TerminalState>) {
     this.state = { ...this.state, ...change }
-    this.listeners.forEach((fn) => fn())
+    this.listeners.forEach(fn => fn())
   }
+
   mount = () => {
-    this.lifetime?.abort()
     const lifetime = new AbortController()
     this.lifetime = lifetime
     this.refresh()
     return () => {
       lifetime.abort()
       if (this.lifetime !== lifetime) return
-      this.clearControl()
       this.lifetime = undefined
+      this.detach()
+      this.pendingRender = undefined
+      this.position = undefined
+      this.settled = false
+      this.update(initialState())
     }
   }
+
   setVisible(visible: boolean) {
     this.visible = visible
     if (!visible) {
-      this.wantedSize = undefined
-      return
-    }
-    // An idle, hidden view never renews the lease. Recheck it before accepting input again.
-    if (this.state.writable && Date.now() - this.acquiredAt >= LEASE_REFRESH_MS) {
-      this.clearControl()
-      this.autoAcquire = true
-      this.update({ writable: false })
-    }
-    if (this.state.phase !== "disconnected" && this.state.phase !== "failed") this.refresh()
+      const unconfirmed = this.connection?.control?.kind === "input" || this.pendingInput.length > 0
+      this.detach()
+      if (this.state.writable || unconfirmed) {
+        this.update({ writable: false, ...(unconfirmed && { error: i18n.t("terminalView.inputUnconfirmed") }) })
+      }
+    } else this.refresh()
   }
+
+  private clearQueue() {
+    this.pendingInput = ""
+    this.wantedSize = undefined
+  }
+
+  private detach() {
+    const current = this.connection
+    this.connection = undefined
+    current?.abort.abort()
+    clearTimeout(current?.deadline)
+    clearInterval(current?.renewal)
+    current?.socket?.close()
+    this.clearQueue()
+  }
+
+  private markUnavailable() {
+    this.detach()
+    this.pendingRender = undefined
+    this.update({
+      phase: "failed", issue: "missingTerminal", info: undefined, render: undefined,
+      writable: false, stopping: false, error: undefined,
+    })
+  }
+
+  private disconnected(connection: Connection) {
+    if (this.connection !== connection) return
+    const unconfirmed = connection.control?.kind === "input" || this.pendingInput.length > 0
+    this.detach()
+    this.update({
+      phase: this.settled ? "closed" : "disconnected", writable: false, stopping: false,
+      error: unconfirmed ? i18n.t("terminalView.inputUnconfirmed") : this.state.error,
+    })
+  }
+
   private async receipt(id: string, signal: AbortSignal) {
     for (let i = 0; i < 30; i++) {
       const view = await getSandboxExecutionSession(this.accessToken(), null, id, signal)
@@ -156,240 +196,262 @@ export class TerminalController {
       if (view.environment_id !== this.env || view.execution_session_id !== id ||
         revoked?.native_terminal_unavailable === true) throw new MissingTerminal()
       if (view.status === "completed") {
-        const data = view.metadata_json?.result as Snapshot | undefined
-        if (data?.kind !== "terminal" || !TERMINAL_STATES.has(data.status) ||
-          (typeof data.stdout !== "string" && typeof data.output_tail !== "string") ||
-          !Number.isSafeInteger(data.next_cursor) || data.next_cursor < 0) throw new MissingTerminal()
-        const ownTerminal = this.conversation !== null && view.metadata_json?.workbench_conversation === this.conversation
-        return { data, ownTerminal }
+        if ((view.metadata_json?.result as { kind?: string } | undefined)?.kind !== "terminal")
+          throw new MissingTerminal()
+        return
       }
       if (["failed", "interrupted", "recoverable_disconnected"].includes(view.status)) {
         if (id === this.original && view.status !== "recoverable_disconnected") throw new MissingTerminal()
-        if (this.readReceipt === id) this.readReceipt = undefined
         throw Error(view.status)
       }
       await sleep(Math.min(750, 80 * (i + 1)), signal)
     }
     throw Error(i18n.t("sessionPanel.pending"))
   }
-  private async submit(operation: SandboxFileOperation, signal: AbortSignal) {
-    const response = await createSandboxFileExecutionRequest(
-      this.accessToken(), null, { environment_id: this.env, operation }, signal,
-    )
-    signal.throwIfAborted()
-    if (response.environment_id !== this.env || !isWorkspaceResourceId(response.execution_session_id))
-      throw new MissingTerminal()
-    return response.execution_session_id
-  }
-  private async apply(data: Snapshot, signal: AbortSignal) {
-    signal.throwIfAborted()
-    const info: Info = {
-      cols: this.state.info?.cols ?? 120,
-      rows: this.state.info?.rows ?? 40,
-      state: data.status === "running" ? "running" : data.status === "exited" ? "exited" : "failed",
-      exitCode: data.exit_code,
-      endReason: data.status === "timed_out" ? "timedOut" : data.status === "interrupted" ? "stopped" : undefined,
+
+  refresh = () => {
+    if (!this.visible || !this.lifetime || this.connection || this.pendingRender || this.state.issue) return
+    const connection: Connection = {
+      abort: new AbortController(), acquiredAt: 0, autoAcquire: false, takeOver: false,
+      controlSequence: 0, outputSequence: 0,
     }
-    const running = info.state === "running"
-    const more = hasMoreOutput(data)
-    if (!running) this.clearControl()
-    const change: Partial<TerminalState> = {
-      info, phase: running || more ? "connected" : "closed",
-      stopping: running && this.state.stopping,
-      writable: running && this.state.writable,
-      error: running ? this.state.error : undefined,
-    }
-    const output = data.stdout ?? data.output_tail
-    const reset = this.cursor === undefined || data.cursor_gap || this.generation !== data.cursor_generation
-    if (reset || output) {
-      const frame: Frame = reset ? { type: "snapshot", screen: output, info } : { type: "output", data: output }
-      const revision = ++this.revision
-      // Keep one bounded frame in flight until the retained xterm has parsed it.
-      await new Promise<void>(resolve => {
-        const finish = () => {
-          signal.removeEventListener("abort", finish)
-          if (this.pendingFrame?.revision === revision) this.pendingFrame = undefined
-          resolve()
-        }
-        this.pendingFrame = { revision, resolve: finish }
-        signal.addEventListener("abort", finish, { once: true })
-        this.update({ ...change, render: { revision, frame } })
-      })
-    } else this.update(change)
-    signal.throwIfAborted()
-    this.cursor = data.next_cursor
-    this.generation = data.cursor_generation
-    return running || more
+    this.connection = connection
+    if (!this.settled) this.update({ phase: this.state.info ? "connecting" : "loading", writable: false })
+    void this.attach(connection)
   }
-  acknowledge = (revision: number) => {
-    if (this.pendingFrame?.revision === revision) this.pendingFrame.resolve()
-  }
-  private async observe(signal: AbortSignal) {
-    this.activeRead = signal
-    const closed = this.state.phase === "closed"
+
+  private async attach(connection: Connection) {
+    const signal = connection.abort.signal
     try {
-      if (closed) {
-        // Reopening an exited screen rechecks access without polling the old process.
+      if (!this.loginSession || !this.conversation) throw new MissingTerminal()
+      if (!this.confirmedStart) {
         await this.receipt(this.original, signal)
+        signal.throwIfAborted()
+        this.confirmedStart = true
+      }
+      this.expectResponse(connection)
+      const ticket = await requestTerminalTicket(
+        this.accessToken(), this.loginSession, this.conversation, this.original, this.position, signal,
+      )
+      signal.throwIfAborted()
+      if (this.settled) {
+        this.detach()
         return
       }
-      if (this.cursor === undefined) {
-        const first = await this.receipt(this.original, signal)
-        this.tty = first.data.tty === true
-        this.autoAcquire = first.ownTerminal && this.tty
-        if (!await this.apply(first.data, signal)) return
-      }
-      let interval = 350
-      while (this.visible && !signal.aborted) {
-        if (this.autoAcquire || (this.state.writable && Date.now() - this.acquiredAt >= LEASE_REFRESH_MS))
-          this.acquire(false)
-        const read = this.readReceipt ?? await this.submit(
-          {
-            operation: "terminal_read",
-            session_id: this.original,
-            cursor: this.cursor,
-            cursor_generation: this.generation,
-            max_bytes: OUTPUT_BYTES,
-            yield_time_ms: 300,
-          },
-          signal,
-        )
-        this.readReceipt = read
-        const { data } = await this.receipt(read, signal)
-        const follow = await this.apply(data, signal)
-        this.readReceipt = undefined
-        if (!follow || !this.visible) break
-        if (hasMoreOutput(data)) continue
-        interval = (data.stdout ?? data.output_tail) ? 350 : Math.min(3500, interval + 350)
-        await sleep(interval, signal)
-      }
+      connection.autoAcquire = ticket.auto_acquire || this.hadControl
+      const socket = openTerminalSocket()
+      connection.socket = socket
+      socket.addEventListener("open", () => this.send(connection, { ticket: ticket.ticket }))
+      socket.addEventListener("message", event => this.receive(connection, event.data))
+      socket.addEventListener("close", () => this.disconnected(connection))
+      socket.addEventListener("error", () => this.disconnected(connection))
+      connection.renewal = setInterval(() => {
+        if (this.state.writable && Date.now() - connection.acquiredAt >= LEASE_REFRESH_MS)
+          this.control(connection, { kind: "acquire", take_over: false })
+      }, LEASE_REFRESH_MS)
     } catch (error) {
-      if (!signal.aborted) {
-        if (inaccessible(error)) this.markUnavailable()
-        else if (!closed) {
-          this.autoAcquire ||= this.state.writable
-          this.clearControl()
-          this.update({ phase: "disconnected", writable: false, stopping: false })
-        }
-      }
-    } finally {
-      if (this.activeRead === signal) this.activeRead = undefined
+      if (this.connection !== connection) return
+      if (inaccessible(error)) this.markUnavailable()
+      else this.disconnected(connection)
     }
   }
-  private clearControl() {
-    this.controlEpoch++
-    this.pendingInput = ""
-    this.wantedSize = undefined
-    this.sizeConfirmed = false
+
+  private expectResponse(connection: Connection) {
+    clearTimeout(connection.deadline)
+    connection.deadline = setTimeout(() => this.disconnected(connection), RESPONSE_TIMEOUT_MS)
   }
-  private markUnavailable() {
-    this.lifetime?.abort()
-    this.clearControl()
-    this.update({
-      phase: "failed", issue: "missingTerminal", info: undefined, render: undefined,
-      error: undefined, writable: false, stopping: false,
+
+  private send(connection: Connection, frame: object) {
+    if (this.connection !== connection) return false
+    if (!getSessionAccessToken(this.loginSession)) {
+      this.markUnavailable()
+      return false
+    }
+    const socket = connection.socket
+    if (!socket || socket.readyState !== WebSocket.OPEN || socket.bufferedAmount > 128 * 1024) {
+      this.disconnected(connection)
+      return false
+    }
+    socket.send(JSON.stringify(frame))
+    return true
+  }
+
+  private receive(connection: Connection, data: unknown) {
+    if (this.connection !== connection) return
+    if (!getSessionAccessToken(this.loginSession)) {
+      this.markUnavailable()
+      return
+    }
+    try {
+      const frame = parseTerminalFrame(data)
+      if (frame.type === "error") {
+        if (frame.reason === "access_revoked" || (frame.reason === "unavailable" && !this.settled)) this.markUnavailable()
+        else this.disconnected(connection)
+      } else if (frame.type === "ack") {
+        this.applyAck(connection, frame)
+      } else {
+        this.applyOutput(connection, frame)
+      }
+    } catch {
+      this.disconnected(connection)
+    }
+  }
+
+  private project(data: TerminalObservation, render?: TerminalState["render"]) {
+    const info = terminalInfo(data)
+    const previous = this.state.info
+    const running = info.state === "running"
+    const writable = running && data.writable && !this.state.stopping
+    this.tty = data.tty
+    this.hadControl ||= writable
+    if (!writable) this.clearQueue()
+    const stopping = running && this.state.stopping
+    if (render || this.state.phase !== "connected" || this.state.writable !== writable ||
+      this.state.stopping !== stopping || !previous || previous.state !== info.state ||
+      previous.exitCode !== info.exitCode || previous.endReason !== info.endReason ||
+      previous.cols !== info.cols || previous.rows !== info.rows) {
+      this.update({ phase: "connected", info, writable, stopping, ...(render && { render }) })
+    }
+  }
+
+  private applyOutput(connection: Connection, frame: TerminalOutput) {
+    if (this.pendingRender || frame.sequence !== connection.outputSequence + 1 ||
+      (frame.complete && frame.state.status === "running")) throw Error("Invalid terminal output order")
+    if (!frame.reset && (!this.position || this.position.generation > frame.position.generation ||
+      this.position.cursor > frame.position.cursor)) throw Error("Invalid terminal cursor")
+    connection.outputSequence = frame.sequence
+    if (!connection.control) clearTimeout(connection.deadline)
+    const done = () => {
+      this.position = frame.position
+      if (frame.complete) {
+        this.settled = true
+        this.update({ phase: "closed", writable: false, stopping: false })
+      }
+      if (this.connection !== connection) {
+        if (this.state.phase !== "disconnected") this.refresh()
+        return
+      }
+      if (!this.send(connection, { type: "consumed", sequence: frame.sequence })) return
+      if (frame.complete) {
+        this.detach()
+      } else if (connection.autoAcquire && frame.state.status === "running" && frame.state.tty) {
+        connection.autoAcquire = false
+        this.control(connection, { kind: "acquire", take_over: false })
+      }
+    }
+    if (!frame.text && !frame.reset) {
+      this.project(frame.state)
+      done()
+      return
+    }
+    const revision = ++this.revision
+    this.pendingRender = { revision, done }
+    this.project(frame.state, {
+      revision,
+      frame: frame.reset
+        ? { type: "snapshot", screen: frame.text, info: terminalInfo(frame.state) }
+        : { type: "output", data: frame.text },
     })
   }
-  refresh = () => {
-    const signal = this.lifetime?.signal
-    if (!this.visible || !signal || signal.aborted || this.activeRead === signal || this.state.issue) return
-    if (this.state.phase === "disconnected")
-      this.update({ phase: this.state.info ? "connecting" : "loading", error: undefined })
-    void this.observe(signal)
+
+  acknowledge = (revision: number) => {
+    const pending = this.pendingRender
+    if (pending?.revision !== revision) return
+    this.pendingRender = undefined
+    pending.done()
   }
+
+  private applyAck(connection: Connection, frame: { sequence: number; accepted: boolean; state: TerminalObservation }) {
+    const action = connection.control
+    if (!action || frame.sequence !== connection.controlSequence) throw Error("Invalid terminal acknowledgement")
+    connection.control = undefined
+    clearTimeout(connection.deadline)
+    this.project(frame.state)
+    if (frame.accepted) {
+      connection.acquiredAt = Date.now()
+      if (action.kind === "acquire" && this.state.error && this.state.error !== i18n.t("terminalView.inputUnconfirmed")) {
+        this.update({ error: undefined })
+      }
+    } else if (frame.state.status === "running" && !(action.kind === "acquire" && !action.take_over)) {
+      this.clearQueue()
+      this.update({ error: i18n.t(action.kind === "input" ? "terminalView.inputUnconfirmed" : "terminalView.controlUnavailable") })
+    }
+    this.flush(connection)
+  }
+
+  private control(connection: Connection, action: TerminalControlAction) {
+    if (connection !== this.connection || connection.control || !this.visible ||
+      this.state.phase !== "connected" || this.state.info?.state !== "running" || this.state.stopping ||
+      (action.kind !== "acquire" && !this.state.writable)) return
+    connection.control = action
+    if (this.send(connection, { type: "control", sequence: ++connection.controlSequence, action }))
+      this.expectResponse(connection)
+  }
+
   connect = () => {
     if (!this.visible) return
     if (this.state.phase === "disconnected") this.refresh()
-    else if (!this.state.writable) this.acquire(true)
+    else if (this.connection && !this.state.writable) {
+      this.connection.takeOver = true
+      this.flush(this.connection)
+    }
   }
-  private acquire(takeOver: boolean) {
-    if (this.state.phase !== "connected" || this.acquiring || this.state.info?.state !== "running" || this.state.stopping) return
-    this.acquiring = true
-    this.autoAcquire = false
-    void this.control({ kind: "acquire", take_over: takeOver }).finally(() => { this.acquiring = false })
-  }
-  private control(action: TerminalControlAction) {
-    const signal = this.lifetime?.signal
-    if (!signal || signal.aborted) return Promise.resolve()
-    const epoch = this.controlEpoch
-    const current = () => !signal.aborted && epoch === this.controlEpoch &&
-      this.state.phase === "connected" && this.state.info?.state === "running" && !this.state.stopping
-    this.queue = this.queue.then(async () => {
-      if (!current() || (action.kind !== "acquire" && !this.state.writable)) return
-      if (!this.visible && (action.kind === "resize" || action.kind === "acquire")) return
-      const startedAt = Date.now()
-      const id = await this.submit(
-        { operation: "terminal_control", session_id: this.original, controller: this.controller, action },
-        signal,
-      )
-      const { data } = await this.receipt(id, signal)
-      if (!current() || data.status !== "running") return
-      this.acquiredAt = startedAt
-      if (action.kind === "acquire") this.update({ writable: true, error: undefined })
-      if (action.kind === "resize" && this.state.info) {
-        this.sizeConfirmed = true
-        this.update({ info: { ...this.state.info, cols: action.cols, rows: action.rows } })
+
+  private flush(connection: Connection) {
+    if (connection !== this.connection || connection.control) return
+    if (connection.takeOver) {
+      connection.takeOver = false
+      if (!this.state.writable) {
+        this.control(connection, { kind: "acquire", take_over: true })
+        return
       }
-    }).catch(error => {
-      if (signal.aborted) return
-      if (inaccessible(error)) this.markUnavailable()
-      else if (current()) {
-        this.clearControl()
-        this.update({
-          writable: false,
-          error: action.kind === "acquire" && !action.take_over ? undefined
-            : i18n.t(action.kind === "input" ? "terminalView.inputUnconfirmed" : "terminalView.controlUnavailable"),
-        })
-      }
-    })
-    return this.queue
+    }
+    if (!this.state.writable) return
+    if (this.pendingInput) {
+      const chars = this.pendingInput
+      this.pendingInput = ""
+      this.control(connection, { kind: "input", chars })
+    } else if (this.wantedSize) {
+      const size = this.wantedSize
+      this.wantedSize = undefined
+      if (size.cols !== this.state.info?.cols || size.rows !== this.state.info?.rows)
+        this.control(connection, { kind: "resize", ...size })
+    }
   }
+
   write = (data: string, gesture: boolean) => {
-    if (!gesture || !this.visible || !this.state.writable) return
-    if (new TextEncoder().encode(this.pendingInput + data).byteLength > 16384) {
+    if (!gesture || !data || !this.visible || !this.state.writable || !this.connection) return
+    if (encoder.encode(this.pendingInput + data).byteLength > LIMIT_BYTES) {
       this.update({ error: i18n.t("sessionPanel.inputLimit") })
       return
     }
     this.pendingInput += data
-    if (this.flushing) return
-    this.flushing = true
-    void (async () => {
-      while (this.pendingInput && this.state.writable) {
-        const chars = this.pendingInput
-        this.pendingInput = ""
-        await this.control({ kind: "input", chars })
-      }
-      this.flushing = false
-    })()
+    this.flush(this.connection)
   }
+
   resize = (cols: number, rows: number) => {
-    if (!this.visible || !this.tty || !this.state.writable) return
+    if (!this.visible || !this.tty || !this.state.writable || !this.connection) return
     this.wantedSize = { cols, rows }
-    if (this.resizing) return
-    this.resizing = true
-    void (async () => {
-      while (this.wantedSize && this.state.writable) {
-        const size = this.wantedSize
-        this.wantedSize = undefined
-        if (!this.sizeConfirmed || size.cols !== this.state.info?.cols || size.rows !== this.state.info?.rows)
-          await this.control({ kind: "resize", ...size })
-      }
-      this.resizing = false
-    })()
+    this.flush(this.connection)
   }
+
   stop = async () => {
     const signal = this.lifetime?.signal
     if (!this.visible || !signal || signal.aborted || this.state.phase !== "connected" ||
       this.state.info?.state !== "running" || this.state.stopping) return
-    this.autoAcquire = false
-    this.clearControl()
+    this.clearQueue()
     this.update({ stopping: true, writable: false, error: undefined })
     try {
-      await this.queue
-      if (signal.aborted || this.state.info?.state !== "running" || !this.state.stopping) return
-      const id = await this.submit({ operation: "terminal_stop", session_id: this.original }, signal)
-      await this.receipt(id, signal)
-      this.refresh()
+      const response = await createSandboxFileExecutionRequest(
+        this.accessToken(), null, { environment_id: this.env, operation: { operation: "terminal_stop", session_id: this.original } }, signal,
+      )
+      signal.throwIfAborted()
+      if (response.environment_id !== this.env || !isWorkspaceResourceId(response.execution_session_id))
+        throw new MissingTerminal()
+      await this.receipt(response.execution_session_id, signal)
+      // The stream retains the terminal's final output and reports the actual exit.
+      if (this.state.phase === "connected" && this.state.stopping && this.connection)
+        this.expectResponse(this.connection)
     } catch (error) {
       if (signal.aborted) return
       if (inaccessible(error)) this.markUnavailable()

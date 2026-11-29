@@ -18,19 +18,22 @@ const receipts = new Map()
 const requests = []
 const reads = []
 const launches = []
+const controlsSent = []
+const attachments = []
+const tickets = new Map()
+const connected = new Map()
 let reconnectProbe
 let deniedTerminal
 let launchBarrier
 function uuid(index) {
   return "60000000-0000-4000-8000-" + String(index).padStart(12, "0")
 }
-function terminalSnapshot(terminal, cursor, limit = 16000) {
-  const stdout = terminal.output.slice(cursor, cursor + limit)
-  return {
-    kind: "terminal", status: terminal.status, tty: true, stdout, output_tail: "Preview of the output",
-    cursor, next_cursor: cursor + stdout.length, cursor_generation: 1, cursor_gap: false,
-    available_bytes: terminal.output.length - cursor, exit_code: terminal.status === "exited" ? 0 : undefined,
-  }
+function terminalSnapshot(terminal) {
+  return { kind: "terminal", status: terminal.status, next_cursor: terminal.output.length }
+}
+function emit(terminal, output) {
+  terminal.output += output
+  connected.get(terminal.id)?.pump()
 }
 async function eventually(predicate, message) {
   for (let i = 0; i < 140; i++) {
@@ -63,11 +66,11 @@ try {
     const id = uuid(launches.length + 1)
     const terminal = {
       id, status: "running", input: "", output: "Terminal " + (launches.length + 1) + " ready\r\n",
-      controller: launches.length === 1 ? "another-window" : null,
+      controller: launches.length === 1 ? "another-window" : null, cols: 120, rows: 40, generation: 1,
     }
     terminals.set(id, terminal)
     launches.push(id)
-    const result = terminalSnapshot(terminal, 0)
+    const result = terminalSnapshot(terminal)
     receipts.set(id, { terminal: id, result, metadata: { workbench_conversation: conversation.id } })
     if (launchBarrier) await launchBarrier.promise
     return route.fulfill({ json: { environment_id: environment, execution_session_id: id, status: "queued" } })
@@ -81,33 +84,119 @@ try {
     assert.ok(terminal, "terminal commands use an original Gateway handle")
     const id = uuid(requests.length + 100)
     requests.push({ id, ...op })
-    let status = "completed"
-    if (op.operation === "terminal_control") {
-      const action = op.action
+    assert.equal(op.operation, "terminal_stop", "only stop uses durable execution requests")
+    terminal.status = "interrupted"
+    receipts.set(id, { terminal: terminal.id, status: "completed", result: terminalSnapshot(terminal) })
+    connected.get(terminal.id)?.pump()
+    return route.fulfill({ json: { environment_id: environment, execution_session_id: id, status: "queued" } })
+  })
+  await page.route("**/gateway/v1/sandbox/terminals/attach", route => {
+    assert.equal(route.request().headers().authorization, "Bearer fixture-token")
+    const input = route.request().postDataJSON()
+    assert.equal(input.conversation_id, conversation.id)
+    const terminal = terminals.get(input.execution_session_id)
+    assert.ok(terminal, "attachment uses the original Gateway handle")
+    if (terminal.id === deniedTerminal) return route.fulfill({ status: 403, json: { error: "Access revoked" } })
+    const ticket = uuid(1000 + attachments.length)
+    const binding = { terminal, position: input.position }
+    attachments.push(binding)
+    tickets.set(ticket, binding)
+    return route.fulfill({ json: { ticket, auto_acquire: true } })
+  })
+  await page.routeWebSocket("**/gateway/v1/sandbox/terminals/stream", ws => {
+    let terminal
+    let controller
+    let cursor = 0
+    let outputSequence = 0
+    let controlSequence = 0
+    let pending
+    let closed = false
+    let reset
+    const state = () => ({
+      status: terminal.status, tty: true, cols: terminal.cols, rows: terminal.rows,
+      writable: terminal.status === "running" && terminal.controller === controller,
+      exit_code: terminal.status === "exited" ? 0 : null,
+    })
+    const send = frame => ws.send(JSON.stringify(frame))
+    const close = () => {
+      if (closed) return
+      closed = true
+      if (terminal?.controller === controller && terminal) terminal.controller = null
+      if (terminal && connected.get(terminal.id)?.pump === pump) connected.delete(terminal.id)
+    }
+    const breakConnection = () => { close(); ws.close() }
+    const pump = () => {
+      if (closed || pending) return
+      if (reconnectProbe?.terminal === terminal.id && reconnectProbe.minCursor && reconnectProbe.armed &&
+        cursor >= reconnectProbe.minCursor) {
+        reconnectProbe.cursor = cursor
+        reconnectProbe.armed = false
+        breakConnection()
+        return
+      }
+      if (outputSequence && cursor === terminal.output.length && terminal.status === "running") return
+      const text = terminal.output.slice(cursor, cursor + 16000)
+      pending = {
+        type: "output", sequence: ++outputSequence, reset, text,
+        position: { cursor: cursor + text.length, generation: terminal.generation },
+        state: state(), complete: terminal.status !== "running" && cursor + text.length === terminal.output.length,
+      }
+      reset = false
+      send(pending)
+    }
+    ws.onClose(close)
+    ws.onMessage(data => {
+      const frame = JSON.parse(data)
+      if (!terminal) {
+        const binding = tickets.get(frame.ticket)
+        assert.ok(binding, "WebSocket consumes a previously issued ticket")
+        tickets.delete(frame.ticket)
+        terminal = binding.terminal
+        assert.ok(!binding.position || binding.position.generation <= terminal.generation)
+        cursor = binding.position?.cursor ?? 0
+        reset = !binding.position
+        controller = frame.ticket
+        connected.set(terminal.id, { pump })
+        pump()
+        return
+      }
+      if (frame.type === "consumed") {
+        assert.equal(frame.sequence, pending.sequence)
+        cursor = pending.position.cursor
+        const completed = pending.complete
+        pending = undefined
+        if (completed) breakConnection()
+        else pump()
+        return
+      }
+      assert.equal(frame.type, "control")
+      assert.equal(frame.sequence, ++controlSequence)
+      const action = frame.action
+      controlsSent.push({ id: terminal.id, action })
+      let accepted = true
       if (action.kind === "acquire") {
-        if (!terminal.controller || terminal.controller === op.controller || action.take_over) terminal.controller = op.controller
-        else status = "failed"
+        if (!terminal.controller || terminal.controller === controller || action.take_over) terminal.controller = controller
+        else accepted = false
       } else {
-        assert.equal(terminal.controller, op.controller)
+        assert.equal(terminal.controller, controller)
+        if (action.kind === "resize") {
+          terminal.cols = action.cols
+          terminal.rows = action.rows
+        }
         if (action.kind === "input") {
           terminal.input += action.chars
+          if (reconnectProbe?.terminal === terminal.id && reconnectProbe.dropAck && reconnectProbe.armed) {
+            reconnectProbe.armed = false
+            reconnectProbe.cursor = cursor
+            breakConnection()
+            return
+          }
           if (action.chars.includes("\r")) terminal.output += "Input received\r\n"
         }
       }
-    } else if (op.operation === "terminal_stop") {
-      terminal.status = "interrupted"
-    } else {
-      assert.equal(op.operation, "terminal_read")
-      assert.equal(op.cursor_generation, 1)
-    }
-    const cursor = op.operation === "terminal_read" ? op.cursor : terminal.output.length
-    receipts.set(id, { terminal: terminal.id, status, result: terminalSnapshot(terminal, cursor, op.max_bytes) })
-    if (op.operation === "terminal_read" && reconnectProbe?.armed &&
-      terminal.id === reconnectProbe.terminal && op.cursor >= (reconnectProbe.minCursor ?? 0)) {
-      reconnectProbe.id = id
-      reconnectProbe.armed = false
-    }
-    return route.fulfill({ json: { environment_id: environment, execution_session_id: id, status: "queued" } })
+      send({ type: "ack", sequence: frame.sequence, accepted, state: state() })
+      pump()
+    })
   })
   await page.route("**/gateway/v1/sandbox/execution-sessions/*", route => {
     const id = new URL(route.request().url()).pathname.split("/").at(-1)
@@ -115,10 +204,6 @@ try {
     assert.ok(receipt, "read only a handle issued by the Gateway")
     reads.push(id)
     if (receipt.terminal === deniedTerminal) return route.fulfill({ status: 403, json: { error: "Access revoked" } })
-    if (id === reconnectProbe?.id && !reconnectProbe.failed) {
-      reconnectProbe.failed = true
-      return route.fulfill({ status: 503, json: { error: "Temporary carrier failure" } })
-    }
     return route.fulfill({ json: {
       environment_id: environment, execution_session_id: id, status: receipt.status ?? "completed",
       metadata_json: { ...receipt.metadata, result: receipt.result },
@@ -136,8 +221,7 @@ try {
   const tabs = dock.getByRole("tab", { name: terminalTabName })
   const activeTab = dock.getByRole("tab", { name: terminalTabName, selected: true })
   const hide = dock.getByRole("button", { name: "Hide resource", exact: true })
-  const readPosts = id => requests.filter(op => op.operation === "terminal_read" && op.session_id === id)
-  const controls = (id, kind) => requests.filter(op => op.operation === "terminal_control" && op.session_id === id && op.action.kind === kind)
+  const controls = (id, kind) => controlsSent.filter(op => op.id === id && op.action.kind === kind)
   const stopPosts = () => requests.filter(op => op.operation === "terminal_stop")
   const see = text => terminal.locator(".xterm-rows").getByText(text, { exact: true }).waitFor()
   const create = async () => {
@@ -172,16 +256,14 @@ try {
   await eventually(() => controls(secondId, "resize").length > 0, "takeover enables the selected terminal")
   assert.deepEqual(controls(secondId, "acquire").map(op => op.action.take_over), [false, true])
 
-  await delay(900)
-  const hiddenReads = readPosts(firstId).length
-  first.output += "Output while hidden\r\n"
-  await delay(1200)
-  assert.equal(readPosts(firstId).length, hiddenReads, "hidden terminal issues no new observations")
+  await eventually(() => !connected.has(firstId), "hidden terminal releases its socket")
+  first.generation++
+  emit(first, "Output while hidden\r\n")
   assert.ok(await firstScreen.evaluate(node => node.isConnected), "inactive tab retains its emulator")
   await firstTab.click()
   await see("Input received")
   await see("Output while hidden")
-  assert.equal(reads.filter(id => id === firstId).length, 1, "tab switch uses the original observation cursor")
+  assert.equal(attachments.filter(item => item.terminal === first).at(-1).position.cursor, first.output.indexOf("Output while hidden"))
 
   const beforeTheme = await screen.locator(".xterm-viewport").evaluate(node => getComputedStyle(node).backgroundColor)
   await page.emulateMedia({ colorScheme: "dark" })
@@ -210,19 +292,21 @@ try {
   await eventually(() => controls(firstId, "resize").at(-1).action.cols > dockedCols, "fullscreen refits the original PTY")
   assert.ok(await firstScreen.evaluate(node => node.isConnected), "fullscreen keeps the emulator")
 
-  reconnectProbe = { terminal: firstId, armed: true, failed: false }
+  reconnectProbe = { terminal: firstId, armed: true, dropAck: true }
   const retry = terminal.getByRole("button", { name: "Reconnect", exact: true })
+  await input.focus()
+  await page.keyboard.type("x")
   await retry.waitFor()
   await see("Output while hidden")
-  const failedReceipt = reconnectProbe.id
-  const previousSizes = controls(firstId, "resize").length
-  first.output += "Output after reconnect\r\n"
+  const previousInput = first.input
+  assert.ok(previousInput.endsWith("x"))
+  emit(first, "Output after reconnect\r\n")
   await retry.click()
   await see("Output after reconnect")
-  assert.equal(reads.filter(id => id === failedReceipt).length, 2, "retry observes the pending read receipt before requesting output again")
+  assert.equal(attachments.at(-1).position.cursor, reconnectProbe.cursor)
+  assert.equal(first.input, previousInput, "unconfirmed input is never replayed")
   assert.equal(launches.length, 2, "reconnection opens no replacement process")
   assert.ok(await firstScreen.evaluate(node => node.isConnected))
-  await eventually(() => controls(firstId, "resize").length > previousSizes, "reacquiring input resends the current grid")
 
   await page.reload()
   await see("Output after reconnect")
@@ -268,11 +352,10 @@ try {
   second.status = "exited"
   await secondTab.click()
   await retry.waitFor()
-  const failedTail = reconnectProbe.id
   await retry.click()
   await see("Last line after exit")
   await terminal.getByRole("status").filter({ hasText: "Exited (0)" }).waitFor()
-  assert.equal(reads.filter(id => id === failedTail).length, 2, "exited output also resumes the pending receipt")
+  assert.equal(attachments.at(-1).position.cursor, reconnectProbe.cursor, "buffered exit output resumes from the rendered cursor")
   assert.equal(launches.length, 3)
 
   await hide.click()
@@ -288,9 +371,7 @@ try {
   await thirdTab.locator("[data-dockkit-tab-close]").click()
   await thirdTab.waitFor({ state: "detached" })
   assert.ok(await lastScreen.evaluate(node => !node.isConnected))
-  const readsAtClose = readPosts(thirdId).length
-  await delay(900)
-  assert.equal(readPosts(thirdId).length, readsAtClose, "closing the tab releases its observation")
+  await eventually(() => !connected.has(thirdId), "closing the tab releases its socket")
   assert.equal(stopPosts().length, 1, "closing the view issues no stop")
   assert.deepEqual(fixture.errors, [])
   console.log("Sandbox terminal input, retention, sizing, reconnection, recovery, stop and access checks passed.")

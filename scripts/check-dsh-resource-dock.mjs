@@ -64,6 +64,22 @@ try {
       } },
     },
   }))
+  await page.route("**/gateway/v1/sandbox/terminals/attach", route => route.fulfill({
+    json: { ticket: "60000000-0000-4000-8000-000000000002", auto_acquire: false },
+  }))
+  await page.routeWebSocket("**/gateway/v1/sandbox/terminals/stream", socket => {
+    socket.onMessage(message => {
+      if (JSON.parse(message).type === "consumed") {
+        socket.close()
+        return
+      }
+      socket.send(JSON.stringify({
+        type: "output", sequence: 1, text: "Fixture terminal", reset: true, complete: true,
+        position: { cursor: 16, generation: 1 },
+        state: { status: "exited", exit_code: 0, cols: 120, rows: 40, tty: true, writable: false },
+      }))
+    })
+  })
   const objectId = "20000000-0000-4000-8000-000000000088"
   const current = "30000000-0000-4000-8000-000000000089"
   const delivered = "30000000-0000-4000-8000-000000000088"

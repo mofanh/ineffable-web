@@ -64,6 +64,7 @@ export function SandboxTerminal({ tabId, environment, session, visible, focused 
         <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t px-2 py-1.5">
           {newTerminal.starting && <p role="status" className="text-xs text-muted-foreground">{t("terminalView.creating")}</p>}
           {newTerminal.failure && <p role="alert" className="mr-auto min-w-0 break-words text-xs text-destructive">{newTerminal.failure}</p>}
+          {disconnected && state.error && <p role="alert" className="mr-auto min-w-0 break-words text-xs text-destructive">{state.error}</p>}
           {disconnected && exited && <Button size="sm" variant="outline" onClick={model.refresh}>
             {t("terminalView.reconnect")}
           </Button>}
