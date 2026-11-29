@@ -351,13 +351,25 @@ try {
   const conversations = Array.from({ length: 60 }, (_, i) => ({ id: "chat-" + i, title: "Conversation " + i, status: "active" }))
   const older = { id: "earlier", title: "Earlier conversation", status: "active",
     current_run: { id: "earlier-run", status: "streaming", execution_epoch: 1, version: 1 } }
-  await long.route("**/gateway/v1/conversations/list*", route => {
+  const oldest = { id: "earliest", title: "Earliest conversation", status: "active" }
+  const releaseEarlier = Promise.withResolvers()
+  const readCursors = []
+  await long.route("**/gateway/v1/conversations/list*", async route => {
     const query = new URL(route.request().url()).searchParams
     assert.equal(query.get("limit"), "100")
-    const expanded = query.get("cursor") === "previous-page"
-    return route.fulfill({ json: { conversations: expanded ? [older] : conversations, has_more: true, has_more_active: !expanded,
-      next_cursor: expanded ? "archived-page" : "previous-page",
-      observed_conversations: query.get("observed_ids") === older.id ? [older] : [] } })
+    const cursor = query.get("cursor")
+    if (cursor) {
+      readCursors.push(cursor)
+      if (cursor === "previous-page") {
+        await releaseEarlier.promise
+        return route.fulfill({ json: { conversations: [older], has_more: true, has_more_active: true, next_cursor: "earliest-page" } })
+      }
+      assert.equal(cursor, "earliest-page", "automatic loading stops before the archive suffix")
+      return route.fulfill({ json: { conversations: [oldest], has_more: true, has_more_active: false, next_cursor: "archived-page" } })
+    }
+    const observedIds = new Set(query.get("observed_ids")?.split(","))
+    return route.fulfill({ json: { conversations, has_more: true, has_more_active: true, next_cursor: "previous-page",
+      observed_conversations: [older, oldest].filter(row => observedIds.has(row.id)) } })
   })
   await long.route("**/gateway/v1/conversations/search", route => route.fulfill({ json: { matches: [], next_cursor: null } }))
   await long.goto(root + "/chat/new")
@@ -389,15 +401,17 @@ try {
   await checkScrollHandoff(long, longNav)
   await less.click()
   assert.equal(await longRows.count(), 5)
-  const olderButton = longNav.getByRole("button", { name: "Load more conversations", exact: true })
-  await olderButton.click()
-  await olderButton.waitFor({ state: "hidden" })
-  await longNav.getByRole("button", { name: "Show 56 more sessions", exact: true }).waitFor()
+  assert.equal(await longNav.getByRole("button", { name: "Load more conversations", exact: true }).count(), 0)
+  assert.deepEqual(readCursors, ["previous-page"], "the first page remains interactive while an older page is in flight")
+  releaseEarlier.resolve()
+  const expandedCount = longNav.getByRole("button", { name: "Show 57 more sessions", exact: true })
+  await expandedCount.waitFor()
+  assert.deepEqual(readCursors, ["previous-page", "earliest-page"])
   older.current_run = { ...older.current_run, status: "cancelled", version: 2 }
   await longNav.getByRole("button", { name: "View options" }).click()
-  await Promise.all([long.waitForResponse(response => new URL(response.url()).searchParams.get("observed_ids") === older.id),
+  await Promise.all([long.waitForResponse(response => new URL(response.url()).searchParams.get("observed_ids")?.split(",").includes(older.id)),
     long.getByRole("menuitem", { name: "Refresh", exact: true }).click()])
-  await longNav.getByRole("button", { name: "Show 56 more sessions", exact: true }).waitFor()
+  await expandedCount.waitFor()
   await longNav.getByRole("button", { name: /Search conversations/i }).click()
   await longSearch.fill(older.title)
   await longNav.getByRole("treeitem").getByText(older.title, { exact: true }).click({ button: "right" })
@@ -411,12 +425,14 @@ try {
   const olderArchive = { id: "older-archive", title: "Older archived session", status: "archived" }
   let activeContinuation = "before-archive"
   let legacyListResponse = false
+  let headRevision = 0
   const continuations = new Map()
   function holdPage(cursor, response) {
     const started = Promise.withResolvers()
     const release = Promise.withResolvers()
-    continuations.set(cursor, { started, release, response })
-    return { started: started.promise, async finish() {
+    const held = { started, release, response, reads: 0 }
+    continuations.set(cursor, held)
+    return { started: started.promise, get reads() { return held.reads }, async finish() {
       const delivered = archiveRemainder.waitForResponse(result => new URL(result.url()).searchParams.get("cursor") === cursor)
       release.resolve()
       await (await delivered).finished()
@@ -432,6 +448,7 @@ try {
     if (cursor) {
       const held = continuations.get(cursor)
       assert.ok(held, "expected an active conversation continuation")
+      held.reads++
       held.started.resolve()
       await held.release.promise
       return route.fulfill(held.response)
@@ -456,13 +473,14 @@ try {
   const archiveOptions = archiveNav.getByRole("button", { name: "View options" })
   async function refreshActivePage(cursor) {
     activeContinuation = cursor
+    active.title = "Active session revision " + ++headRevision
     await archiveOptions.click()
     await archiveRemainder.getByRole("menuitem", { name: "Refresh", exact: true }).click()
+    await archiveNav.getByText(active.title, { exact: true }).waitFor()
   }
-  await loadActive.click()
   await lateSuccess.started
+  assert.equal(await loadActive.count(), 0, "paging has no global button even with active pages to read")
   await refreshActivePage(null)
-  await loadActive.waitFor({ state: "hidden" })
   await lateSuccess.finish()
 
   await archiveOptions.click()
@@ -479,20 +497,24 @@ try {
   const lateFailure = holdPage("late-failure", { status: 503, json: { error: "Obsolete page failed" } })
   const currentFailure = holdPage("current-failure", { status: 503, json: { error: "Current page failed" } })
   await refreshActivePage("late-failure")
-  await loadActive.click()
   await lateFailure.started
   await refreshActivePage(null)
-  await loadActive.waitFor({ state: "hidden" })
   await refreshActivePage("current-failure")
-  await loadActive.click({ timeout: 5000 })
   await currentFailure.started
   await lateFailure.finish()
-  assert.equal(await loadActive.isDisabled(), true, "the obsolete request cannot release the current button")
+  await refreshActivePage("current-failure")
   await currentFailure.finish()
   await archiveRemainder.getByText("Current page failed", { exact: true }).waitFor()
-  assert.equal(await loadActive.isEnabled(), true, "the current request releases the button for retry")
+  await archiveRemainder.waitForLoadState("networkidle")
+  assert.equal(currentFailure.reads, 1, "an obsolete request cannot restart the current page and a failure stops the loop")
   assert.deepEqual(await archiveRemainder.evaluate(() => window.__shellNotifications.map(item => item.title)),
     ["Current page failed"], "only the current continuation can show an error")
+  const recovered = { id: "recovered", title: "Read on manual refresh", status: "active" }
+  const retry = holdPage("retry", { json: { conversations: [recovered], has_more: false } })
+  await refreshActivePage("retry")
+  await retry.started
+  await retry.finish()
+  await archiveNav.getByText(recovered.title, { exact: true }).waitFor()
 
   activeContinuation = null
   legacyListResponse = true
@@ -549,8 +571,7 @@ try {
   const restoreOptions = restoreNav.getByRole("button", { name: "View options" })
   const restoreMore = restoreNav.getByRole("button", { name: "Load more conversations", exact: true })
   const restoreRow = restoreNav.getByRole("treeitem").getByText(oldArchive.title, { exact: true })
-  await restoreMore.click()
-  await restoreMore.waitFor({ state: "hidden" })
+  await restoreNav.getByRole("button", { name: "Show 195 more sessions", exact: true }).waitFor()
   await restoreOptions.click()
   await restorePage.getByRole("menuitem", { name: "Archived only", exact: true }).click()
   await restoreNav.getByRole("button", { name: "Load more", exact: true }).click()
@@ -573,6 +594,7 @@ try {
   const directoryConversations = [
     { id: "project-chat", title: "Project conversation", status: "active", working_directory_id: "project" },
     { id: "follow-up-chat", title: "Follow-up", status: "active", working_directory_id: "project" },
+    { id: "default-chat", title: "Default conversation", status: "active" },
   ]
   await grouped.route("**/gateway/v1/conversations/list*", route =>
     route.fulfill({ json: { conversations: directoryConversations, working_directories: directories } }))
@@ -631,7 +653,13 @@ try {
   await grouped.goto(root + "/chat/new")
   const groups = grouped.getByRole("navigation", { name: "Conversations", exact: true })
   const folder = name => groups.getByRole("treeitem", { name, exact: true })
-  await folder("Project directory").waitFor()
+  const firstRow = groups.locator('[data-row-key="session:project-chat"]')
+  const secondRow = groups.locator('[data-row-key="session:follow-up-chat"]')
+  const defaultFolder = groups.locator('[data-row-key="workspace:default"]')
+  await defaultFolder.waitFor()
+  const [sessionBounds, defaultBounds] = await Promise.all([secondRow.boundingBox(), defaultFolder.boundingBox()])
+  assert.equal(defaultBounds.y - sessionBounds.y - sessionBounds.height, 4,
+    "the last session in a directory is followed by only the DSH group margin")
   await groups.getByRole("button", { name: "View options" }).click()
   await grouped.getByRole("menuitem", { name: "By directory tree", exact: true }).click()
   await folder("Home machine").press("ArrowLeft")
@@ -646,10 +674,8 @@ try {
   await groupSearch.press("Escape")
   await groups.getByRole("button", { name: "View options" }).click()
   await grouped.getByRole("menuitem", { name: "Manual", exact: true }).click()
-  const firstRow = groups.locator('[data-row-key="session:project-chat"]')
-  const secondRow = groups.locator('[data-row-key="session:follow-up-chat"]')
   await secondRow.dragTo(firstRow, { targetPosition: { x: 40, y: 3 } })
-  const manualOrder = () => Array.from(document.querySelectorAll('[data-row-key^="session:"]'), row => row.dataset.rowKey).join() ===
+  const manualOrder = () => Array.from(document.querySelectorAll('[data-row-key="session:project-chat"], [data-row-key="session:follow-up-chat"]'), row => row.dataset.rowKey).join() ===
     "session:follow-up-chat,session:project-chat"
   await grouped.waitForFunction(manualOrder)
   await grouped.reload()
@@ -724,5 +750,5 @@ try {
   assert.deepEqual(fixture.errors, [])
   console.log("Sidebar: hover, keyboard, unread epoch, pin, rename, archive/restore, paged body search, stale query and old-session navigation passed")
   console.log("Sidebar: in-place search, keyboard focus, row motion, reduced motion and long-list scroll handoff passed")
-  console.log("Sidebar: working-directory picker, directory tree, keyboard search, persisted drag order and older page passed")
+  console.log("Sidebar: working-directory picker, compact group spacing, directory tree, persisted drag order and automatic older pages passed")
 } finally { await browser?.close(); await server.close() }

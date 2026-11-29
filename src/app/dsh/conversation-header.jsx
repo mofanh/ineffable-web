@@ -9,9 +9,9 @@ import { copyTextToClipboard } from "@/lib/app/clipboard"
 
 const DshSessionList = lazy(() => import("./session-list").then(module => ({ default: module.DshSessionList })))
 
-export function ConversationNavigation({ selectedConversationId, conversations, onSelectConversation, onRefreshConversations, onStartDirectory }) {
+export function ConversationNavigation({ selectedConversationId, conversations, onSelectConversation, onStartDirectory }) {
   return <Suspense fallback={null}><DshSessionList selected={selectedConversationId} items={conversations}
-    onSelect={onSelectConversation} onRefresh={onRefreshConversations} onStartDirectory={onStartDirectory} /></Suspense>
+    onSelect={onSelectConversation} onStartDirectory={onStartDirectory} /></Suspense>
 }
 
 export function ConversationHeading({ target, conversationId, title, agentLabel, activity, rename }) {

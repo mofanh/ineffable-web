@@ -1549,10 +1549,6 @@ export function GatewayChatSidebar({
       })),
     [projectedConversations]
   )
-  const handleRefreshConversationList = React.useCallback(() => {
-    void refreshConversations()
-  }, [refreshConversations])
-
   React.useEffect(() => {
     if (
       !selectedPendingUserInput ||
@@ -4396,7 +4392,6 @@ export function GatewayChatSidebar({
           selectedConversationId={currentConversationId}
           conversations={headerConversations}
           onSelectConversation={(id) => { selectConversationTarget(id); onReveal?.(id) }}
-          onRefreshConversations={handleRefreshConversationList}
           onStartDirectory={startNewChat}
         />,
         navigationTarget,

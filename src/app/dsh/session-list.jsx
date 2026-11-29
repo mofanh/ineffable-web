@@ -22,6 +22,7 @@ import { captureAuthSession } from "@/lib/api/auth-session-runtime"
 import { copyTextToClipboard } from "@/lib/app/clipboard"
 import { normalizeAppError } from "@/lib/app/api-errors"
 import { notify } from "@/lib/app/notifications"
+import { usePageActive } from "@/lib/app/page-activity"
 import { captureConversationNavigation } from "@/routes/conversation-path"
 import { AppDialog, AppDialogFooter } from "@/components/app/app-dialog"
 import { Button } from "@/components/ui/button"
@@ -46,12 +47,12 @@ function readToggleAction(item) {
   return item.runtimeStatus === "failed" || item.runtimeStatus === "completed_unread" ? "read" : "unread"
 }
 
-function SessionList({ items, selected, onSelect, onStartDirectory, onRefresh, token, session, owner }) {
+function SessionList({ items, selected, onSelect, onStartDirectory, token, session, owner }) {
   const { t, i18n } = useTranslation()
   const { key: locationKey, pathname } = useLocation()
   const labels = viewLocale(i18n.language, zh, en)
   const { renameConversation, forkConversation, updateSidebar, workingDirectories, refreshConversations, hasMoreActiveConversations,
-    loadingMoreActiveConversations, loadMoreActiveConversations, getConversationSelectionIdentity, selectionVersion } = useConversationSession()
+    loadMoreActiveConversations, getConversationSelectionIdentity, selectionVersion } = useConversationSession()
   const dock = useContext(DockActions)
   const [query, setQuery] = useState("")
   const [searching, setSearching] = useState(false)
@@ -83,6 +84,19 @@ function SessionList({ items, selected, onSelect, onStartDirectory, onRefresh, t
     return () => clearInterval(clock)
   }, [])
   const term = query.trim()
+  const pageActive = usePageActive()
+  const browsing = !!bindScrollerRef && pageActive && !archived && !term
+  useEffect(() => {
+    if (!browsing || !hasMoreActiveConversations) return
+    let stopped = false
+    async function readOlderPages() {
+      let more = true
+      while (!stopped && more) more = await loadMoreActiveConversations()
+    }
+    void readOlderPages()
+    return () => { stopped = true }
+  }, [browsing, hasMoreActiveConversations, loadMoreActiveConversations, revision])
+
   const needle = term.toLocaleLowerCase()
   const history = useSidebarSearch(token, session, term, archived || (allStates && !term), revision, allStates && !!term)
   const byId = new Map(items.map(item => [item.id, item]))
@@ -379,12 +393,21 @@ function SessionList({ items, selected, onSelect, onStartDirectory, onRefresh, t
   }
 
   const listLabel = t("workbench.conversations")
+  async function refreshList() {
+    const owns = captureAuthSession(token, session)
+    try {
+      await refreshConversations()
+      if (owns()) setRevision(value => value + 1)
+    } catch (error) {
+      if (owns()) notify.error({ title: normalizeAppError(error).message })
+    }
+  }
   return <nav aria-label={listLabel} className={section.root}>
     <SessionSearchHeader title={archived ? labels("viewOptions.onlyArchived") : grouped ? t("sidebarDirectory.title") : listLabel} labels={labels}
       expanded={searching} onExpand={expandSearch} onClose={closeSearch} query={query} onQuery={setQuery} focusRequest={focusRequest}
       onFirst={() => tree.current?.querySelector(term ? '[role="treeitem"]' : '[data-row-key^="session:"]')?.focus()}
       onOpenFirst={() => { if (results[0]) openItem(results[0]) }}
-      archiveView={archiveView} onViewChange={setArchiveView} onRefresh={() => { onRefresh(); setRevision(value => value + 1) }}
+      archiveView={archiveView} onViewChange={setArchiveView} onRefresh={refreshList}
       view={view} onGroupModeChange={changeGrouping} sort={preferences.mode} onSortChange={preferences.setMode}
       onAddDirectory={token ? () => setPicker(true) : null} />
     <div ref={bindScrollerRef} className={section.listArea} data-sidebar-list-area="">
@@ -403,8 +426,6 @@ function SessionList({ items, selected, onSelect, onStartDirectory, onRefresh, t
       {history.error && <div role="alert" className={section.searchStatus}>{history.error} <button type="button" onClick={history.load}>{t("common.retry")}</button></div>}
       {!history.pending && !history.error && !results.length && <div className={section.searchStatus}>{labels(term ? "empty.noMatches" : archived ? "empty.noneArchived" : "empty.none")}</div>}
       {history.cursor && !history.pending && !history.error && <button type="button" className={section.searchStatus} onClick={history.load}>{t("common.loadMore")}</button>}
-      {!term && !archived && hasMoreActiveConversations && <button type="button" disabled={loadingMoreActiveConversations}
-        className={section.sessionOverflowButton} onClick={() => void loadMoreActiveConversations()}>{t("sidebarDirectory.older")}</button>}
     </div>
     {menu && <Menu open portal contextual autoFocus anchor={null} anchorPoint={menu.point} returnFocus={() => menu.trigger}
       items={directory ? folderActions : actions} onClose={() => setMenu(null)} onSelect={action => {

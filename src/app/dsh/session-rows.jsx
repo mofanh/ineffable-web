@@ -33,7 +33,7 @@ export function SessionRows({ items, selected, labels, label, ready, resetKey, c
   }
 
   return <HoverCardGroup className={clsx(section.treeBody, section.wide)}>
-    <AnimatedRows className={clsx(section.list, section.flatList, canToggle && styles.sessionRows)}
+    <AnimatedRows className={clsx(section.list, section.flatList, (role === "group" || canToggle) && styles.sessionRows)}
       role={role} label={label} rowKeys={rows.map(item => "session:" + item.id)}
       ready={ready} resetKey={resetKey + ":" + userChanges}>
       {rows.map(renderRow)}

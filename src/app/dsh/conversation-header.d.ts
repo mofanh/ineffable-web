@@ -6,7 +6,6 @@ export function ConversationNavigation(props: {
   selectedConversationId: Navigation["selected"]
   conversations: Navigation["items"]
   onSelectConversation: Navigation["onSelect"]
-  onRefreshConversations: Navigation["onRefresh"]
   onStartDirectory?: Navigation["onStartDirectory"]
 }): import("react").ReactNode
 export function ConversationHeading(props: {
