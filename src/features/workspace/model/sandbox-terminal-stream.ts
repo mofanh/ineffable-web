@@ -12,6 +12,7 @@ const terminalState = z.object({
   rows: z.number().int().min(1).max(1000),
   tty: z.boolean(),
   writable: z.boolean(),
+  control_available: z.boolean(),
 })
 const output = z.object({
   type: z.literal("output"), sequence, position, state: terminalState,
@@ -20,9 +21,12 @@ const output = z.object({
 const frame = z.discriminatedUnion("type", [
   output,
   z.object({ type: z.literal("ack"), sequence, state: terminalState, accepted: z.boolean() }),
-  z.object({ type: z.literal("error"), reason: z.enum(["unavailable", "access_revoked", "disconnected", "protocol"]) }),
+  z.object({ type: z.literal("error"), reason: z.enum(["unavailable", "access_revoked", "reauthenticate", "disconnected", "protocol"]) }),
 ])
-const ticket = z.object({ ticket: z.uuid(), auto_acquire: z.boolean() })
+const attachment = z.union([
+  z.object({ ticket: z.uuid(), auto_acquire: z.boolean() }),
+  z.object({ snapshot: z.object({ text: z.string(), state: terminalState }) }),
+])
 
 export type TerminalPosition = z.infer<typeof position>
 export type TerminalObservation = z.infer<typeof terminalState>
@@ -37,7 +41,7 @@ export async function requestTerminalTicket(
   accessToken: string, session: string, conversation: string, execution: string,
   cursor: TerminalPosition | undefined, signal: AbortSignal,
 ) {
-  return ticket.parse(await requestApiJson("/gateway/v1/sandbox/terminals/attach", {
+  return attachment.parse(await requestApiJson("/gateway/v1/sandbox/terminals/attach", {
     method: "POST", accessToken, expectedSessionId: session, signal,
     body: { conversation_id: conversation, execution_session_id: execution, position: cursor },
   }))

@@ -76,7 +76,7 @@ try {
       socket.send(JSON.stringify({
         type: "output", sequence: 1, text: "Fixture terminal", reset: true, complete: true,
         position: { cursor: 16, generation: 1 },
-        state: { status: "exited", exit_code: 0, cols: 120, rows: 40, tty: true, writable: false },
+        state: { status: "exited", exit_code: 0, cols: 120, rows: 40, tty: true, writable: false, control_available: false },
       }))
     })
   })

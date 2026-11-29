@@ -97,6 +97,12 @@ try {
     const terminal = terminals.get(input.execution_session_id)
     assert.ok(terminal, "attachment uses the original Gateway handle")
     if (terminal.id === deniedTerminal) return route.fulfill({ status: 403, json: { error: "Access revoked" } })
+    if (terminal.status === "interrupted") return route.fulfill({ json: {
+      snapshot: {
+        text: terminal.output,
+        state: { status: terminal.status, cols: terminal.cols, rows: terminal.rows, tty: true, writable: false, control_available: false },
+      },
+    } })
     const ticket = uuid(1000 + attachments.length)
     const binding = { terminal, position: input.position }
     attachments.push(binding)
@@ -112,9 +118,11 @@ try {
     let pending
     let closed = false
     let reset
+    let stateChanged = false
     const state = () => ({
       status: terminal.status, tty: true, cols: terminal.cols, rows: terminal.rows,
       writable: terminal.status === "running" && terminal.controller === controller,
+      control_available: terminal.status === "running" && terminal.controller === null,
       exit_code: terminal.status === "exited" ? 0 : null,
     })
     const send = frame => ws.send(JSON.stringify(frame))
@@ -125,7 +133,8 @@ try {
       if (terminal && connected.get(terminal.id)?.pump === pump) connected.delete(terminal.id)
     }
     const breakConnection = () => { close(); ws.close() }
-    const pump = () => {
+    const pump = (force = false) => {
+      stateChanged ||= force
       if (closed || pending) return
       if (reconnectProbe?.terminal === terminal.id && reconnectProbe.minCursor && reconnectProbe.armed &&
         cursor >= reconnectProbe.minCursor) {
@@ -134,7 +143,8 @@ try {
         breakConnection()
         return
       }
-      if (outputSequence && cursor === terminal.output.length && terminal.status === "running") return
+      if (!stateChanged && outputSequence && cursor === terminal.output.length && terminal.status === "running") return
+      stateChanged = false
       const text = terminal.output.slice(cursor, cursor + 16000)
       pending = {
         type: "output", sequence: ++outputSequence, reset, text,
@@ -156,7 +166,10 @@ try {
         cursor = binding.position?.cursor ?? 0
         reset = !binding.position
         controller = frame.ticket
-        connected.set(terminal.id, { pump })
+        connected.set(terminal.id, { pump, rejectCredentials: () => {
+          send({ type: "error", reason: "reauthenticate" })
+          breakConnection()
+        } })
         pump()
         return
       }
@@ -254,16 +267,23 @@ try {
   const secondTabId = await activeTab.getAttribute("data-dockkit-tab")
   const secondTab = dock.locator(`[data-dockkit-tab="${secondTabId}"]`)
   await eventually(() => controls(secondId, "resize").length > 0, "takeover enables the selected terminal")
-  assert.deepEqual(controls(secondId, "acquire").map(op => op.action.take_over), [false, true])
+  assert.deepEqual(controls(secondId, "acquire").map(op => op.action.take_over), [true])
 
   await eventually(() => !connected.has(firstId), "hidden terminal releases its socket")
   first.generation++
   emit(first, "Output while hidden\r\n")
+  first.controller = "earlier-connection-still-releasing"
   assert.ok(await firstScreen.evaluate(node => node.isConnected), "inactive tab retains its emulator")
   await firstTab.click()
   await see("Input received")
   await see("Output while hidden")
   assert.equal(attachments.filter(item => item.terminal === first).at(-1).position.cursor, first.output.indexOf("Output while hidden"))
+  await terminal.getByRole("button", { name: "Take control", exact: true }).waitFor()
+  const acquisitions = controls(firstId, "acquire").length
+  first.controller = null
+  connected.get(firstId).pump(true)
+  await eventually(() => controls(firstId, "acquire").length === acquisitions + 1, "lease release resumes automatic acquisition")
+  assert.equal(controls(firstId, "acquire").at(-1).action.take_over, false)
 
   const beforeTheme = await screen.locator(".xterm-viewport").evaluate(node => getComputedStyle(node).backgroundColor)
   await page.emulateMedia({ colorScheme: "dark" })
@@ -307,6 +327,13 @@ try {
   assert.equal(first.input, previousInput, "unconfirmed input is never replayed")
   assert.equal(launches.length, 2, "reconnection opens no replacement process")
   assert.ok(await firstScreen.evaluate(node => node.isConnected))
+  const previousAttachment = connected.get(firstId)
+  previousAttachment.rejectCredentials()
+  await eventually(() => connected.has(firstId) && connected.get(firstId) !== previousAttachment,
+    "credential renewal quietly reattaches from the rendered cursor")
+  await see("Output after reconnect")
+  assert.equal(first.input, previousInput, "credential renewal does not replay input")
+  assert.ok(await firstScreen.evaluate(node => node.isConnected))
 
   await page.reload()
   await see("Output after reconnect")
@@ -321,6 +348,11 @@ try {
   await terminal.getByRole("button", { name: "Confirm stop", exact: true }).click()
   await terminal.getByRole("status").filter({ hasText: "Process stopped" }).waitFor()
   assert.deepEqual(stopPosts().map(op => op.session_id), [firstId])
+  const firstAttachments = attachments.filter(item => item.terminal === first).length
+  await page.reload()
+  await terminal.getByRole("status").filter({ hasText: "Process stopped" }).waitFor()
+  await see("Output after reconnect")
+  assert.equal(attachments.filter(item => item.terminal === first).length, firstAttachments, "completed output opens without a live carrier")
 
   launchBarrier = Promise.withResolvers()
   const launchUrl = "**/gateway/v1/conversations/terminal"

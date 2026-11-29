@@ -92,6 +92,7 @@ export class TerminalController {
   private visible = false
   private confirmedStart = false
   private settled = false
+  private reauthenticating = false
   private hadControl = false
   private tty = false
   private position?: TerminalPosition
@@ -230,7 +231,7 @@ export class TerminalController {
         this.confirmedStart = true
       }
       this.expectResponse(connection)
-      const ticket = await requestTerminalTicket(
+      const attachment = await requestTerminalTicket(
         this.accessToken(), this.loginSession, this.conversation, this.original, this.position, signal,
       )
       signal.throwIfAborted()
@@ -238,10 +239,20 @@ export class TerminalController {
         this.detach()
         return
       }
-      connection.autoAcquire = ticket.auto_acquire || this.hadControl
+      if ("snapshot" in attachment) {
+        const {text, state} = attachment.snapshot
+        this.settled = true
+        this.detach()
+        this.update({
+          phase: "closed", info: terminalInfo(state), stopping: false, writable: false,
+          render: { revision: ++this.revision, frame: { type: "snapshot", screen: text, info: terminalInfo(state) } },
+        })
+        return
+      }
+      connection.autoAcquire = attachment.auto_acquire || this.hadControl
       const socket = openTerminalSocket()
       connection.socket = socket
-      socket.addEventListener("open", () => this.send(connection, { ticket: ticket.ticket }))
+      socket.addEventListener("open", () => this.send(connection, { ticket: attachment.ticket }))
       socket.addEventListener("message", event => this.receive(connection, event.data))
       socket.addEventListener("close", () => this.disconnected(connection))
       socket.addEventListener("error", () => this.disconnected(connection))
@@ -286,6 +297,12 @@ export class TerminalController {
       const frame = parseTerminalFrame(data)
       if (frame.type === "error") {
         if (frame.reason === "access_revoked" || (frame.reason === "unavailable" && !this.settled)) this.markUnavailable()
+        else if (frame.reason === "reauthenticate" && !this.reauthenticating) {
+          this.reauthenticating = true
+          this.disconnected(connection)
+          this.update({ phase: "connecting" })
+          this.refresh()
+        }
         else this.disconnected(connection)
       } else if (frame.type === "ack") {
         this.applyAck(connection, frame)
@@ -320,6 +337,7 @@ export class TerminalController {
     if (!frame.reset && (!this.position || this.position.generation > frame.position.generation ||
       this.position.cursor > frame.position.cursor)) throw Error("Invalid terminal cursor")
     connection.outputSequence = frame.sequence
+    this.reauthenticating = false
     if (!connection.control) clearTimeout(connection.deadline)
     const done = () => {
       this.position = frame.position
@@ -334,8 +352,7 @@ export class TerminalController {
       if (!this.send(connection, { type: "consumed", sequence: frame.sequence })) return
       if (frame.complete) {
         this.detach()
-      } else if (connection.autoAcquire && frame.state.status === "running" && frame.state.tty) {
-        connection.autoAcquire = false
+      } else if (connection.autoAcquire && frame.state.control_available && frame.state.tty) {
         this.control(connection, { kind: "acquire", take_over: false })
       }
     }
@@ -369,6 +386,7 @@ export class TerminalController {
     this.project(frame.state)
     if (frame.accepted) {
       connection.acquiredAt = Date.now()
+      if (action.kind === "acquire") connection.autoAcquire = false
       if (action.kind === "acquire" && this.state.error && this.state.error !== i18n.t("terminalView.inputUnconfirmed")) {
         this.update({ error: undefined })
       }
