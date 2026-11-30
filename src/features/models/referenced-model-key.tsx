@@ -101,7 +101,7 @@ export function ReferencedModelKeyDialog({ target, token, sessionId, onBusyChang
         secret_ref: secretRef,
         secret: enteredKey,
         status,
-        metadata_json: secret?.metadata_json ?? {},
+        metadata_json: secret ? secret.metadata_json : {},
       }, expectedSessionId)
       if (!ownsSession()) return
       invalidateApiResourceCache(["model-credential-references", sessionId])

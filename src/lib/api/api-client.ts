@@ -1523,7 +1523,7 @@ export type AdminLlmSecret = {
   secret_ref: string
   status: string
   has_secret: boolean
-  metadata_json: Record<string, unknown>
+  metadata_json: unknown
   rotated_at?: string | null
 }
 
@@ -1540,7 +1540,7 @@ export type AdminLlmSecretPayload = {
   secret_ref: string
   secret: string
   status: string
-  metadata_json: Record<string, unknown>
+  metadata_json: unknown
 }
 
 export type AdminUser = AppUser & {

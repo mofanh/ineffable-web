@@ -43,7 +43,7 @@ try {
     )
     const writes = []
     let preparedKey = hasDisabledKey
-      ? { secret_ref: "openai-prod", status: "disabled", has_secret: true, metadata_json: { source: "previous setup" } }
+      ? { secret_ref: "openai-prod", status: "disabled", has_secret: true, metadata_json: null }
       : undefined
     let fail = scenario.includes("partial") || scenario === "plan-load-failure"
     let holdAccess = false
@@ -156,7 +156,7 @@ try {
       assert.equal(writes[0].path, "/gateway/v1/admin/llm/secrets")
       if (hasDisabledKey) {
         assert.deepEqual(writes[0].payload, {
-          secret_ref: "openai-prod", secret: "", status: "active", metadata_json: { source: "previous setup" },
+          secret_ref: "openai-prod", secret: "", status: "active", metadata_json: null,
         })
       }
       const created = writes.find(write => write.method === "POST" && write.path.endsWith("/admin/models")).payload
