@@ -8,7 +8,8 @@ const server = await createServer({ root: process.cwd(), logLevel: "error", serv
 let browser
 try {
   await server.listen()
-  const { emptyPlan, emptyModel } = await server.ssrLoadModule("/src/pages/system-management/shared.tsx")
+  const { emptyPlan } = await server.ssrLoadModule("/src/pages/system-management/shared.tsx")
+  const { emptyModel } = await server.ssrLoadModule("/src/features/models/model-profile-defaults.ts")
   browser = await chromium.launch({ executablePath, headless: true })
   for (const scenario of ["model-options", "plan-cancel", "plan-save", "plan-partial", "plan-create-partial", "plan-load-failure", "plan-stale-load", "plan-session", "user-noop", "user-partial", "user-load-failure", "user-session", "user-unknown", "user-stale-detail", "plan-create-unknown", "user-effective-plan"]) {
     const isUsers = scenario.startsWith("user")
@@ -59,8 +60,11 @@ try {
       else if (scenario === "model-options" && write && /\/admin\/models(?:\/one)?$/.test(path)) {
         body = { profile: { ...payload, id: method === "POST" ? "created" : "one", display_name: payload.display_name || payload.upstream_model_name } }
         if (method === "PUT") Object.assign(models[0], body.profile, { default_max_tokens: payload.max_output_tokens })
+        else models.push(body.profile)
       }
       else if (path.endsWith("admin/models")) body = { profiles: models }
+      else if (path.endsWith("admin/models/one")) body = { profile: models[0] }
+      else if (path.endsWith("admin/model-services")) body = { services: [] }
       else if (path.endsWith("capability-families")) body = { items: [] }
       else if (path.endsWith("plans/insights")) body = { insights: [] }
       else if (path.endsWith("/plans") && !path.includes("/users/")) {
@@ -108,7 +112,8 @@ try {
     })
     if (scenario === "model-options") {
       await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/scripts/admin-editor-fixture.html?page=models`)
-      await page.getByRole("button", { name: "Add model", exact: true }).click()
+      await page.getByRole("button", { name: "Manual and image models", exact: true }).click()
+      await page.getByRole("button", { name: "Add a model manually", exact: true }).click()
       const dialog = page.getByRole("dialog")
       const advanced = dialog.getByRole("button", { name: "Advanced settings" })
       const save = dialog.getByRole("button", { name: "Save model" })
@@ -125,7 +130,7 @@ try {
         assert.ok(created[key] == null, `unexpected default ${key}`)
       }
 
-      const edit = page.getByRole("row").filter({ hasText: "Existing profile" }).getByRole("button", { name: "Edit", exact: true })
+      const edit = page.getByRole("listitem").filter({ hasText: "Existing profile" }).getByRole("button", { name: "Parameters", exact: true })
       await edit.click()
       await advanced.click()
       assert.equal(await dialog.getByLabel("Max output tokens").inputValue(), "256")

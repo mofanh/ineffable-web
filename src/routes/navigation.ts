@@ -49,19 +49,11 @@ const routeMetaDefinitions: RouteMetaDefinition[] = [
     breadcrumbs: [{ labelKey: "shell.routes.account" }],
   },
   {
-    path: "/admin/llm", kind: "global",
-    titleKey: "shell.routes.modelManagement",
+    path: "/system/model-usage", kind: "global",
+    titleKey: "modelServices.usage",
     breadcrumbs: [
       { labelKey: "shell.routes.systemManagement" },
-      { labelKey: "shell.routes.modelManagement" },
-    ],
-  },
-  {
-    path: "/system/models", kind: "global",
-    titleKey: "shell.routes.modelManagement",
-    breadcrumbs: [
-      { labelKey: "shell.routes.systemManagement" },
-      { labelKey: "shell.routes.modelManagement" },
+      { labelKey: "modelServices.usage" },
     ],
   },
   {
@@ -70,14 +62,6 @@ const routeMetaDefinitions: RouteMetaDefinition[] = [
     breadcrumbs: [
       { labelKey: "shell.routes.systemManagement" },
       { labelKey: "shell.routes.planManagement" },
-    ],
-  },
-  {
-    path: "/system/secrets", kind: "global",
-    titleKey: "shell.routes.secretManagement",
-    breadcrumbs: [
-      { labelKey: "shell.routes.systemManagement" },
-      { labelKey: "shell.routes.secretManagement" },
     ],
   },
   {

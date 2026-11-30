@@ -21,6 +21,7 @@ let browser
 try {
   await server.listen()
   const { emptyPlan } = await server.ssrLoadModule("/src/pages/system-management/shared.tsx")
+  const { emptyModel } = await server.ssrLoadModule("/src/features/models/model-profile-defaults.ts")
   const origin = `http://127.0.0.1:${server.httpServer.address().port}`
   browser = await chromium.launch({ executablePath, headless: true })
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" })
@@ -39,6 +40,20 @@ try {
     base_url: "https://older.example/v1", revision: 1, has_key: true,
     candidates: [{ id: "old-model", name: "Existing model" }], models: ["old-model"],
   }
+  const standby = { ...migrated, id: "standby-provider", name: "Standby provider", candidates: [], models: [] }
+  const image = {
+    ...emptyModel, id: "fixture-image", display_name: "Fixture image", upstream_model_name: "image",
+    endpoint_kind: "openai_images", upstream_base_url: migrated.base_url, upstream_api_key_ref: "secret://migrated",
+    metadata_json: { image_generation: { enabled: true, reservation_credits: 1 } },
+  }
+  const disabledProfile = {
+    ...emptyModel, id: "disabled-profile", display_name: "Paused model", upstream_model_name: "paused",
+    upstream_base_url: migrated.base_url, enabled: false,
+    service: { id: migrated.id, name: migrated.name, scope: "platform" },
+  }
+  const savedProfiles = new Map()
+  const modelWrites = []
+  const keyWrites = []
   const scopes = { personal: null, platform: null }
   let platformAccess = []
   const accessWrites = []
@@ -62,6 +77,7 @@ try {
   ]
   const profiles = () => Object.entries(scopes).flatMap(([scope, service]) =>
     service?.models.map(model => ({
+      ...emptyModel,
       id: `${scope}-${model}`,
       display_name: candidates.find(candidate => candidate.id === model)?.name ?? model,
       upstream_model_name: model,
@@ -71,6 +87,7 @@ try {
       service: { id: service.id, name: service.name, scope },
       enabled: true,
       usage_multiplier: scope === "personal" ? 0 : 1,
+      ...savedProfiles.get(`${scope}-${model}`),
     })) ?? [],
   )
   await page.route("**/gateway/v1/**", async route => {
@@ -81,7 +98,7 @@ try {
       const service = scopes[scope]
       if (route.request().method() === "GET") {
         return route.fulfill({ json: { services: [
-          ...(scope === "platform" ? [migrated] : []),
+          ...(scope === "platform" ? [migrated, standby] : []),
           ...(service ? [service] : []),
         ] } })
       }
@@ -137,7 +154,19 @@ try {
       profiles: profiles().filter(profile => profile.service.scope === "personal" ||
         platformAccess.some(row => row.model_profile_id === profile.id && row.visible)),
     }
-    else if (path.endsWith("admin/models")) body = { profiles: profiles().filter(profile => profile.service.scope === "platform") }
+    else if (path.endsWith("admin/models")) body = { profiles: [image, disabledProfile, ...profiles().filter(profile => profile.service.scope === "platform")] }
+    else if (/\/admin\/models\/[^/]+$/.test(path)) {
+      const id = path.split("/").at(-1)
+      const profile = [image, disabledProfile, ...profiles()].find(item => item.id === id)
+      assert.ok(profile)
+      if (route.request().method() === "PUT") {
+        const update = route.request().postDataJSON()
+        modelWrites.push({ id, update })
+        const saved = { ...profile, ...update }
+        savedProfiles.set(id, update)
+        body = { profile: saved }
+      } else body = { profile }
+    }
     else if (path.endsWith("plan-model-access")) {
       if (route.request().method() === "PATCH") {
         const access = route.request().postDataJSON()
@@ -153,12 +182,19 @@ try {
         body = { access }
       } else body = { access: platformAccess }
     }
-    else if (path.endsWith("llm/secrets")) body = {
-      secrets: [{ secret_ref: "secret://migrated", has_secret: true, status: "active", metadata_json: {} }],
-      references: [
-        { secret_ref: "secret://migrated", service_id: migrated.id, service_name: migrated.name, model_profile_id: "old", model_name: "Existing model", model_enabled: true },
-        { secret_ref: "env:FIXTURE_KEY", service_id: "unselected", service_name: "Standby provider", model_profile_id: null, model_name: null, model_enabled: false },
-      ],
+    else if (path.endsWith("llm/secrets")) {
+      const secret = { secret_ref: "secret://migrated", has_secret: true, status: "active", metadata_json: { fixture: true } }
+      if (route.request().method() === "PUT") {
+        keyWrites.push(route.request().postDataJSON())
+        body = { secret }
+      } else body = {
+        secrets: [secret],
+        references: [
+          { secret_ref: secret.secret_ref, service_id: migrated.id, service_name: migrated.name, model_profile_id: "old", model_name: "Existing model", model_enabled: true },
+          { secret_ref: secret.secret_ref, service_id: null, service_name: null, model_profile_id: image.id, model_name: image.display_name, model_enabled: true },
+          { secret_ref: "env:FIXTURE_KEY", service_id: standby.id, service_name: standby.name, model_profile_id: null, model_name: null, model_enabled: false },
+        ],
+      }
     }
     else if (path.endsWith("admin/plans")) body = { plans: [{ ...emptyPlan, id: "free", name: "free", display_name: "Free", enabled: true }] }
     else if (path.endsWith("admin/plans/insights")) body = { insights: [] }
@@ -198,17 +234,42 @@ try {
       await openSettings(page, "Fixture owner")
       await overlay.getByRole("button", { name: "Models", exact: true }).click()
       await overlay.getByRole("button", { name: "Platform", exact: true }).click()
-      await overlay.getByRole("link", { name: "Model usage and manual setup", exact: true }).click()
-      await page.waitForURL(origin + "/system/models")
+      await overlay.getByRole("link", { name: "Model usage", exact: true }).click()
+      await page.waitForURL(origin + "/system/model-usage")
+      await page.getByText("Model usage trend", { exact: true }).waitFor()
+      assert.equal(await page.getByRole("button", { name: /add.*model|edit model/i }).count(), 0)
+      await page.goto(origin + "/system/models")
+      await page.waitForURL(origin + "/settings?section=platform")
       await page.setViewportSize({ width: 390, height: 844 })
-      await configure.click()
-      assert.equal(page.url(), origin + "/system/models")
+      await overlay.waitFor()
       assert.equal(await overlay.getByRole("button", { name: "Platform", exact: true }).getAttribute("aria-pressed"), "true")
       await overlay.getByRole("button", { name: "Models", exact: true }).click()
       await section.getByRole("button", { name: "Edit older.example", exact: true }).click()
       assert.equal(await section.getByRole("checkbox", { name: /^Existing model/ }).isChecked(), true)
       assert.equal(await section.getByLabel("API key", { exact: true }).inputValue(), "")
+      await section.getByRole("button", { name: "Manage referenced key", exact: true }).click()
+      const keyEditor = page.getByRole("dialog", { name: "Manage referenced key", exact: true })
+      await keyEditor.getByText("older.example", { exact: true }).waitFor()
+      await keyEditor.getByText("Fixture image", { exact: true }).waitFor()
+      const replacement = keyEditor.locator('input[type="password"]')
+      assert.equal(await replacement.inputValue(), "")
+      await replacement.fill("rotated-fixture-key")
+      await keyEditor.getByRole("button", { name: "Save secret", exact: true }).click()
+      await keyEditor.waitFor({ state: "hidden" })
+      assert.deepEqual(keyWrites, [{ secret_ref: "secret://migrated", secret: "rotated-fixture-key", status: "active", metadata_json: { fixture: true } }])
       await section.getByRole("button", { name: "Collapse older.example", exact: true }).click()
+      await section.getByRole("button", { name: "Edit Standby provider", exact: true }).click()
+      await section.getByText("env:FIXTURE_KEY", { exact: true }).waitFor()
+      assert.equal(await section.getByRole("button", { name: "Manage referenced key", exact: true }).count(), 0)
+      await section.getByRole("button", { name: "Collapse Standby provider", exact: true }).click()
+      await section.getByRole("button", { name: "View models for older.example", exact: true }).click()
+      const paused = section.getByRole("listitem").filter({ hasText: "Paused model" }).filter({ has: page.getByText("Disabled", { exact: true }) })
+      await paused.getByRole("button", { name: "Parameters", exact: true }).click()
+      const pausedEditor = page.getByRole("dialog", { name: "Edit model", exact: true })
+      await pausedEditor.getByLabel("Upstream model name").waitFor()
+      assert.equal(await pausedEditor.getByLabel("Upstream model name").inputValue(), "paused")
+      await pausedEditor.getByRole("button", { name: "Close", exact: true }).click()
+      await section.getByRole("button", { name: "View models for older.example", exact: true }).click()
     }
     assert.equal(await section.locator('[data-slot="model-provider-editor"]').count(), 0)
     await section.getByRole("button", { name: "Add model provider", exact: true }).click()
@@ -276,24 +337,29 @@ try {
         await planDialog.waitFor({ state: "hidden" })
         await provider.getByText(label, { exact: true }).waitFor()
       }
-      await provider.getByRole("link", { name: "Parameters", exact: true }).click()
-      await page.waitForURL(url => url.pathname === "/system/models" && url.searchParams.get("model") === "platform-fixture-chat")
+      const beforeEdit = page.url()
+      await provider.getByRole("button", { name: "Parameters", exact: true }).click()
       const parameters = page.getByRole("dialog", { name: "Edit model", exact: true })
-      await parameters.waitFor()
+      const upstream = parameters.getByLabel("Upstream model name")
+      await upstream.waitFor()
       assert.equal(await parameters.getByLabel("Upstream model name").inputValue(), "fixture-chat")
-      assert.equal(await parameters.getByLabel("Base URL").isDisabled(), true)
+      assert.equal(await upstream.isDisabled(), true)
+      await parameters.getByLabel("Context length", { exact: true }).fill("32000")
+      await parameters.getByRole("button", { name: "Save model", exact: true }).click()
+      await parameters.waitFor({ state: "hidden" })
+      assert.equal(page.url(), beforeEdit)
+      assert.equal(modelWrites[0].id, "platform-fixture-chat")
+      assert.equal(modelWrites[0].update.context_window_tokens, 32000)
+      assert.equal(modelWrites[0].update.upstream_api_key_ref, null)
+      assert.equal(modelWrites[0].update.upstream_base_url, "https://relay.example/v1")
+      assert.equal(modelWrites[0].update.endpoint_kind, "anthropic_messages")
+      await provider.getByText("Available to Free", { exact: true }).waitFor()
+      await section.getByRole("button", { name: "Manual and image models", exact: true }).click()
+      await section.getByRole("listitem").filter({ hasText: "Fixture image" }).getByRole("button", { name: "Parameters", exact: true }).click()
+      await parameters.getByLabel("Upstream model name").waitFor()
+      assert.equal(await parameters.getByLabel("Upstream model name").inputValue(), "image")
+      assert.equal(await parameters.getByLabel(/Secret reference/).inputValue(), "secret://migrated")
       await parameters.getByRole("button", { name: "Close", exact: true }).click()
-      await page.waitForURL(origin + "/system/models")
-      await configure.click()
-      await overlay.getByRole("link", { name: "Referenced keys", exact: true }).click()
-      await page.waitForURL(origin + "/system/secrets")
-      const keyRow = page.getByRole("row").filter({ hasText: "secret://migrated" })
-      await keyRow.getByRole("button", { name: "Expand secret details" }).click()
-      await page.getByText("Providers using this key", { exact: true }).waitFor()
-      await page.getByText("Existing model", { exact: true }).waitFor()
-      const environment = page.getByRole("row").filter({ hasText: "env:FIXTURE_KEY" })
-      await environment.getByText("Managed in the deployment environment").waitFor()
-      assert.equal(await environment.getByRole("button", { name: "Edit", exact: true }).count(), 0)
     }
   }
 

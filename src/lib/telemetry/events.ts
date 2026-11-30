@@ -27,7 +27,7 @@ export function telemetryPath(pathname: string): string {
   if (/^\/team-spaces\/[^/]+\/members\/?$/.test(pathname)) return "/team-spaces/:workspaceId/members"
   if (pathname.startsWith("/workspace-invitations/")) return "/workspace-invitations/:token"
   if (pathname.startsWith("/sandbox-preview/")) return "/sandbox-preview/:exposureId"
-  return ["/", "/login", "/register", "/account", "/automation", "/agent-nodes", "/models", "/notifications", "/team-spaces/new", "/system/models", "/system/plans", "/system/secrets", "/system/users", "/admin/llm"].includes(pathname) ? pathname : "/other"
+  return ["/", "/login", "/register", "/account", "/automation", "/agent-nodes", "/models", "/notifications", "/team-spaces/new", "/system/model-usage", "/system/plans", "/system/users"].includes(pathname) ? pathname : "/other"
 }
 
 /** Runtime allowlist: do not trust extra properties supplied through JS or casts. */

@@ -105,8 +105,9 @@ try {
       const platform = modelsPanel.getByRole("region", { name: modelCopy.platformTitle, exact: true })
       await platform.getByRole("button", { name: modelCopy.add, exact: true }).waitFor()
       assert.equal(await platform.locator('[data-slot="model-provider"]').count(), 0)
-      assert.equal(await modelsPanel.getByRole("link", { name: modelCopy.modelAdministration, exact: true }).getAttribute("href"), "/system/models")
-      assert.equal(await modelsPanel.getByRole("link", { name: modelCopy.referencedKeys, exact: true }).getAttribute("href"), "/system/secrets")
+      assert.equal(await modelsPanel.getByRole("link", { name: modelCopy.usage, exact: true }).getAttribute("href"), "/system/model-usage")
+      assert.equal(await modelsPanel.locator('a[href="/system/models"],a[href="/system/secrets"]').count(), 0)
+      await platform.getByRole("button", { name: modelCopy.manualSetup, exact: true }).waitFor()
       await modelsPanel.getByRole("button", { name: modelCopy.personal, exact: true }).click()
       await modelsPanel.getByText("Local relay", { exact: true }).waitFor()
     }

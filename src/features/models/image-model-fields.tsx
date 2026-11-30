@@ -1,12 +1,15 @@
 import { FormControl } from "@/components/app/form"
-import type { Dispatch, SetStateAction } from "react";
 import { useTranslation } from "react-i18next";
 import { AppDisclosureSection, AppFieldGrid, FormField, ToggleField } from "@/components/app";
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "@/components/ui/select";
 import { Input } from "@/components/ui/input";
 import type { AdminModelProfilePayload } from "@/lib/api/api-client";
 
-type Props = { model: AdminModelProfilePayload; disabled: boolean; onChange: Dispatch<SetStateAction<AdminModelProfilePayload | null>> };
+type Props = {
+  model: AdminModelProfilePayload;
+  disabled: boolean;
+  onChange: (update: (model: AdminModelProfilePayload) => AdminModelProfilePayload) => void;
+};
 export function ImageModelFields({ model, disabled, onChange }: Props) {
   const { t } = useTranslation();
   const generation = model.endpoint_kind === "openai_images";
@@ -17,10 +20,9 @@ export function ImageModelFields({ model, disabled, onChange }: Props) {
   const set = (key: string, value: unknown) => {
     if (disabled) return;
     onChange(current => {
-    if (!current) return current;
-    const previous = current.metadata_json?.[sectionKey];
-    const image = previous && typeof previous === "object" && !Array.isArray(previous) ? previous : {};
-    return { ...current, metadata_json: { ...current.metadata_json, [sectionKey]: { ...image, [key]: value } } };
+      const previous = current.metadata_json?.[sectionKey];
+      const image = previous && typeof previous === "object" && !Array.isArray(previous) ? previous : {};
+      return { ...current, metadata_json: { ...current.metadata_json, [sectionKey]: { ...image, [key]: value } } };
     });
   };
   return <AppDisclosureSection title={t(generation ? "images.modelSettings" : "images.analysisSettings")} description={t(generation ? "images.modelSettingsHint" : "images.analysisSettingsHint")}>

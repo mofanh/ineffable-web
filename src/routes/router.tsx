@@ -90,48 +90,35 @@ const TeamWorkspaceMembersPage = lazy(async () => ({
 const WorkspaceNotificationsPage = lazy(async () => ({
   default: (await import("@/pages/team-workspace-pages")).WorkspaceNotificationsPage,
 }))
-const AdminLlmSettingsPage = lazy(async () => ({
-  default: (await import("@/pages/system-management/models-page"))
-    .AdminLlmSettingsPage,
-}))
-const SystemModelManagementPage = lazy(async () => ({
-  default: (await import("@/pages/system-management/models-page"))
-    .SystemModelManagementPage,
+const SystemModelUsagePage = lazy(async () => ({
+  default: (await import("@/pages/system-management/model-usage-page"))
+    .SystemModelUsagePage,
 }))
 const SystemPlanManagementPage = lazy(async () => ({
   default: (await import("@/pages/system-management/plans-page"))
     .SystemPlanManagementPage,
-}))
-const SystemSecretManagementPage = lazy(async () => ({
-  default: (await import("@/pages/system-management/secrets-page"))
-    .SystemSecretManagementPage,
 }))
 const SystemUserManagementPage = lazy(async () => ({
   default: (await import("@/pages/system-management/users-page"))
     .SystemUserManagementPage,
 }))
 
+const platformModelSettings = <RequireAdmin><Navigate to="/settings?section=platform" replace /></RequireAdmin>
+
 const routeElements: Record<string, React.ReactElement> = {
   "/account": <AccountPage />,
   "/channels": <ChannelsPage />,
-  "/admin/llm": (
+  "/admin/llm": platformModelSettings,
+  "/system/models": platformModelSettings,
+  "/system/secrets": platformModelSettings,
+  "/system/model-usage": (
     <RequireAdmin>
-      <AdminLlmSettingsPage />
-    </RequireAdmin>
-  ),
-  "/system/models": (
-    <RequireAdmin>
-      <SystemModelManagementPage />
+      <SystemModelUsagePage />
     </RequireAdmin>
   ),
   "/system/plans": (
     <RequireAdmin>
       <SystemPlanManagementPage />
-    </RequireAdmin>
-  ),
-  "/system/secrets": (
-    <RequireAdmin>
-      <SystemSecretManagementPage />
     </RequireAdmin>
   ),
   "/system/users": (

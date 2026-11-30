@@ -1,7 +1,6 @@
 import * as React from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronDownIcon, PlusIcon } from "lucide-react";
-import { Link } from "react-router-dom";
 
 import { AsyncButton, DataState, ErrorState, FormField, ToggleField } from "@/components/app";
 import { FormControl } from "@/components/app/form";
@@ -10,7 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { invalidatePlanAccessReads } from "@/features/admin-management/editor-requests";
 import { useAuthSession } from "@/features/auth/app-session";
-import { listAdminModelProfiles, listAdminPlans, listAdminPlatformModelAccess, type AdminModelProfile, type AdminPlan, type AdminPlanModelAccess } from "@/lib/api/api-client";
+import { listAdminLlmSecrets, listAdminModelProfiles, listAdminPlans, listAdminPlatformModelAccess, type AdminModelProfile, type AdminPlan, type AdminPlanModelAccess } from "@/lib/api/api-client";
 import { captureAuthSession } from "@/lib/api/auth-session-runtime";
 import { normalizeAppError } from "@/lib/app/api-errors";
 import { confirm } from "@/lib/app/confirm";
@@ -18,7 +17,9 @@ import { invalidateApiResourceCache, useApiResource } from "@/lib/app/use-api-re
 import { cn } from "@/lib/utils";
 import { invalidateModelCatalog } from "./api/invalidate-model-catalog";
 import { configureModelService, listModelServices, protocols, type ConfigureService, type ModelService, type Protocol, type ServiceScope } from "./api/model-services";
+import { ModelProfileEditor } from "./model-profile-editor";
 import { PlatformModelAccessDialog } from "./platform-model-access-dialog";
+import { ModelKeyReference, ReferencedModelKeyDialog, type ModelKeyTarget } from "./referenced-model-key";
 
 type Draft = {
   requestId: string;
@@ -53,10 +54,9 @@ function connectionChanged(draft: Draft) {
     base.trim() !== service.base_url || key.trim() !== "" || clearKey;
 }
 
-export function ModelServiceManager({ scope, onBusyChange, onNavigate }: {
+export function ModelServiceManager({ scope, onBusyChange }: {
   scope: ServiceScope;
   onBusyChange: (busy: boolean) => void;
-  onNavigate: (event: React.MouseEvent<HTMLAnchorElement>) => void;
 }) {
   const { accessToken, currentSessionId, currentUser } = useAuthSession();
   if (!accessToken || (scope === "platform" && currentUser?.role !== "admin")) return null;
@@ -67,17 +67,15 @@ export function ModelServiceManager({ scope, onBusyChange, onNavigate }: {
       token={accessToken}
       sessionId={currentSessionId}
       onBusyChange={onBusyChange}
-      onNavigate={onNavigate}
     />
   );
 }
 
-function Manager({ scope, token, sessionId, onBusyChange, onNavigate }: {
+function Manager({ scope, token, sessionId, onBusyChange }: {
   scope: ServiceScope;
   token: string;
   sessionId: string | null;
   onBusyChange: (busy: boolean) => void;
-  onNavigate: (event: React.MouseEvent<HTMLAnchorElement>) => void;
 }) {
   const { t } = useTranslation();
   const [draft, setDraft] = React.useState<Draft | null>(null);
@@ -86,6 +84,9 @@ function Manager({ scope, token, sessionId, onBusyChange, onNavigate }: {
   const [status, setStatus] = React.useState("");
   const [expandedServiceId, setExpandedServiceId] = React.useState<string | null>(null);
   const [permissions, setPermissions] = React.useState<{ profile: AdminModelProfile; trigger: HTMLButtonElement } | null>(null);
+  const [profileEditor, setProfileEditor] = React.useState<{ profile: AdminModelProfile | null; trigger: HTMLButtonElement } | null>(null);
+  const [keyEditor, setKeyEditor] = React.useState<ModelKeyTarget | null>(null);
+  const [manualOpen, setManualOpen] = React.useState(false);
   const mounted = React.useRef(false);
   const inFlight = React.useRef(false);
   const editorTrigger = React.useRef<HTMLButtonElement | null>(null);
@@ -105,25 +106,44 @@ function Manager({ scope, token, sessionId, onBusyChange, onNavigate }: {
     cacheKey: ["model-service-plans", sessionId],
     load: loadPlans,
   });
-  const loadPlatformModels = React.useCallback(async () => {
-    const [{ profiles }, { access }] = await Promise.all([
-      listAdminModelProfiles(token),
-      listAdminPlatformModelAccess(token, sessionId ?? undefined),
-    ]);
-    return { profiles, access };
-  }, [token, sessionId]);
+  const loadPlatformModels = React.useCallback(
+    () => listAdminModelProfiles(token, sessionId ?? undefined),
+    [token, sessionId],
+  );
   const platformModels = useApiResource({
-    enabled: scope === "platform" && expandedServiceId !== null,
-    cacheKey: ["platform-model-settings", sessionId],
+    enabled: scope === "platform" && (expandedServiceId !== null || manualOpen),
+    cacheKey: ["platform-model-profiles", sessionId],
     load: loadPlatformModels,
   });
+  const loadAccess = React.useCallback(
+    () => listAdminPlatformModelAccess(token, sessionId ?? undefined),
+    [token, sessionId],
+  );
+  const platformAccess = useApiResource({
+    enabled: scope === "platform" && expandedServiceId !== null,
+    cacheKey: ["platform-model-settings", sessionId],
+    load: loadAccess,
+  });
+  const loadReferences = React.useCallback(
+    () => listAdminLlmSecrets(token, sessionId ?? undefined),
+    [token, sessionId],
+  );
+  const credentialReferences = useApiResource({
+    enabled: scope === "platform" && Boolean(draft?.service),
+    cacheKey: ["model-credential-references", sessionId],
+    load: loadReferences,
+  });
+  const draftServiceId = draft?.service?.id;
+  const referencedKey = draftServiceId
+    ? credentialReferences.data?.references.find(item => item.service_id === draftServiceId)?.secret_ref
+    : undefined;
   const activePlans = (plans.data?.plans ?? []).filter(plan => plan.enabled && !plan.archived_at);
   const modelAccessReady = platformModels.state === "success" && !platformModels.error
-    && plans.state === "success" && !plans.error;
+    && platformAccess.state === "success" && !platformAccess.error && plans.state === "success" && !plans.error;
   const profilesByService = React.useMemo(() => {
     const services = new Map<string, Map<string, AdminModelProfile>>();
     for (const profile of platformModels.data?.profiles ?? []) {
-      if (!profile.service || !profile.enabled || profile.archived_at) continue;
+      if (!profile.service || profile.archived_at) continue;
       const profiles = services.get(profile.service.id) ?? new Map<string, AdminModelProfile>();
       profiles.set(profile.upstream_model_name, profile);
       services.set(profile.service.id, profiles);
@@ -132,7 +152,7 @@ function Manager({ scope, token, sessionId, onBusyChange, onNavigate }: {
   }, [platformModels.data]);
   const openPlansByModel = new Map<string, string[]>();
   const activePlanNames = new Map(activePlans.map(plan => [plan.id, plan.display_name]));
-  for (const row of platformModels.data?.access ?? []) {
+  for (const row of platformAccess.data?.access ?? []) {
     const name = activePlanNames.get(row.plan_id);
     if (!row.visible || !row.usable || !name) continue;
     const names = openPlansByModel.get(row.model_profile_id) ?? [];
@@ -197,12 +217,13 @@ function Manager({ scope, token, sessionId, onBusyChange, onNavigate }: {
       if (!ownsSession()) return;
       if (action.action !== "discover") {
         invalidateModelCatalog(sessionId, token);
-        invalidateApiResourceCache(["system-models", sessionId]);
         if (scope === "platform") {
+          invalidateApiResourceCache(["system-model-usage", sessionId]);
+          invalidateApiResourceCache(["platform-model-profiles", sessionId]);
           invalidateApiResourceCache(["platform-model-settings", sessionId]);
           invalidatePlanAccessReads(sessionId);
           invalidateApiResourceCache(["system-plans", sessionId]);
-          invalidateApiResourceCache(["system-secrets", sessionId]);
+          invalidateApiResourceCache(["model-credential-references", sessionId]);
         }
       }
       if (!mounted.current) {
@@ -301,8 +322,7 @@ function Manager({ scope, token, sessionId, onBusyChange, onNavigate }: {
   }
 
   function applyAccess(access: AdminPlanModelAccess) {
-    platformModels.setData(current => ({
-      profiles: current?.profiles ?? [],
+    platformAccess.setData(current => ({
       access: [...(current?.access ?? []).filter(row =>
         row.plan_id !== access.plan_id || row.model_profile_id !== access.model_profile_id), access],
     }));
@@ -319,6 +339,13 @@ function Manager({ scope, token, sessionId, onBusyChange, onNavigate }: {
       plans={plans.data?.plans ?? []}
       planError={plans.error?.message}
       reloadPlans={plans.reload}
+      keyReference={scope === "platform" && draftServiceId && (
+        <DataState state={credentialReferences.state} error={credentialReferences.error} onRetry={credentialReferences.reload}>
+          {referencedKey && <ModelKeyReference secretRef={referencedKey}
+            disabled={working || credentialReferences.state !== "success" || Boolean(credentialReferences.error)}
+            onEdit={trigger => setKeyEditor({ secretRef: referencedKey, owner: { kind: "service", id: draftServiceId }, trigger })} />}
+        </DataState>
+      )}
       onChange={setDraft}
       onFetch={fetchModels}
       onApply={service => void run({
@@ -343,6 +370,9 @@ function Manager({ scope, token, sessionId, onBusyChange, onNavigate }: {
               const expanded = draft?.service?.id === service.id;
               const showModels = expandedServiceId === service.id && !expanded;
               const profiles = profilesByService.get(service.id);
+              const models = showModels && profiles
+                ? [...new Set([...service.models, ...profiles.keys()])]
+                : service.models;
               const keyState = t(service.has_key ? "modelServices.keyConfigured" : "modelServices.keyMissing");
               return (
                 <li key={service.id} data-slot="model-provider" className="min-w-0 rounded-2xl border bg-card">
@@ -395,35 +425,37 @@ function Manager({ scope, token, sessionId, onBusyChange, onNavigate }: {
                   </div>
                   {showModels && (
                     <div className="min-w-0 space-y-2 border-t px-3 py-2 sm:px-4">
-                      {scope === "platform" && (platformModels.error || plans.error) && (
-                        <ErrorState error={(platformModels.error ?? plans.error)?.message ?? ""} onRetry={() => {
+                      {scope === "platform" && (platformModels.error || platformAccess.error || plans.error) && (
+                        <ErrorState error={(platformModels.error ?? platformAccess.error ?? plans.error)?.message ?? ""} onRetry={() => {
                           void platformModels.reload();
+                          void platformAccess.reload();
                           void plans.reload();
                         }} />
                       )}
-                      {service.models.length === 0 ? <p className="py-1 text-sm text-muted-foreground">{t("modelServices.noEnabledModels")}</p> : (
+                      {models.length === 0 ? <p className="py-1 text-sm text-muted-foreground">{t("modelServices.noEnabledModels")}</p> : (
                         <ul className="divide-y">
-                          {service.models.map(name => {
+                          {models.map(name => {
                             const profile = profiles?.get(name);
                             const opened = profile ? openPlansByModel.get(profile.id) : undefined;
                             return (
                               <li key={name} className="flex flex-wrap items-center justify-between gap-2 py-2">
                                 <div className="min-w-0 flex-1 wrap-anywhere text-sm">
                                   {profile?.display_name ?? service.candidates.find(candidate => candidate.id === name)?.name ?? name}
-                                  {profile && modelAccessReady && (
+                                  {profile && (!profile.enabled || modelAccessReady) && (
                                     <p className="mt-0.5 text-xs text-muted-foreground">
-                                      {opened?.length ? t("modelServices.openToPlans", { plans: opened.join("、") }) : t("modelServices.awaitingPlan")}
+                                      {!profile.enabled ? t("system.common.status.disabled")
+                                        : opened?.length ? t("modelServices.openToPlans", { plans: opened.join("、") })
+                                        : t("modelServices.awaitingPlan")}
                                     </p>
                                   )}
                                 </div>
                                 {profile && (
                                   <div className="flex flex-wrap gap-1">
-                                    <Button asChild variant="ghost" size="sm">
-                                      <Link to={`/system/models?model=${encodeURIComponent(profile.id)}`} onClick={onNavigate}>
-                                        {t("modelServices.parameters")}
-                                      </Link>
+                                    <Button type="button" variant="ghost" size="sm" disabled={working || !writable}
+                                      onClick={event => setProfileEditor({ profile, trigger: event.currentTarget })}>
+                                      {t("modelServices.parameters")}
                                     </Button>
-                                    <Button type="button" variant="ghost" size="sm" disabled={working || !modelAccessReady}
+                                    <Button type="button" variant="ghost" size="sm" disabled={working || !profile.enabled || !modelAccessReady}
                                       onClick={event => setPermissions({ profile, trigger: event.currentTarget })}>
                                       {t("modelServices.planPermissions")}
                                     </Button>
@@ -460,11 +492,56 @@ function Manager({ scope, token, sessionId, onBusyChange, onNavigate }: {
           </Button>
         )}
       </DataState>
+      {scope === "platform" && (
+        <section className="min-w-0 rounded-2xl border bg-card">
+          <button type="button" aria-expanded={manualOpen} disabled={working}
+            className="flex w-full items-center justify-between gap-2 rounded-2xl px-4 py-3 text-left text-sm font-medium focus-visible:ring-2 focus-visible:ring-ring"
+            onClick={() => setManualOpen(!manualOpen)}>
+            {t("modelServices.manualSetup")}
+            <ChevronDownIcon aria-hidden="true" className={cn("size-4 shrink-0 text-muted-foreground", manualOpen && "rotate-180")} />
+          </button>
+          {manualOpen && (
+            <div className="min-w-0 border-t px-3 py-2 sm:px-4">
+              <DataState state={platformModels.state} error={platformModels.error} onRetry={platformModels.reload}>
+                <ul className="divide-y">
+                  {(platformModels.data?.profiles ?? []).filter(profile => !profile.service && !profile.archived_at).map(profile => {
+                    const secretRef = profile.upstream_api_key_ref?.trim()
+                    return (
+                      <li key={profile.id} className="flex min-w-0 flex-wrap items-center justify-between gap-2 py-2">
+                        <div className="min-w-0 flex-1 wrap-anywhere">
+                          <div className="text-sm font-medium">{profile.display_name}</div>
+                          <p className="text-xs text-muted-foreground">
+                            {profile.endpoint_kind === "openai_images" ? t("modelServices.imageGeneration") : profile.upstream_model_name}
+                          </p>
+                          {secretRef && <ModelKeyReference secretRef={secretRef} disabled={working}
+                            onEdit={trigger => setKeyEditor({ secretRef, owner: { kind: "model", id: profile.id }, trigger })} />}
+                        </div>
+                        <Button type="button" variant="outline" size="sm" disabled={working}
+                          onClick={event => setProfileEditor({ profile, trigger: event.currentTarget })}>
+                          {t("modelServices.parameters")}
+                        </Button>
+                      </li>
+                    )
+                  })}
+                </ul>
+                <Button type="button" variant="outline" className="my-2" disabled={working || platformModels.state !== "success" || Boolean(platformModels.error)}
+                  onClick={event => setProfileEditor({ profile: null, trigger: event.currentTarget })}>
+                  <PlusIcon aria-hidden="true" />{t("modelServices.addManualModel")}
+                </Button>
+              </DataState>
+            </div>
+          )}
+        </section>
+      )}
+      {profileEditor && <ModelProfileEditor key={profileEditor.profile?.id ?? "create"} {...profileEditor} token={token} sessionId={sessionId}
+        onBusyChange={onBusyChange} onClose={() => setProfileEditor(null)} />}
+      {keyEditor && <ReferencedModelKeyDialog key={JSON.stringify([keyEditor.owner, keyEditor.secretRef])} target={keyEditor} token={token} sessionId={sessionId}
+        onBusyChange={onBusyChange} onClose={() => setKeyEditor(null)} />}
       {permissions && <PlatformModelAccessDialog
         profile={permissions.profile}
         trigger={permissions.trigger}
         plans={activePlans}
-        access={platformModels.data?.access ?? []}
+        access={platformAccess.data?.access ?? []}
         token={token}
         sessionId={sessionId}
         onApplied={applyAccess}
@@ -475,7 +552,7 @@ function Manager({ scope, token, sessionId, onBusyChange, onNavigate }: {
   );
 }
 
-function ProviderEditor({ id, draft, pending, writable, modelHeading, scope, plans, planError, reloadPlans, onChange, onFetch, onApply, onClose }: {
+function ProviderEditor({ id, draft, pending, writable, modelHeading, scope, plans, planError, reloadPlans, keyReference, onChange, onFetch, onApply, onClose }: {
   id: string;
   draft: Draft;
   pending: Action | null;
@@ -485,6 +562,7 @@ function ProviderEditor({ id, draft, pending, writable, modelHeading, scope, pla
   plans: readonly AdminPlan[];
   planError?: string;
   reloadPlans: () => void;
+  keyReference?: React.ReactNode;
   onChange: (draft: Draft) => void;
   onFetch: () => void;
   onApply: (service: ModelService) => void;
@@ -546,6 +624,7 @@ function ProviderEditor({ id, draft, pending, writable, modelHeading, scope, pla
               />
             </FormControl>
           </FormField>
+          {keyReference}
           {service?.has_key && (
             <ToggleField label={t("modelServices.clearKey")} checked={draft.clearKey} disabled={locked}
               onCheckedChange={clearKey => onChange({ ...draft, clearKey, key: "" })} />

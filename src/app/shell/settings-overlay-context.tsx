@@ -19,6 +19,7 @@ export function SettingsOverlayProvider({ children }: { children: ReactNode }) {
   const trigger = useRef<{ element: HTMLElement | null; fromSidebar: boolean } | null>(null)
   const dismissed = useRef(false)
   const deepLink = location.pathname === "/settings"
+  const linkedSection = deepLink && new URLSearchParams(location.search).get("section") === "platform" ? "platform" : "general"
   if (origin && origin.key !== location.key) setOrigin(null)
   const openSettings = useCallback((element?: HTMLElement, section: SettingsSection = "general") => {
     trigger.current = {
@@ -33,7 +34,7 @@ export function SettingsOverlayProvider({ children }: { children: ReactNode }) {
     {children}
     <SettingsOverlay
       open={isSettingsOpen}
-      section={origin?.key === location.key ? origin.section : "general"}
+      section={origin?.key === location.key ? origin.section : linkedSection}
       onSectionChange={section => setOrigin({ key: location.key, section })}
       onClose={() => {
         dismissed.current = true

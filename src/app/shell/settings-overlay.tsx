@@ -99,6 +99,13 @@ export function SettingsOverlay({ open, section, onSectionChange, onClose, onClo
                       </Link>
                     </Button>
                   )}
+                  {activeSection === "platform" && pathname !== "/system/model-usage" && (
+                    <Button asChild variant="ghost" className="text-muted-foreground">
+                      <Link to="/system/model-usage" aria-disabled={providerBusy || undefined} tabIndex={providerBusy ? -1 : undefined} onClick={followLink}>
+                        {t("modelServices.usage")}<ArrowUpRightIcon aria-hidden="true" />
+                      </Link>
+                    </Button>
+                  )}
                 </div>
                 {isAdmin && (
                   <div role="group" aria-label={t("modelServices.scope")} className="my-3 inline-flex gap-1 rounded-xl border p-1">
@@ -121,22 +128,8 @@ export function SettingsOverlay({ open, section, onSectionChange, onClose, onClo
                   {t(activeSection === "personal" ? "modelServices.personalHint" : "modelServices.platformHint")}
                 </p>
                 <Suspense fallback={<DataState state="loading">{null}</DataState>}>
-                  <ModelServiceManager scope={activeSection} onBusyChange={setProviderBusy} onNavigate={followLink} />
+                  <ModelServiceManager scope={activeSection} onBusyChange={setProviderBusy} />
                 </Suspense>
-                {activeSection === "platform" && (
-                  <div className="mt-5 flex flex-wrap gap-1 border-t pt-3">
-                    {[
-                      { to: "/system/models", label: t("modelServices.modelAdministration") },
-                      { to: "/system/secrets", label: t("modelServices.referencedKeys") },
-                    ].map(({ to, label }) => (
-                      <Button key={to} asChild variant="ghost" className="text-muted-foreground">
-                        <Link to={to} aria-disabled={providerBusy || undefined} tabIndex={providerBusy ? -1 : undefined} onClick={followLink}>
-                          {label}<ArrowUpRightIcon aria-hidden="true" />
-                        </Link>
-                      </Button>
-                    ))}
-                  </div>
-                )}
               </>
             )}
           </section>

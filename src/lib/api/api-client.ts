@@ -1633,27 +1633,36 @@ export type AdminUserUsageTimeseries = {
 
 export type AdminModelProfilePayload = Omit<
   AdminModelProfile,
-  "id" | "archived_at" | "upstream_base_url"
+  "id" | "service" | "archived_at" | "upstream_base_url"
 > & { upstream_base_url: string }
 
 export type AdminPlanPayload = Omit<AdminPlan, "id" | "archived_at">
 
-export function listAdminModelProfiles(accessToken: string) {
+export function listAdminModelProfiles(accessToken: string, expectedSessionId?: string) {
   return requestApiJson<{ profiles: AdminModelProfile[] }>(
     "/gateway/v1/admin/models",
-    { accessToken },
+    { accessToken, expectedSessionId },
+  )
+}
+
+export function getAdminModelProfile(accessToken: string, modelId: string, expectedSessionId?: string) {
+  return requestApiJson<{ profile: AdminModelProfile }>(
+    `/gateway/v1/admin/models/${encodeURIComponent(modelId)}`,
+    { accessToken, expectedSessionId },
   )
 }
 
 export function createAdminModelProfile(
   accessToken: string,
   payload: Pick<AdminModelProfilePayload, "upstream_model_name" | "upstream_base_url"> & Partial<AdminModelProfilePayload>,
+  expectedSessionId?: string,
 ) {
   return requestApiJson<{ profile: AdminModelProfile }>(
     "/gateway/v1/admin/models",
     {
       method: "POST",
       accessToken,
+      expectedSessionId,
       body: payload,
     },
   )
@@ -1663,23 +1672,26 @@ export function updateAdminModelProfile(
   accessToken: string,
   modelId: string,
   payload: AdminModelProfilePayload,
+  expectedSessionId?: string,
 ) {
   return requestApiJson<{ profile: AdminModelProfile }>(
     `/gateway/v1/admin/models/${encodeURIComponent(modelId)}`,
     {
       method: "PUT",
       accessToken,
+      expectedSessionId,
       body: payload,
     },
   )
 }
 
-export function deleteAdminModelProfile(accessToken: string, modelId: string) {
+export function deleteAdminModelProfile(accessToken: string, modelId: string, expectedSessionId?: string) {
   return requestApiJson<{ profile: AdminModelProfile }>(
     `/gateway/v1/admin/models/${encodeURIComponent(modelId)}`,
     {
       method: "DELETE",
       accessToken,
+      expectedSessionId,
     },
   )
 }
@@ -1721,22 +1733,24 @@ export function listAdminPlanInsights(accessToken: string) {
   )
 }
 
-export function listAdminLlmSecrets(accessToken: string) {
+export function listAdminLlmSecrets(accessToken: string, expectedSessionId?: string) {
   return requestApiJson<{ secrets: AdminLlmSecret[]; references: AdminLlmSecretReference[] }>(
     "/gateway/v1/admin/llm/secrets",
-    { accessToken },
+    { accessToken, expectedSessionId },
   )
 }
 
 export function upsertAdminLlmSecret(
   accessToken: string,
   payload: AdminLlmSecretPayload,
+  expectedSessionId?: string,
 ) {
   return requestApiJson<{ secret: AdminLlmSecret }>(
     "/gateway/v1/admin/llm/secrets",
     {
       method: "PUT",
       accessToken,
+      expectedSessionId,
       body: payload,
     },
   )
