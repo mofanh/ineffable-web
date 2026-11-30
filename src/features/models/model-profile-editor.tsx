@@ -10,7 +10,7 @@ import { Input } from "@/components/ui/input"
 import { invalidatePlanAccessReads, isWriteOutcomeUnknown } from "@/features/admin-management/editor-requests"
 import { useEditorGuard } from "@/features/admin-management/use-editor-guard"
 import {
-  createAdminModelProfile, deleteAdminModelProfile, getAdminModelProfile, updateAdminModelProfile,
+  createAdminModelProfile, deleteAdminModelProfile, getAdminModelProfile, listAdminLlmSecrets, updateAdminModelProfile,
   type AdminModelProfile, type AdminModelProfilePayload,
 } from "@/lib/api/api-client"
 import { captureAuthSession } from "@/lib/api/auth-session-runtime"
@@ -21,6 +21,7 @@ import { invalidateApiResourceCache, useApiResource } from "@/lib/app/use-api-re
 import { invalidateModelCatalog } from "./api/invalidate-model-catalog"
 import { ImageModelFields } from "./image-model-fields"
 import { emptyModel } from "./model-profile-defaults"
+import { ReferencedModelKeyDialog, type ModelKeyTarget } from "./referenced-model-key"
 
 function profileDraft(profile: AdminModelProfile): AdminModelProfilePayload {
   const { default_max_tokens, max_output_tokens } = profile
@@ -54,7 +55,7 @@ export function ModelProfileEditor({ profile, token, sessionId, trigger, onBusyC
   profile: AdminModelProfile | null
   token: string
   sessionId: string | null
-  trigger: HTMLButtonElement
+  trigger: HTMLButtonElement | null
   onBusyChange: (busy: boolean) => void
   onClose: () => void
 }) {
@@ -64,6 +65,7 @@ export function ModelProfileEditor({ profile, token, sessionId, trigger, onBusyC
   const [draft, setDraft] = React.useState<AdminModelProfilePayload | null>(null)
   const [saving, setSaving] = React.useState(false)
   const [unknownCreate, setUnknownCreate] = React.useState(false)
+  const [keyTarget, setKeyTarget] = React.useState<ModelKeyTarget | null>(null)
   const [error, setError] = React.useState("")
   const targetId = profile?.id
   const serviceId = profile?.service?.id
@@ -80,6 +82,11 @@ export function ModelProfileEditor({ profile, token, sessionId, trigger, onBusyC
   const model = draft ?? baseline
   const ready = model !== null && (!profile || (detail.state === "success" && !detail.error))
   const managed = serviceId !== undefined
+  const keyRef = model?.upstream_api_key_ref?.trim()
+  const rawKey = Boolean(keyRef && (/^(sk[-_]|bearer )/i.test(keyRef) ||
+    (new TextEncoder().encode(keyRef).length >= 48 && !/[:/ ]/.test(keyRef))))
+  const newNamedRef = !managed && keyRef && !keyRef.startsWith("env:") &&
+    keyRef !== baseline?.upstream_api_key_ref?.trim() ? keyRef : null
   React.useLayoutEffect(() => {
     if (!saving) return
     onBusyChange(true)
@@ -87,7 +94,7 @@ export function ModelProfileEditor({ profile, token, sessionId, trigger, onBusyC
   }, [saving, onBusyChange])
 
   function close() {
-    if (editor.close()) onClose()
+    if (!keyTarget && editor.close()) onClose()
   }
 
   function refreshProfiles() {
@@ -100,9 +107,8 @@ export function ModelProfileEditor({ profile, token, sessionId, trigger, onBusyC
 
   async function save(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!ready || unknownCreate || !model) return
-    const keyRef = model.upstream_api_key_ref?.trim()
-    if (keyRef && /^(sk[-_]|bearer )/i.test(keyRef)) {
+    if (!ready || unknownCreate || keyTarget || !model) return
+    if (rawKey) {
       setError(t("system.models.rawKeyValidation"))
       return
     }
@@ -113,9 +119,19 @@ export function ModelProfileEditor({ profile, token, sessionId, trigger, onBusyC
       return
     }
     await mutate(
-      () => targetId
-        ? updateAdminModelProfile(token, targetId, model, expectedSessionId)
-        : createAdminModelProfile(token, model, expectedSessionId),
+      async isCurrent => {
+        if (newNamedRef) {
+          const keys = await listAdminLlmSecrets(token, expectedSessionId).catch(() => null)
+          if (!isCurrent()) return null
+          if (!keys || !keys.secrets.some(key => key.secret_ref === newNamedRef && key.has_secret && key.status === "active")) {
+            setError(t(keys ? "modelServices.configureKeyBeforeSave" : "system.secrets.loadFailed"))
+            return null
+          }
+        }
+        return targetId
+          ? updateAdminModelProfile(token, targetId, model, expectedSessionId)
+          : createAdminModelProfile(token, model, expectedSessionId)
+      },
       t("system.models.saved"),
       t("system.models.saveFailedTitle"),
       !targetId,
@@ -140,7 +156,7 @@ export function ModelProfileEditor({ profile, token, sessionId, trigger, onBusyC
   }
 
   async function mutate(
-    operation: () => Promise<{ profile: AdminModelProfile }>,
+    operation: (isCurrent: () => boolean) => Promise<{ profile: AdminModelProfile } | null>,
     success: string,
     fallback: string,
     creating = false,
@@ -151,11 +167,11 @@ export function ModelProfileEditor({ profile, token, sessionId, trigger, onBusyC
     setSaving(true)
     setError("")
     try {
-      const { profile: saved } = await operation()
-      if (!ownsSession()) return
+      const result = await operation(() => isCurrent() && ownsSession())
+      if (!result || !ownsSession()) return
       refreshProfiles()
       if (!isCurrent()) return
-      notify.success({ title: success, description: saved.display_name })
+      notify.success({ title: success, description: result.profile.display_name })
       editor.finishSave()
       close()
     } catch (cause) {
@@ -176,50 +192,61 @@ export function ModelProfileEditor({ profile, token, sessionId, trigger, onBusyC
     }
   }
 
-  const disabled = saving || unknownCreate || !ready
+  const disabled = saving || unknownCreate || !ready || Boolean(keyTarget)
   return (
-    <AppDialog
-      open
-      title={t(profile ? "system.models.editTitle" : "system.models.addTitle")}
-      description={profile?.display_name}
-      onOpenChange={open => { if (!open) close() }}
-      onCloseAutoFocus={event => {
-        if (trigger.isConnected) {
-          event.preventDefault()
-          trigger.focus({ preventScroll: true })
-        }
-      }}
-      footer={(
-        <AppDialogFooter>
-          {profile && !managed && (
-            <Button type="button" variant="ghost" className="mr-auto text-destructive" disabled={disabled} onClick={() => void archive()}>
-              {t("system.models.delete")}
-            </Button>
-          )}
-          <Button type="button" variant="outline" disabled={saving} onClick={close}>{t("common.cancel")}</Button>
-          <AsyncButton type="submit" form={formId} disabled={disabled} isLoading={saving}>
-            {t("system.models.form.save")}
-          </AsyncButton>
-        </AppDialogFooter>
-      )}
-    >
-      {error && <div className="mb-3"><ErrorState error={error} /></div>}
-      <DataState state={profile ? detail.state : "success"} error={detail.error} onRetry={detail.reload}>
-        {model && (
-          <form id={formId} onSubmit={event => void save(event)}>
-            <ModelProfileFields model={model} disabled={disabled} managed={managed}
-              onChange={update => setDraft(current => update(current ?? model))} />
-          </form>
+    <>
+      <AppDialog
+        open
+        title={t(profile ? "system.models.editTitle" : "system.models.addTitle")}
+        description={profile?.display_name}
+        onOpenChange={open => { if (!open) close() }}
+        onCloseAutoFocus={event => {
+          if (trigger?.isConnected) {
+            event.preventDefault()
+            trigger.focus({ preventScroll: true })
+          }
+        }}
+        footer={(
+          <AppDialogFooter>
+            {profile && !managed && (
+              <Button type="button" variant="ghost" className="mr-auto text-destructive" disabled={disabled} onClick={() => void archive()}>
+                {t("system.models.delete")}
+              </Button>
+            )}
+            <Button type="button" variant="outline" disabled={saving} onClick={close}>{t("common.cancel")}</Button>
+            <AsyncButton type="submit" form={formId} disabled={disabled} isLoading={saving}>
+              {t("system.models.form.save")}
+            </AsyncButton>
+          </AppDialogFooter>
         )}
-      </DataState>
-    </AppDialog>
+      >
+        {error && <div className="mb-3"><ErrorState error={error} /></div>}
+        <DataState state={profile ? detail.state : "success"} error={detail.error} onRetry={detail.reload}>
+          {model && (
+            <form id={formId} onSubmit={event => void save(event)}>
+              <ModelProfileFields model={model} disabled={disabled} managed={managed}
+                keySetup={newNamedRef && !rawKey ? (
+                  <Button type="button" variant="outline" size="sm" className="mt-2"
+                    onClick={event => setKeyTarget({ secretRef: newNamedRef, owner: null, trigger: event.currentTarget })}>
+                    {t("modelServices.configureKeyReference")}
+                  </Button>
+                ) : undefined}
+                onChange={update => setDraft(current => update(current ?? model))} />
+            </form>
+          )}
+        </DataState>
+      </AppDialog>
+      {keyTarget && <ReferencedModelKeyDialog target={keyTarget} token={token} sessionId={sessionId}
+        onBusyChange={onBusyChange} onClose={() => setKeyTarget(null)} />}
+    </>
   )
 }
 
-function ModelProfileFields({ model, managed, disabled, onChange }: {
+function ModelProfileFields({ model, managed, disabled, keySetup, onChange }: {
   model: AdminModelProfilePayload
   managed: boolean
   disabled: boolean
+  keySetup?: React.ReactNode
   onChange: (update: (current: AdminModelProfilePayload) => AdminModelProfilePayload) => void
 }) {
   const { t } = useTranslation()
@@ -246,10 +273,13 @@ function ModelProfileFields({ model, managed, disabled, onChange }: {
               <FormControl><Input required value={model.endpoint_kind}
                 onChange={event => setField("endpoint_kind", event.target.value)} /></FormControl>
             </FormField>
-            <FormField label={t("system.models.form.keyRef")} description={t("modelServices.manualKeyHint")}>
-              <FormControl><Input value={model.upstream_api_key_ref ?? ""} placeholder={t("system.models.form.keyPlaceholder")}
-                onChange={event => setField("upstream_api_key_ref", event.target.value || null)} /></FormControl>
-            </FormField>
+            <div className="min-w-0">
+              <FormField label={t("system.models.form.keyRef")} description={t("modelServices.manualKeyHint")}>
+                <FormControl><Input value={model.upstream_api_key_ref ?? ""} placeholder={t("system.models.form.keyPlaceholder")}
+                  onChange={event => setField("upstream_api_key_ref", event.target.value || null)} /></FormControl>
+              </FormField>
+              {keySetup}
+            </div>
             <ToggleField label={t("system.models.form.enable")} checked={model.enabled} onCheckedChange={value => setField("enabled", value)} />
           </>
         )}

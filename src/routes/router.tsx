@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useState } from "react"
-import { Navigate, Outlet, createBrowserRouter, useNavigate } from "react-router-dom"
+import { Navigate, Outlet, createBrowserRouter, useLocation, useNavigate } from "react-router-dom"
 
 import { FullPageLoading } from "@/components/app/route-loading"
 import { RouteErrorPage } from "@/components/app/route-error-page"
@@ -103,7 +103,15 @@ const SystemUserManagementPage = lazy(async () => ({
     .SystemUserManagementPage,
 }))
 
-const platformModelSettings = <RequireAdmin><Navigate to="/settings?section=platform" replace /></RequireAdmin>
+function PlatformModelSettingsRedirect() {
+  const { search } = useLocation()
+  const model = new URLSearchParams(search).get("model")
+  const query = new URLSearchParams({ section: "platform" })
+  if (model) query.set("model", model)
+  return <Navigate to={`/settings?${query}`} replace />
+}
+
+const platformModelSettings = <RequireAdmin><PlatformModelSettingsRedirect /></RequireAdmin>
 
 const routeElements: Record<string, React.ReactElement> = {
   "/account": <AccountPage />,

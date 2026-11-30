@@ -47,9 +47,9 @@
 
 | 路由 | 页面 | 数据来源 | 约束 |
 | --- | --- | --- | --- |
-| `/system/models`、`/admin/llm` | 模型管理 | Admin Model、Monthly Usage API | 保持单列管理页，列表为主，弹窗编辑 |
+| `/settings?section=platform` | 平台模型设置 | Admin Model Service、Model、Secret API | 在提供商及模型档案中维护参数和引用密钥 |
+| `/system/model-usage` | 模型用量 | Admin Model、Monthly Usage、Timeseries API | 只读展示月度用量和趋势 |
 | `/system/plans` | 套餐管理 | Admin Plan、Model Access API | 保持单列管理页，避免常驻详情侧栏 |
-| `/system/secrets` | 密钥管理 | Admin LLM Secret API | 明确 masked/raw secret 状态和危险操作 |
 | `/system/users` | 用户管理 | Admin User、Plan、Usage、Workspace Usage API | 主表只展示汇总，详情展示明细 |
 
 ### 静态模块：当前没有对应产品 API

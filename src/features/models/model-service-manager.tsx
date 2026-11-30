@@ -54,8 +54,9 @@ function connectionChanged(draft: Draft) {
     base.trim() !== service.base_url || key.trim() !== "" || clearKey;
 }
 
-export function ModelServiceManager({ scope, onBusyChange }: {
+export function ModelServiceManager({ scope, requestedModelId, onBusyChange }: {
   scope: ServiceScope;
+  requestedModelId?: string | null;
   onBusyChange: (busy: boolean) => void;
 }) {
   const { accessToken, currentSessionId, currentUser } = useAuthSession();
@@ -64,6 +65,7 @@ export function ModelServiceManager({ scope, onBusyChange }: {
     <Manager
       key={JSON.stringify([scope, currentSessionId])}
       scope={scope}
+      requestedModelId={requestedModelId}
       token={accessToken}
       sessionId={currentSessionId}
       onBusyChange={onBusyChange}
@@ -71,10 +73,11 @@ export function ModelServiceManager({ scope, onBusyChange }: {
   );
 }
 
-function Manager({ scope, token, sessionId, onBusyChange }: {
+function Manager({ scope, token, sessionId, requestedModelId, onBusyChange }: {
   scope: ServiceScope;
   token: string;
   sessionId: string | null;
+  requestedModelId?: string | null;
   onBusyChange: (busy: boolean) => void;
 }) {
   const { t } = useTranslation();
@@ -84,10 +87,11 @@ function Manager({ scope, token, sessionId, onBusyChange }: {
   const [status, setStatus] = React.useState("");
   const [expandedServiceId, setExpandedServiceId] = React.useState<string | null>(null);
   const [permissions, setPermissions] = React.useState<{ profile: AdminModelProfile; trigger: HTMLButtonElement } | null>(null);
-  const [profileEditor, setProfileEditor] = React.useState<{ profile: AdminModelProfile | null; trigger: HTMLButtonElement } | null>(null);
+  const [profileEditor, setProfileEditor] = React.useState<{ profile: AdminModelProfile | null; trigger: HTMLButtonElement | null } | null>(null);
   const [keyEditor, setKeyEditor] = React.useState<ModelKeyTarget | null>(null);
   const [manualOpen, setManualOpen] = React.useState(false);
   const mounted = React.useRef(false);
+  const openedModelLink = React.useRef<string | null>(null);
   const inFlight = React.useRef(false);
   const editorTrigger = React.useRef<HTMLButtonElement | null>(null);
   const removeTrigger = React.useRef<HTMLButtonElement | null>(null);
@@ -111,10 +115,26 @@ function Manager({ scope, token, sessionId, onBusyChange }: {
     [token, sessionId],
   );
   const platformModels = useApiResource({
-    enabled: scope === "platform" && (expandedServiceId !== null || manualOpen),
+    enabled: scope === "platform" && Boolean(expandedServiceId || manualOpen || requestedModelId),
     cacheKey: ["platform-model-profiles", sessionId],
     load: loadPlatformModels,
   });
+  const openModelLink = React.useEffectEvent((id: string) => {
+    const profile = platformModels.data?.profiles.find(item => item.id === id && !item.archived_at);
+    if (!profile) {
+      setError(t("modelServices.modelUnavailable"));
+      return;
+    }
+    if (profile.service) setExpandedServiceId(profile.service.id);
+    else setManualOpen(true);
+    setProfileEditor({ profile, trigger: null });
+  });
+  React.useEffect(() => {
+    if (!requestedModelId || openedModelLink.current === requestedModelId ||
+      platformModels.state !== "success" || platformModels.error) return;
+    openedModelLink.current = requestedModelId;
+    openModelLink(requestedModelId);
+  }, [requestedModelId, platformModels.state, platformModels.error]);
   const loadAccess = React.useCallback(
     () => listAdminPlatformModelAccess(token, sessionId ?? undefined),
     [token, sessionId],
@@ -137,6 +157,8 @@ function Manager({ scope, token, sessionId, onBusyChange }: {
   const referencedKey = draftServiceId
     ? credentialReferences.data?.references.find(item => item.service_id === draftServiceId)?.secret_ref
     : undefined;
+  const keyReferenceReady = scope !== "platform" || !draftServiceId ||
+    (credentialReferences.state === "success" && !credentialReferences.error);
   const activePlans = (plans.data?.plans ?? []).filter(plan => plan.enabled && !plan.archived_at);
   const modelAccessReady = platformModels.state === "success" && !platformModels.error
     && platformAccess.state === "success" && !platformAccess.error && plans.state === "success" && !plans.error;
@@ -305,6 +327,7 @@ function Manager({ scope, token, sessionId, onBusyChange }: {
   function fetchModels() {
     if (!draft) return;
     const { service, name, protocol, key, clearKey, requestId } = draft;
+    if ((key.trim() || clearKey) && !keyReferenceReady) return;
     if (service && !connectionChanged(draft)) {
       void run({ action: "discover", id: service.id, revision: service.revision });
       return;
@@ -339,6 +362,8 @@ function Manager({ scope, token, sessionId, onBusyChange }: {
       plans={plans.data?.plans ?? []}
       planError={plans.error?.message}
       reloadPlans={plans.reload}
+      keyReferenceReady={keyReferenceReady}
+      hasReferencedKey={Boolean(referencedKey)}
       keyReference={scope === "platform" && draftServiceId && (
         <DataState state={credentialReferences.state} error={credentialReferences.error} onRetry={credentialReferences.reload}>
           {referencedKey && <ModelKeyReference secretRef={referencedKey}
@@ -552,7 +577,7 @@ function Manager({ scope, token, sessionId, onBusyChange }: {
   );
 }
 
-function ProviderEditor({ id, draft, pending, writable, modelHeading, scope, plans, planError, reloadPlans, keyReference, onChange, onFetch, onApply, onClose }: {
+function ProviderEditor({ id, draft, pending, writable, modelHeading, scope, plans, planError, reloadPlans, keyReferenceReady, hasReferencedKey, keyReference, onChange, onFetch, onApply, onClose }: {
   id: string;
   draft: Draft;
   pending: Action | null;
@@ -562,6 +587,8 @@ function ProviderEditor({ id, draft, pending, writable, modelHeading, scope, pla
   plans: readonly AdminPlan[];
   planError?: string;
   reloadPlans: () => void;
+  keyReferenceReady: boolean;
+  hasReferencedKey: boolean;
   keyReference?: React.ReactNode;
   onChange: (draft: Draft) => void;
   onFetch: () => void;
@@ -570,6 +597,7 @@ function ProviderEditor({ id, draft, pending, writable, modelHeading, scope, pla
 }) {
   const { t } = useTranslation();
   const [search, setSearch] = React.useState("");
+  const [replacingKey, setReplacingKey] = React.useState(false);
   const { service } = draft;
   const changed = connectionChanged(draft);
   const locked = pending !== null || !writable;
@@ -611,21 +639,34 @@ function ProviderEditor({ id, draft, pending, writable, modelHeading, scope, pla
               <Input autoFocus={!service} type="url" required value={draft.base} onChange={event => onChange({ ...draft, base: event.target.value })} />
             </FormControl>
           </FormField>
-          <FormField label={t("modelServices.key")}>
-            <FormControl>
-              <Input
-                type="password"
-                autoComplete="new-password"
-                maxLength={1024}
-                disabled={draft.clearKey}
-                placeholder={service?.has_key ? t("modelServices.keepKey") : undefined}
-                value={draft.key}
-                onChange={event => onChange({ ...draft, key: event.target.value })}
-              />
-            </FormControl>
-          </FormField>
           {keyReference}
-          {service?.has_key && (
+          {keyReferenceReady && hasReferencedKey && (
+            <div>
+              <Button type="button" variant="outline" size="sm" aria-expanded={replacingKey} onClick={() => {
+                if (replacingKey) onChange({ ...draft, key: "", clearKey: false });
+                setReplacingKey(!replacingKey);
+              }}>
+                {t(replacingKey ? "modelServices.cancelDedicatedKey" : "modelServices.useDedicatedKey")}
+              </Button>
+            </div>
+          )}
+          {keyReferenceReady && (!hasReferencedKey || replacingKey) && (
+            <FormField label={t(hasReferencedKey ? "modelServices.dedicatedKey" : "modelServices.key")}
+              description={hasReferencedKey ? t("modelServices.dedicatedKeyHint") : undefined}>
+              <FormControl>
+                <Input
+                  type="password"
+                  autoComplete="new-password"
+                  maxLength={1024}
+                  disabled={draft.clearKey}
+                  placeholder={!hasReferencedKey && service?.has_key ? t("modelServices.keepKey") : undefined}
+                  value={draft.key}
+                  onChange={event => onChange({ ...draft, key: event.target.value })}
+                />
+              </FormControl>
+            </FormField>
+          )}
+          {keyReferenceReady && !hasReferencedKey && service?.has_key && (
             <ToggleField label={t("modelServices.clearKey")} checked={draft.clearKey} disabled={locked}
               onCheckedChange={clearKey => onChange({ ...draft, clearKey, key: "" })} />
           )}
@@ -634,6 +675,7 @@ function ProviderEditor({ id, draft, pending, writable, modelHeading, scope, pla
             <AsyncButton
               type="submit"
               variant={changed ? "default" : "outline"}
+              disabled={!keyReferenceReady && Boolean(draft.key || draft.clearKey)}
               isLoading={pending === "create" || pending === "update" || pending === "discover"}
               loadingLabel={t("modelServices.working")}
             >

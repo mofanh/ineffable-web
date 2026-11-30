@@ -54,6 +54,7 @@ try {
   const savedProfiles = new Map()
   const modelWrites = []
   const keyWrites = []
+  let additionalKeyOwner = false
   const scopes = { personal: null, platform: null }
   let platformAccess = []
   const accessWrites = []
@@ -192,6 +193,7 @@ try {
         references: [
           { secret_ref: secret.secret_ref, service_id: migrated.id, service_name: migrated.name, model_profile_id: "old", model_name: "Existing model", model_enabled: true },
           { secret_ref: secret.secret_ref, service_id: null, service_name: null, model_profile_id: image.id, model_name: image.display_name, model_enabled: true },
+          ...(additionalKeyOwner ? [{ secret_ref: secret.secret_ref, service_id: "second", service_name: "Second provider", model_profile_id: null }] : []),
           { secret_ref: "env:FIXTURE_KEY", service_id: standby.id, service_name: standby.name, model_profile_id: null, model_name: null, model_enabled: false },
         ],
       }
@@ -209,7 +211,9 @@ try {
       }
     }
     else if (path.endsWith("/usage/timeseries")) body = { points: [], has_data: false }
-    else if (path.endsWith("/usage/monthly")) body = { usage: [] }
+    else if (path.endsWith("/usage/monthly")) body = {
+      usage: [{ model_profile_id: disabledProfile.id, period_yyyymm: "202609", request_count: 3, raw_total_tokens: 1234, charged_credits: 2 }],
+    }
     return route.fulfill({ json: body })
   })
 
@@ -238,6 +242,9 @@ try {
       await page.waitForURL(origin + "/system/model-usage")
       await page.getByText("Model usage trend", { exact: true }).waitFor()
       assert.equal(await page.getByRole("button", { name: /add.*model|edit model/i }).count(), 0)
+      await page.getByRole("combobox", { name: "Usage month" }).click()
+      await page.getByRole("option", { name: "2026-09", exact: true }).click()
+      await page.getByRole("row").filter({ hasText: "Paused model" }).waitFor()
       await page.goto(origin + "/system/models")
       await page.waitForURL(origin + "/settings?section=platform")
       await page.setViewportSize({ width: 390, height: 844 })
@@ -246,7 +253,6 @@ try {
       await overlay.getByRole("button", { name: "Models", exact: true }).click()
       await section.getByRole("button", { name: "Edit older.example", exact: true }).click()
       assert.equal(await section.getByRole("checkbox", { name: /^Existing model/ }).isChecked(), true)
-      assert.equal(await section.getByLabel("API key", { exact: true }).inputValue(), "")
       await section.getByRole("button", { name: "Manage referenced key", exact: true }).click()
       const keyEditor = page.getByRole("dialog", { name: "Manage referenced key", exact: true })
       await keyEditor.getByText("older.example", { exact: true }).waitFor()
@@ -254,6 +260,11 @@ try {
       const replacement = keyEditor.locator('input[type="password"]')
       assert.equal(await replacement.inputValue(), "")
       await replacement.fill("rotated-fixture-key")
+      additionalKeyOwner = true
+      await keyEditor.getByRole("button", { name: "Save secret", exact: true }).click()
+      await keyEditor.getByRole("alert").filter({ hasText: "affected connections changed" }).waitFor()
+      await keyEditor.getByText("Second provider", { exact: true }).waitFor()
+      assert.equal(keyWrites.length, 0, "a changing sharing scope must be shown before rotation")
       await keyEditor.getByRole("button", { name: "Save secret", exact: true }).click()
       await keyEditor.waitFor({ state: "hidden" })
       assert.deepEqual(keyWrites, [{ secret_ref: "secret://migrated", secret: "rotated-fixture-key", status: "active", metadata_json: { fixture: true } }])
@@ -261,6 +272,13 @@ try {
       await section.getByRole("button", { name: "Edit Standby provider", exact: true }).click()
       await section.getByText("env:FIXTURE_KEY", { exact: true }).waitFor()
       assert.equal(await section.getByRole("button", { name: "Manage referenced key", exact: true }).count(), 0)
+      assert.equal(await section.getByLabel("API key", { exact: true }).count(), 0)
+      assert.equal(await section.getByText("Remove saved key", { exact: true }).count(), 0)
+      await section.getByRole("button", { name: "Switch to a dedicated key", exact: true }).click()
+      await section.getByLabel("Dedicated provider API key", { exact: true }).fill("staged-fixture-key")
+      await section.getByRole("button", { name: "Cancel key replacement", exact: true }).click()
+      assert.equal(await section.getByLabel("Dedicated provider API key", { exact: true }).count(), 0)
+      assert.equal(await section.getByRole("button", { name: "Save connection and fetch models", exact: true }).count(), 0)
       await section.getByRole("button", { name: "Collapse Standby provider", exact: true }).click()
       await section.getByRole("button", { name: "View models for older.example", exact: true }).click()
       const paused = section.getByRole("listitem").filter({ hasText: "Paused model" }).filter({ has: page.getByText("Disabled", { exact: true }) })
@@ -363,6 +381,11 @@ try {
     }
   }
 
+  await page.goto(origin + "/system/models?model=disabled-profile")
+  await page.waitForURL(origin + "/settings?section=platform&model=disabled-profile")
+  const linkedEditor = page.getByRole("dialog", { name: "Edit model", exact: true })
+  await linkedEditor.getByLabel("Upstream model name").waitFor()
+  assert.equal(await linkedEditor.getByLabel("Upstream model name").inputValue(), "paused")
   await page.setViewportSize({ width: 1440, height: 900 })
   async function choosePlatformAccess(choice) {
     await openSettings(page, "Fixture owner")

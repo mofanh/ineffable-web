@@ -16,7 +16,7 @@ import { invalidateApiResourceCache, useApiResource } from "@/lib/app/use-api-re
 
 export type ModelKeyTarget = {
   secretRef: string
-  owner: { kind: "service" | "model"; id: string }
+  owner: { kind: "service" | "model"; id: string } | null
   trigger: HTMLButtonElement
 }
 
@@ -60,14 +60,11 @@ export function ReferencedModelKeyDialog({ target, token, sessionId, onBusyChang
   const { secretRef, owner, trigger } = target
   const load = React.useCallback(() => listAdminLlmSecrets(token, expectedSessionId), [token, expectedSessionId])
   const snapshot = useApiResource({ load })
-  const references = snapshot.data?.references.filter(item => item.secret_ref === secretRef) ?? []
-  const secret = snapshot.data?.secrets.find(item => item.secret_ref === secretRef)
-  const available = !secretRef.startsWith("env:") && references.some(item => owner.kind === "service"
-    ? item.service_id === owner.id
-    : item.service_id === null && item.model_profile_id === owner.id)
+  const { available, references, secret } = keyContext(snapshot.data, target)
   const ready = snapshot.state === "success" && !snapshot.error && available
-  const active = secret ? secret.status === "active" : true
+  const active = owner && secret ? secret.status === "active" : true
   const activeDraft = enabled ?? active
+  const status = owner && activeDraft === active ? secret?.status ?? "active" : activeDraft ? "active" : "disabled"
   const saveable = ready && (key.trim() !== "" || (secret?.has_secret && activeDraft !== active))
 
   React.useLayoutEffect(() => {
@@ -88,10 +85,18 @@ export function ReferencedModelKeyDialog({ target, token, sessionId, onBusyChang
     setSaving(true)
     setError("")
     try {
+      const latest = await load()
+      if (!isCurrent() || !ownsSession()) return
+      const current = keyContext(latest, target)
+      if (!current.available || keyImpact(current) !== keyImpact({ references, secret })) {
+        snapshot.setData(latest)
+        setError(t("modelServices.keyReferenceChanged"))
+        return
+      }
       await upsertAdminLlmSecret(token, {
         secret_ref: secretRef,
         secret: key.trim(),
-        status: activeDraft === active ? (secret?.status ?? "active") : activeDraft ? "active" : "disabled",
+        status,
         metadata_json: secret?.metadata_json ?? {},
       }, expectedSessionId)
       if (!ownsSession()) return
@@ -111,7 +116,7 @@ export function ReferencedModelKeyDialog({ target, token, sessionId, onBusyChang
   }
 
   return (
-    <AppDialog open title={t("modelServices.manageKeyReference")} description={secretRef}
+    <AppDialog open title={t(owner ? "modelServices.manageKeyReference" : "modelServices.configureKeyReference")} description={secretRef}
       onOpenChange={open => { if (!open) close() }}
       onCloseAutoFocus={event => {
         if (trigger.isConnected) {
@@ -128,19 +133,24 @@ export function ReferencedModelKeyDialog({ target, token, sessionId, onBusyChang
         </AppDialogFooter>
       )}
     >
+      {error && <div className="mb-3"><ErrorState error={error} /></div>}
       <DataState state={snapshot.state} error={snapshot.error} onRetry={snapshot.reload}>
-        {!available ? <ErrorState error={t("modelServices.keyReferenceUnavailable")} onRetry={snapshot.reload} /> : (
+        {!available && !owner && active && secret?.status === "active" ? (
+          <p className="text-sm text-muted-foreground">{t("modelServices.keyReferenceReady")}</p>
+        ) : !available ? (
+          <ErrorState error={t(owner ? "modelServices.keyReferenceUnavailable" : "modelServices.keyAlreadyConfigured")}
+            onRetry={owner ? snapshot.reload : undefined} />
+        ) : (
           <form id={formId} onSubmit={event => void save(event)}>
             <fieldset disabled={saving || !ready} className="min-w-0 space-y-4">
-              <KeyReferences references={references} />
+              {references.length > 0 && <KeyReferences references={references} />}
               <FormField label={t("system.secrets.form.value")}>
                 <FormControl><Input type="password" autoComplete="new-password" required={!secret?.has_secret}
                   placeholder={secret?.has_secret ? t("modelServices.keepKey") : undefined}
                   value={key} onChange={event => setKey(event.target.value)} /></FormControl>
               </FormField>
-              <ToggleField label={t("modelServices.keyEnabled")} checked={activeDraft} disabled={saving || !ready}
-                onCheckedChange={setEnabled} />
-              {error && <ErrorState error={error} />}
+              {owner && <ToggleField label={t("modelServices.keyEnabled")} checked={activeDraft} disabled={saving || !ready}
+                onCheckedChange={setEnabled} />}
             </fieldset>
           </form>
         )}
@@ -149,18 +159,38 @@ export function ReferencedModelKeyDialog({ target, token, sessionId, onBusyChang
   )
 }
 
-function KeyReferences({ references }: { references: AdminLlmSecretReference[] }) {
-  const { t } = useTranslation()
+function keyContext(snapshot: Awaited<ReturnType<typeof listAdminLlmSecrets>> | null, target: ModelKeyTarget) {
+  const { owner, secretRef } = target
+  const references = snapshot?.references.filter(item => item.secret_ref === secretRef) ?? []
+  const secret = snapshot?.secrets.find(item => item.secret_ref === secretRef)
+  const available = !secretRef.startsWith("env:") && (owner
+    ? references.some(item => owner.kind === "service"
+      ? item.service_id === owner.id
+      : item.service_id === null && item.model_profile_id === owner.id)
+    : !secret?.has_secret)
+  return { available, references, secret }
+}
+
+function keyOwners(references: AdminLlmSecretReference[]) {
   const owners = new Map<string, string>()
   for (const item of references) {
     if (item.service_id) owners.set(`service:${item.service_id}`, item.service_name ?? item.service_id)
     else if (item.model_profile_id) owners.set(`model:${item.model_profile_id}`, item.model_name ?? item.model_profile_id)
   }
+  return [...owners].sort(([a], [b]) => a.localeCompare(b))
+}
+
+function keyImpact({ references, secret }: Pick<ReturnType<typeof keyContext>, "references" | "secret">) {
+  return JSON.stringify([keyOwners(references), secret?.has_secret, secret?.status, secret?.rotated_at, secret?.metadata_json])
+}
+
+function KeyReferences({ references }: { references: AdminLlmSecretReference[] }) {
+  const { t } = useTranslation()
   return (
     <div className="rounded-lg border p-3 text-sm">
       <p className="font-medium">{t("modelServices.keyReferenceImpact")}</p>
       <ul className="mt-1 space-y-1 text-muted-foreground">
-        {[...owners].map(([id, name]) => <li key={id} className="wrap-anywhere">{name}</li>)}
+        {keyOwners(references).map(([id, name]) => <li key={id} className="wrap-anywhere">{name}</li>)}
       </ul>
     </div>
   )

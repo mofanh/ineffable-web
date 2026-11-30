@@ -29,6 +29,7 @@ try {
         display_name: "Existing profile", upstream_model_name: "gpt-4o", upstream_base_url: "http://relay/v1",
         upstream_api_key_ref: "existing-key", context_window_tokens: 32000, default_max_tokens: 256, max_output_tokens: 8192,
         default_temperature: 0.7, default_top_p: 1, default_presence_penalty: 0, default_frequency_penalty: 0,
+        supports_vision: true,
       })
     }
     const user = { id: "user-1", email: "person@example.com", display_name: "Person", role: "user", status: "active", assigned_plan_id: scenario === "user-noop" ? null : "free", created_at: "2026-09-08T00:00:00Z" }
@@ -39,6 +40,7 @@ try {
       { ...assignments[0], id: "disabled", plan_id: "disabled", effective_from: "2026-09-04T00:00:00Z" },
     )
     const writes = []
+    let preparedKey
     let fail = scenario.includes("partial") || scenario === "plan-load-failure"
     let holdAccess = false
     let release
@@ -65,6 +67,14 @@ try {
       else if (path.endsWith("admin/models")) body = { profiles: models }
       else if (path.endsWith("admin/models/one")) body = { profile: models[0] }
       else if (path.endsWith("admin/model-services")) body = { services: [] }
+      else if (path.endsWith("admin/llm/secrets")) {
+        if (write) {
+          assert.equal(method, "PUT")
+          assert.equal(payload.secret_ref, "openai-prod")
+          preparedKey = { secret_ref: payload.secret_ref, status: "active", has_secret: true, metadata_json: {} }
+          body = { secret: preparedKey }
+        } else body = { secrets: preparedKey ? [preparedKey] : [], references: [] }
+      }
       else if (path.endsWith("capability-families")) body = { items: [] }
       else if (path.endsWith("plans/insights")) body = { insights: [] }
       else if (path.endsWith("/plans") && !path.includes("/users/")) {
@@ -114,7 +124,7 @@ try {
       await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/scripts/admin-editor-fixture.html?page=models`)
       await page.getByRole("button", { name: "Manual and image models", exact: true }).click()
       await page.getByRole("button", { name: "Add a model manually", exact: true }).click()
-      const dialog = page.getByRole("dialog")
+      const dialog = page.getByRole("dialog", { name: /^(Add|Edit) model$/ })
       const advanced = dialog.getByRole("button", { name: "Advanced settings" })
       const save = dialog.getByRole("button", { name: "Save model" })
       assert.equal(await advanced.getAttribute("aria-expanded"), "false")
@@ -122,7 +132,16 @@ try {
       await dialog.getByLabel("Base URL").fill("http://openai-relay:8080/v1")
       await dialog.getByLabel(/Secret reference/).fill("openai-prod")
       await save.click()
+      await dialog.getByRole("alert").filter({ hasText: "Configure and enable this referenced key" }).waitFor()
+      assert.equal(writes.length, 0, "a new named reference cannot be assigned before its credential is saved")
+      await dialog.getByRole("button", { name: "Configure referenced key", exact: true }).click()
+      const keyEditor = page.getByRole("dialog", { name: "Configure referenced key", exact: true })
+      await keyEditor.locator('input[type="password"]').fill("fixture-manual-model-key")
+      await keyEditor.getByRole("button", { name: "Save secret", exact: true }).click()
+      await keyEditor.waitFor({ state: "hidden" })
+      await save.click()
       await dialog.waitFor({ state: "hidden" })
+      assert.equal(writes[0].path, "/gateway/v1/admin/llm/secrets")
       const created = writes.find(write => write.method === "POST" && write.path.endsWith("/admin/models")).payload
       assert.equal(created.endpoint_kind, "openai_compatible")
       assert.equal(created.upstream_api_key_ref, "openai-prod")
@@ -138,7 +157,10 @@ try {
       await dialog.getByLabel("Temperature").fill("0.5")
       await save.click()
       await dialog.waitFor({ state: "hidden" })
-      assert.equal(writes.find(write => write.method === "PUT").payload.max_output_tokens, 256)
+      const legacyUpdate = writes.find(write => write.method === "PUT" && write.path.endsWith("/models/one"))
+      assert.equal(legacyUpdate.payload.max_output_tokens, 256)
+      assert.equal(legacyUpdate.payload.supports_vision, true)
+      assert.equal(legacyUpdate.payload.metadata_json.image_analysis, undefined, "vision alone does not require image analysis quota")
 
       await edit.click()
       await advanced.click()

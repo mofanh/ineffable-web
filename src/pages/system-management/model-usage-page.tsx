@@ -2,6 +2,7 @@ import * as React from "react"
 import { useTranslation } from "react-i18next"
 import { ActivityIcon, BarChart3Icon, TrendingUpIcon } from "lucide-react"
 import { AppSectionCard, DataTableBody, DataTableHeader, DataTableShell, EmptyState } from "@/components/app"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { buildModelUsageChart, UsageTimeseriesPanel, type ModelUsageMetric } from "@/features/admin-usage/usage-timeseries"
 import { useAuthSession } from "@/features/auth/app-session"
 import { modelChoiceLabel } from "@/features/models/api/model-services"
@@ -18,6 +19,7 @@ export function SystemModelUsagePage() {
   const { accessToken, currentSessionId, currentUser } = useAuthSession()
   const [range, setRange] = React.useState<AdminUsageRange>("30d")
   const [metric, setMetric] = React.useState<ModelUsageMetric>("credits")
+  const [month, setMonth] = React.useState<string | null>(null)
   const isAdmin = currentUser?.role === "admin"
   const load = React.useCallback(async () => {
     const [{ profiles }, { usage }] = await Promise.all([
@@ -46,13 +48,17 @@ export function SystemModelUsagePage() {
   const chart = React.useMemo(() => buildModelUsageChart(profiles ?? [], timeseries.data, metric), [profiles, timeseries.data, metric])
   const byId = new Map(profiles?.map(model => [model.id, modelChoiceLabel(model)]))
   const utcMonth = new Date().toISOString().slice(0, 7).replace("-", "")
-  const rows = (monthly.data?.usage ?? []).filter(row => row.period_yyyymm === utcMonth)
+  const usage = monthly.data?.usage ?? []
+  const months = [...new Set([utcMonth, ...usage.map(row => row.period_yyyymm)])].sort().reverse()
+  const reportMonth = month && months.includes(month) ? month : utcMonth
+  const currentRows = usage.filter(row => row.period_yyyymm === utcMonth)
+  const rows = usage.filter(row => row.period_yyyymm === reportMonth)
     .sort((a, b) => b.charged_credits - a.charged_credits || a.model_profile_id.localeCompare(b.model_profile_id))
   const format = new Intl.NumberFormat(getCurrentLocale(), { maximumFractionDigits: 2 })
   const metrics = [
-    { label: t("system.models.metrics.credits"), value: format.format(rows.reduce((sum, row) => sum + row.charged_credits, 0)),
+    { label: t("system.models.metrics.credits"), value: format.format(currentRows.reduce((sum, row) => sum + row.charged_credits, 0)),
       detail: t("system.models.metrics.creditsDetail"), icon: BarChart3Icon, tone: "blue" as const },
-    { label: t("system.models.metrics.requests"), value: format.format(rows.reduce((sum, row) => sum + row.request_count, 0)),
+    { label: t("system.models.metrics.requests"), value: format.format(currentRows.reduce((sum, row) => sum + row.request_count, 0)),
       detail: t("system.models.metrics.requestsDetail"), icon: ActivityIcon, tone: "green" as const },
   ]
 
@@ -73,7 +79,14 @@ export function SystemModelUsagePage() {
           error={timeseries.error} onRetry={timeseries.reload} empty={timeseries.data?.has_data === false}
           data={chart.data} series={chart.series} />
       </AppSectionCard>
-      <AppSectionCard title={t("modelServices.monthlyUsage")}>
+      <AppSectionCard title={t("modelServices.monthlyUsage")} actions={months.length > 1 && (
+        <Select value={reportMonth} onValueChange={setMonth}>
+          <SelectTrigger aria-label={t("modelServices.usageMonth")}><SelectValue /></SelectTrigger>
+          <SelectContent>
+            {months.map(period => <SelectItem key={period} value={period}>{period.slice(0, 4)}-{period.slice(4)}</SelectItem>)}
+          </SelectContent>
+        </Select>
+      )}>
         {rows.length ? (
           <DataTableShell tableClassName="min-w-0">
             <DataTableHeader>
@@ -95,7 +108,7 @@ export function SystemModelUsagePage() {
               ))}
             </DataTableBody>
           </DataTableShell>
-        ) : <EmptyState title={t("system.usageTimeseries.empty")} />}
+        ) : <EmptyState title={t("modelServices.emptyMonthlyUsage")} />}
       </AppSectionCard>
     </SystemPageShell>
   )

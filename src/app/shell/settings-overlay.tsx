@@ -33,6 +33,9 @@ export function SettingsOverlay({ open, section, onSectionChange, onClose, onClo
   const options = useRef<HTMLElement>(null)
   const isAdmin = currentUser?.role === "admin"
   const activeSection = section === "platform" && !isAdmin ? "personal" : section
+  const requestedModelId = activeSection === "platform" && pathname === "/settings"
+    ? new URLSearchParams(search).get("model")
+    : null
   useLayoutEffect(() => {
     if (open && options.current) options.current.scrollTop = 0
   }, [open, activeSection])
@@ -128,7 +131,7 @@ export function SettingsOverlay({ open, section, onSectionChange, onClose, onClo
                   {t(activeSection === "personal" ? "modelServices.personalHint" : "modelServices.platformHint")}
                 </p>
                 <Suspense fallback={<DataState state="loading">{null}</DataState>}>
-                  <ModelServiceManager scope={activeSection} onBusyChange={setProviderBusy} />
+                  <ModelServiceManager scope={activeSection} requestedModelId={requestedModelId} onBusyChange={setProviderBusy} />
                 </Suspense>
               </>
             )}
