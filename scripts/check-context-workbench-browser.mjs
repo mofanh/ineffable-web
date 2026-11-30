@@ -95,7 +95,17 @@ try {
   let earlierReads = 0
   const bodyReads = []
   let bodyMode = "ready"
-  let releaseBody
+  let observationAllowed = true
+  let bodyHold
+  function holdBody() {
+    let release
+    let started
+    const gate = new Promise(resolve => { release = resolve })
+    const received = new Promise(resolve => { started = resolve })
+    bodyMode = "held"
+    bodyHold = { gate, started }
+    return { received, release }
+  }
   const rule = { id: ruleObject, workspace_id: workspace, kind: "file", name: "default.md", path: "system/rules/default.md",
     mime_type: "text/markdown", current_version_id: newVersion }
   const latestRule = { id: newVersion, object_id: ruleObject, version_no: 2, size_bytes: 13, mime_type: rule.mime_type }
@@ -161,7 +171,9 @@ try {
     return route.fulfill({ json: { events, next_seq: events.at(-1)?.event.seq ?? Number(query.get("after_seq") ?? 0) } })
   })
   await page.route("**/gateway/v1/conversations/*/pending-inputs*", route => route.fulfill({ json: { pending_inputs: [] } }))
-  await page.route("**/gateway/v1/conversations/run-observations/access?*", route => route.fulfill({ json: { allowed: true } }))
+  await page.route("**/gateway/v1/conversations/run-observations/access?*", route => observationAllowed
+    ? route.fulfill({ json: { conversation_id: new URL(route.request().url()).searchParams.get("conversation_id"), allowed: true } })
+    : route.fulfill({ status: 403, json: { error: "observation_forbidden" } }))
   await page.route("**/gateway/v1/conversations/run-observations?*", async route => {
     const query = Object.fromEntries(new URL(route.request().url()).searchParams)
     assert.equal(route.request().headers().authorization, "Bearer fixture-token")
@@ -173,15 +185,24 @@ try {
     assert.equal(query.attempt, "0")
     const offset = Number(query.item_offset)
     bodyReads.push(offset)
-    if (bodyMode === "denied") return route.fulfill({ status: 403, json: { error: "observation_forbidden" } })
-    if (bodyMode === "held") await new Promise(resolve => { releaseBody = resolve })
+    const mode = bodyMode
+    if (mode === "denied") return route.fulfill({ status: 403, json: { error: "observation_forbidden" } })
+    if (mode === "held") {
+      const { gate, started } = bodyHold
+      started(route.request())
+      await gate
+    }
     const items = [
       { id: systemItem, body: actualBody, redacted: true, truncated: true, comparable: true },
       { id: "dynamic_tail:sha256:neighbor", body: adjacentBody, comparable: true },
       { id: ruleItem, body: "Workspace rule snapshot", comparable: true },
     ]
-    return route.fulfill({ json: { request_id: requestId, execution_epoch: 1, section: "input",
-      coverage: bodyMode === "expired" ? "expired" : "partial", items: items.slice(offset, offset + 2), next_item_offset: null } })
+    try {
+      await route.fulfill({ json: { request_id: requestId, execution_epoch: 1, section: "input",
+        coverage: mode === "expired" ? "expired" : "partial", items: items.slice(offset, offset + 2), next_item_offset: null } })
+    } catch (error) {
+      if (mode !== "held" || !route.request().failure()) throw error
+    }
   })
   await page.route("**/gateway/v1/plugins/agent-evolution?*", route => route.fulfill({ json: {
     conversation_id: new URL(route.request().url()).searchParams.get("conversation_id"),
@@ -321,10 +342,39 @@ try {
   await injected.getByText("No injection content is available.", { exact: true }).waitFor()
   assert.equal(await injected.getByText(adjacentBody, { exact: true }).count(), 0, "a mismatched observation cannot supply a source")
   await toolSource.click()
+  const forbidden = injectionBody.getByText("You don't have access to this injection content.", { exact: true })
+  await systemSource.click()
+  await injectionBody.getByText(actualBody, { exact: true }).waitFor()
+  bodyMode = "denied"
+  await toolSource.click()
+  await forbidden.nth(1).waitFor()
+  assert.equal(await forbidden.count(), 2, "denial clears every opened body in the conversation")
+  assert.equal(await page.getByText(actualBody, { exact: true }).count(), 0)
+  await systemSource.click()
+  await toolSource.click()
+
+  const closedBody = holdBody()
+  await systemSource.click()
+  const closedRequest = await closedBody.received
+  const closedFailure = page.waitForEvent("requestfailed", { predicate: request => request === closedRequest })
+  await systemSource.click()
+  await closedFailure
+  const readsBeforeReopen = bodyReads.length
   bodyMode = "denied"
   await systemSource.click()
-  await injected.getByText("You don't have access to this injection content.", { exact: true }).waitFor()
-  assert.equal(await injected.getByText(actualBody, { exact: true }).count(), 0, "revoking access cannot restore a cached body")
+  await forbidden.waitFor()
+  closedBody.release()
+  assert.equal(bodyReads.length, readsBeforeReopen + 1, "reopening authorizes a new request")
+  assert.equal(await page.getByText(actualBody, { exact: true }).count(), 0, "a closed request cannot restore revoked text")
+  await systemSource.click()
+
+  bodyMode = "ready"
+  await systemSource.click()
+  await injectionBody.getByText(actualBody, { exact: true }).waitFor()
+  observationAllowed = false
+  await forbidden.waitFor({ timeout: 15_000 })
+  assert.equal(await page.getByText(actualBody, { exact: true }).count(), 0, "the visible body rechecks access without another click")
+  observationAllowed = true
   await systemSource.click()
   bodyMode = "expired"
   await systemSource.click()
@@ -387,15 +437,14 @@ try {
   await completedFold.click()
   assert.equal(await injected.count(), 1)
   await openInjection.click()
-  bodyMode = "held"
-  const pendingBody = page.waitForRequest(url => url.url().includes("item_offset=0"))
+  const previousBody = holdBody()
   await systemSource.click()
-  await pendingBody
-  const bodyResponse = page.waitForResponse(response => response.url().includes("item_offset=0"))
+  const previousRequest = await previousBody.received
+  const previousFailure = page.waitForEvent("requestfailed", { predicate: request => request === previousRequest })
   await page.getByRole("treeitem").filter({ hasText: independent.title }).click()
   await page.getByText("Independent context", { exact: true }).waitFor()
-  releaseBody()
-  await bodyResponse
+  await previousFailure
+  previousBody.release()
   assert.equal(await page.getByText(actualBody, { exact: true }).count(), 0, "a late body does not enter another conversation")
   assert.equal(await summary.isVisible(), false, "the preview belongs to its source conversation")
   assert.equal(await compacted.isVisible(), false)

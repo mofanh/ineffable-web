@@ -1,17 +1,18 @@
-import { useCallback, useId, useState } from "react"
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ContextType } from "react"
 import { useTranslation } from "react-i18next"
 import { ArrowDownToLineIcon, ArrowUpRightIcon, ChevronDownIcon } from "lucide-react"
 import { OpenResource } from "@/app/dsh/resource-actions"
 import { getRunObservationDetail } from "@/features/chat/api/chat-api"
 import { captureAuthSession } from "@/lib/api/auth-session-runtime"
+import { normalizeAppError } from "@/lib/app/api-errors"
 import { useApiResource } from "@/lib/app/use-api-resource"
 import { cn } from "@/lib/utils"
 import { isWorkspaceResourceId } from "@/lib/workspace-file-reference"
 import type { ContextRecord, ContextSource } from "../model/context-records"
+import { ContextInjectionAccess, isObservationAccessLost } from "./context-injection-access"
 import { RunObservationBody } from "./run-observation-body"
 
-function InjectionBody({ id, accessToken, conversationId, runId, epoch, requestId, itemId, index }: {
-  id: string
+type BodyLocation = {
   accessToken: string
   conversationId: string
   runId: string
@@ -19,34 +20,60 @@ function InjectionBody({ id, accessToken, conversationId, runId, epoch, requestI
   requestId: string
   itemId: string
   index: number
-}) {
+}
+
+type BodyAccess = NonNullable<ContextType<typeof ContextInjectionAccess>>
+
+function InjectionBodyContent({ accessToken, conversationId, runId, epoch, requestId, itemId, index, access }: BodyLocation & { access: BodyAccess }) {
   const { t } = useTranslation()
+  const inFlight = useRef<AbortController | null>(null)
   const load = useCallback(async () => {
     const ownsSession = captureAuthSession(accessToken)
-    const page = await getRunObservationDetail(accessToken, conversationId, runId, {
-      request_id: requestId, execution_epoch: epoch, section: "input", attempt: 0, item_offset: index,
-    })
-    const item = page.items?.[0]
-    return {
-      ownsSession,
-      expired: page.coverage === "expired",
-      item: page.request_id === requestId && page.execution_epoch === epoch && page.section === "input" &&
-        page.coverage === "partial" && item?.id === itemId && item.comparable === true && typeof item.body === "string" ? item : null,
+    const controller = new AbortController()
+    inFlight.current?.abort()
+    inFlight.current = controller
+    try {
+      const page = await getRunObservationDetail(accessToken, conversationId, runId, {
+        request_id: requestId, execution_epoch: epoch, section: "input", attempt: 0, item_offset: index,
+      }, controller.signal)
+      const item = page.items?.[0]
+      return {
+        ownsSession,
+        expired: page.coverage === "expired",
+        item: page.request_id === requestId && page.execution_epoch === epoch && page.section === "input" &&
+          page.coverage === "partial" && item?.id === itemId && item.comparable === true && typeof item.body === "string" ? item : null,
+      }
+    } catch (error) {
+      if (!controller.signal.aborted && ownsSession() && isObservationAccessLost(normalizeAppError(error).status)) access.revoke(access.revision)
+      throw error
+    } finally {
+      if (inFlight.current === controller) inFlight.current = null
     }
-  }, [accessToken, conversationId, runId, epoch, requestId, itemId, index])
+  }, [access, accessToken, conversationId, runId, epoch, requestId, itemId, index])
+  useLayoutEffect(() => () => { inFlight.current?.abort() }, [load])
   const { data, error, reload } = useApiResource({ load })
   const snapshot = data?.ownsSession() ? data : null
-  const denied = error?.status === 401 || error?.status === 403
+  const needsAccessCheck = !error && (!data || Boolean(snapshot?.item))
+  const registerBody = access.registerBody
+  useEffect(() => needsAccessCheck ? registerBody() : undefined, [needsAccessCheck, registerBody])
 
+  if (error) {
+    const denied = isObservationAccessLost(error.status)
+    return <p role="status">{t(denied ? "chat.contextRecords.bodyForbidden" : "chat.contextRecords.bodyUnavailable")}
+      {!denied && <button type="button" className="ms-2 rounded-sm underline hover:text-foreground" onClick={() => void reload()}>{t("common.retry")}</button>}
+    </p>
+  }
+  if (!snapshot) return <p role="status">{t("common.loading")}</p>
+  if (snapshot.item) return <RunObservationBody item={snapshot.item} />
+  return <p role="status">{t(snapshot.expired ? "chat.contextRecords.bodyExpired" : "chat.contextRecords.bodyNotRecorded")}</p>
+}
+
+function InjectionBody({ id, access, ...location }: BodyLocation & { id: string; access: BodyAccess }) {
+  const { t } = useTranslation()
+  const [openedWith] = useState(access.revision)
   return <div id={id} data-context-injection-body className="chat-context-source-body text-xs text-muted-foreground">
-    {error ? <p role="status">
-      {t(denied ? "chat.contextRecords.bodyForbidden" : "chat.contextRecords.bodyUnavailable")}
-      {!denied && <button type="button" className="ms-2 rounded-sm underline hover:text-foreground" onClick={() => void reload()}>
-        {t("common.retry")}
-      </button>}
-    </p> : !snapshot ? <p role="status">{t("common.loading")}</p>
-      : snapshot.item ? <RunObservationBody item={snapshot.item} />
-      : <p role="status">{t(snapshot.expired ? "chat.contextRecords.bodyExpired" : "chat.contextRecords.bodyNotRecorded")}</p>}
+    {openedWith === access.revision ? <InjectionBodyContent {...location} access={access} />
+      : <p role="status">{t("chat.contextRecords.bodyForbidden")}</p>}
   </div>
 }
 
@@ -57,6 +84,7 @@ export function ContextInjectionSourceRow({ record, source, index, accessToken }
   accessToken?: string | null
 }) {
   const { t } = useTranslation()
+  const access = useContext(ContextInjectionAccess)
   const [open, setOpen] = useState(false)
   const id = useId()
   const label = t(`chat.contextRecords.sources.${source.kind}`, { defaultValue: t("chat.contextRecords.sources.runtime_instruction") })
@@ -66,7 +94,8 @@ export function ContextInjectionSourceRow({ record, source, index, accessToken }
   const epoch = record.execution_epoch
   const requestId = record.data.model_request_id
   const itemId = source.observation_item_id
-  const inspectable = accessToken && isWorkspaceResourceId(runId) && typeof epoch === "number" &&
+  const inspectable = access && access.revision.conversationId === record.conversation_id && accessToken &&
+    isWorkspaceResourceId(runId) && typeof epoch === "number" &&
     Number.isSafeInteger(epoch) && epoch >= 0 && typeof requestId === "string" && requestId.length > 0 &&
     typeof itemId === "string" && itemId.length > 0
   const versionLink = file && [file.workspace_id, file.object_id, file.version_id].every(isWorkspaceResourceId) &&
@@ -98,7 +127,7 @@ export function ContextInjectionSourceRow({ record, source, index, accessToken }
       </>}
     </div>
     {inspectable && open && <InjectionBody key={JSON.stringify([record.id, runId, epoch, requestId, itemId, index])}
-      id={id} accessToken={accessToken} conversationId={record.conversation_id} runId={runId} epoch={epoch}
+      id={id} access={access} accessToken={accessToken} conversationId={record.conversation_id} runId={runId} epoch={epoch}
       requestId={requestId} itemId={itemId} index={index} />}
   </li>
 }

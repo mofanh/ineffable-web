@@ -2891,12 +2891,14 @@ export type RunObservationDetailQuery = {
   request_id: string; execution_epoch: number; section: string; attempt: number; item_offset: number
 }
 const observationDetailRequests = new Map<string, Promise<RunObservationDetail>>()
-export function getRunObservationDetail(accessToken: string, conversationId: string, runId: string, selection: RunObservationDetailQuery) {
+export function getRunObservationDetail(accessToken: string, conversationId: string, runId: string, selection: RunObservationDetailQuery, signal?: AbortSignal) {
   const query = new URLSearchParams({ conversation_id: conversationId, run_id: runId, ...Object.fromEntries(Object.entries(selection).map(([key,value]) => [key,String(value)])) })
+  const path = `/gateway/v1/conversations/run-observations?${query}`
+  if (signal) return requestApiJson<RunObservationDetail>(path, { accessToken, signal, cache: "no-store" })
   const key = JSON.stringify([accessToken,query.toString()])
   const existing = observationDetailRequests.get(key)
   if (existing) return existing
-  const promise = requestApiJson<RunObservationDetail>(`/gateway/v1/conversations/run-observations?${query}`,{accessToken})
+  const promise = requestApiJson<RunObservationDetail>(path, { accessToken, cache: "no-store" })
     .finally(() => { if (observationDetailRequests.get(key)===promise) observationDetailRequests.delete(key) })
   observationDetailRequests.set(key,promise)
   return promise
@@ -2907,7 +2909,7 @@ export function getRunObservationAccess(accessToken: string, conversationId: str
   const existing=observationAccessRequests.get(key)
   if (existing) return existing
   const query=new URLSearchParams({conversation_id:conversationId})
-  const promise=requestApiJson<{conversation_id: string; allowed: boolean}>(`/gateway/v1/conversations/run-observations/access?${query}`,{accessToken})
+  const promise=requestApiJson<{conversation_id: string; allowed: boolean}>(`/gateway/v1/conversations/run-observations/access?${query}`,{accessToken,cache:"no-store"})
     .finally(()=>{if(observationAccessRequests.get(key)===promise) observationAccessRequests.delete(key)})
   observationAccessRequests.set(key,promise)
   return promise

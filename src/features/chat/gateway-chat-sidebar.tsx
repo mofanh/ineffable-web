@@ -16,6 +16,7 @@ import { useImageAttachments } from "@/features/chat/model/use-image-attachments
 import { ImageAttachments } from "@/features/chat/components/image-attachments"
 import type { ImageReference } from "@/lib/api/images"
 import { useRunObservationAccess } from "@/features/chat/use-run-observation-access"
+import { ContextInjectionAccessProvider } from "@/features/chat/components/context-injection-access"
 import { ConversationPageLoader } from "@/features/chat/model/conversation-page-loader"
 import { useConversationStatistics } from "@/features/chat/model/use-conversation-statistics"
 import { useApiResource } from "@/lib/app/use-api-resource"
@@ -4467,7 +4468,8 @@ export function GatewayChatSidebar({
     }
   }
 
-  return (
+  return <ContextInjectionAccessProvider accessToken={accessToken} sessionId={currentSessionId}
+    conversationId={currentConversationId} visible={visible && (readingDialogue || trajectoryOpen)}>
     <div className="chat-conversation relative flex min-h-0 flex-1 flex-col">
       {navigationTarget ? createPortal(
         <ConversationNavigation
@@ -4693,5 +4695,5 @@ export function GatewayChatSidebar({
       </div>
 
     </div>
-  )
+  </ContextInjectionAccessProvider>
 }

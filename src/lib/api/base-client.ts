@@ -144,6 +144,7 @@ export async function requestApiJson<T>(
     body?: unknown
     expectedSessionId?: string
     signal?: AbortSignal
+    cache?: RequestCache
   },
 ) {
   const isCurrentSession = captureAuthSession(options?.accessToken, options?.expectedSessionId)
@@ -157,6 +158,7 @@ export async function requestApiJson<T>(
     workspaceId: options?.workspaceId,
     expectedSessionId: options?.expectedSessionId,
     signal: options?.signal,
+    cache: options?.cache,
     headers: options?.body ? { "Content-Type": "application/json" } : undefined,
     body: options?.body ? JSON.stringify(options.body) : undefined,
   })
