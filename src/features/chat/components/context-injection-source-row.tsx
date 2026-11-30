@@ -1,6 +1,7 @@
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ContextType } from "react"
 import { useTranslation } from "react-i18next"
-import { ArrowDownToLineIcon, ArrowUpRightIcon, ChevronDownIcon } from "lucide-react"
+import { ArrowUpRightIcon } from "lucide-react"
+import { IconContextInjectionOutlineRegular } from "@/app/dsh/document-primitives.js"
 import { OpenResource } from "@/app/dsh/resource-actions"
 import { getRunObservationDetail } from "@/features/chat/api/chat-api"
 import { captureAuthSession } from "@/lib/api/auth-session-runtime"
@@ -9,6 +10,7 @@ import { useApiResource } from "@/lib/app/use-api-resource"
 import { cn } from "@/lib/utils"
 import { isWorkspaceResourceId } from "@/lib/workspace-file-reference"
 import type { ContextRecord, ContextSource } from "../model/context-records"
+import { ChatProcessRowIcon } from "./chat-process-row-icon"
 import { ContextInjectionAccess, isObservationAccessLost } from "./context-injection-access"
 import { RunObservationBody } from "./run-observation-body"
 
@@ -119,16 +121,15 @@ export function ContextInjectionSourceRow({ record, source, index, accessToken }
       {inspectable ? <>
         <button type="button" className="chat-process-disclosure chat-context-source-trigger rounded-sm"
           aria-label={`${title} · ${label}`} aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => setOpen(value => !value)}>
-          <span className="chat-process-row-icon" aria-hidden="true">
-            <ArrowDownToLineIcon className="chat-process-row-symbol" />
-            <ChevronDownIcon className="chat-process-row-chevron" />
-          </span>
+          <ChatProcessRowIcon>
+            <IconContextInjectionOutlineRegular size={14} />
+          </ChatProcessRowIcon>
           <span className="shrink-0">{title}</span>
           <span className="chat-process-meta"><span className="chat-process-ellipsis" title={label}>{label}</span></span>
         </button>
         {versionLink && <span className="ms-1.5 inline-flex shrink-0">{versionLink}</span>}
       </> : <>
-        <ArrowDownToLineIcon size={14} aria-hidden="true" className="me-1.5 shrink-0" />
+        <IconContextInjectionOutlineRegular size={14} className="me-1.5 shrink-0" />
         <span className="shrink-0">{title}</span>
         <span className="chat-process-meta">{versionLink || <span className="chat-process-ellipsis">{label}</span>}</span>
       </>}

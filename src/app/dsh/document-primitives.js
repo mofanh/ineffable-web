@@ -28,7 +28,7 @@ export { isBehindModal, useModalLayer } from "@deepseek-ai/dsh-client-ui-primiti
 export { isDarwinDesktop } from "@deepseek-ai/dsh-client-ui-primitives/src/darwin-desktop.ts"
 export {
   IconApiOutlineRegular, IconAppsAddOutlineRegular, IconBranchOutlineRegular, IconCheckOutlineRegular, IconChevronRightOutlineRegular,
-  IconCodeOutlineRegular, IconCopyOutlineRegular, IconNewChatOutlineMedium, IconNewChatOutlineRegular,
+  IconCodeOutlineRegular, IconContextInjectionOutlineRegular, IconCopyOutlineRegular, IconNewChatOutlineMedium, IconNewChatOutlineRegular,
   IconPinFillRegular, IconSearchOutlineRegular, IconSettingsOutlineRegular, IconSparkleRegular,
   IconUserOutlineRegular, IconWrapLinesOutlineRegular,
 } from "@deepseek-ai/dsh-client-ui-primitives/src/icons/index.tsx"

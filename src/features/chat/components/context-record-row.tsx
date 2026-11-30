@@ -1,6 +1,7 @@
 import { useState } from "react"
 import { useTranslation } from "react-i18next"
-import { ArrowDownToLineIcon, ChevronDownIcon, ChevronRightIcon, ListCollapseIcon } from "lucide-react"
+import { ChevronDownIcon, ChevronRightIcon, ListCollapseIcon } from "lucide-react"
+import { IconContextInjectionOutlineRegular } from "@/app/dsh/document-primitives.js"
 import { OpenResource } from "@/app/dsh/resource-actions"
 import type { ContextRecord } from "../model/context-records"
 import { ContextInjectionSourceRow } from "./context-injection-source-row"
@@ -28,7 +29,7 @@ function ContextInjectionRow({ record, accessToken }: { record: ContextRecord; a
   const recorded = Array.isArray(data.sources) ? data.sources : []
   const sources = recorded.slice(0, 32)
   const omitted = Math.max(recorded.length, data.source_count ?? 0) - sources.length
-  const title = <><ArrowDownToLineIcon size={14} aria-hidden="true" className="me-1.5 shrink-0" />{t("chat.contextRecords.injected")}</>
+  const title = <><IconContextInjectionOutlineRegular size={14} className="me-1.5 shrink-0" />{t("chat.contextRecords.injected")}</>
   if (!sources.length && !omitted) return <div data-context-record={record.id} className="chat-context-source">{title}</div>
 
   return <details data-context-record={record.id} className="group/context" onToggle={event => setOpen(event.currentTarget.open)}>
