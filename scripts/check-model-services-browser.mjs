@@ -46,6 +46,10 @@ try {
   let releaseStalePlanRead
   let signalStalePlanRead
   const stalePlanReadStarted = new Promise(resolve => { signalStalePlanRead = resolve })
+  let holdNextGrantResponse = false
+  let releaseGrantResponse
+  let signalGrantWritten
+  const grantWritten = new Promise(resolve => { signalGrantWritten = resolve })
   let conflictOnce = true
   let finishPersonalCreate
   const personalCreateGate = new Promise(resolve => { finishPersonalCreate = resolve })
@@ -139,6 +143,13 @@ try {
         const access = route.request().postDataJSON()
         accessWrites.push(access)
         platformAccess = [access]
+        if (holdNextGrantResponse) {
+          holdNextGrantResponse = false
+          await new Promise(resolve => {
+            releaseGrantResponse = resolve
+            signalGrantWritten()
+          })
+        }
         body = { access }
       } else body = { access: platformAccess }
     }
@@ -287,7 +298,7 @@ try {
   }
 
   await page.setViewportSize({ width: 1440, height: 900 })
-  async function changePlatformAccess(choice) {
+  async function choosePlatformAccess(choice) {
     await openSettings(page, "Fixture owner")
     await overlay.getByRole("button", { name: "Models", exact: true }).click()
     await overlay.getByRole("button", { name: "Platform", exact: true }).click()
@@ -297,15 +308,36 @@ try {
     const grant = page.getByRole("dialog", { name: "Plan access", exact: true })
     await grant.getByRole("combobox", { name: "Free", exact: true }).click()
     await page.getByRole("option", { name: choice, exact: true }).click()
+    return grant
+  }
+
+  async function changePlatformAccess(choice) {
+    const grant = await choosePlatformAccess(choice)
     await grant.getByRole("button", { name: "Save", exact: true }).click()
     await grant.waitFor({ state: "hidden" })
     await overlay.getByRole("button", { name: "Close", exact: true }).click()
   }
 
+  await page.goto(origin + "/chat")
+  await openSettings(page, "Fixture owner")
   holdNextPlanRead = true
-  await page.goto(origin + "/system/plans")
+  await overlay.getByRole("link", { name: "Plan management", exact: true }).click()
+  await page.waitForURL(origin + "/system/plans")
   await stalePlanReadStarted
-  await changePlatformAccess("Show in model catalog")
+  const detachedGrant = await choosePlatformAccess("Show in model catalog")
+  holdNextGrantResponse = true
+  await detachedGrant.getByRole("button", { name: "Save", exact: true }).click()
+  await grantWritten
+  await page.evaluate(() => history.back())
+  await page.waitForURL(url => url.pathname.startsWith("/chat"))
+  await detachedGrant.waitFor({ state: "hidden" })
+  const patchResponse = page.waitForResponse(response =>
+    response.url().endsWith("/admin/plan-model-access") && response.request().method() === "PATCH")
+  releaseGrantResponse()
+  await (await patchResponse).finished()
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  await page.evaluate(() => history.forward())
+  await page.waitForURL(origin + "/system/plans")
   const freeRow = page.getByRole("row").filter({ hasText: "Free" }).first()
   await freeRow.getByRole("button", { name: "Edit", exact: true }).click()
   const planEditor = page.getByRole("dialog", { name: "Edit plan", exact: true })

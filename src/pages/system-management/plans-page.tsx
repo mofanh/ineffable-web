@@ -1,8 +1,8 @@
 import { FormControl } from "@/components/app/form"
 import * as React from "react";
-import { invalidatePlanAccessReads, readPlanAccess, isWriteOutcomeUnknown } from "@/features/admin-management/editor-requests";
+import { readPlanAccess, isWriteOutcomeUnknown } from "@/features/admin-management/editor-requests";
 import { useEditorGuard } from "@/features/admin-management/use-editor-guard";
-import { invalidateModelCatalog } from "@/features/models/api/invalidate-model-catalog";
+import { invalidateModelCatalog, invalidatePlanModelAccess } from "@/features/models/api/invalidate-model-catalog";
 import { ModelAvailabilitySelect, modelAvailability, modelAvailabilityFlags } from "@/features/models/model-availability";
 import { useTranslation } from "react-i18next";
 import {
@@ -355,7 +355,9 @@ export function SystemPlanManagementPage() {
 
   async function savePlan(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!accessToken || !editingPlan || !accessDraft || saveBlocked || !editor.startSave()) return;
+    if (!accessToken || !editingPlan || !accessDraft || saveBlocked) return;
+    const ownsSession = captureAuthSession(accessToken, currentSessionId ?? undefined);
+    if (!ownsSession() || !editor.startSave()) return;
     const isCurrent = editor.capture();
     const payload = editingPlan;
     let planId = editingPlanId;
@@ -371,17 +373,21 @@ export function SystemPlanManagementPage() {
         const result = planId
           ? await updateAdminPlan(accessToken, planId, payload, currentSessionId ?? undefined)
           : await createAdminPlan(accessToken, payload, currentSessionId ?? undefined);
-        if (!isCurrent()) return;
+        if (!ownsSession()) return;
+        invalidateApiResourceCache(["system-users", currentSessionId]);
+        invalidateApiResourceCache(["model-service-plans", currentSessionId]);
+        invalidateApiResourceCache(["platform-model-settings", currentSessionId]);
+        invalidateModelCatalog(currentSessionId, accessToken);
+        if (!isCurrent()) {
+          invalidateApiResourceCache(["system-plans", currentSessionId]);
+          return;
+        }
         creating = false;
         planId = result.plan.id;
         setEditingPlanId(planId);
         planBaseline.current = JSON.stringify(payload);
         saved.push(pendingSection);
         planResource.setData(current => ({ models: current?.models ?? [], plans: [result.plan, ...(current?.plans ?? []).filter(item => item.id !== result.plan.id)], insights: current?.insights ?? [] }));
-        invalidateApiResourceCache(["system-users", currentSessionId]);
-        invalidateApiResourceCache(["model-service-plans", currentSessionId]);
-        invalidateApiResourceCache(["platform-model-settings", currentSessionId]);
-        invalidateModelCatalog(currentSessionId, accessToken);
       }
       for (const draft of accessDraft) {
         const next = { ...draft, plan_id: planId! };
@@ -389,15 +395,17 @@ export function SystemPlanManagementPage() {
         if (modelAvailability(previous) === modelAvailability(next)) continue;
         pendingSection = `${t("system.plans.editor.modelAccess")} · ${models.find(model => model.id === next.model_profile_id)?.display_name ?? next.model_profile_id}`;
         const result = await setAdminPlanModelAvailability(accessToken, next, currentSessionId ?? undefined);
-        if (!isCurrent()) return;
-        invalidatePlanAccessReads(currentSessionId, result.access.plan_id);
+        if (!ownsSession()) return;
+        invalidatePlanModelAccess(currentSessionId, accessToken, result.access.plan_id);
+        if (!isCurrent()) {
+          invalidateApiResourceCache(["system-plans", currentSessionId]);
+          return;
+        }
         accessReadGeneration.current += 1;
         const normalized = normalizeAccess(result.access);
         accessBaseline.current = [...accessBaseline.current.filter(row => row.model_profile_id !== normalized.model_profile_id), normalized];
         setAccessDraft(current => current?.map(row => row.model_profile_id === normalized.model_profile_id ? normalized : row) ?? null);
         setAccessRowsByPlanId(current => ({ ...current, [planId!]: [...(current[planId!] ?? []).filter(row => row.model_profile_id !== normalized.model_profile_id), normalized] }));
-        invalidateApiResourceCache(["platform-model-settings", currentSessionId]);
-        invalidateModelCatalog(currentSessionId, accessToken);
         saved.push(pendingSection);
       }
       setSelectedPlanId(planId!);

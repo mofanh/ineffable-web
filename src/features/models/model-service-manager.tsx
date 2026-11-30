@@ -306,9 +306,6 @@ function Manager({ scope, token, sessionId, onBusyChange, onNavigate }: {
       access: [...(current?.access ?? []).filter(row =>
         row.plan_id !== access.plan_id || row.model_profile_id !== access.model_profile_id), access],
     }));
-    invalidatePlanAccessReads(sessionId, access.plan_id);
-    invalidateApiResourceCache(["system-plans", sessionId]);
-    invalidateModelCatalog(sessionId, token);
   }
 
   const editor = draft && (

@@ -9,7 +9,10 @@ import {
   type AdminPlan,
   type AdminPlanModelAccess,
 } from "@/lib/api/api-client"
+import { captureAuthSession } from "@/lib/api/auth-session-runtime"
 import { normalizeAppError } from "@/lib/app/api-errors"
+import { invalidateApiResourceCache } from "@/lib/app/use-api-resource"
+import { invalidatePlanModelAccess } from "./api/invalidate-model-catalog"
 import { ModelAvailabilitySelect, modelAvailability, modelAvailabilityFlags, type ModelAvailability } from "./model-availability"
 
 export function PlatformModelAccessDialog({ profile, plans, access, token, sessionId, trigger, onApplied, onBusyChange, onClose }: {
@@ -28,6 +31,11 @@ export function PlatformModelAccessDialog({ profile, plans, access, token, sessi
   const [draft, setDraft] = React.useState<Record<string, ModelAvailability>>({})
   const [saving, setSaving] = React.useState(false)
   const [error, setError] = React.useState("")
+  React.useLayoutEffect(() => {
+    if (!saving) return
+    onBusyChange(true)
+    return () => onBusyChange(false)
+  }, [saving, onBusyChange])
   const byPlan = new Map(access.filter(row => row.model_profile_id === profile.id).map(row => [row.plan_id, row]))
   const changes = plans.flatMap(plan => {
     const mode = draft[plan.id]
@@ -40,13 +48,13 @@ export function PlatformModelAccessDialog({ profile, plans, access, token, sessi
 
   async function save(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!changes.length || !editor.startSave()) return
+    const ownsSession = captureAuthSession(token, sessionId ?? undefined)
+    if (!changes.length || !ownsSession() || !editor.startSave()) return
     const isCurrent = editor.capture()
     const completed: string[] = []
     let currentPlan = ""
     setError("")
     setSaving(true)
-    onBusyChange(true)
     try {
       for (const { plan, mode } of changes) {
         currentPlan = plan.display_name
@@ -55,6 +63,9 @@ export function PlatformModelAccessDialog({ profile, plans, access, token, sessi
           model_profile_id: profile.id,
           ...modelAvailabilityFlags(mode),
         }, sessionId ?? undefined)
+        if (!ownsSession()) return
+        invalidatePlanModelAccess(sessionId, token, result.access.plan_id)
+        invalidateApiResourceCache(["system-plans", sessionId])
         if (!isCurrent()) return
         onApplied(result.access)
         completed.push(currentPlan)
@@ -74,7 +85,6 @@ export function PlatformModelAccessDialog({ profile, plans, access, token, sessi
         editor.finishSave()
         setSaving(false)
       }
-      onBusyChange(false)
     }
   }
 
