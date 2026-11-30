@@ -39,6 +39,8 @@ try {
     candidates: [{ id: "old-model", name: "Existing model" }], models: ["old-model"],
   }
   const scopes = { personal: null, platform: null }
+  let platformAccess = []
+  const accessWrites = []
   let conflictOnce = true
   let finishPersonalCreate
   const personalCreateGate = new Promise(resolve => { finishPersonalCreate = resolve })
@@ -53,7 +55,10 @@ try {
     service?.models.map(model => ({
       id: `${scope}-${model}`,
       display_name: candidates.find(candidate => candidate.id === model)?.name ?? model,
-      usable: true,
+      upstream_model_name: model,
+      upstream_base_url: service.base_url,
+      endpoint_kind: service.protocol,
+      usable: scope === "personal" || platformAccess.some(row => row.model_profile_id === `platform-${model}` && row.usable),
       service: { id: service.id, name: service.name, scope },
       enabled: true,
       usage_multiplier: scope === "personal" ? 0 : 1,
@@ -95,6 +100,7 @@ try {
           return route.fulfill({ status: 409, json: { error: "model service changed" } })
         }
         scopes[scope] = { ...service, revision: service.revision + 1, models: payload.models }
+        if (!personal) platformAccess = [{ plan_id: "free", model_profile_id: "platform-fixture-chat", visible: true, usable: true }]
       } else if (payload.action === "discover") {
         assert.equal(payload.revision, service.revision)
         assert.equal(payload.api_key, undefined)
@@ -119,8 +125,22 @@ try {
     else if (path.endsWith("conversations/preferences")) body = { timezone: "UTC", version: 0, defaults_json: {} }
     else if (path.endsWith("workspace-invitations/incoming")) body = { invitations: [] }
     else if (path.endsWith("models/profiles")) body = { profiles: profiles() }
-    else if (path.endsWith("admin/models")) body = { profiles: [] }
-    else if (path.endsWith("llm/secrets")) body = { secrets: [] }
+    else if (path.endsWith("admin/models")) body = { profiles: profiles().filter(profile => profile.service.scope === "platform") }
+    else if (path.endsWith("plan-model-access")) {
+      if (route.request().method() === "PATCH") {
+        const access = route.request().postDataJSON()
+        accessWrites.push(access)
+        platformAccess = [access]
+        body = { access }
+      } else body = { access: platformAccess }
+    }
+    else if (path.endsWith("llm/secrets")) body = {
+      secrets: [{ secret_ref: "secret://migrated", has_secret: true, status: "active", metadata_json: {} }],
+      references: [
+        { secret_ref: "secret://migrated", service_id: migrated.id, service_name: migrated.name, model_profile_id: "old", model_name: "Existing model", model_enabled: true },
+        { secret_ref: "env:FIXTURE_KEY", service_id: "unselected", service_name: "Standby provider", model_profile_id: null, model_name: null, model_enabled: false },
+      ],
+    }
     else if (path.endsWith("admin/plans")) body = { plans: [{ id: "free", display_name: "Free", enabled: true }] }
     else if (path.endsWith("/usage/timeseries")) body = { points: [], has_data: false }
     else if (path.endsWith("/usage/monthly")) body = { usage: [] }
@@ -144,8 +164,13 @@ try {
   for (const scope of ["personal", "platform"]) {
     const section = scope === "personal" ? personalSection : platformSection
     if (scope === "platform") {
+      await page.setViewportSize({ width: 1440, height: 900 })
+      await openSettings(page, "Fixture owner")
+      await overlay.getByRole("button", { name: "Models", exact: true }).click()
+      await overlay.getByRole("button", { name: "Platform", exact: true }).click()
+      await overlay.getByRole("link", { name: "Model usage and manual setup", exact: true }).click()
+      await page.waitForURL(origin + "/system/models")
       await page.setViewportSize({ width: 390, height: 844 })
-      await page.goto(origin + "/system/models")
       await configure.click()
       assert.equal(page.url(), origin + "/system/models")
       assert.equal(await overlay.getByRole("button", { name: "Platform", exact: true }).getAttribute("aria-pressed"), "true")
@@ -163,7 +188,7 @@ try {
     }
     await section.getByLabel("Base URL").fill("https://relay.example/v1")
     const key = section.getByLabel("API key", { exact: true })
-    const fetch = section.getByRole("button", { name: "Save and fetch models", exact: true })
+    const fetch = section.getByRole("button", { name: "Save connection and fetch models", exact: true })
     if (scope === "personal") {
       await key.fill("fixture-wrong")
       await fetch.click()
@@ -181,15 +206,16 @@ try {
       finishPersonalCreate()
     }
     await section.getByRole("checkbox", { name: /^Fixture Chat/ }).check()
+    await section.getByText("Connection saved", { exact: true }).waitFor()
     if (scope === "platform") {
       await section.getByRole("combobox", { name: "Grant plan access to selected models" }).click()
       await page.getByRole("option", { name: "Free", exact: true }).click()
     }
-    await section.getByRole("button", { name: "Use selected models (1)", exact: true }).click()
+    await section.getByRole("button", { name: "Enable 1 model", exact: true }).click()
     if (scope === "personal") {
       await section.getByRole("alert").filter({ hasText: "Review the latest settings" }).waitFor()
       await section.getByRole("checkbox", { name: /^Fixture Chat/ }).check()
-      await section.getByRole("button", { name: "Use selected models (1)", exact: true }).click()
+      await section.getByRole("button", { name: "Enable 1 model", exact: true }).click()
     }
     const provider = section.locator('[data-slot="model-provider"]').filter({ hasText: "relay.example" })
     await provider.getByRole("button", { name: "Edit relay.example", exact: true }).waitFor()
@@ -197,14 +223,47 @@ try {
     await provider.getByRole("img", { name: "API key configured", exact: true }).waitFor()
     assert.equal(await section.getByLabel("API key", { exact: true }).count(), 0)
     assert.ok(await section.evaluate(el => el.scrollWidth <= el.clientWidth + 1))
-    await overlay.getByRole("button", { name: "Close", exact: true }).click()
     if (scope === "personal") {
+      await overlay.getByRole("button", { name: "Close", exact: true }).click()
       assert.equal(page.url(), chatUrl)
       assert.equal(await page.evaluate(() => history.length), chatHistoryLength)
       assert.equal(await composer.inputValue(), "Keep this draft through model setup")
       await picker.click()
       await page.getByRole("option", { name: "Fixture Chat · Personal · relay.example" }).click()
       await picker.filter({ hasText: "Fixture Chat · Personal · relay.example" }).waitFor()
+    } else {
+      const planDialog = page.getByRole("dialog", { name: "Plan access", exact: true })
+      const planAccess = provider.getByRole("button", { name: "Plan access", exact: true })
+      await provider.getByText("Available to Free", { exact: true }).waitFor()
+      for (const [choice, label] of [
+        ["Show in model catalog", "Awaiting plan access"],
+        ["Available in conversation", "Available to Free"],
+      ]) {
+        await planAccess.click()
+        await planDialog.getByRole("combobox", { name: "Free", exact: true }).click()
+        await page.getByRole("option", { name: choice, exact: true }).click()
+        await planDialog.getByRole("button", { name: "Save", exact: true }).click()
+        await planDialog.waitFor({ state: "hidden" })
+        await provider.getByText(label, { exact: true }).waitFor()
+      }
+      await provider.getByRole("link", { name: "Parameters", exact: true }).click()
+      await page.waitForURL(url => url.pathname === "/system/models" && url.searchParams.get("model") === "platform-fixture-chat")
+      const parameters = page.getByRole("dialog", { name: "Edit model", exact: true })
+      await parameters.waitFor()
+      assert.equal(await parameters.getByLabel("Upstream model name").inputValue(), "fixture-chat")
+      assert.equal(await parameters.getByLabel("Base URL").isDisabled(), true)
+      await parameters.getByRole("button", { name: "Close", exact: true }).click()
+      await page.waitForURL(origin + "/system/models")
+      await configure.click()
+      await overlay.getByRole("link", { name: "Referenced keys", exact: true }).click()
+      await page.waitForURL(origin + "/system/secrets")
+      const keyRow = page.getByRole("row").filter({ hasText: "secret://migrated" })
+      await keyRow.getByRole("button", { name: "Expand secret details" }).click()
+      await page.getByText("Providers using this key", { exact: true }).waitFor()
+      await page.getByText("Existing model", { exact: true }).waitFor()
+      const environment = page.getByRole("row").filter({ hasText: "env:FIXTURE_KEY" })
+      await environment.getByText("Managed in the deployment environment").waitFor()
+      assert.equal(await environment.getByRole("button", { name: "Edit", exact: true }).count(), 0)
     }
   }
 
@@ -241,6 +300,10 @@ try {
     ["personal", "create"], ["personal", "create"], ["personal", "select"], ["personal", "select"],
     ["platform", "create"], ["platform", "select"],
     ["personal", "discover"], ["personal", "remove"],
+  ])
+  assert.deepEqual(accessWrites, [
+    { plan_id: "free", model_profile_id: "platform-fixture-chat", visible: true, usable: false },
+    { plan_id: "free", model_profile_id: "platform-fixture-chat", visible: true, usable: true },
   ])
   assert.deepEqual(errors, [])
   console.log("Provider settings, migrated catalog, personal and platform discovery, conflict recovery, live composer refresh and deletion passed")

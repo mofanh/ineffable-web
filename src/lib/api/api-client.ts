@@ -1527,6 +1527,15 @@ export type AdminLlmSecret = {
   rotated_at?: string | null
 }
 
+export type AdminLlmSecretReference = {
+  secret_ref: string
+  service_id: string | null
+  service_name: string | null
+  model_profile_id: string | null
+  model_name: string | null
+  model_enabled: boolean
+}
+
 export type AdminLlmSecretPayload = {
   secret_ref: string
   secret: string
@@ -1538,6 +1547,10 @@ export type AdminUser = AppUser & {
   created_at?: string
   updated_at?: string
   archived_at?: string | null
+}
+
+export type ListedAdminUser = AdminUser & {
+  assigned_plan_id: string | null
 }
 
 export type AdminUserPlanAssignment = {
@@ -1625,8 +1638,6 @@ export type AdminModelProfilePayload = Omit<
 
 export type AdminPlanPayload = Omit<AdminPlan, "id" | "archived_at">
 
-export type AdminPlanModelAccessPayload = AdminPlanModelAccess
-
 export function listAdminModelProfiles(accessToken: string) {
   return requestApiJson<{ profiles: AdminModelProfile[] }>(
     "/gateway/v1/admin/models",
@@ -1711,7 +1722,7 @@ export function listAdminPlanInsights(accessToken: string) {
 }
 
 export function listAdminLlmSecrets(accessToken: string) {
-  return requestApiJson<{ secrets: AdminLlmSecret[] }>(
+  return requestApiJson<{ secrets: AdminLlmSecret[]; references: AdminLlmSecretReference[] }>(
     "/gateway/v1/admin/llm/secrets",
     { accessToken },
   )
@@ -1759,12 +1770,13 @@ export function updateAdminPlan(
   )
 }
 
-export function deleteAdminPlan(accessToken: string, planId: string) {
+export function deleteAdminPlan(accessToken: string, planId: string, sessionId?: string) {
   return requestApiJson<{ plan: AdminPlan }>(
     `/gateway/v1/admin/plans/${encodeURIComponent(planId)}`,
     {
       method: "DELETE",
       accessToken,
+      expectedSessionId: sessionId,
     },
   )
 }
@@ -1780,18 +1792,25 @@ export function listAdminPlanModelAccess(
   )
 }
 
-export function upsertAdminPlanModelAccess(
+export function listAdminPlatformModelAccess(accessToken: string, sessionId?: string) {
+  return requestApiJson<{ access: AdminPlanModelAccess[] }>(
+    "/gateway/v1/admin/plan-model-access",
+    { accessToken, expectedSessionId: sessionId },
+  )
+}
+
+export function setAdminPlanModelAvailability(
   accessToken: string,
-  payload: AdminPlanModelAccessPayload,
+  { plan_id, model_profile_id, visible, usable }: Pick<AdminPlanModelAccess, "plan_id" | "model_profile_id" | "visible" | "usable">,
   sessionId?: string,
 ) {
   return requestApiJson<{ access: AdminPlanModelAccess }>(
     "/gateway/v1/admin/plan-model-access",
     {
-      method: "PUT",
+      method: "PATCH",
       accessToken,
       expectedSessionId: sessionId,
-      body: payload,
+      body: { plan_id, model_profile_id, visible, usable },
     },
   )
 }
@@ -1801,7 +1820,7 @@ export function listAdminUsers(accessToken: string, limit = 100, offset = 0) {
     limit: String(limit),
     offset: String(offset),
   })
-  return requestApiJson<{ users: AdminUser[] }>(
+  return requestApiJson<{ users: ListedAdminUser[] }>(
     `/gateway/v1/admin/users?${params.toString()}`,
     { accessToken },
   )

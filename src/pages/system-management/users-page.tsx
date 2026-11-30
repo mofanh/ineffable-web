@@ -2,6 +2,7 @@ import { FormControl } from "@/components/app/form"
 import * as React from "react";
 import { isWriteOutcomeUnknown } from "@/features/admin-management/editor-requests";
 import { useEditorGuard } from "@/features/admin-management/use-editor-guard";
+import { invalidateModelCatalog } from "@/features/models/api/invalidate-model-catalog";
 import { useTranslation } from "react-i18next";
 import {
   ChevronDownIcon,
@@ -14,13 +15,10 @@ import {
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import {
   AppDialog,
   AppDialogFooter,
-  AppDisclosureSection,
   AppExpandablePanel,
-  AppFieldGrid,
   AppListToolbar,
   AppSearchBar,
   AppSectionCard,
@@ -47,10 +45,11 @@ import {
   type AdminUserPlanAssignment,
   type AdminUsageRange,
   type AdminWorkspaceUsage,
+  type ListedAdminUser,
 } from "@/lib/api/api-client";
 import { normalizeAppError } from "@/lib/app/api-errors";
 import { notify } from "@/lib/app/notifications";
-import { useApiResource } from "@/lib/app/use-api-resource";
+import { invalidateApiResourceCache, useApiResource } from "@/lib/app/use-api-resource";
 import { i18n, normalizeLanguage } from "@/lib/i18n/i18n";
 import {
   buildUserUsageChart,
@@ -80,7 +79,8 @@ export function SystemUserManagementPage() {
   const [expandedUserIds, setExpandedUserIds] = React.useState<Set<string>>(
     () => new Set(),
   );
-  const [editingUser, setEditingUser] = React.useState<AdminUser | null>(null);
+  const [editingUser, setEditingUser] = React.useState<ListedAdminUser | null>(null);
+  const [editingField, setEditingField] = React.useState<"plan" | "role">("plan");
   const [editingRole, setEditingRole] = React.useState<"user" | "admin">(
     "user",
   );
@@ -91,6 +91,7 @@ export function SystemUserManagementPage() {
   const [saveBlocked, setSaveBlocked] = React.useState(false);
   const [editorError, setEditorError] = React.useState("");
   const userBaseline = React.useRef({ role: "user", planId: "" });
+  const editorTrigger = React.useRef<HTMLButtonElement | null>(null);
   const sessionRef = React.useRef(currentSessionId);
   sessionRef.current = currentSessionId;
   React.useEffect(() => {
@@ -100,6 +101,8 @@ export function SystemUserManagementPage() {
     setEditingUser(null);
     setDetailsReady(false);
     setEditorError("");
+    setUserDetailsByUserId({});
+    setExpandedUserIds(new Set());
     setState("idle");
   }, [currentSessionId, editor]);
   function closeEditor(open: boolean) {
@@ -119,7 +122,7 @@ export function SystemUserManagementPage() {
   const loadUsers = React.useCallback(async () => {
     if (!accessToken || !isAdmin) {
       return {
-        users: [] as AdminUser[],
+        users: [] as ListedAdminUser[],
         plans: [] as AdminPlan[],
         workspaceUsage: [] as AdminWorkspaceUsage[],
       };
@@ -149,6 +152,7 @@ export function SystemUserManagementPage() {
     () => userResource.data?.plans ?? [],
     [userResource.data?.plans],
   );
+  const planNames = new Map(plans.map(plan => [plan.id, plan.display_name]));
   const workspaceUsage = React.useMemo(
     () => userResource.data?.workspaceUsage ?? [],
     [userResource.data?.workspaceUsage],
@@ -157,44 +161,42 @@ export function SystemUserManagementPage() {
   const loadUserDetails = React.useCallback(
     (userId: string) => {
       if (!accessToken || !isAdmin || !userId) return Promise.resolve(null);
-      const requestKey = `${accessToken}:${userId}`;
-      const activeLoad = userDetailsPromisesRef.current.get(requestKey);
+      const requestKey = JSON.stringify([currentSessionId, userId]);
+      const pending = userDetailsPromisesRef.current;
+      const activeLoad = pending.get(requestKey);
       if (activeLoad) return activeLoad;
 
-      const promise = (async () => {
-        try {
-          const [planResult, usageResult] = await Promise.all([
-            listAdminUserPlanAssignments(accessToken, userId),
-            listAdminUserMonthlyUsage(accessToken, userId),
-          ]);
-          const details = {
-            assignments: planResult.assignments,
-            usage: usageResult.usage,
-          };
-          if (sessionRef.current !== currentSessionId) return null;
-          setUserDetailsByUserId((current) => ({
-            ...current,
-            [userId]: details,
-          }));
-          return details;
-        } catch (loadError) {
-          if (sessionRef.current !== currentSessionId) return null;
-          const appError = normalizeAppError(loadError, {
-            fallbackMessage: t("system.users.loadFailed"),
-          });
-          setError(appError.message);
-          notify.error({
-            title: t("system.users.detailLoadFailedTitle"),
-            description: appError.message,
-          });
-          return null;
-        }
-      })();
-      userDetailsPromisesRef.current.set(requestKey, promise);
-      void promise.then(
-        () => userDetailsPromisesRef.current.delete(requestKey),
-        () => userDetailsPromisesRef.current.delete(requestKey),
-      );
+      const promise: Promise<UserDetails | null> = Promise.all([
+        listAdminUserPlanAssignments(accessToken, userId),
+        listAdminUserMonthlyUsage(accessToken, userId),
+      ]).then(([planResult, usageResult]) => {
+        if (sessionRef.current !== currentSessionId || pending.get(requestKey) !== promise) return null;
+        const details = {
+          assignments: planResult.assignments,
+          usage: usageResult.usage,
+        };
+        setUserDetailsByUserId((current) => ({
+          ...current,
+          [userId]: details,
+        }));
+        return details;
+      }, (loadError) => {
+        if (sessionRef.current !== currentSessionId || pending.get(requestKey) !== promise) return null;
+        const appError = normalizeAppError(loadError, {
+          fallbackMessage: t("system.users.loadFailed"),
+        });
+        setError(appError.message);
+        notify.error({
+          title: t("system.users.detailLoadFailedTitle"),
+          description: appError.message,
+        });
+        return null;
+      });
+      pending.set(requestKey, promise);
+      const release = () => {
+        if (pending.get(requestKey) === promise) pending.delete(requestKey);
+      };
+      void promise.then(release, release);
       return promise;
     },
     [accessToken, currentSessionId, isAdmin, t],
@@ -245,22 +247,31 @@ export function SystemUserManagementPage() {
     ];
   }, [t, users, workspaceUsage]);
 
-  function openEditDialog(user: AdminUser) {
+  function openEditDialog(user: ListedAdminUser, field: "plan" | "role", trigger?: HTMLButtonElement) {
     editor.begin();
+    if (trigger) editorTrigger.current = trigger;
     setSaveBlocked(false);
     const isCurrent = editor.capture();
     setState("idle");
     setEditorError("");
-    setDetailsReady(false);
+    setDetailsReady(field === "role");
     setEditingUser(user);
+    setEditingField(field);
     setEditingRole(user.role === "admin" ? "admin" : "user");
-    setEditingUserPlanId("");
+    userBaseline.current = { role: user.role ?? "user", planId: "" };
     setDialogOpen(true);
-    void loadUserDetails(user.id).then(details => {
+    if (field === "role") return;
+    setEditingUserPlanId("");
+    void userResource.reload().then(snapshot => {
       if (!isCurrent()) return;
-      if (!details) { setEditorError(t("system.users.detailLoadFailedTitle")); return; }
-      const planId = getActiveUserPlanId(details.assignments, plans) ?? "";
-      userBaseline.current = { role: user.role ?? "user", planId };
+      const current = snapshot?.users.find(item => item.id === user.id);
+      if (!current || current.assigned_plan_id === undefined) {
+        setEditorError(t("system.users.detailLoadFailedTitle"));
+        return;
+      }
+      const planId = current.assigned_plan_id ?? "free";
+      setEditingUser(current);
+      userBaseline.current.planId = planId;
       setEditingUserPlanId(planId);
       setDetailsReady(true);
     });
@@ -274,41 +285,48 @@ export function SystemUserManagementPage() {
     }
   }
 
+  function refreshAfterAssignment(userId: string) {
+    userDetailsPromisesRef.current.delete(JSON.stringify([currentSessionId, userId]));
+    setUserDetailsByUserId(current => {
+      if (!current[userId]) return current;
+      const next = { ...current };
+      delete next[userId];
+      return next;
+    });
+    if (expandedUserIds.has(userId)) void loadUserDetails(userId);
+    if (userId === currentUser?.id && accessToken) invalidateModelCatalog(currentSessionId, accessToken);
+    invalidateApiResourceCache(["system-users", currentSessionId]);
+    return userResource.reload();
+  }
+
   async function saveUser(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!accessToken || !editingUser || !detailsReady || saveBlocked || !editor.startSave()) return;
+    const changed = editingField === "role"
+      ? editingRole !== userBaseline.current.role
+      : Boolean(editingUserPlanId && editingUserPlanId !== userBaseline.current.planId);
+    if (!accessToken || !editingUser || !changed || !detailsReady || saveBlocked || !editor.startSave()) return;
     const isCurrent = editor.capture();
     const user = editingUser;
-    const saved: string[] = [];
     let assigning = false;
-    let pendingSection = t("system.users.role");
     setState("saving");
     setEditorError("");
     try {
-      if (editingRole !== userBaseline.current.role) {
+      if (editingField === "role") {
         const result = await setAdminUserRole(accessToken, { user_id: user.id, role: editingRole }, currentSessionId ?? undefined);
         if (!isCurrent()) return;
-        userBaseline.current.role = result.user.role ?? "user";
-        saved.push(pendingSection);
-        userResource.setData(current => ({ users: (current?.users ?? []).map(item => item.id === user.id ? result.user : item), plans: current?.plans ?? [], workspaceUsage: current?.workspaceUsage ?? [] }));
-      }
-      if (editingUserPlanId && editingUserPlanId !== userBaseline.current.planId) {
-        pendingSection = t("system.users.assignPlan");
+        userResource.setData(current => ({
+          users: (current?.users ?? []).map(item => item.id === user.id ? { ...item, ...result.user } : item),
+          plans: current?.plans ?? [],
+          workspaceUsage: current?.workspaceUsage ?? [],
+        }));
+      } else {
         assigning = true;
-        const result = await assignAdminUserPlan(accessToken, { user_id: user.id, plan_id: editingUserPlanId }, currentSessionId ?? undefined);
+        await assignAdminUserPlan(accessToken, { user_id: user.id, plan_id: editingUserPlanId }, currentSessionId ?? undefined);
         if (!isCurrent()) return;
         assigning = false;
-        userBaseline.current.planId = result.assignment.plan_id;
-        saved.push(pendingSection);
-        setUserDetailsByUserId(current => {
-          const details = current[user.id] ?? { assignments: [], usage: [] };
-          return { ...current, [user.id]: { ...details, assignments: [result.assignment, ...details.assignments.filter(item => item.id !== result.assignment.id)] } };
-        });
+        await refreshAfterAssignment(user.id);
+        if (!isCurrent()) return;
       }
-      pendingSection = t("system.adminEditor.refreshDetails");
-      const refreshed = await listAdminUserPlanAssignments(accessToken, user.id);
-      if (!isCurrent()) return;
-      setUserDetailsByUserId(current => ({ ...current, [user.id]: { assignments: refreshed.assignments, usage: current[user.id]?.usage ?? [] } }));
       setMessage(t("system.users.savedMessage", { email: user.email }));
       notify.success({ title: t("system.users.saved"), description: user.email });
       editor.finishSave();
@@ -322,8 +340,7 @@ export function SystemUserManagementPage() {
         setEditorError(t("system.adminEditor.outcomeUnknown", { action: t("system.users.assignPlan") }));
         return;
       }
-      const reason = appError.message;
-      setEditorError(t("system.adminEditor.saveIncomplete", { saved: saved.join("、") || t("system.adminEditor.noneSaved"), pending: pendingSection, reason }));
+      setEditorError(appError.message);
     } finally {
       if (isCurrent()) { editor.finishSave(); setState("idle"); }
     }
@@ -394,6 +411,16 @@ export function SystemUserManagementPage() {
                   const rowUsage = userDetails?.usage ?? [];
                   const rowWorkspaceUsage =
                     workspaceUsageByOwnerId.get(user.id) ?? [];
+                  const planLabel = user.assigned_plan_id === null
+                    ? t("system.users.defaultPlan", { name: planNames.get("free") ?? "Free" })
+                    : planNames.get(user.assigned_plan_id) ?? user.assigned_plan_id ?? "—";
+                  const planButton = (
+                    <button type="button" className="max-w-full rounded-sm text-left text-sm wrap-anywhere underline decoration-muted-foreground/40 underline-offset-4 hover:decoration-current focus-visible:ring-2 focus-visible:ring-ring"
+                      aria-label={t("system.users.changePlan", { name: user.display_name || user.email })}
+                      onClick={event => openEditDialog(user, "plan", event.currentTarget)}>
+                      {planLabel}
+                    </button>
+                  );
 
                   return (
                     <React.Fragment key={user.id}>
@@ -428,6 +455,7 @@ export function SystemUserManagementPage() {
                               label={systemStatusLabel(user.status)}
                             />
                           </div>
+                          <div className="mt-1 @3xl/table:hidden">{planButton}</div>
                         </td>
                         <td className="hidden px-4 py-3 @xl/table:table-cell">
                           <StatusBadge
@@ -442,7 +470,7 @@ export function SystemUserManagementPage() {
                           />
                         </td>
                         <td className="hidden px-4 py-3 @3xl/table:table-cell">
-                          {userDetails ? rowAssignments.length : "-"}
+                          {planButton}
                         </td>
                         <td className="hidden px-4 py-3 @4xl/table:table-cell">
                           {userDetails ? rowUsage.length : "-"}
@@ -468,12 +496,12 @@ export function SystemUserManagementPage() {
                               type="button"
                               variant="outline"
                               size="sm"
-                              aria-label={t("system.users.edit")}
-                              onClick={() => openEditDialog(user)}
+                              aria-label={t("system.users.changeRole")}
+                              onClick={event => openEditDialog(user, "role", event.currentTarget)}
                             >
                               <Edit3Icon />
                               <span className="hidden sm:inline">
-                                {t("system.users.edit")}
+                                {t("system.users.changeRole")}
                               </span>
                             </Button>
                           </div>
@@ -489,7 +517,7 @@ export function SystemUserManagementPage() {
                                   usage={rowUsage}
                                   workspaceUsage={rowWorkspaceUsage}
                                   user={user}
-                                  plans={plans}
+                                  planLabel={planLabel}
                                 />
                               ) : (
                                 <EmptyState
@@ -520,8 +548,8 @@ export function SystemUserManagementPage() {
 
       <AppDialog
         open={dialogOpen}
-        title={t("system.users.editTitle")}
-        description={t("system.users.editDescription")}
+        title={t(editingField === "role" ? "system.users.changeRole" : "system.users.assignPlan")}
+        description={editingUser?.email}
         footer={
           editingUser ? (
             <AppDialogFooter>
@@ -536,7 +564,8 @@ export function SystemUserManagementPage() {
               <Button
                 type="submit"
                 form="admin-user-form"
-                disabled={state !== "idle" || !detailsReady || saveBlocked}
+                disabled={state !== "idle" || !detailsReady || saveBlocked ||
+                  (editingField === "role" ? editingRole === userBaseline.current.role : editingUserPlanId === userBaseline.current.planId)}
               >
                 <SaveIcon />
                 {t("system.users.save")}
@@ -545,22 +574,24 @@ export function SystemUserManagementPage() {
           ) : undefined
         }
         onOpenChange={closeEditor}
+        onCloseAutoFocus={event => {
+          if (editorTrigger.current?.isConnected) {
+            event.preventDefault();
+            editorTrigger.current.focus();
+          }
+        }}
       >
         {editorError ? <p role="alert" className="mb-4 text-sm text-destructive">{editorError}</p> : null}
-        {saveBlocked && editingUser ? <Button type="button" variant="outline" className="mb-4" onClick={() => { const userId = editingUser.id; closeEditor(false); void loadUserDetails(userId); void userResource.reload(); }}>{t("system.adminEditor.closeAndRefresh")}</Button> : null}
-        {editingUser && !detailsReady ? <EmptyState title={editorError ? t("system.users.detailLoadFailedTitle") : t("system.users.detailLoading")} action={editorError ? <Button type="button" onClick={() => openEditDialog(editingUser)}>{t("common.retry")}</Button> : undefined} /> : null}
-        {editingUser ? (
+        {saveBlocked && editingUser ? <Button type="button" variant="outline" className="mb-4" onClick={() => { closeEditor(false); void refreshAfterAssignment(editingUser.id); }}>{t("system.adminEditor.closeAndRefresh")}</Button> : null}
+        {editingUser && !detailsReady ? <EmptyState title={editorError ? t("system.users.detailLoadFailedTitle") : t("system.users.detailLoading")} action={editorError ? <Button type="button" onClick={() => openEditDialog(editingUser, editingField)}>{t("common.retry")}</Button> : undefined} /> : null}
+        {editingUser && detailsReady ? (
           <fieldset disabled={state === "saving" || !detailsReady || saveBlocked} className="min-w-0">
           <form
             id="admin-user-form"
             onSubmit={(event) => void saveUser(event)}
             className="space-y-4"
           >
-            <AppDisclosureSection title={t("system.users.roleAndPlan")}>
-              <AppFieldGrid columns={1}>
-                <FormField label={t("system.users.user")}>
-                  <FormControl><Input value={editingUser.email} readOnly /></FormControl>
-                </FormField>
+            {editingField === "role" ? (
                 <FormField label={t("system.users.role")} htmlFor="admin-user-role">
                   <FormControl><select
                     id="admin-user-role"
@@ -579,6 +610,7 @@ export function SystemUserManagementPage() {
                     <option value="admin">{t("system.users.admin")}</option>
                   </select></FormControl>
                 </FormField>
+            ) : (
                 <FormField label={t("system.users.assignPlan")} htmlFor="admin-user-plan">
                   <FormControl><select
                     id="admin-user-plan"
@@ -588,7 +620,6 @@ export function SystemUserManagementPage() {
                     }
                     className="h-9 rounded-md border bg-background px-2 text-sm"
                   >
-                    <option value="" disabled>{t("system.adminEditor.noAssignment")}</option>
                     {plans.filter(plan => (plan.enabled && !plan.archived_at) || plan.id === editingUserPlanId).map((plan) => (
                       <option key={plan.id} value={plan.id}>
                         {plan.display_name}
@@ -596,8 +627,7 @@ export function SystemUserManagementPage() {
                     ))}
                   </select></FormControl>
                 </FormField>
-              </AppFieldGrid>
-            </AppDisclosureSection>
+            )}
           </form>
           </fieldset>
         ) : null}
@@ -606,24 +636,14 @@ export function SystemUserManagementPage() {
   );
 }
 
-function getActiveUserPlanId(assignments: AdminUserPlanAssignment[], plans: AdminPlan[]) {
-  const now = Date.now();
-  const enabledPlans = new Set(plans.filter(plan => plan.enabled && !plan.archived_at).map(plan => plan.id));
-  // Gateway returns effective_from DESC, created_at DESC; retain that order.
-  return assignments
-    .find(assignment => assignment.status === "active" && enabledPlans.has(assignment.plan_id) &&
-      Date.parse(assignment.effective_from) <= now &&
-      (!assignment.effective_until || Date.parse(assignment.effective_until) > now))?.plan_id;
-}
-
 function UserDetail({
-  plans,
+  planLabel,
   assignments,
   usage,
   workspaceUsage,
   user,
 }: {
-  plans: AdminPlan[];
+  planLabel: string;
   assignments: AdminUserPlanAssignment[];
   usage: AdminUserMonthlyUsage[];
   workspaceUsage: AdminWorkspaceUsage[];
@@ -656,8 +676,8 @@ function UserDetail({
     [usageMetric, usageTimeseriesResource.data],
   );
   const riskItems = React.useMemo(
-    () => buildUserRiskItems(assignments, usage, workspaceUsage, plans),
-    [assignments, usage, workspaceUsage, plans],
+    () => buildUserRiskItems(planLabel, usage, workspaceUsage),
+    [planLabel, usage, workspaceUsage],
   );
 
   return (
@@ -799,12 +819,10 @@ function UserDetail({
 }
 
 function buildUserRiskItems(
-  assignments: AdminUserPlanAssignment[],
+  planLabel: string,
   usage: AdminUserMonthlyUsage[],
   workspaceUsage: AdminWorkspaceUsage[],
-  plans: AdminPlan[],
 ) {
-  const activePlanId = getActiveUserPlanId(assignments, plans);
   const maxWorkspaceRatio = workspaceUsage.reduce((max, item) => {
     if (item.storage_usage_ratio == null) return max;
     return Math.max(max, item.storage_usage_ratio);
@@ -819,12 +837,8 @@ function buildUserRiskItems(
 
   return [
     {
-      label: activePlanId
-        ? i18n.t("system.users.risk.planOk")
-        : i18n.t("system.users.risk.planMissing"),
-      detail: activePlanId
-        ? i18n.t("system.users.risk.activePlan", { plan: activePlanId })
-        : i18n.t("system.users.risk.noPlan"),
+      label: i18n.t("system.users.columns.plans"),
+      detail: planLabel,
     },
     {
       label:

@@ -3,6 +3,7 @@ import { FormControl } from "@/components/app/form"
 import { useEditorGuard } from "@/features/admin-management/use-editor-guard";
 import { ImageModelFields } from "./image-model-fields";
 import * as React from "react";
+import { useLocation, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import {
   ActivityIcon,
@@ -44,6 +45,7 @@ import {
   ToggleField,
 } from "@/components/app";
 import { useAuthSession } from "@/features/auth/app-session";
+import { invalidateModelCatalog } from "@/features/models/api/invalidate-model-catalog";
 import {
   createAdminModelProfile,
   deleteAdminModelProfile,
@@ -115,6 +117,10 @@ export function SystemModelManagementPage() {
   const { t } = useTranslation();
   const { openSettings } = useSettingsOverlay();
   const { accessToken, currentSessionId, currentUser } = useAuthSession();
+  const { key: locationKey } = useLocation();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requestedModelId = searchParams.get("model");
+  const openedRequest = React.useRef<string | null>(null);
   const [query, setQuery] = React.useState("");
   const [statusFilter, setStatusFilter] =
     React.useState<ModelStatusFilter>("active");
@@ -146,6 +152,15 @@ export function SystemModelManagementPage() {
     if (open || !editor.close()) return;
     setDialogOpen(false);
     setEditingModel(null);
+    if (requestedModelId) clearModelRequest();
+  }
+
+  function clearModelRequest() {
+    setSearchParams(current => {
+      const next = new URLSearchParams(current);
+      next.delete("model");
+      return next;
+    }, { replace: true });
   }
 
   const [state, setState] = React.useState<LoadState>("idle");
@@ -326,6 +341,19 @@ export function SystemModelManagementPage() {
     setDialogOpen(true);
   }
 
+  const openRequestedModel = React.useEffectEvent((id: string) => {
+    const profile = models.find(model => model.id === id && !model.archived_at);
+    if (profile) openEditDialog(profile);
+    else setError(t("modelServices.modelUnavailable"));
+  });
+  React.useEffect(() => {
+    if (!isAdmin || !requestedModelId || modelResource.state !== "success") return;
+    const request = JSON.stringify([currentSessionId, locationKey]);
+    if (openedRequest.current === request) return;
+    openedRequest.current = request;
+    openRequestedModel(requestedModelId);
+  }, [isAdmin, currentSessionId, locationKey, requestedModelId, modelResource.state]);
+
   async function saveModel(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!accessToken || !editingModel) return;
@@ -370,6 +398,8 @@ export function SystemModelManagementPage() {
       }));
       invalidateApiResourceCache(["system-plans", currentSessionId]);
       invalidateApiResourceCache(["system-secrets", currentSessionId]);
+      invalidateApiResourceCache(["platform-model-settings", currentSessionId]);
+      invalidateModelCatalog(currentSessionId, accessToken);
       setMessage(
         t("system.models.savedMessage", { name: result.profile.display_name }),
       );
@@ -378,6 +408,7 @@ export function SystemModelManagementPage() {
         description: result.profile.display_name,
       });
       setDialogOpen(false);
+      if (requestedModelId) clearModelRequest();
     } catch (saveError) {
       if (!isCurrent()) return;
       const appError = normalizeAppError(saveError, {
@@ -712,7 +743,6 @@ export function SystemModelManagementPage() {
                         </td>
                         <td className="px-3 py-3 sm:px-4">
                           <div className="flex justify-end gap-1 sm:gap-2">
-                            {model.service && <a href="#platform-model-services" className="self-center text-sm underline underline-offset-4">{model.service.name}</a>}
                             <Button
                               type="button"
                               variant="outline"

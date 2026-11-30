@@ -10,7 +10,7 @@ try {
   await server.listen()
   const { emptyPlan, emptyModel } = await server.ssrLoadModule("/src/pages/system-management/shared.tsx")
   browser = await chromium.launch({ executablePath, headless: true })
-  for (const scenario of ["model-options", "plan-cancel", "plan-save", "plan-partial", "plan-create-partial", "plan-load-failure", "plan-stale-load", "plan-session", "user-noop", "user-partial", "user-load-failure", "user-session", "user-unknown", "plan-create-unknown", "user-effective-plan"]) {
+  for (const scenario of ["model-options", "plan-cancel", "plan-save", "plan-partial", "plan-create-partial", "plan-load-failure", "plan-stale-load", "plan-session", "user-noop", "user-partial", "user-load-failure", "user-session", "user-unknown", "user-stale-detail", "plan-create-unknown", "user-effective-plan"]) {
     const isUsers = scenario.startsWith("user")
     const page = await browser.newPage({ viewport: { width: 1200, height: 900 } })
     const errors = []
@@ -30,7 +30,7 @@ try {
         default_temperature: 0.7, default_top_p: 1, default_presence_penalty: 0, default_frequency_penalty: 0,
       })
     }
-    const user = { id: "user-1", email: "person@example.com", display_name: "Person", role: "user", status: "active", created_at: "2026-09-08T00:00:00Z" }
+    const user = { id: "user-1", email: "person@example.com", display_name: "Person", role: "user", status: "active", assigned_plan_id: scenario === "user-noop" ? null : "free", created_at: "2026-09-08T00:00:00Z" }
     let assignments = [{ id: "assignment", plan_id: "free", user_id: user.id, status: "active", effective_from: "2026-09-01T00:00:00Z" }]
     if (scenario === "user-effective-plan") assignments.push(
       { ...assignments[0], id: "future", plan_id: "pro", effective_from: "2099-01-01T00:00:00Z" },
@@ -38,9 +38,11 @@ try {
       { ...assignments[0], id: "disabled", plan_id: "disabled", effective_from: "2026-09-04T00:00:00Z" },
     )
     const writes = []
-    let fail = scenario.includes("partial") || scenario.includes("load-failure")
+    let fail = scenario.includes("partial") || scenario === "plan-load-failure"
     let holdAccess = false
     let release
+    let startDetailRead
+    const staleDetailStarted = new Promise(resolve => { startDetailRead = resolve })
     const releases = []
     let accessRows = []
     const accessRequests = new Map()
@@ -73,13 +75,18 @@ try {
         if (scenario === "plan-load-failure" && fail) { status = 500; body = { error: "access read failed" } }
         else body = { access: scenario === "plan-stale-load" && path.includes("/free/") ? [{ plan_id: "free", model_profile_id: "one", visible: true, usable: true, input_multiplier: 1, output_multiplier: 1, reasoning_multiplier: 1, cached_input_multiplier: 0.25 }] : accessRows }
       } else if (path.endsWith("plan-model-access")) {
+        assert.equal(method, "PATCH")
+        assert.deepEqual(Object.keys(payload).sort(), ["model_profile_id", "plan_id", "usable", "visible"])
         if (scenario === "plan-session") await new Promise(resolve => { release = resolve })
         if (scenario.includes("partial") && fail && payload.model_profile_id === "two") { status = 500; body = { error: "permission failed" } }
         else { accessRows = [...accessRows.filter(row => row.model_profile_id !== payload.model_profile_id), payload]; body = { access: payload } }
       } else if (path.includes("admin/plans/") && write) {
         const id = path.split("/").at(-1); const plan = { ...payload, id, archived_at: null }
         plans = plans.map(p => p.id === id ? plan : p); body = { plan }
-      } else if (path.endsWith("admin/users")) body = { users: [user] }
+      } else if (path.endsWith("admin/users")) {
+        if (scenario === "user-load-failure" && fail) { status = 500; body = { error: "user details failed" } }
+        else body = { users: [user] }
+      }
       else if (path.endsWith("users/role")) {
         if (scenario === "user-session") await new Promise(resolve => { release = resolve })
         user.role = payload.role; body = { user } }
@@ -87,12 +94,16 @@ try {
         if (fail) { status = 400; body = { error: "assignment failed" } }
         else {
           assignments = [{ ...assignments[0], plan_id: payload.plan_id }]; body = { assignment: assignments[0] }
+          user.assigned_plan_id = payload.plan_id
           if (scenario === "user-unknown") { await route.abort("failed"); return }
         }
       } else if (path.endsWith("/plans") && path.includes("/users/")) {
-        if (scenario === "user-load-failure" && fail) { status = 500; body = { error: "user details failed" } }
-        else body = { assignments }
-      } else if (path.includes("/usage")) body = { usage: [], points: [], totals: {} }
+        body = { assignments }
+        if (scenario === "user-stale-detail" && user.assigned_plan_id === "free") {
+          await new Promise(resolve => { release = resolve; startDetailRead() })
+        }
+      }
+      else if (path.includes("/usage")) body = { usage: [], points: [], totals: {} }
       await route.fulfill({ status, json: body })
     })
     if (scenario === "model-options") {
@@ -152,21 +163,61 @@ try {
     if (scenario === "plan-cancel") {
       await row.getByRole("button", { name: "Expand" }).click()
       await page.getByText("Model one", { exact: true }).waitFor()
-      assert.equal(await page.getByRole("switch").count(), 0, "expanded details must be read-only")
+      assert.equal(await page.getByRole("combobox", { name: "Access for Model one", exact: true }).count(), 0, "expanded details must be read-only")
     }
     if (scenario === "plan-stale-load") holdAccess = true
-    if (scenario.startsWith("plan-create-")) await page.getByRole("button", { name: "Add plan", exact: true }).click()
-    else await row.getByRole("button", { name: "Edit", exact: true }).click()
     const dialog = page.getByRole("dialog")
     const save = dialog.getByRole("button", { name: isUsers ? "Save user" : "Save plan", exact: true })
-    const model = name => dialog.locator("div.flex.flex-wrap").filter({ has: page.getByText(`Model ${name}`, { exact: true }) })
+    const planAction = row.getByRole("button", { name: "Change plan for Person", exact: true })
+    if (scenario === "user-stale-detail") {
+      await row.getByRole("button", { name: "Expand user details", exact: true }).click()
+      await staleDetailStarted
+      await planAction.click()
+      await dialog.locator("#admin-user-plan").selectOption("pro")
+      await save.click()
+      await dialog.waitFor({ state: "hidden" })
+      const detail = row.locator("xpath=following-sibling::tr[1]")
+      await detail.getByText("pro", { exact: true }).waitFor()
+      const staleResponse = page.waitForResponse(response => response.url().endsWith("/users/user-1/plans"))
+      release()
+      await (await staleResponse).finished()
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+      assert.equal(await detail.getByText("free", { exact: true }).count(), 0)
+      assert.equal(await planAction.textContent(), "Pro")
+      assert.equal(writes.length, 1)
+      assert.deepEqual(errors, [])
+      console.log(`PASS admin editor: ${scenario}`)
+      await page.close()
+      continue
+    }
+    if (scenario === "user-noop") assert.equal(await planAction.textContent(), "Free (default)")
+    if (scenario === "user-load-failure") fail = true
+    if (scenario === "user-partial" || scenario === "user-session") {
+      await row.getByRole("button", { name: "Change role", exact: true }).click()
+      assert.equal(await dialog.locator("#admin-user-plan").count(), 0)
+      await dialog.locator("#admin-user-role").selectOption("admin")
+      if (scenario === "user-partial") {
+        await save.click()
+        await dialog.waitFor({ state: "hidden" })
+        assert.equal(writes.filter(w => w.path.endsWith("user-plan-assignments")).length, 0)
+        await planAction.click()
+      }
+    } else if (isUsers) await planAction.click()
+    else if (scenario.startsWith("plan-create-")) await page.getByRole("button", { name: "Add plan", exact: true }).click()
+    else await row.getByRole("button", { name: "Edit", exact: true }).click()
+    const model = name => dialog.getByRole("combobox", { name: `Access for Model ${name}`, exact: true })
+    const setModelAvailable = async name => {
+      await model(name).click()
+      await page.getByRole("option", { name: "Available in conversation", exact: true }).click()
+    }
     if (scenario.includes("load-failure")) {
       await dialog.getByRole("alert").waitFor()
       assert.equal(await save.isDisabled(), true)
       assert.equal(writes.length, 0)
       fail = false
       await dialog.getByRole("button", { name: "Retry", exact: true }).click()
-      await page.waitForFunction(() => !document.querySelector('[data-slot="app-dialog-footer"] button[type="submit"]').disabled)
+      if (isUsers) await dialog.locator("#admin-user-plan").waitFor()
+      else await page.waitForFunction(() => !document.querySelector('[data-slot="app-dialog-footer"] button[type="submit"]').disabled)
       await dialog.getByRole("button", { name: "Cancel", exact: true }).click()
     } else if (scenario === "plan-stale-load") {
       await dialog.getByRole("button", { name: "Cancel", exact: true }).click()
@@ -178,11 +229,10 @@ try {
       for (const resolve of releases) resolve()
       await response
       await page.waitForTimeout(100)
-      assert.equal(await model("one").getByRole("switch", { name: "Visible", exact: true }).isChecked(), false)
+      assert.equal(await model("one").textContent(), "Private")
       assert.equal(await dialog.getByLabel("Display name", { exact: true }).inputValue(), "Pro")
       assert.equal(writes.length, 0)
     } else if (scenario === "user-unknown" || scenario === "plan-create-unknown") {
-      await page.waitForFunction(() => !document.querySelector('[data-slot="app-dialog-footer"] button[type="submit"]').disabled)
       if (isUsers) await dialog.locator("#admin-user-plan").selectOption("pro")
       else await dialog.getByLabel("Internal name", { exact: true }).fill("custom")
       await save.click()
@@ -193,19 +243,22 @@ try {
       await dialog.waitFor({ state: "hidden" })
       await page.waitForTimeout(100)
       if (isUsers) {
-        await row.getByRole("button", { name: "Edit", exact: true }).click()
-        await page.waitForFunction(() => !document.querySelector('[data-slot="app-dialog-footer"] button[type="submit"]').disabled)
+        await planAction.click()
+        await dialog.locator("#admin-user-plan").waitFor()
         assert.equal(await dialog.locator("#admin-user-plan").inputValue(), "pro")
-        await save.click()
+        assert.equal(await save.isDisabled(), true)
+        await dialog.getByRole("button", { name: "Cancel", exact: true }).click()
         await dialog.waitFor({ state: "hidden" })
       } else await page.getByRole("row").filter({ hasText: "custom" }).first().waitFor()
       assert.equal(writes.length, 1, "review must read committed state, never automatically resubmit")
     } else if (isUsers) {
-      await page.waitForFunction(() => !document.querySelector('[data-slot="app-dialog-footer"] button[type="submit"]').disabled)
-      if (scenario === "user-effective-plan") assert.equal(await dialog.locator("#admin-user-plan").inputValue(), "free")
-      if (scenario === "user-partial" || scenario === "user-session") {
-        await dialog.locator("#admin-user-role").selectOption("admin")
-        await dialog.locator("#admin-user-plan").selectOption("pro")
+      if (scenario === "user-noop" || scenario === "user-effective-plan") {
+        await dialog.locator("#admin-user-plan").waitFor()
+        assert.equal(await dialog.locator("#admin-user-plan").inputValue(), "free")
+        assert.equal(await save.isDisabled(), true)
+        await dialog.getByRole("button", { name: "Cancel", exact: true }).click()
+      } else {
+        if (scenario === "user-partial") await dialog.locator("#admin-user-plan").selectOption("pro")
         await save.click()
         if (scenario === "user-session") {
           while (!release) await new Promise(resolve => setTimeout(resolve, 10))
@@ -231,8 +284,8 @@ try {
         await dialog.getByRole("alert").filter({ hasText: "assignment failed" }).waitFor()
         assert.equal(writes.filter(w => w.path.endsWith("users/role")).length, 1)
         fail = false
+        await save.click()
       }
-      await save.click()
       await dialog.waitFor({ state: "hidden" })
       assert.equal(writes.filter(w => w.path.endsWith("users/role")).length, ["user-noop", "user-effective-plan"].includes(scenario) ? 0 : 1)
       assert.equal(writes.filter(w => w.path.endsWith("user-plan-assignments")).length, ["user-noop", "user-effective-plan"].includes(scenario) ? 0 : 2)
@@ -240,16 +293,16 @@ try {
       await dialog.getByText("Model one", { exact: true }).waitFor()
       if (scenario === "plan-create-partial") await dialog.getByLabel("Internal name", { exact: true }).fill("custom")
       if (process.env.ADMIN_EDITOR_SCREENSHOT && scenario === "plan-save") await page.screenshot({ path: process.env.ADMIN_EDITOR_SCREENSHOT })
-      await model("one").getByRole("switch", { name: "Visible", exact: true }).click()
-      assert.equal(writes.length, 0, "switches must only change draft")
+      await setModelAvailable("one")
+      assert.equal(writes.length, 0, "permission changes remain in the draft")
       if (scenario === "plan-cancel") {
         await dialog.getByRole("button", { name: "Cancel", exact: true }).click()
         await row.getByRole("button", { name: "Edit", exact: true }).click()
         await dialog.getByText("Model one", { exact: true }).waitFor()
-        assert.equal(await model("one").getByRole("switch", { name: "Visible", exact: true }).isChecked(), false)
+        assert.equal(await model("one").textContent(), "Private")
         assert.equal(writes.length, 0)
       } else {
-        if (scenario.includes("partial") || scenario === "plan-session") await model("two").getByRole("switch", { name: "Visible", exact: true }).click()
+        if (scenario.includes("partial") || scenario === "plan-session") await setModelAvailable("two")
         await save.click()
         if (scenario.includes("partial")) {
           await dialog.getByRole("alert").filter({ hasText: "permission failed" }).waitFor()

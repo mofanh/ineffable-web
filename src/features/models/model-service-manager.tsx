@@ -1,6 +1,7 @@
 import * as React from "react";
 import { useTranslation } from "react-i18next";
-import { PlusIcon } from "lucide-react";
+import { ChevronDownIcon, PlusIcon } from "lucide-react";
+import { Link } from "react-router-dom";
 
 import { AsyncButton, DataState, ErrorState, FormField, ToggleField } from "@/components/app";
 import { FormControl } from "@/components/app/form";
@@ -8,13 +9,15 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useAuthSession } from "@/features/auth/app-session";
-import { listAdminPlans, type AdminPlan } from "@/lib/api/api-client";
-import { captureAuthSession, getSessionAccessToken } from "@/lib/api/auth-session-runtime";
+import { listAdminModelProfiles, listAdminPlans, listAdminPlatformModelAccess, type AdminModelProfile, type AdminPlan, type AdminPlanModelAccess } from "@/lib/api/api-client";
+import { captureAuthSession } from "@/lib/api/auth-session-runtime";
 import { normalizeAppError } from "@/lib/app/api-errors";
 import { confirm } from "@/lib/app/confirm";
 import { invalidateApiResourceCache, useApiResource } from "@/lib/app/use-api-resource";
 import { cn } from "@/lib/utils";
+import { invalidateModelCatalog } from "./api/invalidate-model-catalog";
 import { configureModelService, listModelServices, protocols, type ConfigureService, type ModelService, type Protocol, type ServiceScope } from "./api/model-services";
+import { PlatformModelAccessDialog } from "./platform-model-access-dialog";
 
 type Draft = {
   requestId: string;
@@ -49,9 +52,10 @@ function connectionChanged(draft: Draft) {
     base.trim() !== service.base_url || key.trim() !== "" || clearKey;
 }
 
-export function ModelServiceManager({ scope, onBusyChange }: {
+export function ModelServiceManager({ scope, onBusyChange, onNavigate }: {
   scope: ServiceScope;
   onBusyChange: (busy: boolean) => void;
+  onNavigate: (event: React.MouseEvent<HTMLAnchorElement>) => void;
 }) {
   const { accessToken, currentSessionId, currentUser } = useAuthSession();
   if (!accessToken || (scope === "platform" && currentUser?.role !== "admin")) return null;
@@ -62,21 +66,25 @@ export function ModelServiceManager({ scope, onBusyChange }: {
       token={accessToken}
       sessionId={currentSessionId}
       onBusyChange={onBusyChange}
+      onNavigate={onNavigate}
     />
   );
 }
 
-function Manager({ scope, token, sessionId, onBusyChange }: {
+function Manager({ scope, token, sessionId, onBusyChange, onNavigate }: {
   scope: ServiceScope;
   token: string;
   sessionId: string | null;
   onBusyChange: (busy: boolean) => void;
+  onNavigate: (event: React.MouseEvent<HTMLAnchorElement>) => void;
 }) {
   const { t } = useTranslation();
   const [draft, setDraft] = React.useState<Draft | null>(null);
   const [pending, setPending] = React.useState<Action | null>(null);
   const [error, setError] = React.useState("");
   const [status, setStatus] = React.useState("");
+  const [expandedServiceId, setExpandedServiceId] = React.useState<string | null>(null);
+  const [permissions, setPermissions] = React.useState<{ profile: AdminModelProfile; trigger: HTMLButtonElement } | null>(null);
   const mounted = React.useRef(false);
   const inFlight = React.useRef(false);
   const editorTrigger = React.useRef<HTMLButtonElement | null>(null);
@@ -92,10 +100,44 @@ function Manager({ scope, token, sessionId, onBusyChange }: {
   const resource = useApiResource({ cacheKey: ["model-services", scope, sessionId], load });
   const loadPlans = React.useCallback(() => listAdminPlans(token), [token]);
   const plans = useApiResource({
-    enabled: scope === "platform" && Boolean(draft?.service),
+    enabled: scope === "platform" && Boolean(draft?.service || expandedServiceId),
     cacheKey: ["model-service-plans", sessionId],
     load: loadPlans,
   });
+  const loadPlatformModels = React.useCallback(async () => {
+    const [{ profiles }, { access }] = await Promise.all([
+      listAdminModelProfiles(token),
+      listAdminPlatformModelAccess(token, sessionId ?? undefined),
+    ]);
+    return { profiles, access };
+  }, [token, sessionId]);
+  const platformModels = useApiResource({
+    enabled: scope === "platform" && expandedServiceId !== null,
+    cacheKey: ["platform-model-settings", sessionId],
+    load: loadPlatformModels,
+  });
+  const activePlans = (plans.data?.plans ?? []).filter(plan => plan.enabled && !plan.archived_at);
+  const modelAccessReady = platformModels.state === "success" && !platformModels.error
+    && plans.state === "success" && !plans.error;
+  const profilesByService = React.useMemo(() => {
+    const services = new Map<string, Map<string, AdminModelProfile>>();
+    for (const profile of platformModels.data?.profiles ?? []) {
+      if (!profile.service || !profile.enabled || profile.archived_at) continue;
+      const profiles = services.get(profile.service.id) ?? new Map<string, AdminModelProfile>();
+      profiles.set(profile.upstream_model_name, profile);
+      services.set(profile.service.id, profiles);
+    }
+    return services;
+  }, [platformModels.data]);
+  const openPlansByModel = new Map<string, string[]>();
+  const activePlanNames = new Map(activePlans.map(plan => [plan.id, plan.display_name]));
+  for (const row of platformModels.data?.access ?? []) {
+    const name = activePlanNames.get(row.plan_id);
+    if (!row.visible || !row.usable || !name) continue;
+    const names = openPlansByModel.get(row.model_profile_id) ?? [];
+    names.push(name);
+    openPlansByModel.set(row.model_profile_id, names);
+  }
 
   const working = pending !== null;
   const writable = resource.state === "success" && !resource.error;
@@ -153,12 +195,13 @@ function Manager({ scope, token, sessionId, onBusyChange }: {
       const { id, service } = await configureModelService(scope, token, action, sessionId ?? undefined);
       if (!ownsSession()) return;
       if (action.action !== "discover") {
-        const accessToken = getSessionAccessToken(sessionId) ?? token;
-        invalidateApiResourceCache(["chat-model-profiles", sessionId, accessToken]);
-        invalidateApiResourceCache(["model-center-profiles", sessionId]);
+        invalidateModelCatalog(sessionId, token);
         invalidateApiResourceCache(["system-models", sessionId]);
-        invalidateApiResourceCache(["automation-runtime-choices", accessToken, true]);
-        invalidateApiResourceCache(["automation-runtime-choices", accessToken, false]);
+        if (scope === "platform") {
+          invalidateApiResourceCache(["platform-model-settings", sessionId]);
+          invalidateApiResourceCache(["system-plans", sessionId]);
+          invalidateApiResourceCache(["system-secrets", sessionId]);
+        }
       }
       if (!mounted.current) {
         invalidateApiResourceCache(["model-services", scope, sessionId]);
@@ -177,6 +220,7 @@ function Manager({ scope, token, sessionId, onBusyChange }: {
 
       if (action.action === "remove") {
         if (draft?.service?.id === target) closeEditor();
+        if (expandedServiceId === target) setExpandedServiceId(null);
         const removed = services.find(item => item.id === target);
         if (removed) setStatus(t("modelServices.removed", { name: removed.name }));
         return;
@@ -184,6 +228,7 @@ function Manager({ scope, token, sessionId, onBusyChange }: {
       if (!service) return;
       if (action.action === "select") {
         closeEditor();
+        setExpandedServiceId(service.id);
         setStatus(t("modelServices.applied", { name: service.name }));
       } else {
         const next = draftFor(service);
@@ -195,6 +240,9 @@ function Manager({ scope, token, sessionId, onBusyChange }: {
         }
         focusDiscoveredModels.current = true;
         setDraft(next);
+        if (action.action === "create" || action.action === "update") {
+          setStatus(t("modelServices.connectionSaved"));
+        }
       }
     } catch (cause) {
       if (!mounted.current || !ownsSession()) return;
@@ -250,6 +298,16 @@ function Manager({ scope, token, sessionId, onBusyChange }: {
       : { ...config, action: "create", request_id: requestId });
   }
 
+  function applyAccess(access: AdminPlanModelAccess) {
+    platformModels.setData(current => ({
+      profiles: current?.profiles ?? [],
+      access: [...(current?.access ?? []).filter(row =>
+        row.plan_id !== access.plan_id || row.model_profile_id !== access.model_profile_id), access],
+    }));
+    invalidateApiResourceCache(["system-plans", sessionId]);
+    invalidateModelCatalog(sessionId, token);
+  }
+
   const editor = draft && (
     <ProviderEditor
       id={editorId}
@@ -277,18 +335,28 @@ function Manager({ scope, token, sessionId, onBusyChange }: {
         <ErrorState error={resource.error} onRetry={resource.reload} className="wrap-anywhere" />
       )}
       {error && <ErrorState error={error} className="wrap-anywhere" />}
-      <p role="status" className="sr-only">{status}</p>
+      {status && <p role="status" className="text-sm text-muted-foreground">{status}</p>}
       <DataState state={resource.state} error={resource.error} onRetry={resource.reload}>
         {services.length > 0 && (
           <ul className="space-y-3" role="list">
             {services.map(service => {
               const expanded = draft?.service?.id === service.id;
+              const showModels = expandedServiceId === service.id && !expanded;
+              const profiles = profilesByService.get(service.id);
               const keyState = t(service.has_key ? "modelServices.keyConfigured" : "modelServices.keyMissing");
               return (
                 <li key={service.id} data-slot="model-provider" className="min-w-0 rounded-2xl border bg-card">
                   <div className="flex min-h-16 items-center justify-between gap-2 px-3 py-3 sm:gap-4 sm:px-4">
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      aria-expanded={showModels}
+                      aria-label={t("modelServices.providerModels", { name: service.name })}
+                      disabled={working || expanded}
+                      className="min-w-0 flex-1 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default"
+                      onClick={() => setExpandedServiceId(showModels ? null : service.id)}
+                    >
+                      <span className="flex items-center gap-2">
+                        <ChevronDownIcon aria-hidden="true" className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform", !showModels && "-rotate-90")} />
                         <span className="truncate text-sm font-semibold" title={service.name}>{service.name}</span>
                         <span
                           role="img"
@@ -296,11 +364,11 @@ function Manager({ scope, token, sessionId, onBusyChange }: {
                           title={keyState}
                           className={cn("size-2 shrink-0 rounded-full", service.has_key ? "bg-emerald-500" : "bg-muted-foreground/50")}
                         />
-                      </div>
-                      <p className="mt-1 text-xs text-muted-foreground wrap-anywhere">
-                        {protocols[service.protocol][0]} · {t("modelServices.enabledModels", { count: service.models.length })}
-                      </p>
-                    </div>
+                      </span>
+                      <span className="mt-1 block text-xs text-muted-foreground wrap-anywhere">
+                        {URL.canParse(service.base_url) ? new URL(service.base_url).host : service.base_url} · {t("modelServices.enabledModels", { count: service.models.length })}
+                      </span>
+                    </button>
                     <div className="flex shrink-0 items-center gap-1 sm:gap-2">
                       <Button
                         type="button"
@@ -325,6 +393,49 @@ function Manager({ scope, token, sessionId, onBusyChange }: {
                       </Button>
                     </div>
                   </div>
+                  {showModels && (
+                    <div className="min-w-0 space-y-2 border-t px-3 py-2 sm:px-4">
+                      {scope === "platform" && (platformModels.error || plans.error) && (
+                        <ErrorState error={(platformModels.error ?? plans.error)?.message ?? ""} onRetry={() => {
+                          void platformModels.reload();
+                          void plans.reload();
+                        }} />
+                      )}
+                      {service.models.length === 0 ? <p className="py-1 text-sm text-muted-foreground">{t("modelServices.noEnabledModels")}</p> : (
+                        <ul className="divide-y">
+                          {service.models.map(name => {
+                            const profile = profiles?.get(name);
+                            const opened = profile ? openPlansByModel.get(profile.id) : undefined;
+                            return (
+                              <li key={name} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                                <div className="min-w-0 flex-1 wrap-anywhere text-sm">
+                                  {profile?.display_name ?? service.candidates.find(candidate => candidate.id === name)?.name ?? name}
+                                  {profile && modelAccessReady && (
+                                    <p className="mt-0.5 text-xs text-muted-foreground">
+                                      {opened?.length ? t("modelServices.openToPlans", { plans: opened.join("、") }) : t("modelServices.awaitingPlan")}
+                                    </p>
+                                  )}
+                                </div>
+                                {profile && (
+                                  <div className="flex flex-wrap gap-1">
+                                    <Button asChild variant="ghost" size="sm">
+                                      <Link to={`/system/models?model=${encodeURIComponent(profile.id)}`} onClick={onNavigate}>
+                                        {t("modelServices.parameters")}
+                                      </Link>
+                                    </Button>
+                                    <Button type="button" variant="ghost" size="sm" disabled={working || !modelAccessReady}
+                                      onClick={event => setPermissions({ profile, trigger: event.currentTarget })}>
+                                      {t("modelServices.planPermissions")}
+                                    </Button>
+                                  </div>
+                                )}
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      )}
+                    </div>
+                  )}
                   {expanded && editor}
                 </li>
               );
@@ -349,6 +460,17 @@ function Manager({ scope, token, sessionId, onBusyChange }: {
           </Button>
         )}
       </DataState>
+      {permissions && <PlatformModelAccessDialog
+        profile={permissions.profile}
+        trigger={permissions.trigger}
+        plans={activePlans}
+        access={platformModels.data?.access ?? []}
+        token={token}
+        sessionId={sessionId}
+        onApplied={applyAccess}
+        onBusyChange={onBusyChange}
+        onClose={() => setPermissions(null)}
+      />}
     </section>
   );
 }

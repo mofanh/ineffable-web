@@ -1,4 +1,5 @@
 import { FormControl } from "@/components/app/form"
+import { useSettingsOverlay } from "@/app/shell/settings-overlay-context";
 import { useEditorGuard } from "@/features/admin-management/use-editor-guard";
 import * as React from "react";
 import { useTranslation } from "react-i18next";
@@ -36,10 +37,9 @@ import {
 import { useAuthSession } from "@/features/auth/app-session";
 import {
   listAdminLlmSecrets,
-  listAdminModelProfiles,
   upsertAdminLlmSecret,
   type AdminLlmSecret,
-  type AdminModelProfile,
+  type AdminLlmSecretReference,
 } from "@/lib/api/api-client";
 import { normalizeAppError } from "@/lib/app/api-errors";
 import { notify } from "@/lib/app/notifications";
@@ -57,14 +57,14 @@ import {
 type SecretForm = typeof emptySecret;
 
 type SecretInsight = {
-  secretRef: string;
-  health: "healthy" | "missing" | "inactive" | "unused";
+  health: "healthy" | "missing" | "inactive" | "unused" | "environment";
   provider: string;
-  referencedModels: AdminModelProfile[];
+  referencedModels: AdminLlmSecretReference[];
 };
 
 export function SystemSecretManagementPage() {
   const { t } = useTranslation();
+  const { openSettings } = useSettingsOverlay();
   const { accessToken, currentSessionId, currentUser } = useAuthSession();
   const [query, setQuery] = React.useState("");
   const [editingSecret, setEditingSecret] = React.useState<SecretForm | null>(
@@ -97,20 +97,8 @@ export function SystemSecretManagementPage() {
   const isAdmin = currentUser?.role === "admin";
 
   const loadSecrets = React.useCallback(async () => {
-    if (!accessToken || !isAdmin) {
-      return {
-        secrets: [] as AdminLlmSecret[],
-        models: [] as AdminModelProfile[],
-      };
-    }
-    const [secretResult, modelResult] = await Promise.all([
-      listAdminLlmSecrets(accessToken),
-      listAdminModelProfiles(accessToken),
-    ]);
-    return {
-      secrets: secretResult.secrets,
-      models: modelResult.profiles,
-    };
+    if (!accessToken || !isAdmin) return { secrets: [], references: [] };
+    return listAdminLlmSecrets(accessToken);
   }, [accessToken, isAdmin]);
   const secretResource = useApiResource({
     enabled: Boolean(accessToken && isAdmin),
@@ -118,19 +106,23 @@ export function SystemSecretManagementPage() {
     load: loadSecrets,
     errorMessage: t("system.secrets.loadFailed"),
   });
-  const secrets = React.useMemo(
-    () => secretResource.data?.secrets ?? [],
-    [secretResource.data?.secrets],
-  );
-  const models = React.useMemo(
-    () => secretResource.data?.models ?? [],
-    [secretResource.data?.models],
-  );
+  const secrets = React.useMemo(() => {
+    const byRef = new Map((secretResource.data?.secrets ?? []).map(secret => [secret.secret_ref, secret]));
+    for (const reference of secretResource.data?.references ?? []) {
+      const ref = reference.secret_ref;
+      if (byRef.has(ref)) continue;
+      byRef.set(ref, { secret_ref: ref, status: "missing", has_secret: false, metadata_json: {} });
+    }
+    return [...byRef.values()];
+  }, [secretResource.data]);
 
   const secretInsights = React.useMemo(
-    () => buildSecretInsights(secrets, models),
-    [models, secrets],
+    () => buildSecretInsights(secrets, secretResource.data?.references ?? []),
+    [secretResource.data?.references, secrets],
   );
+  const editedModelCount = editingSecret
+    ? (secretInsights.bySecretRef.get(editingSecret.secret_ref)?.referencedModels.length ?? 0)
+    : 0;
 
   const filteredSecrets = React.useMemo(() => {
     const keyword = query.trim().toLowerCase();
@@ -156,7 +148,7 @@ export function SystemSecretManagementPage() {
       {
         label: t("system.secrets.metrics.healthy"),
         value: String(
-          secrets.filter((secret) => secret.status === "active").length,
+          secrets.filter(secret => secret.status === "active" && !secret.secret_ref.startsWith("env:")).length,
         ),
         detail: t("system.secrets.metrics.healthyDetail"),
         icon: CheckIcon,
@@ -164,7 +156,7 @@ export function SystemSecretManagementPage() {
       },
       {
         label: t("system.secrets.metrics.missing"),
-        value: String(secrets.filter((secret) => !secret.has_secret).length),
+        value: String(secrets.filter(secret => !secret.has_secret && !secret.secret_ref.startsWith("env:")).length),
         detail: t("system.secrets.metrics.missingDetail"),
         icon: KeyRoundIcon,
         tone: "amber" as const,
@@ -197,7 +189,7 @@ export function SystemSecretManagementPage() {
     setEditingSecret({
       secret_ref: secret.secret_ref,
       secret: "",
-      status: secret.status,
+      status: secret.has_secret ? secret.status : "active",
       metadata_json: secret.metadata_json ?? {},
     });
     setDialogOpen(true);
@@ -218,6 +210,10 @@ export function SystemSecretManagementPage() {
   async function saveSecret(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!accessToken || !editingSecret) return;
+    if (editingSecret.secret_ref.trim().startsWith("env:")) {
+      setError(t("modelServices.environmentKey"));
+      return;
+    }
     if (!editor.startSave()) return;
     const isCurrent = editor.capture();
     setState("saving");
@@ -232,7 +228,7 @@ export function SystemSecretManagementPage() {
             (item) => item.secret_ref !== result.secret.secret_ref,
           ),
         ],
-        models: current?.models ?? [],
+        references: current?.references ?? [],
       }));
       setMessage(
         t("system.secrets.savedMessage", { ref: result.secret.secret_ref }),
@@ -261,7 +257,7 @@ export function SystemSecretManagementPage() {
 
   return (
     <SystemPageShell
-      title={t("system.secrets.title")}
+      title={t("modelServices.referencedKeys")}
       subtitle={t("system.secrets.subtitle")}
       metrics={metrics}
       state={state}
@@ -299,10 +295,15 @@ export function SystemSecretManagementPage() {
             />
           }
           actions={
-            <Button type="button" onClick={openCreateDialog}>
-              <PlusIcon />
-              {t("system.secrets.add")}
-            </Button>
+            <>
+              <Button type="button" variant="outline" onClick={event => openSettings(event.currentTarget, "platform")}>
+                {t("modelServices.configure")}
+              </Button>
+              <Button type="button" onClick={openCreateDialog}>
+                <PlusIcon />
+                {t("system.secrets.add")}
+              </Button>
+            </>
           }
           className="-mx-4 -mt-4 mb-4"
         />
@@ -335,6 +336,7 @@ export function SystemSecretManagementPage() {
               <DataTableBody>
                 {filteredSecrets.map((secret) => {
                   const expanded = expandedSecretRefs.has(secret.secret_ref);
+                  const environment = secret.secret_ref.startsWith("env:");
                   const insight = secretInsights.bySecretRef.get(
                     secret.secret_ref,
                   );
@@ -365,17 +367,17 @@ export function SystemSecretManagementPage() {
                             {secret.secret_ref}
                           </div>
                           <div className="mt-1 truncate text-xs text-muted-foreground">
-                            {t("system.secrets.hidden")}
+                            {t(environment ? "modelServices.environmentKey" : "system.secrets.hidden")}
                           </div>
-                          <div className="mt-2 @sm/table:hidden">
+                          {!environment && <div className="mt-2 @sm/table:hidden">
                             <StatusBadge
                               status={secret.status}
                               label={systemStatusLabel(secret.status)}
                             />
-                          </div>
+                          </div>}
                         </td>
-                        <td className="hidden px-4 py-3 @2xl/table:table-cell">
-                          {insight?.provider ?? "-"}
+                        <td className="hidden min-w-0 px-4 py-3 @2xl/table:table-cell">
+                          <div className="truncate" title={insight?.provider}>{insight?.provider || "—"}</div>
                         </td>
                         <td className="hidden px-4 py-3 @3xl/table:table-cell">
                           {t("system.secrets.modelCount", {
@@ -383,22 +385,22 @@ export function SystemSecretManagementPage() {
                           })}
                         </td>
                         <td className="hidden px-4 py-3 @xl/table:table-cell">
-                          <StatusBadge
+                          {!environment && <StatusBadge
                             status={secret.has_secret ? "saved" : "missing"}
                             label={systemStatusLabel(
                               secret.has_secret ? "saved" : "missing",
                             )}
-                          />
+                          />}
                         </td>
                         <td className="hidden px-3 py-3 @sm/table:table-cell sm:px-4">
-                          <StatusBadge
+                          {!environment && <StatusBadge
                             status={secret.status}
                             label={systemStatusLabel(secret.status)}
-                          />
+                          />}
                         </td>
                         <td className="px-3 py-3 sm:px-4">
                           <div className="flex justify-end">
-                            <Button
+                            {!environment && <Button
                               type="button"
                               variant="outline"
                               size="sm"
@@ -409,7 +411,7 @@ export function SystemSecretManagementPage() {
                               <span className="hidden sm:inline">
                                 {t("system.secrets.edit")}
                               </span>
-                            </Button>
+                            </Button>}
                           </div>
                         </td>
                       </tr>
@@ -472,6 +474,11 @@ export function SystemSecretManagementPage() {
         }
         onOpenChange={closeEditor}
       >
+        {editedModelCount > 0 && (
+          <p className="mb-4 text-sm text-muted-foreground">
+            {t("modelServices.keyAffectsModels", { count: editedModelCount })}
+          </p>
+        )}
         {editingSecret ? (
           <SecretForm
             disabled={state === "saving"}
@@ -486,139 +493,61 @@ export function SystemSecretManagementPage() {
   );
 }
 
-function SecretDetail({
-  insight,
-  secret,
-}: {
-  insight?: SecretInsight;
-  secret: AdminLlmSecret;
-}) {
+function SecretDetail({ insight, secret }: { insight?: SecretInsight; secret: AdminLlmSecret }) {
   const { t } = useTranslation();
-  const metadata =
-    secret.metadata_json && Object.keys(secret.metadata_json).length > 0
-      ? JSON.stringify(secret.metadata_json)
-      : t("system.secrets.noMetadata");
 
   return (
     <div className="grid gap-3">
-      <div className="grid gap-3 md:grid-cols-4">
-        <SecretInfoItem
-          label="Health"
-          value={insight?.health ?? "unknown"}
-          detail={healthDetail(insight)}
-        />
-        <SecretInfoItem
-          label="Provider"
-          value={insight?.provider ?? "-"}
-          detail="derived from model base url"
-        />
-        <SecretInfoItem
-          label="Models"
-          value={String(insight?.referencedModels.length ?? 0)}
-          detail="referencing this key"
-        />
-        <SecretInfoItem
-          label="Call Health"
-          value={t("system.secrets.notConnected")}
-          detail={t("system.secrets.aggregationNeeded")}
-        />
-      </div>
-      <div className="grid gap-3 md:grid-cols-3">
-        <div className="rounded-md border border-border bg-background px-3 py-2">
-          <div className="text-[11px] font-medium uppercase text-muted-foreground">
-            {t("system.secrets.security")}
-          </div>
-          <p className="mt-1 text-sm leading-6">
-            {t("system.secrets.securityDescription")}
-          </p>
+      {insight?.provider && (
+        <div className="grid gap-1 text-sm">
+          <div className="font-medium">{t("modelServices.referencingProviders")}</div>
+          <div className="text-muted-foreground wrap-anywhere">{insight.provider}</div>
         </div>
-        <div className="rounded-md border border-border bg-background px-3 py-2">
-          <div className="text-[11px] font-medium uppercase text-muted-foreground">
-            Secret value
-          </div>
-          <div className="mt-1 text-sm">
-            {secret.has_secret
-              ? t("system.secrets.secretSaved")
-              : t("system.secrets.secretUnsaved")}
-          </div>
-        </div>
-        <div className="rounded-md border border-border bg-background px-3 py-2">
-          <div className="text-[11px] font-medium uppercase text-muted-foreground">
-            Metadata
-          </div>
-          <div className="mt-1 truncate text-sm">{metadata}</div>
-        </div>
-      </div>
+      )}
       <div className="grid gap-2">
-        <div className="text-sm font-medium">
-          {t("system.secrets.referencedModels")}
-        </div>
-        {insight?.referencedModels.map((model) => (
-          <div
-            key={model.id}
-            className="grid gap-2 rounded-md border border-border bg-background px-3 py-2 text-sm md:grid-cols-[1fr_auto]"
-          >
-            <div>
-              <div className="font-medium">{model.display_name}</div>
-              <div className="text-muted-foreground">
-                {model.upstream_model_name} /{" "}
-                {model.upstream_base_url ?? t("system.secrets.baseUrlMissing")}
+        <div className="text-sm font-medium">{t("system.secrets.referencedModels")}</div>
+        {insight?.referencedModels.map(model => {
+          const status = model.model_enabled ? "enabled" : "disabled";
+          return (
+            <div key={model.model_profile_id} className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-background px-3 py-2 text-sm">
+              <div className="min-w-0 wrap-anywhere">
+                <div className="font-medium">{model.model_name}</div>
+                <div className="text-muted-foreground">{model.service_name ?? t("modelServices.manualModels")}</div>
               </div>
+              <StatusBadge status={status} label={systemStatusLabel(status)} />
             </div>
-            <StatusBadge
-              status={
-                model.archived_at
-                  ? "archived"
-                  : model.enabled
-                    ? "enabled"
-                    : "disabled"
-              }
-              label={systemStatusLabel(
-                model.archived_at
-                  ? "archived"
-                  : model.enabled
-                    ? "enabled"
-                    : "disabled",
-              )}
-            />
-          </div>
-        ))}
-        {insight?.referencedModels.length ? null : (
-          <EmptyState
-            title={t("system.secrets.noReferences")}
-            detail={t("system.secrets.noReferencesDescription")}
-          />
-        )}
+          );
+        })}
+        {!insight?.referencedModels.length && <EmptyState title={t("system.secrets.noReferences")} />}
       </div>
+      {Object.keys(secret.metadata_json ?? {}).length > 0 && (
+        <AppDisclosureSection title={t("modelServices.keyMetadata")}>
+          <pre className="whitespace-pre-wrap wrap-anywhere text-xs">{JSON.stringify(secret.metadata_json, null, 2)}</pre>
+        </AppDisclosureSection>
+      )}
     </div>
   );
 }
 
-function buildSecretInsights(
-  secrets: AdminLlmSecret[],
-  models: AdminModelProfile[],
-) {
+function buildSecretInsights(secrets: AdminLlmSecret[], references: AdminLlmSecretReference[]) {
+  const referencesByKey = new Map<string, AdminLlmSecretReference[]>();
+  for (const reference of references) {
+    const rows = referencesByKey.get(reference.secret_ref) ?? [];
+    rows.push(reference);
+    referencesByKey.set(reference.secret_ref, rows);
+  }
   const bySecretRef = new Map<string, SecretInsight>();
   for (const secret of secrets) {
-    const referencedModels = models.filter(
-      (model) => model.upstream_api_key_ref === secret.secret_ref,
-    );
-    const activeReferencedModels = referencedModels.filter(
-      (model) => model.enabled && !model.archived_at,
-    );
-    const health: SecretInsight["health"] = !secret.has_secret
-      ? "missing"
-      : secret.status !== "active"
-        ? "inactive"
-        : activeReferencedModels.length === 0
-          ? "unused"
-          : "healthy";
-
+    const rows = referencesByKey.get(secret.secret_ref) ?? [];
+    const providers = new Set(rows.flatMap(row => row.service_name ? [row.service_name] : []));
+    let health: SecretInsight["health"] = rows.length ? "healthy" : "unused";
+    if (secret.secret_ref.startsWith("env:")) health = "environment";
+    else if (!secret.has_secret) health = "missing";
+    else if (secret.status !== "active") health = "inactive";
     bySecretRef.set(secret.secret_ref, {
       health,
-      provider: inferProvider(referencedModels),
-      referencedModels,
-      secretRef: secret.secret_ref,
+      provider: [...providers].join(" · "),
+      referencedModels: rows.filter(row => row.model_profile_id !== null),
     });
   }
 
@@ -674,61 +603,11 @@ function buildSecretInsights(
   };
 }
 
-function inferProvider(models: AdminModelProfile[]) {
-  const baseUrl = models.find(
-    (model) => model.upstream_base_url,
-  )?.upstream_base_url;
-  if (!baseUrl) return "-";
-  try {
-    return new URL(baseUrl).hostname.replace(/^api\./, "");
-  } catch {
-    return baseUrl;
-  }
-}
-
-function healthDetail(insight?: SecretInsight) {
-  switch (insight?.health) {
-    case "healthy":
-      return i18n.t("system.secrets.health.healthy");
-    case "inactive":
-      return i18n.t("system.secrets.health.inactive");
-    case "missing":
-      return i18n.t("system.secrets.health.missing");
-    case "unused":
-      return i18n.t("system.secrets.health.unused");
-    default:
-      return i18n.t("system.secrets.health.unknown");
-  }
-}
-
-function SecretInfoItem({
-  detail,
-  label,
-  value,
-}: {
-  detail: string;
-  label: string;
-  value: string;
-}) {
-  return (
-    <div className="rounded-md border border-border bg-background px-3 py-2 text-sm">
-      <div className="text-[11px] font-medium uppercase text-muted-foreground">
-        {label}
-      </div>
-      <div className="mt-1 font-medium">{value}</div>
-      <div className="mt-1 text-xs text-muted-foreground">{detail}</div>
-    </div>
-  );
-}
-
 function formatCompactNumber(value: number) {
-  return new Intl.NumberFormat(
-    normalizeLanguage(i18n.resolvedLanguage || i18n.language),
-    {
-      notation: "compact",
-      maximumFractionDigits: value >= 100 ? 1 : 2,
-    },
-  ).format(value);
+  return new Intl.NumberFormat(normalizeLanguage(i18n.resolvedLanguage || i18n.language), {
+    notation: "compact",
+    maximumFractionDigits: value >= 100 ? 1 : 2,
+  }).format(value);
 }
 
 function SecretForm({

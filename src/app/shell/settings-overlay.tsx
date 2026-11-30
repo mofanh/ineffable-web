@@ -27,7 +27,7 @@ export function SettingsOverlay({ open, section, onSectionChange, onClose, onClo
 }) {
   const { t } = useTranslation()
   const { currentUser } = useAuthSession()
-  const { pathname } = useLocation()
+  const { pathname, search, hash } = useLocation()
   const [providerBusy, setProviderBusy] = useState(false)
   const headingId = useId()
   const options = useRef<HTMLElement>(null)
@@ -41,9 +41,7 @@ export function SettingsOverlay({ open, section, onSectionChange, onClose, onClo
     { to: "/channels", label: t("channels.navigation"), icon: CableIcon },
     { to: "/agent-nodes", label: t("nodeManagement.navigation"), icon: GitBranchIcon },
     ...(isAdmin ? [
-      { to: "/system/models", label: t("shell.routes.modelManagement"), icon: ShieldIcon },
       { to: "/system/plans", label: t("shell.routes.planManagement"), icon: ShieldIcon },
-      { to: "/system/secrets", label: t("shell.routes.secretManagement"), icon: ShieldIcon },
       { to: "/system/users", label: t("shell.routes.userManagement"), icon: ShieldIcon },
     ] : []),
   ]
@@ -51,7 +49,10 @@ export function SettingsOverlay({ open, section, onSectionChange, onClose, onClo
   function followLink(event: MouseEvent<HTMLAnchorElement>) {
     if (providerBusy) {
       event.preventDefault()
-    } else if (event.currentTarget.pathname === pathname && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+    } else if (
+      event.currentTarget.pathname === pathname && event.currentTarget.search === search && event.currentTarget.hash === hash &&
+      !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey
+    ) {
       event.preventDefault()
       onClose()
     }
@@ -120,8 +121,22 @@ export function SettingsOverlay({ open, section, onSectionChange, onClose, onClo
                   {t(activeSection === "personal" ? "modelServices.personalHint" : "modelServices.platformHint")}
                 </p>
                 <Suspense fallback={<DataState state="loading">{null}</DataState>}>
-                  <ModelServiceManager scope={activeSection} onBusyChange={setProviderBusy} />
+                  <ModelServiceManager scope={activeSection} onBusyChange={setProviderBusy} onNavigate={followLink} />
                 </Suspense>
+                {activeSection === "platform" && (
+                  <div className="mt-5 flex flex-wrap gap-1 border-t pt-3">
+                    {[
+                      { to: "/system/models", label: t("modelServices.modelAdministration") },
+                      { to: "/system/secrets", label: t("modelServices.referencedKeys") },
+                    ].map(({ to, label }) => (
+                      <Button key={to} asChild variant="ghost" className="text-muted-foreground">
+                        <Link to={to} aria-disabled={providerBusy || undefined} tabIndex={providerBusy ? -1 : undefined} onClick={followLink}>
+                          {label}<ArrowUpRightIcon aria-hidden="true" />
+                        </Link>
+                      </Button>
+                    ))}
+                  </div>
+                )}
               </>
             )}
           </section>

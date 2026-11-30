@@ -24,7 +24,7 @@ try {
     const longName = "LongNameForMobileLayout".repeat(4)
     const plan = { ...structuredClone(emptyPlan), id: "pro", name: "pro", display_name: longName, archived_at: null }
     const model = { ...structuredClone(emptyModel), id: "model", display_name: longName, upstream_model_name: longName, archived_at: null }
-    const user = { id: "user", email: `${"longemail".repeat(12)}@example.com`, display_name: longName, role: "user", status: "active", created_at: "2026-09-08T00:00:00Z" }
+    const user = { id: "user", email: `${"longemail".repeat(12)}@example.com`, display_name: longName, role: "user", status: "active", assigned_plan_id: "pro", created_at: "2026-09-08T00:00:00Z" }
     await page.route("**/gateway/v1/**", async route => {
       assert.equal(route.request().method(), "GET", "layout checks must not write management data")
       const path = new URL(route.request().url()).pathname
@@ -33,7 +33,10 @@ try {
       else if (path.endsWith("conversations/list")) body = {conversations:[]}
       else if (path.endsWith("admin/models")) body = {profiles:[model]}
       else if (path.endsWith("admin/users")) body = {users:[user]}
-      else if (path.endsWith("llm/secrets")) body = {secrets:[{secret_ref:longName,status:"active",has_secret:true,metadata_json:{}}]}
+      else if (path.endsWith("llm/secrets")) body = {
+        secrets: [{ secret_ref: longName, status: "active", has_secret: true, metadata_json: {} }],
+        references: [{ secret_ref: longName, service_id: "provider", service_name: longName, model_profile_id: "model", model_name: longName, model_enabled: true }],
+      }
       else if (path.endsWith("/plans")) body = path.includes("/users/") ? {assignments:[]} : {plans:[plan]}
       else if (/plans\/[^/]+\/models$/.test(path)) body = {access:[]}
       else if (path.endsWith("capability-families")) body = {items:[]}
@@ -71,12 +74,14 @@ try {
       await row.scrollIntoViewIfNeeded()
       await page.screenshot({path:`${process.env.ADMIN_MOBILE_SCREENSHOT_DIR}/${section}-${language}-list.png`})
     }
-    const edit = measure ? row.locator("td").last().getByRole("button").first() : row.getByRole("button", {name:/edit|编辑/i})
+    const edit = section === "users" ? row.getByRole("button", { name: /change plan|更换/i })
+      : measure ? row.locator("td").last().getByRole("button").first() : row.getByRole("button", {name:/edit|编辑/i})
     await edit.click()
     const dialog = page.getByRole("dialog")
     await dialog.waitFor()
     await page.waitForLoadState("networkidle")
-    for (const disclosure of await dialog.locator('button[aria-expanded="false"]').all()) await disclosure.click()
+    const closedDisclosures = dialog.locator('section > button[aria-expanded="false"]')
+    while (await closedDisclosures.count()) await closedDisclosures.first().click()
     await dialog.evaluate(el => Promise.all(el.getAnimations().map(animation => animation.finished)))
     const dimensions = await dialog.evaluate(el => ({width:el.clientWidth,scrollWidth:el.scrollWidth,left:el.getBoundingClientRect().left,right:el.getBoundingClientRect().right,top:el.getBoundingClientRect().top,bottom:el.getBoundingClientRect().bottom}))
     if (measure) console.log(language, section, width, "dialog", dimensions)
@@ -96,7 +101,7 @@ try {
     await row.getByRole("button",{name:/expand|展开/i}).click()
     await row.locator("xpath=following-sibling::tr[1]").waitFor()
     await page.waitForLoadState("networkidle")
-    if (!measure) assert.ok(await table.evaluate(el => el.parentElement.scrollWidth <= el.parentElement.clientWidth + 1), `${section}: expanded content overflow`)
+    if (!measure) assert.ok(await table.evaluate(el => el.parentElement.scrollWidth <= el.parentElement.clientWidth + 1), `${section}: expanded content overflow at ${language} ${width}×${height}`)
     if (!measure) assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `${section}: expanded page overflow`)
     assert.deepEqual(errors,[])
     await page.close()
