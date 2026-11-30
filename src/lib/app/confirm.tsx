@@ -18,6 +18,7 @@ export type ConfirmOptions = {
   confirmLabel?: string
   cancelLabel?: string
   variant?: "default" | "destructive"
+  returnFocusTo?: HTMLElement
 }
 
 type ConfirmRequest = ConfirmOptions & {
@@ -39,11 +40,16 @@ export function confirm(options: ConfirmOptions) {
 export function AppConfirmProvider({ children }: { children: React.ReactNode }) {
   const { t } = useTranslation()
   const [request, setRequest] = React.useState<ConfirmRequest | null>(null)
+  const returnFocusTo = React.useRef<HTMLElement | null>(null)
 
   React.useEffect(() => {
-    activeConfirm = setRequest
+    const open = (next: ConfirmRequest) => {
+      returnFocusTo.current = next.returnFocusTo ?? null
+      setRequest(next)
+    }
+    activeConfirm = open
     return () => {
-      if (activeConfirm === setRequest) {
+      if (activeConfirm === open) {
         activeConfirm = null
       }
     }
@@ -66,7 +72,13 @@ export function AppConfirmProvider({ children }: { children: React.ReactNode }) 
           if (!open) close(false)
         }}
       >
-        <AlertDialogContent>
+        <AlertDialogContent onCloseAutoFocus={event => {
+          const trigger = returnFocusTo.current
+          returnFocusTo.current = null
+          if (!trigger?.isConnected || !trigger.checkVisibility() || trigger.matches(":disabled")) return
+          event.preventDefault()
+          trigger.focus({ preventScroll: true })
+        }}>
           <AlertDialogHeader>
             <AlertDialogTitle>{request?.title}</AlertDialogTitle>
             {request?.description ? (

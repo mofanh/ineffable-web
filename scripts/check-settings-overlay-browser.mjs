@@ -25,6 +25,13 @@ try {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" })
     const fixture = await installShellFixture(page, false)
     const admin = language === "zh-CN" && theme === "dark"
+    const serviceRows = [
+      { id: "deepseek", name: "DeepSeek", protocol: "openai_compatible", base_url: "https://api.deepseek.com", revision: 1, has_key: true, models: ["chat"], candidates: [] },
+      { id: "relay", name: "Local relay", protocol: "openai_responses", base_url: "https://relay.example/v1", revision: 2, has_key: false, models: [], candidates: [] },
+      { id: "long", name: "Long provider name ".repeat(8).trim(), protocol: "gemini_api", base_url: "https://relay.example", revision: 3, has_key: true, models: ["flash"], candidates: [] },
+    ]
+    await page.route("**/gateway/v1/models/services", route => route.fulfill({ json: { services: serviceRows } }))
+    await page.route("**/gateway/v1/admin/model-services", route => route.fulfill({ json: { services: [] } }))
     if (admin) await page.route("**/gateway/v1/auth/me", route => route.fulfill({ json: {
       user: { id: "user", email: "fixture@example.test", display_name: "Fixture owner", role: "admin", status: "active" },
       workspaces: [{ id: workspace, name: "Personal", workspace_type: "personal" }], current_workspace_id: workspace,
@@ -58,7 +65,7 @@ try {
     assert.equal(await page.evaluate(() => history.length), historyLength, "ordinary settings is not navigation")
     assert.equal(await page.getByRole("dialog", { name: labels.unsaved, exact: true }).count(), 0, "opening settings never triggers dirty navigation")
     assert.equal(await overlay.locator('a[href^="/system/"]').count(), admin ? 4 : 0, "admin navigation follows the existing authenticated role")
-    for (const to of ["/account", "/models", "/channels", "/agent-nodes"]) assert.equal(await overlay.locator(`a[href="${to}"]`).count(), 1)
+    for (const to of ["/account", "/channels", "/agent-nodes"]) assert.equal(await overlay.locator(`a[href="${to}"]`).count(), 1)
     const appearance = overlay.getByRole("combobox", { name: labels.appearance, exact: true })
     await appearance.click()
     await page.keyboard.press("Escape")
@@ -83,9 +90,26 @@ try {
     await appearance.click()
     await page.getByRole("option", { name: labels[theme], exact: true }).click()
     await page.waitForFunction(theme => document.documentElement.classList.contains(theme), theme)
+    const modelCopy = resources[language].translation.modelServices
+    const modelsTab = overlay.getByRole("button", { name: modelCopy.title, exact: true })
+    const modelsPanel = overlay.getByRole("region", { name: modelCopy.title, exact: true })
+    await modelsTab.click()
+    await modelsPanel.getByText("Local relay", { exact: true }).waitFor()
+    assert.equal(await overlay.locator('a[href="/models"]').count(), 1)
+    assert.equal(await modelsPanel.getByRole("group", { name: modelCopy.scope }).count(), admin ? 1 : 0)
+    if (admin) {
+      await modelsPanel.getByRole("button", { name: modelCopy.platform, exact: true }).click()
+      const platform = modelsPanel.getByRole("region", { name: modelCopy.platformTitle, exact: true })
+      await platform.getByRole("button", { name: modelCopy.add, exact: true }).waitFor()
+      assert.equal(await platform.locator('[data-slot="model-provider"]').count(), 0)
+      await modelsPanel.getByRole("button", { name: modelCopy.personal, exact: true }).click()
+      await modelsPanel.getByText("Local relay", { exact: true }).waitFor()
+    }
+    assert.equal(page.url(), path)
+    assert.equal(await page.evaluate(() => history.length), historyLength)
     // Resize the open modal, never move/remount its controls or underlying owners.
     const modalIdentity = await overlay.elementHandle()
-    for (const width of [1440, 1024, 768, 767, 390, 320, 1440]) {
+    for (const [step, width] of [1440, 1024, 768, 767, 390, 320, 1440].entries()) {
       await page.setViewportSize({ width, height: 900 })
       const geometry = await overlay.evaluate(node => {
         const r = node.getBoundingClientRect(), css = getComputedStyle(node)
@@ -97,10 +121,11 @@ try {
       assert.equal(geometry.radius, width < 768 ? "0px" : "28px")
       if (width >= 768) { assert.ok(geometry.x >= 24); assert.ok(geometry.y >= 24); assert.ok(geometry.columns.startsWith("188px")) }
       assert.equal(geometry.focusInside, true)
+      assert.equal(await modelsPanel.evaluate(node => node.scrollWidth <= node.clientWidth + 1), true)
       assert.ok(await modalIdentity.evaluate(node => node.isConnected))
       assert.ok(await editorIdentity.evaluate(node => node.isConnected && node.textContent.includes("KEEP_SETTINGS_DIRTY_EDITOR")))
       assert.ok(await composerIdentity.evaluate(node => node.isConnected && node.value === "KEEP_SETTINGS_COMPOSER"))
-      if ([1440, 320].includes(width)) await page.screenshot({ path: join(output, `${language}-${theme}-${width}.png`) })
+      if (step === 0 || width === 320) await page.screenshot({ path: join(output, `${language}-${theme}-${width}.png`) })
       await page.keyboard.press("Tab")
       assert.ok(await overlay.evaluate(node => node.contains(document.activeElement)), "modal traps keyboard focus")
     }
@@ -159,7 +184,7 @@ try {
     assert.deepEqual(fixture.unexpected, [])
     await page.close()
   }
-  console.log(`Settings overlay: EN/ZH light/dark, 800/188/28 geometry, fullscreen, exact dirty editor/composer, unchanged history, guarded business navigation, focus, drawer, General preferences and deep links passed; ${output}`)
+  console.log(`Settings overlay: EN/ZH light/dark, provider lists and scopes, responsive geometry, retained drafts, unchanged history, focus, General preferences and deep links passed; ${output}`)
 } finally {
   await browser?.close()
   if (production) await new Promise(resolve => server.httpServer.close(resolve))

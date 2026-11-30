@@ -45,18 +45,21 @@ const path = (scope: ServiceScope) =>
     ? "/gateway/v1/models/services"
     : "/gateway/v1/admin/model-services";
 
-export function listModelServices(scope: ServiceScope, token: string) {
+export function listModelServices(scope: ServiceScope, token: string, expectedSessionId?: string) {
   return requestApiJson<{ services: ModelService[] }>(path(scope), {
     accessToken: token,
+    expectedSessionId,
   });
 }
 export function configureModelService(
   scope: ServiceScope,
   token: string,
   body: ConfigureService,
+  expectedSessionId?: string,
 ) {
   return requestApiJson<{ id: string | null; service: ModelService | null }>(path(scope) + "/configure", {
     accessToken: token,
+    expectedSessionId,
     method: "POST",
     body,
   });

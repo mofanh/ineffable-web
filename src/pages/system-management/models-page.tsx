@@ -1,4 +1,4 @@
-import { ModelServiceManager } from "@/features/models/model-service-manager";
+import { useSettingsOverlay } from "@/app/shell/settings-overlay-context";
 import { FormControl } from "@/components/app/form"
 import { useEditorGuard } from "@/features/admin-management/use-editor-guard";
 import { ImageModelFields } from "./image-model-fields";
@@ -12,6 +12,7 @@ import {
   Edit3Icon,
   PlusIcon,
   SaveIcon,
+  Settings2Icon,
   TrendingUpIcon,
   Trash2Icon,
 } from "lucide-react";
@@ -112,6 +113,7 @@ export function AdminLlmSettingsPage() {
 
 export function SystemModelManagementPage() {
   const { t } = useTranslation();
+  const { openSettings } = useSettingsOverlay();
   const { accessToken, currentSessionId, currentUser } = useAuthSession();
   const [query, setQuery] = React.useState("");
   const [statusFilter, setStatusFilter] =
@@ -454,7 +456,6 @@ export function SystemModelManagementPage() {
       error={error}
       onRefresh={() => void modelResource.reload()}
     >
-      <ModelServiceManager scope="platform" />
       <AppSectionCard
         title={t("system.models.usageTitle")}
         description={t("system.models.usageDescription")}
@@ -495,10 +496,15 @@ export function SystemModelManagementPage() {
             />
           }
           actions={
-            <Button type="button" onClick={openCreateDialog}>
-              <PlusIcon />
-              {t("system.models.add")}
-            </Button>
+            <>
+              <Button type="button" variant="outline" onClick={event => openSettings(event.currentTarget, "platform")}>
+                <Settings2Icon />{t("modelServices.configure")}
+              </Button>
+              <Button type="button" onClick={openCreateDialog}>
+                <PlusIcon />
+                {t("system.models.add")}
+              </Button>
+            </>
           }
           filters={
             <>

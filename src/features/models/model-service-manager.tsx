@@ -1,504 +1,498 @@
 import * as React from "react";
 import { useTranslation } from "react-i18next";
-import { PlusIcon, ServerIcon } from "lucide-react";
+import { PlusIcon } from "lucide-react";
+
+import { AsyncButton, DataState, ErrorState, FormField, ToggleField } from "@/components/app";
+import { FormControl } from "@/components/app/form";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useAuthSession } from "@/features/auth/app-session";
-import { listAdminPlans } from "@/lib/api/api-client";
-import { captureAuthSession } from "@/lib/api/auth-session-runtime";
+import { listAdminPlans, type AdminPlan } from "@/lib/api/api-client";
+import { captureAuthSession, getSessionAccessToken } from "@/lib/api/auth-session-runtime";
 import { normalizeAppError } from "@/lib/app/api-errors";
-import { invalidateApiResourceCache } from "@/lib/app/api-resource-cache";
-import { useApiResource } from "@/lib/app/use-api-resource";
-import {
-  configureModelService,
-  listModelServices,
-  protocols,
-  type ConfigureService,
-  type ModelService,
-  type Protocol,
-  type ServiceScope,
-} from "./api/model-services";
+import { confirm } from "@/lib/app/confirm";
+import { invalidateApiResourceCache, useApiResource } from "@/lib/app/use-api-resource";
+import { cn } from "@/lib/utils";
+import { configureModelService, listModelServices, protocols, type ConfigureService, type ModelService, type Protocol, type ServiceScope } from "./api/model-services";
 
-type Editor = {
+type Draft = {
   requestId: string;
   service: ModelService | null;
   name: string;
   protocol: Protocol;
   base: string;
   key: string;
-  clear: boolean;
+  clearKey: boolean;
+  models: ReadonlySet<string>;
+  planId: string | null;
 };
-type Selection = { service: ModelService; ids: Set<string>; plan: string };
-const editorFor = (service: ModelService | null): Editor => ({
-  requestId: crypto.randomUUID(),
-  service,
-  name: service?.name ?? "",
-  protocol: service?.protocol ?? "openai_compatible",
-  base: service?.base_url ?? protocols.openai_compatible[1],
-  key: "",
-  clear: false,
-});
-const selectionFor = (service: ModelService): Selection => ({
-  service,
-  ids: new Set(service.models),
-  plan: "",
-});
-const selectClass =
-  "h-9 rounded-md border border-input bg-background px-2 text-sm";
-const labelClass = "grid gap-1 text-sm";
+type Action = ConfigureService["action"];
 
-export function ModelServiceManager({ scope }: { scope: ServiceScope }) {
-  const { accessToken, currentSessionId } = useAuthSession();
-  return accessToken ? (
+function draftFor(service: ModelService | null): Draft {
+  return {
+    requestId: crypto.randomUUID(),
+    service,
+    name: service?.name ?? "",
+    protocol: service?.protocol ?? "openai_compatible",
+    base: service?.base_url ?? protocols.openai_compatible[1],
+    key: "",
+    clearKey: false,
+    models: new Set(service?.models),
+    planId: null,
+  };
+}
+
+function connectionChanged(draft: Draft) {
+  const { service, name, protocol, base, key, clearKey } = draft;
+  return !service || name.trim() !== service.name || protocol !== service.protocol ||
+    base.trim() !== service.base_url || key.trim() !== "" || clearKey;
+}
+
+export function ModelServiceManager({ scope, onBusyChange }: {
+  scope: ServiceScope;
+  onBusyChange: (busy: boolean) => void;
+}) {
+  const { accessToken, currentSessionId, currentUser } = useAuthSession();
+  if (!accessToken || (scope === "platform" && currentUser?.role !== "admin")) return null;
+  return (
     <Manager
       key={JSON.stringify([scope, currentSessionId])}
       scope={scope}
       token={accessToken}
       sessionId={currentSessionId}
+      onBusyChange={onBusyChange}
     />
-  ) : null;
+  );
 }
 
-function Manager({
-  scope,
-  token,
-  sessionId,
-}: {
+function Manager({ scope, token, sessionId, onBusyChange }: {
   scope: ServiceScope;
   token: string;
   sessionId: string | null;
+  onBusyChange: (busy: boolean) => void;
 }) {
   const { t } = useTranslation();
+  const [draft, setDraft] = React.useState<Draft | null>(null);
+  const [pending, setPending] = React.useState<Action | null>(null);
+  const [error, setError] = React.useState("");
+  const [status, setStatus] = React.useState("");
+  const mounted = React.useRef(false);
+  const inFlight = React.useRef(false);
+  const editorTrigger = React.useRef<HTMLButtonElement | null>(null);
+  const removeTrigger = React.useRef<HTMLButtonElement | null>(null);
+  const addButton = React.useRef<HTMLButtonElement>(null);
+  const modelHeading = React.useRef<HTMLHeadingElement>(null);
+  const focusDiscoveredModels = React.useRef(false);
+  const editorId = React.useId();
   const load = React.useCallback(
-    () => listModelServices(scope, token),
-    [scope, token],
+    () => listModelServices(scope, token, sessionId ?? undefined),
+    [scope, token, sessionId],
   );
-  const resource = useApiResource({
-    enabled: true,
-    cacheKey: ["model-services", scope, sessionId],
-    load,
-  });
+  const resource = useApiResource({ cacheKey: ["model-services", scope, sessionId], load });
   const loadPlans = React.useCallback(() => listAdminPlans(token), [token]);
   const plans = useApiResource({
-    enabled: scope === "platform",
+    enabled: scope === "platform" && Boolean(draft?.service),
     cacheKey: ["model-service-plans", sessionId],
     load: loadPlans,
   });
-  const [editor, setEditor] = React.useState<Editor | null>(null);
-  const [selection, setSelection] = React.useState<Selection | null>(null);
-  const [removing, setRemoving] = React.useState(false);
-  const [working, setWorking] = React.useState(false);
-  const [error, setError] = React.useState("");
-  const [search, setSearch] = React.useState("");
-  const mounted = React.useRef(false);
-  const inFlight = React.useRef(false);
+
+  const working = pending !== null;
+  const writable = resource.state === "success" && !resource.error;
+  const services = resource.data?.services ?? [];
+  const adding = draft?.service === null;
+
   React.useLayoutEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
+      if (inFlight.current) onBusyChange(false);
     };
-  }, []);
-  const services = resource.data?.services ?? [];
-  const choose = (service: ModelService) => {
-    setEditor(null);
-    setSelection(selectionFor(service));
-    setSearch("");
-    setRemoving(false);
+  }, [onBusyChange]);
+
+  React.useLayoutEffect(() => {
+    if (working) return;
+    if (focusDiscoveredModels.current) {
+      focusDiscoveredModels.current = false;
+      modelHeading.current?.focus();
+    }
+    if (!draft && editorTrigger.current) {
+      const trigger = editorTrigger.current;
+      editorTrigger.current = null;
+      (trigger.isConnected ? trigger : addButton.current)?.focus({ preventScroll: true });
+    }
+    if (removeTrigger.current) {
+      const trigger = removeTrigger.current;
+      removeTrigger.current = null;
+      (trigger.isConnected ? trigger : addButton.current)?.focus({ preventScroll: true });
+    }
+  }, [draft, working]);
+
+  function openEditor(service: ModelService | null, trigger: HTMLButtonElement) {
+    editorTrigger.current = trigger;
+    setDraft(draftFor(service));
     setError("");
-  };
-  const edit = (service: ModelService | null) => {
-    setEditor(editorFor(service));
-    setSelection(null);
-    setRemoving(false);
+    setStatus("");
+  }
+
+  function closeEditor() {
+    setDraft(null);
     setError("");
-  };
-  const invalidate = () => {
-    invalidateApiResourceCache(["chat-model-profiles", sessionId, token]);
-    invalidateApiResourceCache(["model-center-profiles", sessionId]);
-    invalidateApiResourceCache(["system-models", sessionId]);
-    invalidateApiResourceCache(["automation-runtime-choices", token, true]);
-    invalidateApiResourceCache(["automation-runtime-choices", token, false]);
-  };
-  const run = async (work: () => Promise<void>) => {
-    if (inFlight.current) return;
+  }
+
+  async function run(action: ConfigureService) {
+    if (inFlight.current || !writable) return;
     const ownsSession = captureAuthSession(token, sessionId ?? undefined);
+    if (!ownsSession()) return;
     inFlight.current = true;
-    setWorking(true);
+    onBusyChange(true);
+    setPending(action.action);
     setError("");
+    setStatus("");
     try {
-      await work();
-    } catch (e) {
-      if (mounted.current && ownsSession()) {
-        const failure = normalizeAppError(e, { fallbackMessage: t("modelServices.failed") });
-        setError(failure.message);
-        if (failure.status === 409 || failure.status === 404) {
-          const id = editor?.service?.id ?? selection?.service.id;
-          const current = await resource.reload();
-          if (!mounted.current || !ownsSession() || !current) return;
-          const updated = current.services.find((service) => service.id === id);
-          if (updated) {
-            choose(updated);
-            setError(t("modelServices.changed"));
-          } else if (id) {
-            setEditor(null);
-            setSelection(null);
-            setRemoving(false);
-          }
+      const { id, service } = await configureModelService(scope, token, action, sessionId ?? undefined);
+      if (!ownsSession()) return;
+      if (action.action !== "discover") {
+        const accessToken = getSessionAccessToken(sessionId) ?? token;
+        invalidateApiResourceCache(["chat-model-profiles", sessionId, accessToken]);
+        invalidateApiResourceCache(["model-center-profiles", sessionId]);
+        invalidateApiResourceCache(["system-models", sessionId]);
+        invalidateApiResourceCache(["automation-runtime-choices", accessToken, true]);
+        invalidateApiResourceCache(["automation-runtime-choices", accessToken, false]);
+      }
+      if (!mounted.current) {
+        invalidateApiResourceCache(["model-services", scope, sessionId]);
+        return;
+      }
+      const target = id ?? ("id" in action ? action.id : null);
+      resource.setData((current) => {
+        const items = current?.services ?? [];
+        const existing = items.some(item => item.id === target);
+        return {
+          services: existing
+            ? items.flatMap(item => item.id === target ? (service ? [service] : []) : [item])
+            : service ? [...items, service] : items,
+        };
+      });
+
+      if (action.action === "remove") {
+        if (draft?.service?.id === target) closeEditor();
+        const removed = services.find(item => item.id === target);
+        if (removed) setStatus(t("modelServices.removed", { name: removed.name }));
+        return;
+      }
+      if (!service) return;
+      if (action.action === "select") {
+        closeEditor();
+        setStatus(t("modelServices.applied", { name: service.name }));
+      } else {
+        const next = draftFor(service);
+        if (draft?.service?.id === service.id && draft.service.base_url === service.base_url &&
+          draft.service.protocol === service.protocol) {
+          const available = new Set([...service.models, ...service.candidates.map(model => model.id)]);
+          next.models = new Set([...draft.models].filter(model => available.has(model)));
+          next.planId = draft.planId;
         }
+        focusDiscoveredModels.current = true;
+        setDraft(next);
+      }
+    } catch (cause) {
+      if (!mounted.current || !ownsSession()) return;
+      const failure = normalizeAppError(cause, { fallbackMessage: t("modelServices.failed") });
+      setError(failure.message);
+      if (failure.status === 409 || failure.status === 404) {
+        const current = await resource.reload();
+        if (!mounted.current || !ownsSession() || !current || !("id" in action)) return;
+        const updated = current.services.find(service => service.id === action.id);
+        if (draft?.service?.id === action.id) setDraft(updated ? draftFor(updated) : null);
+        setError(t(updated ? "modelServices.changed" : "modelServices.removedElsewhere"));
       }
     } finally {
       inFlight.current = false;
-      if (mounted.current) setWorking(false);
+      if (mounted.current) {
+        setPending(null);
+        onBusyChange(false);
+      }
     }
-  };
-  const mutate = async (action: ConfigureService) => {
+  }
+
+  async function removeService(service: ModelService, trigger: HTMLButtonElement) {
     const ownsSession = captureAuthSession(token, sessionId ?? undefined);
-    const { id, service } = await configureModelService(scope, token, action);
-    if (!ownsSession()) return undefined;
-    if (action.action !== "discover") invalidate();
-    if (!mounted.current) {
-      invalidateApiResourceCache(["model-services", scope, sessionId]);
-      return undefined;
+    const confirmed = await confirm({
+      title: t("modelServices.removeTitle"),
+      description: t("modelServices.removeConfirm", { name: service.name }),
+      confirmLabel: t("modelServices.remove"),
+      variant: "destructive",
+      returnFocusTo: trigger,
+    });
+    if (!mounted.current || !ownsSession()) return;
+    if (!confirmed) return;
+    removeTrigger.current = trigger;
+    await run({ action: "remove", id: service.id, revision: service.revision });
+  }
+
+  function fetchModels() {
+    if (!draft) return;
+    const { service, name, protocol, key, clearKey, requestId } = draft;
+    if (service && !connectionChanged(draft)) {
+      void run({ action: "discover", id: service.id, revision: service.revision });
+      return;
     }
-    const target = id ?? ("id" in action ? action.id : null);
-    resource.setData((current) => {
-      const services = current?.services ?? [];
-      const hasTarget = services.some((entry) => entry.id === target);
-      return {
-        services: hasTarget
-          ? services.flatMap((entry) => entry.id === target ? (service ? [service] : []) : [entry])
-          : service ? [...services, service] : services,
-      };
-    });
-    return service;
-  };
-  const discover = async (service: ModelService) => {
-    const latest = await mutate({
-      action: "discover",
-      id: service.id,
-      revision: service.revision,
-    });
-    if (latest) choose(latest);
-  };
-  const save = async () => {
-    if (!editor) return;
-    const base = editor.base.trim();
-    const cfg = {
-      name: editor.name.trim() || new URL(base).host,
-      protocol: editor.protocol,
+    const base = draft.base.trim();
+    const config = {
+      name: name.trim() || new URL(base).host,
+      protocol,
       base_url: base,
-      api_key: editor.clear ? "" : editor.key.trim() || undefined,
+      api_key: clearKey ? "" : key.trim() || undefined,
     };
-    const current = editor.service;
-    const saved = await mutate(
-      current
-        ? {
-            ...cfg,
-            action: "update",
-            id: current.id,
-            revision: current.revision,
-          }
-        : { ...cfg, action: "create", request_id: editor.requestId },
-    );
-    if (saved) choose(saved);
-  };
-  const applySelection = async () => {
-    if (!selection) return;
-    const { service, ids, plan } = selection;
-    const updated = await mutate({
-      action: "select",
-      id: service.id,
-      revision: service.revision,
-      models: [...ids],
-      plan_id: plan || undefined,
-    });
-    if (updated) choose(updated);
-  };
-  const remove = async () => {
-    if (!selection) return;
-    const removed = await mutate({
-      action: "remove",
-      id: selection.service.id,
-      revision: selection.service.revision,
-    });
-    if (removed === null && mounted.current) {
-      setSelection(null);
-      setRemoving(false);
-    }
-  };
-  const candidates = selection
-    ? new Map([
-        ...selection.service.models.map((id) => [id, id] as const),
-        ...selection.service.candidates.map(
-          (c) => [c.id, c.name || c.id] as const,
-        ),
-      ])
-    : new Map<string, string>();
+    void run(service
+      ? { ...config, action: "update", id: service.id, revision: service.revision }
+      : { ...config, action: "create", request_id: requestId });
+  }
+
+  const editor = draft && (
+    <ProviderEditor
+      id={editorId}
+      draft={draft}
+      pending={pending}
+      writable={writable}
+      modelHeading={modelHeading}
+      scope={scope}
+      plans={plans.data?.plans ?? []}
+      planError={plans.error?.message}
+      reloadPlans={plans.reload}
+      onChange={setDraft}
+      onFetch={fetchModels}
+      onApply={service => void run({
+        action: "select", id: service.id, revision: service.revision,
+        models: [...draft.models], plan_id: draft.planId ?? undefined,
+      })}
+      onClose={closeEditor}
+    />
+  );
+
   return (
-    <section
-      id={scope + "-model-services"}
-      aria-label={t(`modelServices.${scope}Title`)}
-      className="space-y-4 rounded-xl border p-4"
-    >
-      <header className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="font-semibold">{t(`modelServices.${scope}Title`)}</h2>
-        <Button
-          type="button"
-          variant="outline"
-          disabled={working}
-          onClick={() => edit(null)}
-        >
-          <PlusIcon />
-          {t("modelServices.add")}
-        </Button>
-      </header>
-      {services.length > 0 && (
-        <div className="flex flex-wrap gap-2">
-          {services.map((service) => (
-            <Button
-              key={service.id}
-              type="button"
-              variant={
-                selection?.service.id === service.id ||
-                editor?.service?.id === service.id
-                  ? "secondary"
-                  : "ghost"
-              }
-              disabled={working}
-              onClick={() => choose(service)}
-            >
-              <ServerIcon />
-              {service.name}
-            </Button>
-          ))}
-        </div>
+    <section aria-label={t(scope === "personal" ? "modelServices.personalTitle" : "modelServices.platformTitle")} className="min-w-0 space-y-3">
+      {resource.state !== "error" && resource.error && (
+        <ErrorState error={resource.error} onRetry={resource.reload} className="wrap-anywhere" />
       )}
-      {editor && (
-        <form
-          className="grid max-w-xl gap-3"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void run(save);
-          }}
-        >
-          <fieldset disabled={working} className="grid gap-3">
-            <label className={labelClass}>
-              {t("modelServices.address")}
-              <Input
-                type="url"
-                required
-                value={editor.base}
-                onChange={(e) => setEditor({ ...editor, base: e.target.value })}
-              />
-            </label>
-            <label className={labelClass}>
-              {t("modelServices.key")}
+      {error && <ErrorState error={error} className="wrap-anywhere" />}
+      <p role="status" className="sr-only">{status}</p>
+      <DataState state={resource.state} error={resource.error} onRetry={resource.reload}>
+        {services.length > 0 && (
+          <ul className="space-y-3" role="list">
+            {services.map(service => {
+              const expanded = draft?.service?.id === service.id;
+              const keyState = t(service.has_key ? "modelServices.keyConfigured" : "modelServices.keyMissing");
+              return (
+                <li key={service.id} data-slot="model-provider" className="min-w-0 rounded-2xl border bg-card">
+                  <div className="flex min-h-16 items-center justify-between gap-2 px-3 py-3 sm:gap-4 sm:px-4">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <span className="truncate text-sm font-semibold" title={service.name}>{service.name}</span>
+                        <span
+                          role="img"
+                          aria-label={keyState}
+                          title={keyState}
+                          className={cn("size-2 shrink-0 rounded-full", service.has_key ? "bg-emerald-500" : "bg-muted-foreground/50")}
+                        />
+                      </div>
+                      <p className="mt-1 text-xs text-muted-foreground wrap-anywhere">
+                        {protocols[service.protocol][0]} · {t("modelServices.enabledModels", { count: service.models.length })}
+                      </p>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1 sm:gap-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        aria-expanded={expanded}
+                        aria-controls={expanded ? editorId : undefined}
+                        aria-label={t(expanded ? "modelServices.collapseProvider" : "modelServices.editProvider", { name: service.name })}
+                        disabled={working || (!writable && !expanded)}
+                        onClick={event => expanded ? closeEditor() : openEditor(service, event.currentTarget)}
+                      >
+                        {t(expanded ? "modelServices.collapse" : "modelServices.edit")}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+                        aria-label={t("modelServices.removeProvider", { name: service.name })}
+                        disabled={working || !writable}
+                        onClick={event => void removeService(service, event.currentTarget)}
+                      >
+                        {t("modelServices.remove")}
+                      </Button>
+                    </div>
+                  </div>
+                  {expanded && editor}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        {adding ? (
+          <div className={cn("rounded-2xl border bg-card", services.length > 0 && "mt-4")}>
+            <h3 className="px-4 py-3 text-sm font-semibold">{t("modelServices.add")}</h3>
+            {editor}
+          </div>
+        ) : (
+          <Button
+            ref={addButton}
+            type="button"
+            variant="outline"
+            className={cn("h-12 w-full rounded-2xl border-dashed bg-transparent text-sm", services.length > 0 && "mt-4")}
+            disabled={working || !writable}
+            onClick={event => openEditor(null, event.currentTarget)}
+          >
+            <PlusIcon aria-hidden="true" />{t("modelServices.add")}
+          </Button>
+        )}
+      </DataState>
+    </section>
+  );
+}
+
+function ProviderEditor({ id, draft, pending, writable, modelHeading, scope, plans, planError, reloadPlans, onChange, onFetch, onApply, onClose }: {
+  id: string;
+  draft: Draft;
+  pending: Action | null;
+  writable: boolean;
+  modelHeading: React.Ref<HTMLHeadingElement>;
+  scope: ServiceScope;
+  plans: readonly AdminPlan[];
+  planError?: string;
+  reloadPlans: () => void;
+  onChange: (draft: Draft) => void;
+  onFetch: () => void;
+  onApply: (service: ModelService) => void;
+  onClose: () => void;
+}) {
+  const { t } = useTranslation();
+  const [search, setSearch] = React.useState("");
+  const { service } = draft;
+  const changed = connectionChanged(draft);
+  const locked = pending !== null || !writable;
+  const planOptions = plans.filter(plan => plan.enabled && !plan.archived_at);
+  const candidates = new Map([
+    ...(service?.models ?? []).map(model => [model, model] as const),
+    ...(service?.candidates ?? []).map(model => [model.id, model.name || model.id] as const),
+  ]);
+  const query = search.trim().toLowerCase();
+  const matches = [...candidates].filter(([id, name]) => (id + " " + name).toLowerCase().includes(query));
+  const selectionChanged = service && (draft.planId || draft.models.size !== service.models.length ||
+    service.models.some(model => !draft.models.has(model)));
+
+  return (
+    <div id={id} data-slot="model-provider-editor" className="grid gap-4 border-t p-3 sm:p-4">
+      <form onSubmit={event => { event.preventDefault(); onFetch(); }}>
+        <fieldset disabled={locked} className="grid min-w-0 gap-3">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <FormField label={t("modelServices.name")}>
+              <FormControl>
+                <Input maxLength={128} value={draft.name} onChange={event => onChange({ ...draft, name: event.target.value })} />
+              </FormControl>
+            </FormField>
+            <FormField label={t("modelServices.protocol")}>
+              <Select value={draft.protocol} disabled={locked} onValueChange={(value: Protocol) => onChange({
+                ...draft,
+                protocol: value,
+                base: draft.base === protocols[draft.protocol][1] ? protocols[value][1] : draft.base,
+              })}>
+                <FormControl><SelectTrigger className="w-full min-w-0"><SelectValue /></SelectTrigger></FormControl>
+                <SelectContent position="popper" align="start">
+                  {Object.entries(protocols).map(([value, [label]]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            </FormField>
+          </div>
+          <FormField label={t("modelServices.address")}>
+            <FormControl>
+              <Input autoFocus={!service} type="url" required value={draft.base} onChange={event => onChange({ ...draft, base: event.target.value })} />
+            </FormControl>
+          </FormField>
+          <FormField label={t("modelServices.key")}>
+            <FormControl>
               <Input
                 type="password"
                 autoComplete="new-password"
                 maxLength={1024}
-                value={editor.key}
-                disabled={editor.clear}
-                placeholder={
-                  editor.service?.has_key
-                    ? t("modelServices.keepKey")
-                    : undefined
-                }
-                onChange={(e) => setEditor({ ...editor, key: e.target.value })}
+                disabled={draft.clearKey}
+                placeholder={service?.has_key ? t("modelServices.keepKey") : undefined}
+                value={draft.key}
+                onChange={event => onChange({ ...draft, key: event.target.value })}
               />
-            </label>
-            {editor.service?.has_key && (
-              <label className="flex items-center gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  checked={editor.clear}
-                  onChange={(e) =>
-                    setEditor({ ...editor, clear: e.target.checked, key: "" })
-                  }
-                />
-                {t("modelServices.clearKey")}
-              </label>
-            )}
-            <div className="grid gap-3 sm:grid-cols-2">
-              <label className={labelClass}>
-                {t("modelServices.protocol")}
-                <select
-                  className={selectClass}
-                  value={editor.protocol}
-                  onChange={(e) => {
-                    const protocol = e.target.value as Protocol;
-                    setEditor({
-                      ...editor,
-                      protocol,
-                      base: editor.base === protocols[editor.protocol][1] ? protocols[protocol][1] : editor.base,
-                    });
-                  }}
-                >
-                  {Object.entries(protocols).map(([id, [name]]) => (
-                    <option key={id} value={id}>{name}</option>
-                  ))}
-                </select>
-              </label>
-              <label className={labelClass}>
-                {t("modelServices.name")}
-                <Input
-                  maxLength={128}
-                  value={editor.name}
-                  onChange={(e) => setEditor({ ...editor, name: e.target.value })}
-                />
-              </label>
-            </div>
-            <div className="flex gap-2">
-              <Button type="submit">{t("modelServices.saveDiscover")}</Button>
-              <Button
-                type="button"
-                variant="ghost"
-                onClick={() =>
-                  editor.service ? choose(editor.service) : setEditor(null)
-                }
-              >
-                {t("modelServices.cancel")}
-              </Button>
-            </div>
-          </fieldset>
-        </form>
-      )}
-      {selection && (
-        <fieldset className="space-y-3" disabled={working}>
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="mr-auto break-all text-sm text-muted-foreground">
-              {protocols[selection.service.protocol][0]} ·{" "}
-              {selection.service.base_url}
-            </span>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={() => void run(() => discover(selection.service))}
-            >
-              {t("modelServices.discover")}
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              onClick={() => edit(selection.service)}
-            >
-              {t("modelServices.edit")}
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              onClick={() => setRemoving(!removing)}
-            >
-              {t("modelServices.remove")}
-            </Button>
-          </div>
-          {removing && (
-            <div role="alert" className="flex items-center gap-2 text-sm">
-              {t("modelServices.removeConfirm")}
-              <Button
-                type="button"
-                variant="destructive"
-                size="sm"
-                onClick={() => void run(remove)}
-              >
-                {t("modelServices.remove")}
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => setRemoving(false)}
-              >
-                {t("modelServices.cancel")}
-              </Button>
-            </div>
+            </FormControl>
+          </FormField>
+          {service?.has_key && (
+            <ToggleField label={t("modelServices.clearKey")} checked={draft.clearKey} disabled={locked}
+              onCheckedChange={clearKey => onChange({ ...draft, clearKey, key: "" })} />
           )}
+          <div className="flex flex-wrap justify-end gap-2">
+            {!service && <Button type="button" variant="ghost" onClick={onClose}>{t("common.cancel")}</Button>}
+            <AsyncButton
+              type="submit"
+              variant={changed ? "default" : "outline"}
+              isLoading={pending === "create" || pending === "update" || pending === "discover"}
+              loadingLabel={t("modelServices.working")}
+            >
+              {t(changed ? "modelServices.saveDiscover" : "modelServices.discover")}
+            </AsyncButton>
+          </div>
+        </fieldset>
+      </form>
+      {service && (
+        <div className="space-y-3 border-t pt-4">
+          <h3 ref={modelHeading} tabIndex={-1} className="text-sm font-semibold">{t("modelServices.catalog")}</h3>
           {candidates.size > 0 ? (
-            <>
-              <Input
-                aria-label={t("modelServices.filter")}
-                placeholder={t("modelServices.filter")}
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-              />
-              <div className="max-h-64 space-y-1 overflow-y-auto">
-                {Array.from(candidates)
-                  .filter(([id, name]) =>
-                    (id + " " + name)
-                      .toLowerCase()
-                      .includes(search.toLowerCase()),
-                  )
-                  .map(([id, name]) => (
-                    <label
-                      key={id}
-                      className="flex cursor-pointer items-center gap-3 rounded px-2 py-1 hover:bg-muted"
-                    >
-                      <input
-                        type="checkbox"
-                        checked={selection.ids.has(id)}
-                        onChange={(e) => {
-                          const next = new Set(selection.ids);
-                          if (e.target.checked) next.add(id);
-                          else next.delete(id);
-                          setSelection({ ...selection, ids: next });
-                        }}
-                      />
-                      <span className="min-w-0 break-all text-sm">
-                        {name}
-                        {name !== id && (
-                          <small className="ml-2 text-muted-foreground">
-                            {id}
-                          </small>
-                        )}
-                      </span>
-                    </label>
-                  ))}
+            <fieldset disabled={locked || changed} className="grid min-w-0 gap-3">
+              <Input aria-label={t("modelServices.filter")} placeholder={t("modelServices.filter")} value={search} onChange={event => setSearch(event.target.value)} />
+              <div className="max-h-56 overflow-y-auto overscroll-contain rounded-xl border">
+                {matches.length === 0 && <p className="p-3 text-sm text-muted-foreground">{t("modelServices.noMatches")}</p>}
+                {matches.map(([model, name]) => (
+                  <label key={model} className="flex min-h-10 cursor-pointer items-center gap-3 border-b px-3 py-2 last:border-b-0 hover:bg-muted/50">
+                    <input
+                      type="checkbox"
+                      className="size-4 shrink-0 accent-primary"
+                      checked={draft.models.has(model)}
+                      onChange={event => {
+                        const next = new Set(draft.models);
+                        if (event.target.checked) next.add(model);
+                        else next.delete(model);
+                        onChange({ ...draft, models: next });
+                      }}
+                    />
+                    <span className="min-w-0 text-sm wrap-anywhere">
+                      {name}
+                      {model !== name && <small className="block text-xs text-muted-foreground">{model}</small>}
+                    </span>
+                  </label>
+                ))}
               </div>
               {scope === "platform" && (
-                <label className={labelClass}>
-                  {t("modelServices.plan")}
-                  <select
-                    className={selectClass}
-                    value={selection.plan}
-                    onChange={(e) =>
-                      setSelection({ ...selection, plan: e.target.value })
-                    }
-                  >
-                    <option value="">{t("modelServices.noGrant")}</option>
-                    {plans.data?.plans
-                      .filter((p) => p.enabled && !p.archived_at)
-                      .map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.display_name}
-                        </option>
+                <FormField label={t("modelServices.plan")}>
+                  <Select value={draft.planId === null ? "unchanged" : "plan:" + draft.planId}
+                    disabled={locked || changed}
+                    onValueChange={value => onChange({ ...draft, planId: value === "unchanged" ? null : value.slice("plan:".length) })}>
+                    <FormControl><SelectTrigger className="w-full min-w-0"><SelectValue /></SelectTrigger></FormControl>
+                    <SelectContent position="popper" align="start">
+                      <SelectItem value="unchanged">{t("modelServices.noGrant")}</SelectItem>
+                      {planOptions.map(plan => (
+                        <SelectItem key={plan.id} value={"plan:" + plan.id}>{plan.display_name}</SelectItem>
                       ))}
-                  </select>
-                </label>
+                    </SelectContent>
+                  </Select>
+                  {planError && <ErrorState error={planError} onRetry={reloadPlans} />}
+                </FormField>
               )}
-              <Button type="button" onClick={() => void run(applySelection)}>
-                {t("modelServices.apply", { count: selection.ids.size })}
-              </Button>
-            </>
-          ) : (
-            <p className="text-sm text-muted-foreground">
-              {t("modelServices.empty")}
-            </p>
-          )}
-        </fieldset>
+              <AsyncButton type="button" className="justify-self-end" disabled={!selectionChanged} isLoading={pending === "select"}
+                loadingLabel={t("modelServices.working")} onClick={() => onApply(service)}>
+                {t("modelServices.apply", { count: draft.models.size })}
+              </AsyncButton>
+            </fieldset>
+          ) : <p className="text-sm text-muted-foreground">{t("modelServices.empty")}</p>}
+        </div>
       )}
-      {working && (
-        <p role="status" className="text-sm text-muted-foreground">
-          {t("modelServices.working")}
-        </p>
-      )}
-      {(error || resource.error) && (
-        <p role="alert" className="break-words text-sm text-destructive">
-          {error || resource.error?.message}
-        </p>
-      )}
-    </section>
+    </div>
   );
 }

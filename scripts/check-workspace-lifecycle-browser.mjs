@@ -37,7 +37,7 @@ try {
   })
   await page.route("**/gateway/v1/**", async route => {
     const url = new URL(route.request().url()), path = url.pathname, method = route.request().method()
-    let body = { conversations: [], invitations: [], objects: [], profiles: [], providers: [], environments: [], items: [], next_cursor: null }
+    let body = { conversations: [], invitations: [], objects: [], profiles: [], providers: [], services: [], environments: [], items: [], next_cursor: null }
     if (path.endsWith("auth/me")) {
       if (failRefresh) return route.fulfill({ status: 503, json: { error: "refresh offline" } })
       body = { user: { id: "actor", email: "actor@example.com", display_name: "Fixture owner", role: siteRole, status: "active" }, workspaces: [personal, ...(!archived && !left ? [team] : [])] }
@@ -123,7 +123,10 @@ try {
   assert.equal(await sidebar().getByText("Archived spaces", { exact: true }).count(), 0)
   for (const path of ["/models", "/channels", "/agent-nodes", "/system/users"]) assert.equal(await sidebar().locator(`a[href="${path}"]`).count(), 0)
   assert.equal(await page.locator('a[href="/system/users"]').count(), 0)
-  for (const path of ["/account", "/models", "/channels", "/agent-nodes"]) assert.ok(await settings.locator(`a[href="${path}"]`).count())
+  for (const path of ["/account", "/channels", "/agent-nodes"]) assert.ok(await settings.locator(`a[href="${path}"]`).count())
+  const modelsTab = settings.getByRole("button", { name: "Models", exact: true })
+  await modelsTab.click()
+  await settings.locator('a[href="/models"]').waitFor()
   siteRole = "admin"; await page.reload(); await page.locator('a[href="/system/users"]').waitFor()
   assert.equal(await sidebar().locator('a[href="/system/users"]').count(), 0); siteRole = "user"
   role = "viewer"
@@ -254,6 +257,7 @@ try {
   await page.locator('.cm-content[contenteditable="true"]').fill("My unsaved draft")
   await closeChangedFile("a.txt", "Cancel")
   await openSettings(page, "Fixture owner")
+  await modelsTab.click()
   await settings.locator('a[href="/models"]').click()
   await page.waitForURL(origin + "/models")
   await page.getByRole("button", { name: "Conversations", exact: true }).click()
@@ -266,6 +270,7 @@ try {
   assert.equal((await draftDownload).suggestedFilename(), "a.txt")
   await closeChangedFile("a.txt")
   await openSettings(page, "Fixture owner")
+  await modelsTab.click()
   await settings.locator('a[href="/models"]').click()
   await page.waitForURL(`${origin}/models`)
   await openSettings(page, "Fixture owner")

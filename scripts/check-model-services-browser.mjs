@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { existsSync, mkdtempSync, rmSync } from "node:fs"
 import { createServer } from "vite"
 import { chromium } from "playwright-core"
+import { openSettings } from "./workbench-resource-browser.mjs"
 
 const executablePath = [
   process.env.CHROME_PATH,
@@ -21,7 +22,8 @@ try {
   await server.listen()
   const origin = `http://127.0.0.1:${server.httpServer.address().port}`
   browser = await chromium.launch({ executablePath, headless: true })
-  const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" })
+  page.setDefaultTimeout(10000)
   await page.addInitScript(() => {
     localStorage.setItem("ineffable.ui.language", "en-US")
     localStorage.setItem("ineffable.auth.access_token", "model-fixture-token")
@@ -38,6 +40,8 @@ try {
   }
   const scopes = { personal: null, platform: null }
   let conflictOnce = true
+  let finishPersonalCreate
+  const personalCreateGate = new Promise(resolve => { finishPersonalCreate = resolve })
   const actions = []
   const errors = []
   page.on("pageerror", error => errors.push(error.message))
@@ -76,6 +80,7 @@ try {
         assert.equal(payload.api_key, "fixture-key")
         assert.equal(payload.name, "relay.example")
         assert.equal(payload.protocol, scope === "personal" ? "openai_compatible" : "anthropic_messages")
+        if (personal) await personalCreateGate
         scopes[scope] = {
           id: scope + "-provider", name: payload.name, protocol: payload.protocol,
           base_url: payload.base_url, revision: 1, has_key: true, candidates, models: [],
@@ -90,6 +95,15 @@ try {
           return route.fulfill({ status: 409, json: { error: "model service changed" } })
         }
         scopes[scope] = { ...service, revision: service.revision + 1, models: payload.models }
+      } else if (payload.action === "discover") {
+        assert.equal(payload.revision, service.revision)
+        assert.equal(payload.api_key, undefined)
+        scopes[scope] = { ...service, revision: service.revision + 1 }
+      } else if (payload.action === "remove") {
+        assert.equal(payload.id, service.id)
+        assert.equal(payload.revision, service.revision)
+        scopes[scope] = null
+        return route.fulfill({ json: { id: null, service: null } })
       } else {
         assert.fail("unexpected model service action " + payload.action)
       }
@@ -103,6 +117,7 @@ try {
     }
     else if (path.endsWith("conversations/list")) body = { conversations: [] }
     else if (path.endsWith("conversations/preferences")) body = { timezone: "UTC", version: 0, defaults_json: {} }
+    else if (path.endsWith("workspace-invitations/incoming")) body = { invitations: [] }
     else if (path.endsWith("models/profiles")) body = { profiles: profiles() }
     else if (path.endsWith("admin/models")) body = { profiles: [] }
     else if (path.endsWith("llm/secrets")) body = { secrets: [] }
@@ -112,15 +127,40 @@ try {
     return route.fulfill({ json: body })
   })
 
+  const overlay = page.getByRole("dialog", { name: "Settings", exact: true })
+  const personalSection = overlay.getByRole("region", { name: "Personal model providers" })
+  const platformSection = overlay.getByRole("region", { name: "Platform model providers" })
+  const configure = page.getByRole("button", { name: "Configure model providers", exact: true })
+  const composer = page.locator('[data-slot="chat-workbench"] textarea').first()
+  const picker = page.getByRole("button", { name: /Choose a model:/ })
+  await page.goto(origin + "/chat")
+  await composer.fill("Keep this draft through model setup")
+  const chatUrl = page.url()
+  const chatHistoryLength = await page.evaluate(() => history.length)
+  await openSettings(page, "Fixture owner")
+  await overlay.getByRole("button", { name: "Models", exact: true }).click()
+  await page.setViewportSize({ width: 320, height: 740 })
+
   for (const scope of ["personal", "platform"]) {
-    await page.goto(origin + (scope === "personal" ? "/models" : "/system/models"))
-    const section = page.getByRole("region", { name: scope === "personal" ? "Personal model services" : "Platform model services" })
+    const section = scope === "personal" ? personalSection : platformSection
     if (scope === "platform") {
-      await section.getByRole("button", { name: "older.example", exact: true }).click()
+      await page.setViewportSize({ width: 390, height: 844 })
+      await page.goto(origin + "/system/models")
+      await configure.click()
+      assert.equal(page.url(), origin + "/system/models")
+      assert.equal(await overlay.getByRole("button", { name: "Platform", exact: true }).getAttribute("aria-pressed"), "true")
+      await overlay.getByRole("button", { name: "Models", exact: true }).click()
+      await section.getByRole("button", { name: "Edit older.example", exact: true }).click()
       assert.equal(await section.getByRole("checkbox", { name: /^Existing model/ }).isChecked(), true)
+      assert.equal(await section.getByLabel("API key", { exact: true }).inputValue(), "")
+      await section.getByRole("button", { name: "Collapse older.example", exact: true }).click()
     }
-    await section.getByRole("button", { name: "Add model service", exact: true }).click()
-    if (scope === "platform") await section.getByLabel("API protocol").selectOption("anthropic_messages")
+    assert.equal(await section.locator('[data-slot="model-provider-editor"]').count(), 0)
+    await section.getByRole("button", { name: "Add model provider", exact: true }).click()
+    if (scope === "platform") {
+      await section.getByRole("combobox", { name: "API protocol" }).click()
+      await page.getByRole("option", { name: "Anthropic Messages", exact: true }).click()
+    }
     await section.getByLabel("Base URL").fill("https://relay.example/v1")
     const key = section.getByLabel("API key", { exact: true })
     const fetch = section.getByRole("button", { name: "Save and fetch models", exact: true })
@@ -133,33 +173,77 @@ try {
     }
     await key.fill("fixture-key")
     await fetch.click()
+    if (scope === "personal") {
+      assert.equal(await overlay.getByRole("button", { name: "Close", exact: true }).isDisabled(), true)
+      assert.equal(await overlay.getByRole("button", { name: "Platform", exact: true }).isDisabled(), true)
+      await page.keyboard.press("Escape")
+      assert.ok(await overlay.isVisible())
+      finishPersonalCreate()
+    }
     await section.getByRole("checkbox", { name: /^Fixture Chat/ }).check()
-    if (scope === "platform") await section.getByLabel("Grant plan access to selected models").selectOption("free")
+    if (scope === "platform") {
+      await section.getByRole("combobox", { name: "Grant plan access to selected models" }).click()
+      await page.getByRole("option", { name: "Free", exact: true }).click()
+    }
     await section.getByRole("button", { name: "Use selected models (1)", exact: true }).click()
     if (scope === "personal") {
       await section.getByRole("alert").filter({ hasText: "Review the latest settings" }).waitFor()
       await section.getByRole("checkbox", { name: /^Fixture Chat/ }).check()
       await section.getByRole("button", { name: "Use selected models (1)", exact: true }).click()
     }
-    await section.getByRole("button", { name: "Use selected models (1)", exact: true }).waitFor()
+    const provider = section.locator('[data-slot="model-provider"]').filter({ hasText: "relay.example" })
+    await provider.getByRole("button", { name: "Edit relay.example", exact: true }).waitFor()
+    await provider.getByText("1 enabled", { exact: false }).waitFor()
+    await provider.getByRole("img", { name: "API key configured", exact: true }).waitFor()
     assert.equal(await section.getByLabel("API key", { exact: true }).count(), 0)
     assert.ok(await section.evaluate(el => el.scrollWidth <= el.clientWidth + 1))
+    await overlay.getByRole("button", { name: "Close", exact: true }).click()
+    if (scope === "personal") {
+      assert.equal(page.url(), chatUrl)
+      assert.equal(await page.evaluate(() => history.length), chatHistoryLength)
+      assert.equal(await composer.inputValue(), "Keep this draft through model setup")
+      await picker.click()
+      await page.getByRole("option", { name: "Fixture Chat · Personal · relay.example" }).click()
+      await picker.filter({ hasText: "Fixture Chat · Personal · relay.example" }).waitFor()
+    }
   }
 
   await page.goto(origin + "/chat")
-  const picker = page.getByRole("button", { name: /Choose a model:/ })
+  await page.setViewportSize({ width: 1440, height: 900 })
   await picker.click()
   for (const label of ["Personal", "Platform"]) {
     await page.getByRole("option", { name: `Fixture Chat · ${label} · relay.example` }).waitFor()
   }
   await page.getByRole("option", { name: "Fixture Chat · Personal · relay.example" }).click()
   await picker.filter({ hasText: "Fixture Chat · Personal · relay.example" }).waitFor()
+  await page.goto(origin + "/models")
+  await configure.click()
+  assert.equal(page.url(), origin + "/models")
+  await personalSection.getByRole("button", { name: "Edit relay.example", exact: true }).click()
+  assert.equal(await personalSection.getByLabel("API key", { exact: true }).inputValue(), "")
+  const discoveryResult = page.waitForResponse(response => response.url().endsWith("/models/services/configure"))
+  await personalSection.getByRole("button", { name: "Fetch models", exact: true }).click()
+  await discoveryResult
+  await personalSection.getByRole("button", { name: "Collapse relay.example", exact: true }).click()
+  const remove = personalSection.getByRole("button", { name: "Delete relay.example", exact: true })
+  const removalDialog = page.getByRole("alertdialog", { name: "Delete model provider?", exact: true })
+  await remove.click()
+  await removalDialog.getByRole("button", { name: "Cancel", exact: true }).click()
+  await page.waitForFunction(node => document.activeElement === node, await remove.elementHandle())
+  assert.ok(scopes.personal)
+  await remove.click()
+  await removalDialog.getByRole("button", { name: "Delete", exact: true }).click()
+  await remove.waitFor({ state: "hidden" })
+  assert.equal(scopes.personal, null)
+  await overlay.getByRole("button", { name: "Close", exact: true }).click()
+  await page.waitForFunction(node => node === document.activeElement, await configure.elementHandle())
   assert.deepEqual(actions, [
     ["personal", "create"], ["personal", "create"], ["personal", "select"], ["personal", "select"],
     ["platform", "create"], ["platform", "select"],
+    ["personal", "discover"], ["personal", "remove"],
   ])
   assert.deepEqual(errors, [])
-  console.log("Personal and platform model service setup and chat selection passed")
+  console.log("Provider settings, migrated catalog, personal and platform discovery, conflict recovery, live composer refresh and deletion passed")
 } finally {
   await browser?.close()
   await server.close()

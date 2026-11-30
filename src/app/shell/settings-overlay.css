@@ -30,7 +30,7 @@
   grid-area: title;
   padding: 22px 12px 8px 24px;
   font-size: 16px;
-  font-weight: 500;
+  font-weight: 600;
   line-height: 24px;
 }
 .settings-overlay-header {
@@ -62,7 +62,13 @@
   text-align: start;
   cursor: pointer;
 }
-.settings-overlay-cell:hover { background-color: var(--accent); }
+.settings-overlay-cell[aria-current="page"],
+.settings-overlay-cell:not(:disabled, [aria-disabled="true"]):hover { background-color: var(--accent); }
+.settings-overlay-cell:disabled,
+.settings-overlay-cell[aria-disabled="true"] {
+  opacity: .6;
+  cursor: default;
+}
 .settings-overlay-cell:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 .settings-overlay-cell > svg { width: 16px; height: 16px; flex: none; }
 .settings-overlay-cell > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -72,7 +78,22 @@
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 10px 24px 24px;
+  padding: 10px clamp(20px, 3vw, 32px) 24px;
+}
+.settings-overlay-section-title {
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 24px;
+}
+.settings-overlay-preference {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  min-width: 0;
+  padding: 12px 16px;
+  font-size: 14px;
 }
 @media (max-width: 767px) {
   .settings-overlay-panel {

@@ -501,7 +501,9 @@ const confirmed = await confirm({
 - 设置只有一个 Shell-owned Radix overlay；普通入口不导航、不触发 dirty guard，
   `/settings` 直链/刷新复用同一层，显式关闭 replace 到 `/chat`。业务 Link 必须等既有
   blocker 放行、location 真正提交才关闭；取消仍保留设置层和精确脏编辑器。General
-  唯一承载原主题/语言 providers；账户/模型/渠道/管理仍走原路由与权限。抽屉先关闭再打开
+  唯一承载原主题/语言 providers。模型提供商在设置的「模型」配置，个人和平台共用列表及
+  行内编辑器，平台入口仅向管理员开放。模型中心和平台模型页可直接打开相应配置。
+  账户、模型目录、渠道及高级模型档案继续走原路由与权限。抽屉先关闭再打开
   设置，关闭焦点归还稳定 Shell 入口；Select 的 Escape 先关内层。变更须跑
   check:settings-overlay、Workspace lifecycle、结构和图片引用 fencing 回归。
 - 修改共享指标页或壳层后运行 check:workbench-layout 的开发/生产版本，以及
@@ -726,9 +728,9 @@ message identity 展示用户输入，历史慢返回不能吞掉已接收的气
 
 ## 工作台入口与交互连续性
 
-- 左栏提供品牌与新会话入口、全局功能、会话浏览和设置/账号。个人及团队空间的文件树在当前会话右栏展开。渠道、模型、
+- 左栏提供品牌与新会话入口、全局功能、会话浏览和设置/账号。个人及团队空间的文件树在当前会话右栏展开。渠道、模型目录、
   Agent Node、系统管理与账户保留原中央业务页和深链；团队生命周期属于团队菜单和目录。
-  外观/语言在唯一 Shell 设置层的通用页管理（P4 迁移），复用原 providers，账号菜单只给入口，
+  外观/语言和模型提供商都在唯一 Shell 设置层管理，账号菜单只给入口，
   不同时保留两套控件。普通设置开合不改 pathname/history；直链 /settings 协调同一层，关闭
   fallback /chat。从设置进入实际业务页须经原 dirty guard，取消保持 editor 与设置上下文。
 - 位置导航只由顶部面包屑承担。资源页通过 AppHeaderContext 提供实际空间/路径，复用 Shell 的

@@ -1,4 +1,4 @@
-import { ModelServiceManager } from "@/features/models/model-service-manager";
+import { useSettingsOverlay } from "@/app/shell/settings-overlay-context";
 import { modelChoiceLabel } from "@/features/models/api/model-services";
 import * as React from "react";
 import { useTranslation } from "react-i18next";
@@ -8,6 +8,7 @@ import {
   BracesIcon,
   EyeIcon,
   GaugeIcon,
+  Settings2Icon,
   SparklesIcon,
   WrenchIcon,
 } from "lucide-react";
@@ -20,6 +21,7 @@ import {
   StatusBadge,
 } from "@/components/app";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import {
   Card,
   CardContent,
@@ -174,6 +176,7 @@ function ModelProfileCard({ profile }: { profile: ModelProfile }) {
 
 export function ModelCenterPage() {
   const { t } = useTranslation();
+  const { openSettings } = useSettingsOverlay();
   const { accessToken, currentSessionId } = useAuthSession();
   const [query, setQuery] = React.useState("");
   const loadProfiles = React.useCallback(
@@ -235,7 +238,6 @@ export function ModelCenterPage() {
         },
       ]}
     >
-      <ModelServiceManager scope="personal" />
       <section className="overflow-hidden rounded-xl border border-border/80 bg-muted/15">
         <AppListToolbar
           search={
@@ -250,6 +252,11 @@ export function ModelCenterPage() {
               <GaugeIcon className="size-3.5" />
               {t("modelCenter.results", { count: filteredProfiles.length })}
             </span>
+          }
+          actions={
+            <Button type="button" variant="outline" onClick={event => openSettings(event.currentTarget, "personal")}>
+              <Settings2Icon />{t("modelServices.configure")}
+            </Button>
           }
         />
 
