@@ -706,7 +706,8 @@ export function SystemModelManagementPage() {
                         </td>
                         <td className="px-3 py-3 sm:px-4">
                           <div className="flex justify-end gap-1 sm:gap-2">
-                            {model.service ? <a href="#platform-model-services" className="text-sm underline underline-offset-4">{model.service.name}</a> : <><Button
+                            {model.service && <a href="#platform-model-services" className="self-center text-sm underline underline-offset-4">{model.service.name}</a>}
+                            <Button
                               type="button"
                               variant="outline"
                               size="sm"
@@ -719,7 +720,7 @@ export function SystemModelManagementPage() {
                                 {t("system.models.edit")}
                               </span>
                             </Button>
-                            <Button
+                            {!model.service && <Button
                               type="button"
                               variant="outline"
                               size="sm"
@@ -733,7 +734,7 @@ export function SystemModelManagementPage() {
                               <span className="hidden sm:inline">
                                 {t("system.models.delete")}
                               </span>
-                            </Button></>}
+                            </Button>}
                           </div>
                         </td>
                       </tr>
@@ -815,6 +816,7 @@ export function SystemModelManagementPage() {
         {editingModel ? (
           <ModelForm
             disabled={state === "saving"}
+            managed={Boolean(models.find((model) => model.id === editingModelId)?.service)}
             model={editingModel}
             onChange={setEditingModel}
             onSubmit={saveModel}
@@ -1028,11 +1030,13 @@ function CapabilityTag({ children }: { children: React.ReactNode }) {
 
 function ModelForm({
   disabled,
+  managed,
   model,
   onChange,
   onSubmit,
 }: {
   disabled: boolean;
+  managed: boolean;
   model: AdminModelProfilePayload;
   onChange: React.Dispatch<
     React.SetStateAction<AdminModelProfilePayload | null>
@@ -1048,19 +1052,19 @@ function ModelForm({
       <fieldset disabled={disabled} className="min-w-0 space-y-4">
         <AppFieldGrid>
           <FormField label={t("system.models.form.upstreamModel")}>
-            <FormControl><Input required value={model.upstream_model_name}
+            <FormControl><Input required disabled={managed} value={model.upstream_model_name}
               onChange={(event) => setField("upstream_model_name", event.target.value)} /></FormControl>
           </FormField>
           <FormField label="Base URL">
-            <FormControl><Input required type="url" placeholder="https://api.openai.com/v1"
+            <FormControl><Input required disabled={managed} type="url" placeholder="https://api.openai.com/v1"
               value={model.upstream_base_url ?? ""}
               onChange={(event) => setField("upstream_base_url", event.target.value)} /></FormControl>
           </FormField>
-          <FormField label={t("system.models.form.keyRef")}>
+          {!managed && <FormField label={t("system.models.form.keyRef")}>
             <FormControl><Input value={model.upstream_api_key_ref ?? ""}
               placeholder={t("system.models.form.keyPlaceholder")}
               onChange={(event) => setField("upstream_api_key_ref", textOrNull(event.target.value))} /></FormControl>
-          </FormField>
+          </FormField>}
         </AppFieldGrid>
         <AppDisclosureSection defaultOpen={false} title={t("system.models.form.advanced")}>
           <div className="space-y-4">
@@ -1070,7 +1074,7 @@ function ModelForm({
                   onChange={(event) => setField("display_name", event.target.value)} /></FormControl>
               </FormField>
               <FormField label="Endpoint">
-                <FormControl><Input value={model.endpoint_kind}
+                <FormControl><Input disabled={managed} value={model.endpoint_kind}
                   onChange={(event) => setField("endpoint_kind", event.target.value)} /></FormControl>
               </FormField>
               {([
@@ -1095,7 +1099,7 @@ function ModelForm({
                 ["supports_reasoning", "Reasoning"],
                 ["supports_vision", "Vision"],
               ] as const).map(([key, label]) => (
-                <ToggleField key={key} disabled={disabled} label={label} checked={model[key]}
+                <ToggleField key={key} disabled={disabled || (managed && key === "enabled")} label={label} checked={model[key]}
                   onCheckedChange={(checked) => setField(key, checked)} />
               ))}
             </AppFieldGrid>

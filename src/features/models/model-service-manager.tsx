@@ -129,8 +129,22 @@ function Manager({
       await work();
     } catch (e) {
       if (mounted.current && ownsSession()) {
-        setError(normalizeAppError(e, { fallbackMessage: t("modelServices.failed") }).message);
-        void resource.reload();
+        const failure = normalizeAppError(e, { fallbackMessage: t("modelServices.failed") });
+        setError(failure.message);
+        if (failure.status === 409 || failure.status === 404) {
+          const id = editor?.service?.id ?? selection?.service.id;
+          const current = await resource.reload();
+          if (!mounted.current || !ownsSession() || !current) return;
+          const updated = current.services.find((service) => service.id === id);
+          if (updated) {
+            choose(updated);
+            setError(t("modelServices.changed"));
+          } else if (id) {
+            setEditor(null);
+            setSelection(null);
+            setRemoving(false);
+          }
+        }
       }
     } finally {
       inFlight.current = false;
@@ -139,16 +153,24 @@ function Manager({
   };
   const mutate = async (action: ConfigureService) => {
     const ownsSession = captureAuthSession(token, sessionId ?? undefined);
-    const { id } = await configureModelService(scope, token, action);
-    if (!ownsSession()) return null;
+    const { id, service } = await configureModelService(scope, token, action);
+    if (!ownsSession()) return undefined;
     if (action.action !== "discover") invalidate();
     if (!mounted.current) {
       invalidateApiResourceCache(["model-services", scope, sessionId]);
-      return null;
+      return undefined;
     }
-    const updated = await resource.reload();
-    if (!mounted.current || !ownsSession()) return null;
-    return updated?.services.find((s) => s.id === id) ?? null;
+    const target = id ?? ("id" in action ? action.id : null);
+    resource.setData((current) => {
+      const services = current?.services ?? [];
+      const hasTarget = services.some((entry) => entry.id === target);
+      return {
+        services: hasTarget
+          ? services.flatMap((entry) => entry.id === target ? (service ? [service] : []) : [entry])
+          : service ? [...services, service] : services,
+      };
+    });
+    return service;
   };
   const discover = async (service: ModelService) => {
     const latest = await mutate({
@@ -194,12 +216,12 @@ function Manager({
   };
   const remove = async () => {
     if (!selection) return;
-    await mutate({
+    const removed = await mutate({
       action: "remove",
       id: selection.service.id,
       revision: selection.service.revision,
     });
-    if (mounted.current) {
+    if (removed === null && mounted.current) {
       setSelection(null);
       setRemoving(false);
     }

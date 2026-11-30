@@ -31,7 +31,13 @@ try {
     localStorage.setItem("ineffable.chat.new_conversation_draft", "true")
   })
 
+  const migrated = {
+    id: "migrated-provider", name: "older.example", protocol: "openai_compatible",
+    base_url: "https://older.example/v1", revision: 1, has_key: true,
+    candidates: [{ id: "old-model", name: "Existing model" }], models: ["old-model"],
+  }
   const scopes = { personal: null, platform: null }
+  let conflictOnce = true
   const actions = []
   const errors = []
   page.on("pageerror", error => errors.push(error.message))
@@ -56,7 +62,10 @@ try {
       const scope = personal ? "personal" : "platform"
       const service = scopes[scope]
       if (route.request().method() === "GET") {
-        return route.fulfill({ json: { services: service ? [service] : [] } })
+        return route.fulfill({ json: { services: [
+          ...(scope === "platform" ? [migrated] : []),
+          ...(service ? [service] : []),
+        ] } })
       }
       const payload = route.request().postDataJSON()
       actions.push([scope, payload.action])
@@ -75,11 +84,16 @@ try {
         assert.equal(payload.revision, service.revision)
         assert.deepEqual(payload.models, ["fixture-chat"])
         assert.equal(payload.plan_id, personal ? undefined : "free")
-        scopes[scope] = { ...service, revision: 2, models: payload.models }
+        if (personal && conflictOnce) {
+          conflictOnce = false
+          scopes[scope] = { ...service, revision: service.revision + 1 }
+          return route.fulfill({ status: 409, json: { error: "model service changed" } })
+        }
+        scopes[scope] = { ...service, revision: service.revision + 1, models: payload.models }
       } else {
         assert.fail("unexpected model service action " + payload.action)
       }
-      return route.fulfill({ json: { id: scopes[scope].id } })
+      return route.fulfill({ json: { id: scopes[scope].id, service: scopes[scope] } })
     }
     if (path.endsWith("/subscribe")) return route.fulfill({ contentType: "text/event-stream", body: ": heartbeat\n\n" })
     let body = { items: [], environments: [], providers: [], workspaces: [], events: [] }
@@ -101,6 +115,10 @@ try {
   for (const scope of ["personal", "platform"]) {
     await page.goto(origin + (scope === "personal" ? "/models" : "/system/models"))
     const section = page.getByRole("region", { name: scope === "personal" ? "Personal model services" : "Platform model services" })
+    if (scope === "platform") {
+      await section.getByRole("button", { name: "older.example", exact: true }).click()
+      assert.equal(await section.getByRole("checkbox", { name: /^Existing model/ }).isChecked(), true)
+    }
     await section.getByRole("button", { name: "Add model service", exact: true }).click()
     if (scope === "platform") await section.getByLabel("API protocol").selectOption("anthropic_messages")
     await section.getByLabel("Base URL").fill("https://relay.example/v1")
@@ -118,6 +136,11 @@ try {
     await section.getByRole("checkbox", { name: /^Fixture Chat/ }).check()
     if (scope === "platform") await section.getByLabel("Grant plan access to selected models").selectOption("free")
     await section.getByRole("button", { name: "Use selected models (1)", exact: true }).click()
+    if (scope === "personal") {
+      await section.getByRole("alert").filter({ hasText: "Review the latest settings" }).waitFor()
+      await section.getByRole("checkbox", { name: /^Fixture Chat/ }).check()
+      await section.getByRole("button", { name: "Use selected models (1)", exact: true }).click()
+    }
     await section.getByRole("button", { name: "Use selected models (1)", exact: true }).waitFor()
     assert.equal(await section.getByLabel("API key", { exact: true }).count(), 0)
     assert.ok(await section.evaluate(el => el.scrollWidth <= el.clientWidth + 1))
@@ -132,7 +155,7 @@ try {
   await page.getByRole("option", { name: "Fixture Chat · Personal · relay.example" }).click()
   await picker.filter({ hasText: "Fixture Chat · Personal · relay.example" }).waitFor()
   assert.deepEqual(actions, [
-    ["personal", "create"], ["personal", "create"], ["personal", "select"],
+    ["personal", "create"], ["personal", "create"], ["personal", "select"], ["personal", "select"],
     ["platform", "create"], ["platform", "select"],
   ])
   assert.deepEqual(errors, [])

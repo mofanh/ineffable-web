@@ -55,7 +55,7 @@ export function configureModelService(
   token: string,
   body: ConfigureService,
 ) {
-  return requestApiJson<{ id: string | null }>(path(scope) + "/configure", {
+  return requestApiJson<{ id: string | null; service: ModelService | null }>(path(scope) + "/configure", {
     accessToken: token,
     method: "POST",
     body,

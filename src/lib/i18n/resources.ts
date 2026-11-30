@@ -1324,6 +1324,7 @@ export const resources = {
         empty: "获取模型后可以选择要使用的模型。",
         working: "正在处理…",
         failed: "模型服务操作失败",
+        changed: "服务已更新，已加载最新配置。请确认后重试。",
       },
       modelCenter: {
         unset: "未设置",
@@ -3458,6 +3459,7 @@ export const resources = {
         empty: "Fetch the catalog to select models for use.",
         working: "Working…",
         failed: "Model service request failed",
+        changed: "The service changed. Review the latest settings and try again.",
       },
       modelCenter: {
         unset: "Not set",
