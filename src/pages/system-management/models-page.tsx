@@ -1,6 +1,7 @@
 import { useSettingsOverlay } from "@/app/shell/settings-overlay-context";
 import { FormControl } from "@/components/app/form"
 import { useEditorGuard } from "@/features/admin-management/use-editor-guard";
+import { invalidatePlanAccessReads } from "@/features/admin-management/editor-requests";
 import { ImageModelFields } from "./image-model-fields";
 import * as React from "react";
 import { useLocation, useSearchParams } from "react-router-dom";
@@ -396,6 +397,7 @@ export function SystemModelManagementPage() {
         ],
         usage: current?.usage ?? [],
       }));
+      invalidatePlanAccessReads(currentSessionId);
       invalidateApiResourceCache(["system-plans", currentSessionId]);
       invalidateApiResourceCache(["system-secrets", currentSessionId]);
       invalidateApiResourceCache(["platform-model-settings", currentSessionId]);
@@ -448,6 +450,7 @@ export function SystemModelManagementPage() {
         ],
         usage: current?.usage ?? [],
       }));
+      invalidatePlanAccessReads(currentSessionId);
       invalidateApiResourceCache(["system-plans", currentSessionId]);
       invalidateApiResourceCache(["system-secrets", currentSessionId]);
       setMessage(

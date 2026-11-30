@@ -1,6 +1,6 @@
 import { FormControl } from "@/components/app/form"
 import * as React from "react";
-import { readPlanAccess, isWriteOutcomeUnknown } from "@/features/admin-management/editor-requests";
+import { invalidatePlanAccessReads, readPlanAccess, isWriteOutcomeUnknown } from "@/features/admin-management/editor-requests";
 import { useEditorGuard } from "@/features/admin-management/use-editor-guard";
 import { invalidateModelCatalog } from "@/features/models/api/invalidate-model-catalog";
 import { ModelAvailabilitySelect, modelAvailability, modelAvailabilityFlags } from "@/features/models/model-availability";
@@ -390,6 +390,8 @@ export function SystemPlanManagementPage() {
         pendingSection = `${t("system.plans.editor.modelAccess")} · ${models.find(model => model.id === next.model_profile_id)?.display_name ?? next.model_profile_id}`;
         const result = await setAdminPlanModelAvailability(accessToken, next, currentSessionId ?? undefined);
         if (!isCurrent()) return;
+        invalidatePlanAccessReads(currentSessionId, result.access.plan_id);
+        accessReadGeneration.current += 1;
         const normalized = normalizeAccess(result.access);
         accessBaseline.current = [...accessBaseline.current.filter(row => row.model_profile_id !== normalized.model_profile_id), normalized];
         setAccessDraft(current => current?.map(row => row.model_profile_id === normalized.model_profile_id ? normalized : row) ?? null);

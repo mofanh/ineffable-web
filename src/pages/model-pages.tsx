@@ -74,6 +74,7 @@ function capabilityItems(profile: ModelProfile) {
 function ModelProfileCard({ profile }: { profile: ModelProfile }) {
   const { t } = useTranslation();
   const capabilities = capabilityItems(profile);
+  const catalogOnly = profile.usable === false;
 
   return (
     <Card className="gap-0 border-border/80 bg-card py-0 shadow-none">
@@ -91,8 +92,9 @@ function ModelProfileCard({ profile }: { profile: ModelProfile }) {
             </div>
           </div>
           <StatusBadge
-            status="usable"
-            label={t(profile.service?.scope === "personal" ? "modelServices.personalTitle" : "modelCenter.usable")}
+            status={catalogOnly ? "disabled" : "usable"}
+            label={t(catalogOnly ? "modelServices.availability.catalogOnly"
+              : profile.service?.scope === "personal" ? "modelServices.personalTitle" : "modelCenter.usable")}
             className="shrink-0"
           />
         </div>
@@ -189,10 +191,7 @@ export function ModelCenterPage() {
     load: loadProfiles,
     errorMessage: t("modelCenter.loadFailed"),
   });
-  const profiles = React.useMemo(
-    () => resource.data?.profiles.filter((profile) => profile.usable !== false) ?? [],
-    [resource.data?.profiles],
-  );
+  const profiles = React.useMemo(() => resource.data?.profiles ?? [], [resource.data?.profiles]);
   const metricValue = React.useCallback(
     (value: number) => (resource.state === "success" ? String(value) : "—"),
     [resource.state],
@@ -212,7 +211,7 @@ export function ModelCenterPage() {
       subtitle={t("modelCenter.subtitle")}
       metrics={[
         {
-          label: t("modelCenter.availableModels"),
+          label: t("modelCenter.visibleModels"),
           value: metricValue(profiles.length),
           detail: t("modelCenter.visibleInPlan"),
           icon: BotIcon,

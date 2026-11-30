@@ -20,6 +20,7 @@ const server = await createServer({
 let browser
 try {
   await server.listen()
+  const { emptyPlan } = await server.ssrLoadModule("/src/pages/system-management/shared.tsx")
   const origin = `http://127.0.0.1:${server.httpServer.address().port}`
   browser = await chromium.launch({ executablePath, headless: true })
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" })
@@ -41,6 +42,10 @@ try {
   const scopes = { personal: null, platform: null }
   let platformAccess = []
   const accessWrites = []
+  let holdNextPlanRead = false
+  let releaseStalePlanRead
+  let signalStalePlanRead
+  const stalePlanReadStarted = new Promise(resolve => { signalStalePlanRead = resolve })
   let conflictOnce = true
   let finishPersonalCreate
   const personalCreateGate = new Promise(resolve => { finishPersonalCreate = resolve })
@@ -124,7 +129,10 @@ try {
     else if (path.endsWith("conversations/list")) body = { conversations: [] }
     else if (path.endsWith("conversations/preferences")) body = { timezone: "UTC", version: 0, defaults_json: {} }
     else if (path.endsWith("workspace-invitations/incoming")) body = { invitations: [] }
-    else if (path.endsWith("models/profiles")) body = { profiles: profiles() }
+    else if (path.endsWith("models/profiles")) body = {
+      profiles: profiles().filter(profile => profile.service.scope === "personal" ||
+        platformAccess.some(row => row.model_profile_id === profile.id && row.visible)),
+    }
     else if (path.endsWith("admin/models")) body = { profiles: profiles().filter(profile => profile.service.scope === "platform") }
     else if (path.endsWith("plan-model-access")) {
       if (route.request().method() === "PATCH") {
@@ -141,7 +149,18 @@ try {
         { secret_ref: "env:FIXTURE_KEY", service_id: "unselected", service_name: "Standby provider", model_profile_id: null, model_name: null, model_enabled: false },
       ],
     }
-    else if (path.endsWith("admin/plans")) body = { plans: [{ id: "free", display_name: "Free", enabled: true }] }
+    else if (path.endsWith("admin/plans")) body = { plans: [{ ...emptyPlan, id: "free", name: "free", display_name: "Free", enabled: true }] }
+    else if (path.endsWith("admin/plans/insights")) body = { insights: [] }
+    else if (path.endsWith("admin/plans/free/models")) {
+      body = { access: platformAccess }
+      if (holdNextPlanRead) {
+        holdNextPlanRead = false
+        await new Promise(resolve => {
+          releaseStalePlanRead = resolve
+          signalStalePlanRead()
+        })
+      }
+    }
     else if (path.endsWith("/usage/timeseries")) body = { points: [], has_data: false }
     else if (path.endsWith("/usage/monthly")) body = { usage: [] }
     return route.fulfill({ json: body })
@@ -267,6 +286,62 @@ try {
     }
   }
 
+  await page.setViewportSize({ width: 1440, height: 900 })
+  async function changePlatformAccess(choice) {
+    await openSettings(page, "Fixture owner")
+    await overlay.getByRole("button", { name: "Models", exact: true }).click()
+    await overlay.getByRole("button", { name: "Platform", exact: true }).click()
+    const provider = platformSection.locator('[data-slot="model-provider"]').filter({ hasText: "relay.example" })
+    await provider.getByRole("button", { name: /view.*relay\.example/i }).click()
+    await provider.getByRole("button", { name: "Plan access", exact: true }).click()
+    const grant = page.getByRole("dialog", { name: "Plan access", exact: true })
+    await grant.getByRole("combobox", { name: "Free", exact: true }).click()
+    await page.getByRole("option", { name: choice, exact: true }).click()
+    await grant.getByRole("button", { name: "Save", exact: true }).click()
+    await grant.waitFor({ state: "hidden" })
+    await overlay.getByRole("button", { name: "Close", exact: true }).click()
+  }
+
+  holdNextPlanRead = true
+  await page.goto(origin + "/system/plans")
+  await stalePlanReadStarted
+  await changePlatformAccess("Show in model catalog")
+  const freeRow = page.getByRole("row").filter({ hasText: "Free" }).first()
+  await freeRow.getByRole("button", { name: "Edit", exact: true }).click()
+  const planEditor = page.getByRole("dialog", { name: "Edit plan", exact: true })
+  const platformChoice = planEditor.getByRole("combobox", { name: "Access for Fixture Chat" })
+  await platformChoice.waitFor()
+  assert.equal(await platformChoice.textContent(), "Show in model catalog")
+  await planEditor.getByRole("button", { name: "Cancel", exact: true }).click()
+  await freeRow.getByRole("button", { name: "Expand plan access", exact: true }).click()
+  const planDetails = freeRow.locator("xpath=following-sibling::tr[1]")
+  const oldResponse = page.waitForResponse(response => response.url().endsWith("/admin/plans/free/models") &&
+    response.json().then(body => body.access[0]?.usable === true))
+  releaseStalePlanRead()
+  await (await oldResponse).finished()
+  await planDetails.getByText("Show in model catalog", { exact: true }).waitFor()
+
+  await page.goto(origin + "/models")
+  const catalog = page.locator('[data-slot="model-profile-grid"]')
+  const platformName = "Fixture Chat · Platform · relay.example"
+  await catalog.getByText(platformName, { exact: true }).waitFor()
+  await catalog.getByText("Catalog only", { exact: true }).waitFor()
+  await page.goto(origin + "/chat")
+  await picker.click()
+  await page.getByRole("option", { name: "Fixture Chat · Personal · relay.example" }).waitFor()
+  assert.equal(await page.getByRole("option", { name: platformName }).count(), 0)
+  await page.keyboard.press("Escape")
+  await changePlatformAccess("Private")
+  await page.goto(origin + "/models")
+  await catalog.getByText("Fixture Chat · Personal · relay.example", { exact: true }).waitFor()
+  assert.equal(await catalog.getByText(platformName, { exact: true }).count(), 0)
+  await page.goto(origin + "/chat")
+  await picker.click()
+  await page.getByRole("option", { name: "Fixture Chat · Personal · relay.example" }).waitFor()
+  assert.equal(await page.getByRole("option", { name: platformName }).count(), 0)
+  await page.keyboard.press("Escape")
+  await changePlatformAccess("Available in conversation")
+
   await page.goto(origin + "/chat")
   await page.setViewportSize({ width: 1440, height: 900 })
   await picker.click()
@@ -303,6 +378,9 @@ try {
   ])
   assert.deepEqual(accessWrites, [
     { plan_id: "free", model_profile_id: "platform-fixture-chat", visible: true, usable: false },
+    { plan_id: "free", model_profile_id: "platform-fixture-chat", visible: true, usable: true },
+    { plan_id: "free", model_profile_id: "platform-fixture-chat", visible: true, usable: false },
+    { plan_id: "free", model_profile_id: "platform-fixture-chat", visible: false, usable: false },
     { plan_id: "free", model_profile_id: "platform-fixture-chat", visible: true, usable: true },
   ])
   assert.deepEqual(errors, [])

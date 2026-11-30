@@ -1330,6 +1330,7 @@ export const resources = {
         availability: {
           hidden: "不开放",
           catalog: "仅在模型中心展示",
+          catalogOnly: "仅展示",
           available: "可在会话使用",
         },
         add: "添加模型提供商",
@@ -1388,8 +1389,8 @@ export const resources = {
         loadFailed: "模型目录加载失败。",
         title: "模型中心",
         subtitle:
-          "管理个人模型服务，查看会话可用的模型。",
-        availableModels: "可用模型",
+          "管理个人模型服务，查看模型及其可用状态。",
+        visibleModels: "可见模型",
         visibleInPlan: "个人和平台模型",
         workspaceTasks: "可执行工作区任务",
         reasoningModels: "推理模型",
@@ -3511,6 +3512,7 @@ export const resources = {
         availability: {
           hidden: "Private",
           catalog: "Show in model catalog",
+          catalogOnly: "Catalog only",
           available: "Available in conversation",
         },
         add: "Add model provider",
@@ -3569,8 +3571,8 @@ export const resources = {
         loadFailed: "Unable to load the model catalog.",
         title: "Model center",
         subtitle:
-          "Manage personal model services and see the models available in chat.",
-        availableModels: "Available models",
+          "Manage personal providers and see which models you can use in chat.",
+        visibleModels: "Visible models",
         visibleInPlan: "Personal and platform models",
         workspaceTasks: "Can run workspace tasks",
         reasoningModels: "Reasoning models",

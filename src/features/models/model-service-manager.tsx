@@ -8,6 +8,7 @@ import { FormControl } from "@/components/app/form";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { invalidatePlanAccessReads } from "@/features/admin-management/editor-requests";
 import { useAuthSession } from "@/features/auth/app-session";
 import { listAdminModelProfiles, listAdminPlans, listAdminPlatformModelAccess, type AdminModelProfile, type AdminPlan, type AdminPlanModelAccess } from "@/lib/api/api-client";
 import { captureAuthSession } from "@/lib/api/auth-session-runtime";
@@ -199,6 +200,7 @@ function Manager({ scope, token, sessionId, onBusyChange, onNavigate }: {
         invalidateApiResourceCache(["system-models", sessionId]);
         if (scope === "platform") {
           invalidateApiResourceCache(["platform-model-settings", sessionId]);
+          invalidatePlanAccessReads(sessionId);
           invalidateApiResourceCache(["system-plans", sessionId]);
           invalidateApiResourceCache(["system-secrets", sessionId]);
         }
@@ -304,6 +306,7 @@ function Manager({ scope, token, sessionId, onBusyChange, onNavigate }: {
       access: [...(current?.access ?? []).filter(row =>
         row.plan_id !== access.plan_id || row.model_profile_id !== access.model_profile_id), access],
     }));
+    invalidatePlanAccessReads(sessionId, access.plan_id);
     invalidateApiResourceCache(["system-plans", sessionId]);
     invalidateModelCatalog(sessionId, token);
   }
