@@ -58,7 +58,7 @@ export function ConversationTrajectory({ entries, hasOlder, loadOlder, loading, 
         {inspect && <Button size="sm" variant="ghost" onClick={() => selectRun(selectedRun === assistant.runId ? undefined : assistant.runId!)}>{t("workbench.modelObservation")}</Button>}
       </>}
     </div>}
-    {context && <div className="shrink-0 border-t px-3"><ContextRecordRow record={context} /></div>}
+    {context && <div className="max-h-[40%] shrink-0 overflow-y-auto border-t px-3"><ContextRecordRow record={context} accessToken={accessToken} /></div>}
     {run && nodeRun === run && accessToken && conversation &&
       <RunNodeDetails key={run} accessToken={accessToken} conversation={conversation} run={run} />}
     {selectedAttempts && <div className="max-h-36 shrink-0 overflow-auto border-t px-3"><ModelAttempts key={selection?.modelStep} attempts={selectedAttempts} /></div>}

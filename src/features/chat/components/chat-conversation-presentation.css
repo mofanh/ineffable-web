@@ -168,6 +168,13 @@ button.chat-turn-summary:not(:disabled) { cursor: pointer; }
   font-size: var(--dsh-content-font-size-secondary, 13px);
 }
 
+.chat-context-source-trigger { width: auto; }
+
+.chat-context-source-body {
+  margin-block: 4px 8px;
+  padding-inline-start: calc(22px + var(--dsh-content-font-delta, 0px));
+}
+
 .chat-process-ellipsis {
   min-width: 0;
   overflow: hidden;

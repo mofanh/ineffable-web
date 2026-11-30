@@ -20,6 +20,13 @@ const earlier = "a0000000-0000-4000-8000-000000000107"
 const ruleObject = "a0000000-0000-4000-8000-000000000108"
 const ruleVersion = "a0000000-0000-4000-8000-000000000109"
 const newVersion = "a0000000-0000-4000-8000-000000000110"
+const legacyInjection = "a0000000-0000-4000-8000-000000000111"
+const requestId = `${run}:main:model:1`
+const systemItem = "stable_prefix:sha256:system"
+const toolItem = "dynamic_tail:sha256:tools"
+const ruleItem = "dynamic_tail:sha256:rule"
+const actualBody = "<rule>Use the frozen context for this request.</rule>"
+const adjacentBody = "Adjacent observation item"
 const date = "2026-11-30T08:00:00Z"
 const responseToInput = { response_to_message_seq: 1, response_to_message_id: "fixture-input",
   transcript_segment: { id: `${run}:1:1`, turn: 1, execution_epoch: 1 } }
@@ -86,6 +93,9 @@ try {
   let versionReads = 0
   let includeEarlier = false
   let earlierReads = 0
+  const bodyReads = []
+  let bodyMode = "ready"
+  let releaseBody
   const rule = { id: ruleObject, workspace_id: workspace, kind: "file", name: "default.md", path: "system/rules/default.md",
     mime_type: "text/markdown", current_version_id: newVersion }
   const latestRule = { id: newVersion, object_id: ruleObject, version_no: 2, size_bytes: 13, mime_type: rule.mime_type }
@@ -138,6 +148,8 @@ try {
       records: [
         { id: earlier, kind: "compaction", data: { tokens_before: 7000, tokens_after: 3000 },
           seq: 5, anchor_message_seq: 1, conversation_id: conversation, run_id: run, summary_available: false },
+        { id: legacyInjection, kind: "injection", data: { sources: [{ kind: "runtime_instruction" }] },
+          seq: 6, anchor_message_seq: 1, conversation_id: conversation, run_id: null, summary_available: false },
       ],
       next: null,
     } })
@@ -149,7 +161,28 @@ try {
     return route.fulfill({ json: { events, next_seq: events.at(-1)?.event.seq ?? Number(query.get("after_seq") ?? 0) } })
   })
   await page.route("**/gateway/v1/conversations/*/pending-inputs*", route => route.fulfill({ json: { pending_inputs: [] } }))
-  await page.route("**/gateway/v1/conversations/run-observations/access?*", route => route.fulfill({ json: { allowed: false } }))
+  await page.route("**/gateway/v1/conversations/run-observations/access?*", route => route.fulfill({ json: { allowed: true } }))
+  await page.route("**/gateway/v1/conversations/run-observations?*", async route => {
+    const query = Object.fromEntries(new URL(route.request().url()).searchParams)
+    assert.equal(route.request().headers().authorization, "Bearer fixture-token")
+    assert.equal(query.conversation_id, conversation)
+    assert.equal(query.run_id, run)
+    assert.equal(query.request_id, requestId)
+    assert.equal(query.execution_epoch, "1")
+    assert.equal(query.section, "input")
+    assert.equal(query.attempt, "0")
+    const offset = Number(query.item_offset)
+    bodyReads.push(offset)
+    if (bodyMode === "denied") return route.fulfill({ status: 403, json: { error: "observation_forbidden" } })
+    if (bodyMode === "held") await new Promise(resolve => { releaseBody = resolve })
+    const items = [
+      { id: systemItem, body: actualBody, redacted: true, truncated: true, comparable: true },
+      { id: "dynamic_tail:sha256:neighbor", body: adjacentBody, comparable: true },
+      { id: ruleItem, body: "Workspace rule snapshot", comparable: true },
+    ]
+    return route.fulfill({ json: { request_id: requestId, execution_epoch: 1, section: "input",
+      coverage: bodyMode === "expired" ? "expired" : "partial", items: items.slice(offset, offset + 2), next_item_offset: null } })
+  })
   await page.route("**/gateway/v1/plugins/agent-evolution?*", route => route.fulfill({ json: {
     conversation_id: new URL(route.request().url()).searchParams.get("conversation_id"),
     requested: false, effective_mode: "disabled", definition_usage: 0,
@@ -213,8 +246,12 @@ try {
   const assistant = page.locator('[data-chat-entry-role="assistant"]')
   const completedFold = assistant.locator('[data-chat-process-toggle][data-chat-turn-summary]')
   const openInjection = injected.locator("summary")
-  publish(injection, "injection", { turn: 1, sources: [{ kind: "system_policy" }, { kind: "tool_catalog" }, {
-    kind: "workspace_rule", workspace_file: { workspace_id: workspace, object_id: ruleObject, version_id: ruleVersion },
+  const systemSource = injected.getByRole("button", { name: "Context injection · System instructions" })
+  const toolSource = injected.getByRole("button", { name: "Context injection · Tool catalog" })
+  const injectionBody = injected.locator("[data-context-injection-body]")
+  publish(injection, "injection", { turn: 1, model_request_id: requestId, sources: [
+    { kind: "system_policy", observation_item_id: systemItem }, { kind: "tool_catalog", observation_item_id: toolItem }, {
+    kind: "workspace_rule", observation_item_id: ruleItem, workspace_file: { workspace_id: workspace, object_id: ruleObject, version_id: ruleVersion },
   }], source_count: 3 })
   await injected.getByText("Context injected", { exact: true }).waitFor()
   assert.equal(await injected.getByText("Tool catalog", { exact: true }).isVisible(), false)
@@ -222,6 +259,7 @@ try {
   await openInjection.press("Enter")
   await injected.getByText("System instructions", { exact: true }).waitFor()
   await injected.getByText("Tool catalog", { exact: true }).waitFor()
+  assert.equal(bodyReads.length, 0, "only opening a source reads its body")
   const liveDisclosure = await openInjection.elementHandle()
   emit("model.reasoning.delta", responseToInput, reasoning)
   await assistant.waitFor()
@@ -258,6 +296,13 @@ try {
   await openInjection.press("Enter")
   await injected.getByText("Tool catalog", { exact: true }).waitFor()
   assert.equal(await injected.getByText("Context injection", { exact: true }).count(), 3)
+  assert.equal(bodyReads.length, 0, "refresh and opening the source list do not read private bodies")
+  await systemSource.press("Enter")
+  await injectionBody.getByText(actualBody, { exact: true }).waitFor()
+  assert.deepEqual(bodyReads, [0])
+  await injectionBody.getByText("Sensitive fields hidden", { exact: true }).waitFor()
+  await injectionBody.getByText("Content truncated", { exact: true }).waitFor()
+  assert.equal(await injected.getByText(adjacentBody, { exact: true }).count(), 0, "only the referenced item is displayed")
   const file = injected.getByRole("button", { name: "Workspace rule · Open exact version" })
   await page.setViewportSize({ width: 390, height: 850 })
   const navigationDrawer = page.getByRole("dialog").filter({ has: page.locator("[data-sidebar-toggle]") })
@@ -268,6 +313,24 @@ try {
   await file.waitFor()
   assert.ok(await injected.evaluate(row => row.scrollWidth <= row.clientWidth + 1), "sources fit the narrow conversation pane")
   await page.setViewportSize({ width: 1500, height: 900 })
+  await openInjection.click()
+  await injectionBody.waitFor({ state: "detached" })
+  await openInjection.click()
+  assert.equal(await systemSource.getAttribute("aria-expanded"), "false", "collapsing the source list releases its body")
+  await toolSource.click()
+  await injected.getByText("No injection content is available.", { exact: true }).waitFor()
+  assert.equal(await injected.getByText(adjacentBody, { exact: true }).count(), 0, "a mismatched observation cannot supply a source")
+  await toolSource.click()
+  bodyMode = "denied"
+  await systemSource.click()
+  await injected.getByText("You don't have access to this injection content.", { exact: true }).waitFor()
+  assert.equal(await injected.getByText(actualBody, { exact: true }).count(), 0, "revoking access cannot restore a cached body")
+  await systemSource.click()
+  bodyMode = "expired"
+  await systemSource.click()
+  await injected.getByText("The injection content has expired.", { exact: true }).waitFor()
+  await systemSource.click()
+  bodyMode = "ready"
   await file.click()
   await page.locator('[data-slot="resource-dock"]').getByRole("heading", { name: "Rule used for this turn" }).waitFor()
   assert.equal(versionReads, 1)
@@ -279,6 +342,10 @@ try {
   await page.getByRole("tab", { name: "Trajectory", exact: true }).click()
   const trajectory = page.locator('[data-slot="conversation-trajectory"]')
   await trajectory.getByText("Context injected", { exact: true }).first().click()
+  const trajectoryInjection = trajectory.locator(injected)
+  await trajectoryInjection.locator("summary").click()
+  await trajectoryInjection.getByRole("button", { name: "Context injection · System instructions" }).click()
+  await trajectoryInjection.getByText(actualBody, { exact: true }).waitFor()
   await trajectory.getByRole("button", { name: "Chat", exact: true }).click()
   await completedFold.waitFor()
   await page.getByRole("tab", { name: "Trajectory", exact: true }).click()
@@ -312,18 +379,29 @@ try {
   await loadOlder.click()
   const earlierRow = page.locator('[data-context-record="' + earlier + '"]')
   await earlierRow.waitFor()
+  const legacy = page.locator(`[data-context-record="${legacyInjection}"]`)
+  await legacy.locator("summary").click()
+  await legacy.getByText("No injection content is available.", { exact: true }).waitFor()
   assert.equal(earlierReads, 1)
   assert.equal(await loadOlder.count(), 0)
   await completedFold.click()
   assert.equal(await injected.count(), 1)
-
+  await openInjection.click()
+  bodyMode = "held"
+  const pendingBody = page.waitForRequest(url => url.url().includes("item_offset=0"))
+  await systemSource.click()
+  await pendingBody
+  const bodyResponse = page.waitForResponse(response => response.url().includes("item_offset=0"))
   await page.getByRole("treeitem").filter({ hasText: independent.title }).click()
   await page.getByText("Independent context", { exact: true }).waitFor()
+  releaseBody()
+  await bodyResponse
+  assert.equal(await page.getByText(actualBody, { exact: true }).count(), 0, "a late body does not enter another conversation")
   assert.equal(await summary.isVisible(), false, "the preview belongs to its source conversation")
   assert.equal(await compacted.isVisible(), false)
   assert.equal(await earlierRow.isVisible(), false)
   assert.deepEqual(fixture.errors, [])
-  console.log("context process disclosure, live handoff, exact rule version, paged recovery, node trajectory, and compaction passed")
+  console.log("injection snapshot disclosure, authorization, live handoff, exact rule version, paged recovery, trajectory, and compaction passed")
 } finally {
   for (const response of streams) response.end()
   await browser?.close()

@@ -1208,7 +1208,7 @@ export const WebNodeList = React.memo(function WebNodeList({
   }).map(webNodeKey) : [], [activeHumanNeedId, nodes])
   const eligible = React.useCallback((node: (typeof nodes)[number]) =>
     !projectionCache.isDeclaredNode(pane, node) && DEFAULT_WEB_NODE_REGISTRY.resolve(node) !== null, [pane, projectionCache])
-  if (process) return <ChatProcessNodes entry={process.entry} nodes={nodes} injections={process.injections} eligible={eligible}
+  if (process) return <ChatProcessNodes entry={process.entry} nodes={nodes} injections={process.injections} accessToken={accessToken} eligible={eligible}
     forceOpen={process.forceOpen} duration={process.duration} lastInRun={process.lastInRun} retries={process.retries}
     pinnedKeys={pinnedKeys} activeNeedId={activeHumanNeedId}>
     {node => <WebNodeItem node={node} context={context} />}

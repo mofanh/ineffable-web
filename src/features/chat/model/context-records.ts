@@ -5,6 +5,7 @@ import { isWorkspaceResourceId } from "@/lib/workspace-file-reference"
 export type ContextSource = {
   kind: string
   workspace_file?: { workspace_id: string; object_id: string; version_id: string } | null
+  observation_item_id?: string | null
 }
 
 export type ContextRecord = {
@@ -17,6 +18,7 @@ export type ContextRecord = {
   kind: "injection" | "compaction"
   data: {
     turn?: number
+    model_request_id?: string | null
     sources?: ContextSource[]
     source_count?: number
     tokens_before?: number

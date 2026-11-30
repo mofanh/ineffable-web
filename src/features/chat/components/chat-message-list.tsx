@@ -466,7 +466,7 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
               onBlurCapture={injection ? event => {
                 if (!event.currentTarget.contains(event.relatedTarget)) onInjectionFocus(null)
               } : undefined}>
-              <ContextRecordRow record={entry.contextRecord} />
+              <ContextRecordRow record={entry.contextRecord} accessToken={accessToken} />
             </div>
           }
           if (entry.role === "system" && entry.contextRecordPage?.cursor && onLoadOlderContextRecords) {

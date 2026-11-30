@@ -16,10 +16,11 @@ const estimateRow = (row: Row) => "group" in row || "contextRecord" in row.node 
 
 /** One ordered window for nodes and their disclosure controls. Expanding keeps
  * original node identity/order and never remounts a second renderer hierarchy. */
-export function ChatProcessNodes({ entry, nodes, injections, eligible, forceOpen, duration, lastInRun, retries, pinnedKeys, activeNeedId, children }: {
+export function ChatProcessNodes({ entry, nodes, injections, accessToken, eligible, forceOpen, duration, lastInRun, retries, pinnedKeys, activeNeedId, children }: {
   entry: AssistantEntry
   nodes: WebNodeView[]
   injections?: readonly ContextRecord[]
+  accessToken?: string | null
   eligible: (node: WebNodeView) => boolean
   forceOpen: boolean
   duration: string | null
@@ -85,7 +86,7 @@ export function ChatProcessNodes({ entry, nodes, injections, eligible, forceOpen
               style={{ "--chat-flow-leading": `${clearance - 4}px` } as React.CSSProperties}
               data-chat-process-row={"group" in row ? "disclosure" : row.detail ? "detail" : "content"}>
               {"node" in row ? "contextRecord" in row.node ? <div data-chat-row-key={row.key}>
-                <ContextRecordRow record={row.node.contextRecord} />
+                <ContextRecordRow record={row.node.contextRecord} accessToken={accessToken} />
               </div> : children(row.node) : (
                 <div data-chat-row-key={row.key} data-process-group={row.key}>
                   <ChatProcessButton expanded={isExpanded(row.group)} disabled={forceOpen} completed={layout.consolidated} controls={controls}
