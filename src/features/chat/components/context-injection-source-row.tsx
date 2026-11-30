@@ -19,12 +19,13 @@ type BodyLocation = {
   epoch: number
   requestId: string
   itemId: string
-  index: number
+  offset: number
+  runtimeUpdate: boolean
 }
 
 type BodyAccess = NonNullable<ContextType<typeof ContextInjectionAccess>>
 
-function InjectionBodyContent({ accessToken, conversationId, runId, epoch, requestId, itemId, index, access }: BodyLocation & { access: BodyAccess }) {
+function InjectionBodyContent({ accessToken, conversationId, runId, epoch, requestId, itemId, offset, runtimeUpdate, access }: BodyLocation & { access: BodyAccess }) {
   const { t } = useTranslation()
   const inFlight = useRef<AbortController | null>(null)
   const load = useCallback(async () => {
@@ -34,14 +35,15 @@ function InjectionBodyContent({ accessToken, conversationId, runId, epoch, reque
     inFlight.current = controller
     try {
       const page = await getRunObservationDetail(accessToken, conversationId, runId, {
-        request_id: requestId, execution_epoch: epoch, section: "input", attempt: 0, item_offset: index,
+        request_id: requestId, execution_epoch: epoch, section: "input", attempt: 0, item_offset: offset,
       }, controller.signal)
       const item = page.items?.[0]
+      const matchesSource = runtimeUpdate ? item?.kind === "RuntimePromptUpdate" : item?.comparable === true
       return {
         ownsSession,
         expired: page.coverage === "expired",
         item: page.request_id === requestId && page.execution_epoch === epoch && page.section === "input" &&
-          page.coverage === "partial" && item?.id === itemId && item.comparable === true && typeof item.body === "string" ? item : null,
+          page.coverage === "partial" && item?.id === itemId && matchesSource && typeof item.body === "string" ? item : null,
       }
     } catch (error) {
       if (!controller.signal.aborted && ownsSession() && isObservationAccessLost(normalizeAppError(error).status)) access.revoke(access.revision)
@@ -49,7 +51,7 @@ function InjectionBodyContent({ accessToken, conversationId, runId, epoch, reque
     } finally {
       if (inFlight.current === controller) inFlight.current = null
     }
-  }, [access, accessToken, conversationId, runId, epoch, requestId, itemId, index])
+  }, [access, accessToken, conversationId, runId, epoch, requestId, itemId, offset, runtimeUpdate])
   useLayoutEffect(() => () => { inFlight.current?.abort() }, [load])
   const { data, error, reload } = useApiResource({ load })
   const snapshot = data?.ownsSession() ? data : null
@@ -87,17 +89,21 @@ export function ContextInjectionSourceRow({ record, source, index, accessToken }
   const access = useContext(ContextInjectionAccess)
   const [open, setOpen] = useState(false)
   const id = useId()
-  const label = t(`chat.contextRecords.sources.${source.kind}`, { defaultValue: t("chat.contextRecords.sources.runtime_instruction") })
+  const label = source.kind === "workspace_rule" && typeof source.source_name === "string" && source.source_name.trim()
+    ? source.source_name : t(`chat.contextRecords.sources.${source.kind}`, { defaultValue: t("chat.contextRecords.sources.runtime_instruction") })
   const title = t("chat.contextRecords.injection")
   const file = source.workspace_file
   const runId = record.run_id
   const epoch = record.execution_epoch
   const requestId = record.data.model_request_id
   const itemId = source.observation_item_id
+  const runtimeUpdate = source.kind === "runtime_context_update"
+  const offset = runtimeUpdate ? source.observation_item_offset : index
   const inspectable = access && access.revision.conversationId === record.conversation_id && accessToken &&
     isWorkspaceResourceId(runId) && typeof epoch === "number" &&
     Number.isSafeInteger(epoch) && epoch >= 0 && typeof requestId === "string" && requestId.length > 0 &&
-    typeof itemId === "string" && itemId.length > 0
+    typeof itemId === "string" && itemId.length > 0 && typeof offset === "number" &&
+    Number.isSafeInteger(offset) && offset >= 0 && offset < 256
   const versionLink = file && [file.workspace_id, file.object_id, file.version_id].every(isWorkspaceResourceId) &&
     <OpenResource target={{ kind: "document", workspace: file.workspace_id, object: file.object_id, version: file.version_id }}
       aria-label={`${label} · ${t("chat.contextRecords.openVersion")}`} title={t("chat.contextRecords.openVersion")}
@@ -117,7 +123,7 @@ export function ContextInjectionSourceRow({ record, source, index, accessToken }
             <ChevronDownIcon className="chat-process-row-chevron" />
           </span>
           <span className="shrink-0">{title}</span>
-          <span className="chat-process-meta"><span className="chat-process-ellipsis">{label}</span></span>
+          <span className="chat-process-meta"><span className="chat-process-ellipsis" title={label}>{label}</span></span>
         </button>
         {versionLink && <span className="ms-1.5 inline-flex shrink-0">{versionLink}</span>}
       </> : <>
@@ -126,8 +132,8 @@ export function ContextInjectionSourceRow({ record, source, index, accessToken }
         <span className="chat-process-meta">{versionLink || <span className="chat-process-ellipsis">{label}</span>}</span>
       </>}
     </div>
-    {inspectable && open && <InjectionBody key={JSON.stringify([record.id, runId, epoch, requestId, itemId, index])}
+    {inspectable && open && <InjectionBody key={JSON.stringify([record.id, runId, epoch, requestId, itemId, offset])}
       id={id} access={access} accessToken={accessToken} conversationId={record.conversation_id} runId={runId} epoch={epoch}
-      requestId={requestId} itemId={itemId} index={index} />}
+      requestId={requestId} itemId={itemId} offset={offset} runtimeUpdate={runtimeUpdate} />}
   </li>
 }

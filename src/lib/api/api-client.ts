@@ -2878,6 +2878,12 @@ export function getRunObservations(accessToken: string, conversationId: string, 
 export type RunObservationDetailItem = {
   id: string; kind: string; source: string; content_hash: string; bytes: number
   body: string; truncated: boolean; redacted: boolean; restricted?: boolean; comparable?: boolean; status?: string | null; duration_ms?: number | null
+  context_update?: {
+    after_message_count: number
+    sections: { id: string; start: number; end: number }[]
+    removed_ids: string[]
+    truncated: boolean
+  }
 }
 export type RunObservationDetail = {
   request_id: string; execution_epoch: number; section: string; attempt: number

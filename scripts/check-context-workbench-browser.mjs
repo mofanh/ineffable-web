@@ -25,6 +25,22 @@ const requestId = `${run}:main:model:1`
 const systemItem = "stable_prefix:sha256:system"
 const toolItem = "dynamic_tail:sha256:tools"
 const ruleItem = "dynamic_tail:sha256:rule"
+const ruleName = "工作区约定.md"
+const runtimeItem = "prompt_history:2"
+const runtimeOffset = 5
+const workdirText = "Current working directory: /示例/项目📁"
+const sandboxText = "Writes are available within the workspace."
+const removedSection = "sandbox:previous"
+let runtimeBody = "Runtime context update"
+const runtimeSections = []
+for (const [id, content] of [["working-directory:current", workdirText], ["sandbox:policy", sandboxText]]) {
+  runtimeBody += `\n\n[${id}]\n`
+  const start = Buffer.byteLength(runtimeBody)
+  runtimeBody += content
+  runtimeSections.push({ id, start, end: Buffer.byteLength(runtimeBody) })
+}
+const clippedSectionStart = Buffer.byteLength(runtimeBody) + 1
+runtimeSections.push({ id: "approval:policy", start: clippedSectionStart, end: clippedSectionStart + 20 })
 const actualBody = "<rule>Use the frozen context for this request.</rule>"
 const adjacentBody = "Adjacent observation item"
 const date = "2026-11-30T08:00:00Z"
@@ -196,6 +212,10 @@ try {
       { id: systemItem, body: actualBody, redacted: true, truncated: true, comparable: true },
       { id: "dynamic_tail:sha256:neighbor", body: adjacentBody, comparable: true },
       { id: ruleItem, body: "Workspace rule snapshot", comparable: true },
+      { id: "prompt_history:0", body: "Old snapshot", kind: "RuntimePromptUpdate", comparable: false },
+      { id: "prompt_history:1", body: "Previous snapshot", kind: "RuntimePromptUpdate", comparable: false },
+      { id: runtimeItem, kind: "RuntimePromptUpdate", comparable: false, body: runtimeBody, truncated: true,
+        context_update: { after_message_count: 0, sections: runtimeSections, removed_ids: [removedSection], truncated: false } },
     ]
     try {
       await route.fulfill({ json: { request_id: requestId, execution_epoch: 1, section: "input",
@@ -269,11 +289,14 @@ try {
   const openInjection = injected.locator("summary")
   const systemSource = injected.getByRole("button", { name: "Context injection · System instructions" })
   const toolSource = injected.getByRole("button", { name: "Context injection · Tool catalog" })
+  const ruleSource = injected.getByRole("button", { name: `Context injection · ${ruleName}`, exact: true })
+  const runtimeSource = injected.getByRole("button", { name: "Context injection · Runtime context", exact: true })
   const injectionBody = injected.locator("[data-context-injection-body]")
   publish(injection, "injection", { turn: 1, model_request_id: requestId, sources: [
     { kind: "system_policy", observation_item_id: systemItem }, { kind: "tool_catalog", observation_item_id: toolItem }, {
-    kind: "workspace_rule", observation_item_id: ruleItem, workspace_file: { workspace_id: workspace, object_id: ruleObject, version_id: ruleVersion },
-  }], source_count: 3 })
+    kind: "workspace_rule", source_name: ruleName, observation_item_id: ruleItem,
+    workspace_file: { workspace_id: workspace, object_id: ruleObject, version_id: ruleVersion },
+  }, { kind: "runtime_context_update", observation_item_id: runtimeItem, observation_item_offset: runtimeOffset }], source_count: 4 })
   await injected.getByText("Context injected", { exact: true }).waitFor()
   assert.equal(await injected.getByText("Tool catalog", { exact: true }).isVisible(), false)
   await openInjection.focus()
@@ -316,7 +339,7 @@ try {
   assert.equal(await injected.getByText("Tool catalog", { exact: true }).isVisible(), false)
   await openInjection.press("Enter")
   await injected.getByText("Tool catalog", { exact: true }).waitFor()
-  assert.equal(await injected.getByText("Context injection", { exact: true }).count(), 3)
+  assert.equal(await injected.getByText("Context injection", { exact: true }).count(), 4)
   assert.equal(bodyReads.length, 0, "refresh and opening the source list do not read private bodies")
   await systemSource.press("Enter")
   await injectionBody.getByText(actualBody, { exact: true }).waitFor()
@@ -324,7 +347,18 @@ try {
   await injectionBody.getByText("Sensitive fields hidden", { exact: true }).waitFor()
   await injectionBody.getByText("Content truncated", { exact: true }).waitFor()
   assert.equal(await injected.getByText(adjacentBody, { exact: true }).count(), 0, "only the referenced item is displayed")
-  const file = injected.getByRole("button", { name: "Workspace rule · Open exact version" })
+  await systemSource.click()
+  await ruleSource.click()
+  await injectionBody.getByText("Workspace rule snapshot", { exact: true }).waitFor()
+  await runtimeSource.click()
+  const runtime = injected.locator("[data-runtime-context-update]")
+  await runtime.locator('[data-context-section="working-directory:current"]').getByText(workdirText, { exact: true }).waitFor()
+  await runtime.locator('[data-context-section="sandbox:policy"]').getByText(sandboxText, { exact: true }).waitFor()
+  await runtime.locator('[data-context-section="approval:policy"]').getByText("This section's text was not retained.").waitFor()
+  await runtime.locator("[data-removed-context-sections]").getByText(removedSection, { exact: true }).waitFor()
+  assert.equal(await injectionBody.getByText("Workspace rule snapshot", { exact: true }).isVisible(), true)
+  assert.deepEqual(bodyReads, [0, 2, runtimeOffset], "runtime updates use the request-local observation offset")
+  const file = injected.getByRole("button", { name: `${ruleName} · Open exact version`, exact: true })
   await page.setViewportSize({ width: 390, height: 850 })
   const navigationDrawer = page.getByRole("dialog").filter({ has: page.locator("[data-sidebar-toggle]") })
   if (await navigationDrawer.isVisible()) {
@@ -335,7 +369,7 @@ try {
   assert.ok(await injected.evaluate(row => row.scrollWidth <= row.clientWidth + 1), "sources fit the narrow conversation pane")
   await page.setViewportSize({ width: 1500, height: 900 })
   await openInjection.click()
-  await injectionBody.waitFor({ state: "detached" })
+  await injectionBody.first().waitFor({ state: "detached" })
   await openInjection.click()
   assert.equal(await systemSource.getAttribute("aria-expanded"), "false", "collapsing the source list releases its body")
   await toolSource.click()
@@ -383,6 +417,7 @@ try {
   bodyMode = "ready"
   await file.click()
   await page.locator('[data-slot="resource-dock"]').getByRole("heading", { name: "Rule used for this turn" }).waitFor()
+  assert.equal(await ruleSource.isVisible(), true, "opening the file retains the original source name")
   assert.equal(versionReads, 1)
   assert.equal(new URL(page.url()).pathname, "/chat/" + conversation)
   await completedFold.click()
@@ -396,6 +431,8 @@ try {
   await trajectoryInjection.locator("summary").click()
   await trajectoryInjection.getByRole("button", { name: "Context injection · System instructions" }).click()
   await trajectoryInjection.getByText(actualBody, { exact: true }).waitFor()
+  await trajectoryInjection.getByRole("button", { name: "Context injection · Runtime context", exact: true }).click()
+  await trajectoryInjection.locator('[data-context-section="working-directory:current"]').getByText(workdirText, { exact: true }).waitFor()
   await trajectory.getByRole("button", { name: "Chat", exact: true }).click()
   await completedFold.waitFor()
   await page.getByRole("tab", { name: "Trajectory", exact: true }).click()

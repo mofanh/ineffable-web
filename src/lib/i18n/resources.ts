@@ -935,6 +935,8 @@ export const resources = {
           injected: "已注入上下文", injection: "上下文注入", omittedSources: "另有 {{count}} 项来源", openVersion: "查看使用的版本",
           bodyNotRecorded: "暂无可用的注入正文。", bodyExpired: "注入正文已超过保留期限。",
           bodyForbidden: "你没有查看此注入正文的权限。", bodyUnavailable: "暂时无法读取注入正文。",
+          updatedSections: "按段更新", removedSections: "已移除的段",
+          sectionNotRetained: "此段正文未保留。", sectionsTruncated: "仅显示部分上下文段。",
           compacted: "已压缩上下文", manualCompleted: "已手动压缩上下文", noChange: "历史上下文已在压缩目标内",
           manualRunning: "正在手动压缩上下文…", failed: "上下文压缩失败", invalidReceipt: "无法确认上下文压缩结果",
           estimatedTokens: "约 {{before}} → {{after}} tok", openSummary: "打开摘要", summary: "压缩摘要",
@@ -944,6 +946,7 @@ export const resources = {
             workspace_rule: "工作区规则", workspace_notes: "笔记目录", system_policy: "系统指令",
             tool_catalog: "工具目录", skill_catalog: "技能目录", skill_content: "技能内容",
             mcp_catalog: "MCP 目录", capability_catalog: "能力目录", compact_summary: "压缩摘要", runtime_instruction: "运行时指令",
+            runtime_context_update: "运行时上下文",
           },
         },
         statistics: {
@@ -3029,6 +3032,8 @@ export const resources = {
           injected: "Context injected", injection: "Context injection", omittedSources: "More sources ({{count}})", openVersion: "Open exact version",
           bodyNotRecorded: "No injection content is available.", bodyExpired: "The injection content has expired.",
           bodyForbidden: "You don't have access to this injection content.", bodyUnavailable: "Could not load the injection content.",
+          updatedSections: "Updated sections", removedSections: "Removed sections",
+          sectionNotRetained: "This section's text was not retained.", sectionsTruncated: "Only some context sections are shown.",
           compacted: "Context compacted", manualCompleted: "Context compacted manually", noChange: "History already within the compaction target",
           manualRunning: "Compacting conversation history…", failed: "Could not compact context", invalidReceipt: "Could not confirm the compaction result",
           estimatedTokens: "About {{before}} → {{after}} tok", openSummary: "Open summary", summary: "Compaction summary",
@@ -3038,6 +3043,7 @@ export const resources = {
             workspace_rule: "Workspace rule", workspace_notes: "Notes directory", system_policy: "System instructions",
             tool_catalog: "Tool catalog", skill_catalog: "Skill catalog", skill_content: "Skill content",
             mcp_catalog: "MCP catalog", capability_catalog: "Capability catalog", compact_summary: "Compaction summary", runtime_instruction: "Runtime instructions",
+            runtime_context_update: "Runtime context",
           },
         },
         statistics: {
