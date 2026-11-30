@@ -11,7 +11,9 @@ try {
   const { emptyPlan } = await server.ssrLoadModule("/src/pages/system-management/shared.tsx")
   const { emptyModel } = await server.ssrLoadModule("/src/features/models/model-profile-defaults.ts")
   browser = await chromium.launch({ executablePath, headless: true })
-  for (const scenario of ["model-options", "plan-cancel", "plan-save", "plan-partial", "plan-create-partial", "plan-load-failure", "plan-stale-load", "plan-session", "user-noop", "user-partial", "user-load-failure", "user-session", "user-unknown", "user-stale-detail", "plan-create-unknown", "user-effective-plan"]) {
+  for (const scenario of ["model-options", "model-disabled-key", "plan-cancel", "plan-save", "plan-partial", "plan-create-partial", "plan-load-failure", "plan-stale-load", "plan-session", "user-noop", "user-partial", "user-load-failure", "user-session", "user-unknown", "user-stale-detail", "plan-create-unknown", "user-effective-plan"]) {
+    const isModels = scenario.startsWith("model-")
+    const hasDisabledKey = scenario === "model-disabled-key"
     const isUsers = scenario.startsWith("user")
     const page = await browser.newPage({ viewport: { width: 1200, height: 900 } })
     const errors = []
@@ -40,7 +42,9 @@ try {
       { ...assignments[0], id: "disabled", plan_id: "disabled", effective_from: "2026-09-04T00:00:00Z" },
     )
     const writes = []
-    let preparedKey
+    let preparedKey = hasDisabledKey
+      ? { secret_ref: "openai-prod", status: "disabled", has_secret: true, metadata_json: { source: "previous setup" } }
+      : undefined
     let fail = scenario.includes("partial") || scenario === "plan-load-failure"
     let holdAccess = false
     let release
@@ -59,7 +63,7 @@ try {
       let body = {}
       if (path.endsWith("auth/me")) body = { user: { id: "admin", role: "admin", email: "admin@example.com", display_name: "Admin", status: "active" }, workspaces: [] }
       else if (path.endsWith("conversations/list")) body = { conversations: [] }
-      else if (scenario === "model-options" && write && /\/admin\/models(?:\/one)?$/.test(path)) {
+      else if (isModels && write && /\/admin\/models(?:\/one)?$/.test(path)) {
         body = { profile: { ...payload, id: method === "POST" ? "created" : "one", display_name: payload.display_name || payload.upstream_model_name } }
         if (method === "PUT") Object.assign(models[0], body.profile, { default_max_tokens: payload.max_output_tokens })
         else models.push(body.profile)
@@ -71,7 +75,7 @@ try {
         if (write) {
           assert.equal(method, "PUT")
           assert.equal(payload.secret_ref, "openai-prod")
-          preparedKey = { secret_ref: payload.secret_ref, status: "active", has_secret: true, metadata_json: {} }
+          preparedKey = { secret_ref: payload.secret_ref, status: payload.status, has_secret: true, metadata_json: payload.metadata_json }
           body = { secret: preparedKey }
         } else body = { secrets: preparedKey ? [preparedKey] : [], references: [] }
       }
@@ -120,7 +124,7 @@ try {
       else if (path.includes("/usage")) body = { usage: [], points: [], totals: {} }
       await route.fulfill({ status, json: body })
     })
-    if (scenario === "model-options") {
+    if (isModels) {
       await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/scripts/admin-editor-fixture.html?page=models`)
       await page.getByRole("button", { name: "Manual and image models", exact: true }).click()
       await page.getByRole("button", { name: "Add a model manually", exact: true }).click()
@@ -136,17 +140,36 @@ try {
       assert.equal(writes.length, 0, "a new named reference cannot be assigned before its credential is saved")
       await dialog.getByRole("button", { name: "Configure referenced key", exact: true }).click()
       const keyEditor = page.getByRole("dialog", { name: "Configure referenced key", exact: true })
-      await keyEditor.locator('input[type="password"]').fill("fixture-manual-model-key")
-      await keyEditor.getByRole("button", { name: "Save secret", exact: true }).click()
+      const saveKey = keyEditor.getByRole("button", { name: "Save secret", exact: true })
+      if (hasDisabledKey) {
+        const enableKey = keyEditor.getByRole("switch", { name: "Enable referenced key", exact: true })
+        await enableKey.waitFor()
+        assert.equal(await enableKey.getAttribute("aria-checked"), "false")
+        assert.equal(await keyEditor.locator('input[type="password"]').count(), 0)
+        assert.equal(await saveKey.isDisabled(), true)
+        await enableKey.click()
+      } else await keyEditor.locator('input[type="password"]').fill("fixture-manual-model-key")
+      await saveKey.click()
       await keyEditor.waitFor({ state: "hidden" })
       await save.click()
       await dialog.waitFor({ state: "hidden" })
       assert.equal(writes[0].path, "/gateway/v1/admin/llm/secrets")
+      if (hasDisabledKey) {
+        assert.deepEqual(writes[0].payload, {
+          secret_ref: "openai-prod", secret: "", status: "active", metadata_json: { source: "previous setup" },
+        })
+      }
       const created = writes.find(write => write.method === "POST" && write.path.endsWith("/admin/models")).payload
       assert.equal(created.endpoint_kind, "openai_compatible")
       assert.equal(created.upstream_api_key_ref, "openai-prod")
       for (const key of ["max_output_tokens", "context_window_tokens", "default_max_tokens", "default_temperature", "default_top_p", "default_frequency_penalty", "default_presence_penalty"]) {
         assert.ok(created[key] == null, `unexpected default ${key}`)
+      }
+      if (hasDisabledKey) {
+        assert.deepEqual(errors, [])
+        await page.close()
+        console.log(`PASS admin editor: ${scenario}`)
+        continue
       }
 
       const edit = page.getByRole("listitem").filter({ hasText: "Existing profile" }).getByRole("button", { name: "Parameters", exact: true })

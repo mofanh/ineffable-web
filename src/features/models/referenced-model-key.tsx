@@ -62,10 +62,14 @@ export function ReferencedModelKeyDialog({ target, token, sessionId, onBusyChang
   const snapshot = useApiResource({ load })
   const { available, references, secret } = keyContext(snapshot.data, target)
   const ready = snapshot.state === "success" && !snapshot.error && available
-  const active = owner && secret ? secret.status === "active" : true
+  const hasSavedKey = secret?.has_secret === true
+  const canEnterKey = owner !== null || !hasSavedKey
+  const enteredKey = canEnterKey ? key.trim() : ""
+  const savedStatus = owner || hasSavedKey ? secret?.status ?? "active" : "active"
+  const active = savedStatus === "active"
   const activeDraft = enabled ?? active
-  const status = owner && activeDraft === active ? secret?.status ?? "active" : activeDraft ? "active" : "disabled"
-  const saveable = ready && (key.trim() !== "" || (secret?.has_secret && activeDraft !== active))
+  const status = activeDraft === active ? savedStatus : activeDraft ? "active" : "disabled"
+  const saveable = ready && (enteredKey !== "" || (hasSavedKey && activeDraft !== active))
 
   React.useLayoutEffect(() => {
     if (!saving) return
@@ -95,7 +99,7 @@ export function ReferencedModelKeyDialog({ target, token, sessionId, onBusyChang
       }
       await upsertAdminLlmSecret(token, {
         secret_ref: secretRef,
-        secret: key.trim(),
+        secret: enteredKey,
         status,
         metadata_json: secret?.metadata_json ?? {},
       }, expectedSessionId)
@@ -135,21 +139,20 @@ export function ReferencedModelKeyDialog({ target, token, sessionId, onBusyChang
     >
       {error && <div className="mb-3"><ErrorState error={error} /></div>}
       <DataState state={snapshot.state} error={snapshot.error} onRetry={snapshot.reload}>
-        {!available && !owner && active && secret?.status === "active" ? (
+        {!available && !owner && active && hasSavedKey ? (
           <p className="text-sm text-muted-foreground">{t("modelServices.keyReferenceReady")}</p>
         ) : !available ? (
-          <ErrorState error={t(owner ? "modelServices.keyReferenceUnavailable" : "modelServices.keyAlreadyConfigured")}
-            onRetry={owner ? snapshot.reload : undefined} />
+          <ErrorState error={t("modelServices.keyReferenceUnavailable")} onRetry={snapshot.reload} />
         ) : (
           <form id={formId} onSubmit={event => void save(event)}>
             <fieldset disabled={saving || !ready} className="min-w-0 space-y-4">
               {references.length > 0 && <KeyReferences references={references} />}
-              <FormField label={t("system.secrets.form.value")}>
-                <FormControl><Input type="password" autoComplete="new-password" required={!secret?.has_secret}
-                  placeholder={secret?.has_secret ? t("modelServices.keepKey") : undefined}
+              {canEnterKey && <FormField label={t("system.secrets.form.value")}>
+                <FormControl><Input type="password" autoComplete="new-password" required={!hasSavedKey}
+                  placeholder={hasSavedKey ? t("modelServices.keepKey") : undefined}
                   value={key} onChange={event => setKey(event.target.value)} /></FormControl>
-              </FormField>
-              {owner && <ToggleField label={t("modelServices.keyEnabled")} checked={activeDraft} disabled={saving || !ready}
+              </FormField>}
+              {(owner || hasSavedKey) && <ToggleField label={t("modelServices.keyEnabled")} checked={activeDraft} disabled={saving || !ready}
                 onCheckedChange={setEnabled} />}
             </fieldset>
           </form>
@@ -167,7 +170,7 @@ function keyContext(snapshot: Awaited<ReturnType<typeof listAdminLlmSecrets>> | 
     ? references.some(item => owner.kind === "service"
       ? item.service_id === owner.id
       : item.service_id === null && item.model_profile_id === owner.id)
-    : !secret?.has_secret)
+    : !secret?.has_secret || secret.status !== "active")
   return { available, references, secret }
 }
 
