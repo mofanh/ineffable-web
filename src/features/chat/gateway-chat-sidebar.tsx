@@ -1,3 +1,4 @@
+import { modelChoiceLabel } from "@/features/models/api/model-services"
 import { NewSessionAction } from "@/app/dsh/frame-seats"
 import { ConversationView } from "@/app/dsh/frame-seats"
 import { ChildDocument } from "./components/session-panel"
@@ -1340,7 +1341,7 @@ export function GatewayChatSidebar({
     cacheKey: ["chat-sandbox-environments", currentSessionId, accessToken],
     load: loadSandboxCatalog,
   })
-  const modelProfiles = React.useMemo(() => modelCatalog.data?.profiles ?? [], [modelCatalog.data])
+  const modelProfiles = React.useMemo(() => modelCatalog.data?.profiles.filter((profile) => profile.usable !== false) ?? [], [modelCatalog.data])
   const isModelCatalogLoaded = modelCatalog.data !== null
   const isSandboxCatalogLoaded = sandboxCatalog.data !== null
   const isRefreshingSandboxOptions = sandboxCatalog.isLoading || sandboxCatalog.isRefreshing
@@ -1502,7 +1503,7 @@ export function GatewayChatSidebar({
     () =>
       modelProfiles.map((profile) => ({
         id: profile.id,
-        displayName: profile.display_name || profile.id,
+        displayName: modelChoiceLabel(profile),
         supportsVision: profile.supports_vision,
         supportsAuxiliaryVision: auxiliaryVisionAvailable,
         supportsReasoning: profile.supports_reasoning,
@@ -1515,7 +1516,7 @@ export function GatewayChatSidebar({
       Object.fromEntries(
         modelProfiles.map((profile) => [
           profile.id,
-          profile.display_name || profile.id,
+          modelChoiceLabel(profile),
         ])
       ),
     [modelProfiles]

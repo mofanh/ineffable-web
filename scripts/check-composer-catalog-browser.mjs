@@ -9,7 +9,7 @@ let browser
 try {
   await server.listen()
   browser = await chromium.launch({ executablePath, headless: true })
-  for (const scenario of ["model-failure", "sandbox-refresh", "selection-during-load", "session-during-load", "model-malformed", "sandbox-malformed"]) {
+  for (const scenario of ["service-ownership", "model-failure", "sandbox-refresh", "selection-during-load", "session-during-load", "model-malformed", "sandbox-malformed"]) {
     const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
     const errors = [], sends = []
     page.on("pageerror", error => errors.push(error.message))
@@ -26,7 +26,8 @@ try {
     let failModels = scenario === "model-failure", missingModels = false, modelReads = 0, releaseModels
     let nextModels = scenario === "model-malformed" ? { body: { profiles: {} } } : null
     let nextSandbox = scenario === "sandbox-malformed" ? { body: { environments: [] } } : null
-    const profiles = { profiles: [{ id: "model-one", display_name: "Model One", enabled: true }, { id: "model-two", display_name: "Model Two", enabled: true }] }
+    const scoped = (id, scope) => ({ id, display_name: "Shared model", usable: true, service: { id: scope + "-service", name: "Connection", scope } })
+    const profiles = scenario === "service-ownership" ? { profiles: [scoped("model-one", "platform"), scoped("model-two", "personal")] } : { profiles: [{ id: "model-one", display_name: "Model One", enabled: true }, { id: "model-two", display_name: "Model Two", enabled: true }] }
     const sandbox = { providers: [{ provider_id: "provider", display_name: "Device", status: "online" }], environments: [{ environment_id: "environment", provider_id: "provider", status: "ready" }] }
     const conversation = id => ({ id, title: id, current_run: null })
     await page.route("**/gateway/v1/**", async route => {
@@ -71,7 +72,14 @@ try {
     await page.waitForFunction(() => document.querySelector("[data-selection]")?.textContent === "first")
     const modelPicker = page.getByRole("button", { name: /Choose a model:/ })
     const sandboxPicker = page.getByRole("button", { name: /Choose a Sandbox environment:/ })
-    if (scenario === "model-failure") {
+    if (scenario === "service-ownership") {
+      await modelPicker.click()
+      await page.getByRole("option", {name:/Shared model · Platform · Connection/}).waitFor()
+      await page.getByRole("option", {name:/Shared model · Personal · Connection/}).click()
+      await send("use my own model")
+      await wait(() => sends.length === 1, "personal model selected")
+      assert.equal(sends[0].model_profile_id, "model-two")
+    } else if (scenario === "model-failure") {
       await modelPicker.filter({ hasText: "Selected model not yet confirmed" }).waitFor()
       await wait(() => modelReads > 0, "initial model directory request")
       await send("keep my draft")

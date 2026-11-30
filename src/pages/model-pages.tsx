@@ -1,3 +1,5 @@
+import { ModelServiceManager } from "@/features/models/model-service-manager";
+import { modelChoiceLabel } from "@/features/models/api/model-services";
 import * as React from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -80,13 +82,17 @@ function ModelProfileCard({ profile }: { profile: ModelProfile }) {
               <BotIcon className="size-4 text-muted-foreground" />
             </div>
             <div className="min-w-0">
-              <CardTitle className="truncate" title={profile.display_name}>{profile.display_name}</CardTitle>
+              <CardTitle className="truncate" title={modelChoiceLabel(profile)}>{modelChoiceLabel(profile)}</CardTitle>
               <CardDescription className="mt-1 truncate font-mono text-xs">
                 {profile.id}
               </CardDescription>
             </div>
           </div>
-          <StatusBadge status="usable" label={t("modelCenter.usable")} className="shrink-0" />
+          <StatusBadge
+            status="usable"
+            label={t(profile.service?.scope === "personal" ? "modelServices.personalTitle" : "modelCenter.usable")}
+            className="shrink-0"
+          />
         </div>
       </CardHeader>
 
@@ -181,7 +187,7 @@ export function ModelCenterPage() {
     errorMessage: t("modelCenter.loadFailed"),
   });
   const profiles = React.useMemo(
-    () => resource.data?.profiles ?? [],
+    () => resource.data?.profiles.filter((profile) => profile.usable !== false) ?? [],
     [resource.data?.profiles],
   );
   const metricValue = React.useCallback(
@@ -192,7 +198,7 @@ export function ModelCenterPage() {
     const normalizedQuery = query.trim().toLowerCase();
     if (!normalizedQuery) return profiles;
     return profiles.filter((profile) =>
-      `${profile.display_name} ${profile.id}`
+      `${modelChoiceLabel(profile)} ${profile.id}`
         .toLowerCase()
         .includes(normalizedQuery),
     );
@@ -229,6 +235,7 @@ export function ModelCenterPage() {
         },
       ]}
     >
+      <ModelServiceManager scope="personal" />
       <section className="overflow-hidden rounded-xl border border-border/80 bg-muted/15">
         <AppListToolbar
           search={

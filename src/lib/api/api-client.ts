@@ -408,6 +408,8 @@ export type ConversationMessagesResponse = {
 }
 
 export type ModelProfile = {
+  service?: { id: string; name: string; scope: "personal" | "platform" } | null
+  usable?: boolean
   id: string
   display_name: string
   context_window_tokens?: number | null
@@ -1433,6 +1435,7 @@ export async function listModelProfiles(accessToken: string) {
 }
 
 export type AdminModelProfile = {
+  service?: ModelProfile["service"]
   id: string
   display_name: string
   endpoint_kind: string

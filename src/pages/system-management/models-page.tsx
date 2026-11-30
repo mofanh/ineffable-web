@@ -1,3 +1,4 @@
+import { ModelServiceManager } from "@/features/models/model-service-manager";
 import { FormControl } from "@/components/app/form"
 import { useEditorGuard } from "@/features/admin-management/use-editor-guard";
 import { ImageModelFields } from "./image-model-fields";
@@ -453,6 +454,7 @@ export function SystemModelManagementPage() {
       error={error}
       onRefresh={() => void modelResource.reload()}
     >
+      <ModelServiceManager scope="platform" />
       <AppSectionCard
         title={t("system.models.usageTitle")}
         description={t("system.models.usageDescription")}
@@ -704,7 +706,7 @@ export function SystemModelManagementPage() {
                         </td>
                         <td className="px-3 py-3 sm:px-4">
                           <div className="flex justify-end gap-1 sm:gap-2">
-                            <Button
+                            {model.service ? <a href="#platform-model-services" className="text-sm underline underline-offset-4">{model.service.name}</a> : <><Button
                               type="button"
                               variant="outline"
                               size="sm"
@@ -731,7 +733,7 @@ export function SystemModelManagementPage() {
                               <span className="hidden sm:inline">
                                 {t("system.models.delete")}
                               </span>
-                            </Button>
+                            </Button></>}
                           </div>
                         </td>
                       </tr>

@@ -17,6 +17,7 @@
     "check:chat-web-integration": "node scripts/run-chat-web-integration.mjs",
     "check:tool-actions": "node scripts/check-tool-action-browser.mjs",
     "check:composer-catalog": "node scripts/check-composer-catalog-browser.mjs",
+    "check:model-services": "node scripts/check-model-services-browser.mjs",
     "check:composer-settings": "node --experimental-strip-types scripts/check-composer-settings-browser.mjs",
     "check:chat-stream-layout": "node scripts/check-chat-stream-layout-browser.mjs",
     "check:chat-reading": "node scripts/check-chat-reading-browser.mjs",

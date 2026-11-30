@@ -1,3 +1,4 @@
+import { modelChoiceLabel } from "@/features/models/api/model-services"
 import * as React from "react"
 import { useTranslation } from "react-i18next"
 import { Bot, Box, Folder } from "lucide-react"
@@ -39,7 +40,7 @@ export function RuntimeConfigurationFields({ accessToken, conversationId, value,
     errorMessage: t("automation.runtime.loadFailed"),
   })
   const selectedModel = value.model_profile_id
-  const modelOptions = choices.data?.models.map((m) => ({ value: m.id, label: m.display_name })) ?? []
+  const modelOptions = choices.data?.models.filter(m => m.usable !== false).map((m) => ({ value: m.id, label: modelChoiceLabel(m) })) ?? []
   if (selectedModel && !modelOptions.some((m) => m.value === selectedModel)) {
     modelOptions.push({ value: selectedModel, label: t("automation.runtime.unavailable", { name: selectedModel }) })
   }
