@@ -96,12 +96,13 @@ export function ContextInjectionSourceRow({ record, source, index, accessToken }
   const runId = record.run_id
   const epoch = record.execution_epoch
   const requestId = record.data.model_request_id
+  const recordedRequest = typeof requestId === "string" && requestId.length > 0
   const itemId = source.observation_item_id
   const runtimeUpdate = source.kind === "runtime_context_update"
   const offset = runtimeUpdate ? source.observation_item_offset : index
   const inspectable = access && access.revision.conversationId === record.conversation_id && accessToken &&
     isWorkspaceResourceId(runId) && typeof epoch === "number" &&
-    Number.isSafeInteger(epoch) && epoch >= 0 && typeof requestId === "string" && requestId.length > 0 &&
+    Number.isSafeInteger(epoch) && epoch >= 0 && recordedRequest &&
     typeof itemId === "string" && itemId.length > 0 && typeof offset === "number" &&
     Number.isSafeInteger(offset) && offset >= 0 && offset < 256
   const versionLink = file && [file.workspace_id, file.object_id, file.version_id].every(isWorkspaceResourceId) &&
@@ -135,5 +136,8 @@ export function ContextInjectionSourceRow({ record, source, index, accessToken }
     {inspectable && open && <InjectionBody key={JSON.stringify([record.id, runId, epoch, requestId, itemId, offset])}
       id={id} access={access} accessToken={accessToken} conversationId={record.conversation_id} runId={runId} epoch={epoch}
       requestId={requestId} itemId={itemId} offset={offset} runtimeUpdate={runtimeUpdate} />}
+    {runtimeUpdate && recordedRequest && !itemId && <p className="chat-context-source-body text-xs text-muted-foreground">
+      {t("chat.contextRecords.bodyNotRecorded")}
+    </p>}
   </li>
 }

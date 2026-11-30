@@ -21,6 +21,7 @@ const ruleObject = "a0000000-0000-4000-8000-000000000108"
 const ruleVersion = "a0000000-0000-4000-8000-000000000109"
 const newVersion = "a0000000-0000-4000-8000-000000000110"
 const legacyInjection = "a0000000-0000-4000-8000-000000000111"
+const unretainedInjection = "a0000000-0000-4000-8000-000000000112"
 const requestId = `${run}:main:model:1`
 const systemItem = "stable_prefix:sha256:system"
 const toolItem = "dynamic_tail:sha256:tools"
@@ -176,6 +177,9 @@ try {
           seq: 5, anchor_message_seq: 1, conversation_id: conversation, run_id: run, summary_available: false },
         { id: legacyInjection, kind: "injection", data: { sources: [{ kind: "runtime_instruction" }] },
           seq: 6, anchor_message_seq: 1, conversation_id: conversation, run_id: null, summary_available: false },
+        { id: unretainedInjection, kind: "injection", data: { model_request_id: "earlier-run:main:model:1",
+          sources: [{ kind: "runtime_context_update", observation_item_id: null, observation_item_offset: null }] },
+          seq: 7, anchor_message_seq: 1, conversation_id: conversation, run_id: "a0000000-0000-4000-8000-000000000113", execution_epoch: 1, summary_available: false },
       ],
       next: null,
     } })
@@ -469,6 +473,10 @@ try {
   const legacy = page.locator(`[data-context-record="${legacyInjection}"]`)
   await legacy.locator("summary").click()
   await legacy.getByText("No injection content is available.", { exact: true }).waitFor()
+  const unretained = page.locator(`[data-context-record="${unretainedInjection}"]`)
+  await unretained.locator("summary").click()
+  await unretained.getByText("No injection content is available.", { exact: true }).waitFor()
+  assert.equal(await unretained.getByRole("button", { name: "Context injection · Runtime context", exact: true }).count(), 0)
   assert.equal(earlierReads, 1)
   assert.equal(await loadOlder.count(), 0)
   await completedFold.click()
