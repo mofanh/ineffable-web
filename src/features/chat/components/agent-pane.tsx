@@ -2,6 +2,7 @@ import { InspectToolCall } from "./tool-trajectory-link"
 import { documentTarget } from "@/app/dsh/resource-address"
 import { OpenResource, DockActions } from "@/app/dsh/resource-actions"
 import { ChatProcessNodes } from "./chat-process-nodes"
+import type { ContextRecord } from "../model/context-records"
 import { AgentReportStep } from "./agent-report-step"
 import type { AgentReport } from "../model/input-progress"
 import { ChatRowWindow } from "./chat-row-window"
@@ -1169,7 +1170,14 @@ export const WebNodeList = React.memo(function WebNodeList({
   onSubmitUserInput?: (response: AgentUserInputResponse) => Promise<void>
   subagentOrder?: string[]
   subagents?: Record<string, SubagentView>
-  process?: { entry: AssistantEntry; forceOpen: boolean; duration: string | null; lastInRun: boolean; retries?: readonly (readonly ConversationModelAttempt[])[] }
+  process?: {
+    entry: AssistantEntry
+    forceOpen: boolean
+    duration: string | null
+    lastInRun: boolean
+    retries?: readonly (readonly ConversationModelAttempt[])[]
+    injections?: readonly ContextRecord[]
+  }
 }) {
   const [projectionCache] = React.useState(() => new WebNodeProjectionCache())
   const nodes = React.useMemo(
@@ -1200,7 +1208,7 @@ export const WebNodeList = React.memo(function WebNodeList({
   }).map(webNodeKey) : [], [activeHumanNeedId, nodes])
   const eligible = React.useCallback((node: (typeof nodes)[number]) =>
     !projectionCache.isDeclaredNode(pane, node) && DEFAULT_WEB_NODE_REGISTRY.resolve(node) !== null, [pane, projectionCache])
-  if (process) return <ChatProcessNodes entry={process.entry} nodes={nodes} eligible={eligible}
+  if (process) return <ChatProcessNodes entry={process.entry} nodes={nodes} injections={process.injections} eligible={eligible}
     forceOpen={process.forceOpen} duration={process.duration} lastInRun={process.lastInRun} retries={process.retries}
     pinnedKeys={pinnedKeys} activeNeedId={activeHumanNeedId}>
     {node => <WebNodeItem node={node} context={context} />}

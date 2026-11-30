@@ -6,8 +6,8 @@ import { isAgentReportInput, needsReportSource, projectAgentReportTurns } from "
 import { bindAssistantToHumanBoundary } from "../src/features/chat/model/human-input-timeline.ts"
 import { projectConversationOutputEvent } from "../src/features/chat/runtime/conversation-event-projector.ts"
 import { reduceConversationTimeline } from "../src/features/chat/model/conversation-entry-reconciliation.ts"
-import { contextRecordPageEntry } from "../src/features/chat/model/context-records.ts"
-import { projectAssistantProcessLayout, assistantAnswerText } from "../src/features/chat/model/assistant-process.ts"
+import { contextRecordEntry, contextRecordPageEntry, projectChatContextInjections } from "../src/features/chat/model/context-records.ts"
+import { projectAssistantProcessItems, projectAssistantProcessLayout, assistantAnswerText } from "../src/features/chat/model/assistant-process.ts"
 import { WebNodeProjectionCache } from "../src/features/chat/runtime/web-node-projection.ts"
 
 const common = { conversation_id:"c", created_at:"2026-11-18T10:00:00Z", updated_at:"2026-11-18T10:00:00Z" }
@@ -36,6 +36,26 @@ assert.equal(human.content,envelope,"identical human wording stays a human messa
 assert.equal(isAgentReportInput(human),false)
 assert.equal(turn.reportTurn.length,5)
 assert.equal(assistantAnswerText(turn),"answer 6")
+const injectionRecord = (seq, runId, anchor, turnNumber) => contextRecordEntry({
+  id: `a0000000-0000-4000-8000-${String(seq).padStart(12,"0")}`, kind: "injection", seq,
+  conversation_id: "a0000000-0000-4000-8000-000000000001", run_id: runId, anchor_message_seq: anchor,
+  execution_epoch: 1, data: { turn: turnNumber, sources: [{ kind: "tool_catalog" }] }, summary_available: false,
+})
+const firstInjection = injectionRecord(7,"r",1,4)
+const lastInjection = injectionRecord(8,"r",3,6)
+const otherRunInjection = injectionRecord(9,"later",3,6)
+const unmatchedAnchor = injectionRecord(10,"r",8,6)
+const projected = projectChatContextInjections([human, firstInjection, lastInjection, otherRunInjection, unmatchedAnchor, turn], null)
+const turnKey = chatEntryIdentity(turn)
+assert.deepEqual(projected.rows, [human, otherRunInjection, unmatchedAnchor, turn], "injection placement requires the exact run and input")
+assert.equal(projected.owners.get(firstInjection.id), turnKey, "trajectory can return to the rendered owner")
+assert.equal(projectChatContextInjections([firstInjection, turn], firstInjection.id).rows[0], firstInjection,
+  "a standalone record currently being inspected retains its row")
+const processItems = projectAssistantProcessItems(turn, new WebNodeProjectionCache().project(turn.pane,
+  {streaming:false, canRespondToUserInput:false}, {order:[],records:{}}, turn.reportTurn), projected.injections.get(turnKey))
+assert.deepEqual(processItems.map(item => item.contextRecord?.id ?? item.renderer),
+  [firstInjection.contextRecord.id, "text", "agent-report", "text", "agent-report", lastInjection.contextRecord.id, "text"],
+  "injections remain next to their own model step inside a joined report turn")
 const trace = list => trajectoryTurns(projectAgentReportTurns(list), String, String)
 const [exchange] = trace(rows)
 const contextPage = contextRecordPageEntry({ from_anchor: 0, before_anchor: 1, before_seq: 3, through_seq: 4 })

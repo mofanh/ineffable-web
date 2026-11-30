@@ -932,7 +932,7 @@ export const resources = {
         },
         turnRail: { label: "轮次导航", earlier: "加载更早的轮次", jump: "跳到已加载的第 {{number}} 轮" },
         contextRecords: {
-          injected: "已注入上下文", sourceCount: "{{count}} 项", openVersion: "查看使用的版本",
+          injected: "已注入上下文", injection: "上下文注入", omittedSources: "另有 {{count}} 项来源", openVersion: "查看使用的版本",
           compacted: "已压缩上下文", manualCompleted: "已手动压缩上下文", noChange: "历史上下文已在压缩目标内",
           manualRunning: "正在手动压缩上下文…", failed: "上下文压缩失败", invalidReceipt: "无法确认上下文压缩结果",
           estimatedTokens: "约 {{before}} → {{after}} tok", openSummary: "打开摘要", summary: "压缩摘要",
@@ -3024,7 +3024,7 @@ export const resources = {
         },
         turnRail: { label: "Turn navigation", earlier: "Load earlier turns", jump: "Jump to loaded turn {{number}}" },
         contextRecords: {
-          injected: "Context injected", sourceCount: "{{count}} sources", openVersion: "Open exact version",
+          injected: "Context injected", injection: "Context injection", omittedSources: "More sources ({{count}})", openVersion: "Open exact version",
           compacted: "Context compacted", manualCompleted: "Context compacted manually", noChange: "History already within the compaction target",
           manualRunning: "Compacting conversation history…", failed: "Could not compact context", invalidReceipt: "Could not confirm the compaction result",
           estimatedTokens: "About {{before}} → {{after}} tok", openSummary: "Open summary", summary: "Compaction summary",

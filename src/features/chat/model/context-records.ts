@@ -1,4 +1,4 @@
-import type { SystemEntry } from "../gateway-chat-types"
+import { chatEntryIdentity, type ChatEntry, type SystemEntry } from "../gateway-chat-types"
 import type { GatewayChatStreamEvent } from "@/lib/api/chat/gateway-events"
 import { isWorkspaceResourceId } from "@/lib/workspace-file-reference"
 
@@ -56,6 +56,43 @@ export function contextRecordEntry(record: ContextRecord): SystemEntry | null {
   const id = "context-record:" + record.id
   return { role: "system", id, timelineUnitId: id, timelineSeq: record.anchor_message_seq,
     content: "", contextRecord: record }
+}
+
+export function contextInjectionOwner(record: ContextRecord) {
+  if (record.kind !== "injection" || !record.run_id) return null
+  // Gateway uses the input sequence for the record and input sequence + 1 for its reply unit.
+  return `run:${record.run_id}:anchor:${record.anchor_message_seq + 1}`
+}
+
+/** Chat-only placement. The trajectory still reads each canonical record as its own event. */
+export function projectChatContextInjections(entries: ChatEntry[], focusedRow: string | null) {
+  const injections = new Map<string, ContextRecord[]>()
+  const owners = new Map<string, string>()
+  const records = entries.filter((entry): entry is SystemEntry & { contextRecord: ContextRecord } =>
+    entry.role === "system" && entry.contextRecord?.kind === "injection" && chatEntryIdentity(entry) !== focusedRow)
+  if (!records.length) return { rows: entries, injections, owners }
+
+  const sections = new Map<string, { runId: string; row: string }>()
+  for (const entry of entries) {
+    if (entry.role !== "assistant") continue
+    for (const part of entry.reportTurn ?? [entry]) {
+      if (part.role === "assistant" && part.runId && part.timelineUnitId) {
+        sections.set(part.timelineUnitId, { runId: part.runId, row: chatEntryIdentity(entry) })
+      }
+    }
+  }
+  for (const entry of records) {
+    const record = entry.contextRecord
+    const section = contextInjectionOwner(record)
+    const owner = section ? sections.get(section) : undefined
+    if (!owner || owner.runId !== record.run_id) continue
+    owners.set(chatEntryIdentity(entry), owner.row)
+    const attached = injections.get(owner.row)
+    if (attached) attached.push(record)
+    else injections.set(owner.row, [record])
+  }
+  const rows = owners.size ? entries.filter(entry => !owners.has(chatEntryIdentity(entry))) : entries
+  return { rows, injections, owners }
 }
 
 export function readContextRecordEvent(event: GatewayChatStreamEvent): ContextRecord | null {

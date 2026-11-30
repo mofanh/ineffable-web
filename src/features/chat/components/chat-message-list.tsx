@@ -50,6 +50,7 @@ import { formatConversationDuration } from "../model/conversation-duration"
 import { modelRetryGroups, type ModelAttemptGroup, type ModelAttemptsByStep, type ModelAttemptsByAnchor } from "../model/conversation-model-measurements"
 import { ModelAttempts } from "./model-attempts"
 import { ContextRecordPageRow, ContextRecordRow } from "./context-record-row"
+import { projectChatContextInjections, type ContextRecord } from "../model/context-records"
 
 const EMPTY_DISPLAY_NAMES: Record<string, string> = {}
 
@@ -227,8 +228,23 @@ export const ChatMessageList = React.memo(function ChatMessageList({
   const prefersReducedMotion = usePrefersReducedMotion()
   const today = useMessageDay()
   const messageContentRef = React.useRef<HTMLDivElement | null>(null)
-  const hasEntries = entries.length > 0
-  const lastEntry = entries.at(-1)
+  const messageWindow = React.useRef<ChatRowWindowHandle>(null)
+  const [focusedInjectionRow, setFocusedInjectionRow] = React.useState<string | null>(null)
+  const { rows, injections, owners } = React.useMemo(() =>
+    projectChatContextInjections(entries, focusedInjectionRow), [entries, focusedInjectionRow])
+  React.useImperativeHandle(rowWindowRef, () => ({
+    restoreAnchor(key, top, child) {
+      messageWindow.current?.restoreAnchor(owners.get(key) ?? key, top, child)
+    },
+  }), [owners])
+  const hasEntries = rows.length > 0
+  const lastEntry = rows.at(-1)
+  const pinnedRows = React.useMemo(() => {
+    const pinned = activeHumanRunId ? rows.filter(entry => entry.role === "assistant" && entry.runId === activeHumanRunId &&
+      Object.values(entry.pane.tools).some(tool => (tool.needId ?? tool.protocolId) === activeHumanNeedId)).map(entryKey) : []
+    if (focusedInjectionRow) pinned.push(focusedInjectionRow)
+    return pinned
+  }, [activeHumanRunId, activeHumanNeedId, focusedInjectionRow, rows])
   const { runRows, latestAnswer } = React.useMemo(() => {
     const rows = new Map<string, string>()
     let answer: AssistantEntry | undefined
@@ -323,10 +339,10 @@ export const ChatMessageList = React.memo(function ChatMessageList({
         ) : null}
 
         <ChatProcessDisclosureProvider>
-        <ChatRowWindow items={entries} getKey={entryKey} estimateSize={estimateEntry} gap={28} windowRef={rowWindowRef}
-          pinnedKeys={activeHumanRunId ? entries.filter((entry) => entry.role === "assistant" && entry.runId === activeHumanRunId && Object.values(entry.pane.tools).some((tool) => (tool.needId ?? tool.protocolId) === activeHumanNeedId)).map(entryKey) : []}>
-          {(entry, index) => <ChatMessageRow entry={entry} isLast={index === entries.length - 1}
+        <ChatRowWindow items={rows} getKey={entryKey} estimateSize={estimateEntry} gap={28} windowRef={messageWindow} pinnedKeys={pinnedRows}>
+          {(entry, index) => <ChatMessageRow entry={entry} isLast={index === rows.length - 1}
             latestAnswer={entry === latestAnswer} today={today}
+            injections={injections.get(entryKey(entry))} onInjectionFocus={setFocusedInjectionRow}
             lastInRun={entry.role === "assistant" && (!entry.runId || runRows.get(entry.runId) === entryKey(entry))}
             usage={entry.role === "assistant" && entry.runId && runRows.get(entry.runId) === entryKey(entry) &&
               canAutoCollapseAssistantProcess(entry) ? runUsage?.[entry.runId] : undefined}
@@ -349,6 +365,7 @@ export const ChatMessageList = React.memo(function ChatMessageList({
 const estimateEntry = (entry: ChatEntry) => entry.role === "assistant" ? 320 : 88
 const ChatMessageRow = React.memo(function ChatMessageRow({
   entry, isLast, lastInRun, latestAnswer, today, usage, modelAttempts, missingAttempts, trialVerdict, compactingRunId, accessToken, onImageReference,
+  injections, onInjectionFocus,
   modelDisplayNames = EMPTY_DISPLAY_NAMES, sandboxDisplayNames = EMPTY_DISPLAY_NAMES, onOpenConversation, onInspectRun,
   onForkReply, forkingReplySeq, onLoadOlderContextRecords,
   onApproveApproval, onRejectApproval, activeHumanRunId, activeHumanNeedId, activeHumanNeedKind,
@@ -360,6 +377,8 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
     entry: ChatEntry; isLast: boolean; lastInRun: boolean; latestAnswer: boolean; today: number; prefersReducedMotion: boolean; usage?: ConversationTokenReading
     modelAttempts?: ModelAttemptsByStep
     missingAttempts?: readonly ModelAttemptGroup[]
+    injections?: readonly ContextRecord[]
+    onInjectionFocus: (key: string | null) => void
   }) {
   const { t } = useTranslation()
   const retries = React.useMemo(() => entry.role === "assistant" && modelAttempts
@@ -441,7 +460,12 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
           }
 
           if (entry.role === "system" && entry.contextRecord) {
-            return <div data-chat-row-key={entryKey(entry)} data-chat-entry-role="context">
+            const injection = entry.contextRecord.kind === "injection"
+            return <div data-chat-row-key={entryKey(entry)} data-chat-entry-role="context"
+              onFocusCapture={injection ? () => onInjectionFocus(entryKey(entry)) : undefined}
+              onBlurCapture={injection ? event => {
+                if (!event.currentTarget.contains(event.relatedTarget)) onInjectionFocus(null)
+              } : undefined}>
               <ContextRecordRow record={entry.contextRecord} />
             </div>
           }
@@ -568,7 +592,9 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
                 <WebNodeList
                       accessToken={accessToken} onImageReference={onImageReference}
                   pane={entry.pane}
-                  process={{ entry, retries, lastInRun, forceOpen: entry.status === "error" || ["failed", "cancelled", "awaiting_human", "suspended"].includes(entry.runStatus ?? "") || Boolean(activeHumanRunId && entry.runId === activeHumanRunId), duration: lastInRun ? duration : null }}
+                  process={{ entry, retries, lastInRun, injections,
+                    forceOpen: entry.status === "error" || ["failed", "cancelled", "awaiting_human", "suspended"].includes(entry.runStatus ?? "") || Boolean(activeHumanRunId && entry.runId === activeHumanRunId),
+                    duration: lastInRun ? duration : null }}
                   isStreaming={showStreamingTail}
                   prefersReducedMotion={prefersReducedMotion}
                   canRespondToUserInput={

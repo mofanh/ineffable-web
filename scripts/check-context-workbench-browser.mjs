@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { existsSync, mkdtempSync, rmSync } from "node:fs"
 import { chromium } from "playwright-core"
 import { createServer } from "vite"
-import { installShellFixture } from "./shell-performance-fixture.mjs"
+import { installShellFixture, workspace } from "./shell-performance-fixture.mjs"
 
 const executablePath = [
   process.env.CHROME_PATH,
@@ -17,7 +17,13 @@ const injection = "a0000000-0000-4000-8000-000000000104"
 const compaction = "a0000000-0000-4000-8000-000000000105"
 const manual = "a0000000-0000-4000-8000-000000000106"
 const earlier = "a0000000-0000-4000-8000-000000000107"
+const ruleObject = "a0000000-0000-4000-8000-000000000108"
+const ruleVersion = "a0000000-0000-4000-8000-000000000109"
+const newVersion = "a0000000-0000-4000-8000-000000000110"
 const date = "2026-11-30T08:00:00Z"
+const responseToInput = { response_to_message_seq: 1, response_to_message_id: "fixture-input",
+  transcript_segment: { id: `${run}:1:1`, turn: 1, execution_epoch: 1 } }
+const reasoning = "Inspect the workspace using its configured tools."
 const streams = new Set()
 const eventLog = []
 let seq = 10
@@ -41,9 +47,10 @@ const server = await createServer({
   }],
   server: { host: "127.0.0.1", port: 0, hmr: false, ws: false, watch: null },
 })
-function emit(event, metadata = {}) {
+function emit(event, metadata = {}, content) {
   const envelope = { type: "event", event: {
-    run_id: run, seq: ++seq, ts_ms: Date.parse(date), stream: "agentic", scope: "run", event,
+    run_id: run, seq: ++seq, ts_ms: Date.parse(date), stream: content ? "chat" : "agentic", scope: content ? "main" : "run", event,
+    content, role: content ? "assistant" : undefined,
     metadata: { conversation_id: conversation, conversation_run_id: run, execution_epoch: 1, ...metadata },
   } }
   eventLog.push(envelope)
@@ -76,8 +83,23 @@ try {
   const requestedCompactions = []
   let manualRecord
   let summaries = 0
+  let versionReads = 0
   let includeEarlier = false
   let earlierReads = 0
+  const rule = { id: ruleObject, workspace_id: workspace, kind: "file", name: "default.md", path: "system/rules/default.md",
+    mime_type: "text/markdown", current_version_id: newVersion }
+  const latestRule = { id: newVersion, object_id: ruleObject, version_no: 2, size_bytes: 13, mime_type: rule.mime_type }
+  const usedRule = { ...latestRule, id: ruleVersion, version_no: 1, size_bytes: Buffer.byteLength("# Rule used for this turn") }
+  await page.route(url => url.pathname === `/gateway/v1/workspace-objects/${ruleObject}`, route => {
+    const version = new URL(route.request().url()).searchParams.get("version_id") === ruleVersion ? usedRule : latestRule
+    return route.fulfill({ json: { object: rule, version } })
+  })
+  await page.route(`**/gateway/v1/workspace-object-versions/${ruleVersion}/content`, route => {
+    assert.equal(route.request().headers()["x-tenant-id"], workspace)
+    assert.equal(route.request().headers().authorization, "Bearer fixture-token")
+    versionReads++
+    return route.fulfill({ json: { object: rule, version: usedRule, content: "# Rule used for this turn" } })
+  })
   await page.route("**/gateway/v1/conversations/list*", route => route.fulfill({
     json: { conversations: [{ ...selected, current_run_id: run, current_run: currentRun() }, independent] },
   }))
@@ -93,8 +115,9 @@ try {
       timeline_seq: 1, timeline_unit_id: "message:fixture-input", metadata_json: {},
     }
     const answer = { ...message, id: "fixture-output", role: "assistant", message_type: "output",
-      content: "Task complete", run_id: run, run_status: "completed", message_seq: 2, canonical_seq: 2,
-      timeline_seq: 2, timeline_unit_id: "run:" + run + ":anchor:1",
+      content: "Task complete", run_id: run, run_status: "completed", run_duration_ms: 11000, message_seq: 2, canonical_seq: 2,
+      timeline_seq: 2, timeline_unit_id: `run:${run}:anchor:2`,
+      metadata_json: { ...responseToInput, assistant_phase: "final_answer", reasoning_content: reasoning },
     }
     return route.fulfill({ json: {
       messages: id === conversation && completed ? [message, answer] : [message],
@@ -127,6 +150,11 @@ try {
   })
   await page.route("**/gateway/v1/conversations/*/pending-inputs*", route => route.fulfill({ json: { pending_inputs: [] } }))
   await page.route("**/gateway/v1/conversations/run-observations/access?*", route => route.fulfill({ json: { allowed: false } }))
+  await page.route("**/gateway/v1/plugins/agent-evolution?*", route => route.fulfill({ json: {
+    conversation_id: new URL(route.request().url()).searchParams.get("conversation_id"),
+    requested: false, effective_mode: "disabled", definition_usage: 0,
+    policy: { max_definitions: 0, allow_definition_recomposition: false }, definitions: [], actions: [],
+  } }))
   await page.route("**/gateway/v1/conversations/compaction-summary?*", route => {
     const params = new URL(route.request().url()).searchParams
     assert.equal(params.get("conversation_id"), conversation)
@@ -182,11 +210,26 @@ try {
   }
   const injected = page.locator('[data-context-record="' + injection + '"]')
   const compacted = page.locator('[data-context-record="' + compaction + '"]')
-  publish(injection, "injection", { turn: 1, sources: [{ kind: "system_policy" }, { kind: "tool_catalog" }], source_count: 2 })
+  const assistant = page.locator('[data-chat-entry-role="assistant"]')
+  const completedFold = assistant.locator('[data-chat-process-toggle][data-chat-turn-summary]')
+  const openInjection = injected.locator("summary")
+  publish(injection, "injection", { turn: 1, sources: [{ kind: "system_policy" }, { kind: "tool_catalog" }, {
+    kind: "workspace_rule", workspace_file: { workspace_id: workspace, object_id: ruleObject, version_id: ruleVersion },
+  }], source_count: 3 })
   await injected.getByText("Context injected", { exact: true }).waitFor()
-  await injected.locator("summary").click()
+  assert.equal(await injected.getByText("Tool catalog", { exact: true }).isVisible(), false)
+  await openInjection.focus()
+  await openInjection.press("Enter")
   await injected.getByText("System instructions", { exact: true }).waitFor()
   await injected.getByText("Tool catalog", { exact: true }).waitFor()
+  const liveDisclosure = await openInjection.elementHandle()
+  emit("model.reasoning.delta", responseToInput, reasoning)
+  await assistant.waitFor()
+  assert.ok(await liveDisclosure.evaluate(el => el.isConnected && el === document.activeElement && el.parentElement.open),
+    "the first assistant update preserves the disclosure being inspected")
+  await liveDisclosure.evaluate(el => el.blur())
+  await assistant.locator(injected).waitFor()
+  assert.equal(await injected.count(), 1, "the live injection moves into its assistant process")
   publish(compaction, "compaction", { turn: 1, tokens_before: 24500, tokens_after: 13000 }, true)
   const summaryLink = compacted.getByRole("button", { name: /Context compacted.*Open summary/ })
   await summaryLink.click()
@@ -197,15 +240,48 @@ try {
   assert.equal(new URL(page.url()).pathname, "/chat/" + conversation)
 
   completed = true
-  emit("run.completed", { run_version: 2, run_state: "completed" })
+  emit("assistant.snapshot", { ...responseToInput, assistant_phase: "final_answer", reasoning_content: reasoning,
+    canonical_reconciliation: true, canonical_message_seq: 2, transcript_segment_complete: true }, "Task complete")
+  emit("run.completed", { run_version: 2, run_state: "completed", canonical_message_seq_end: 2, canonical_reconcile_message_seq_end: 2 })
   await page.getByText("Task complete", { exact: true }).waitFor()
-  assert.equal(await injected.count(), 1, "canonical handoff does not duplicate the live injection")
+  await completedFold.waitFor()
+  assert.equal(await completedFold.getAttribute("aria-expanded"), "false")
+  assert.equal(await injected.count(), 0, "completed context is folded with the rest of the process")
   assert.equal(await compacted.count(), 1, "canonical handoff does not duplicate the live compaction")
   await page.reload()
-  await injected.waitFor()
+  await completedFold.getByText(/Completed in/).waitFor()
+  assert.equal(await injected.count(), 0, "history restores the same default presentation")
+  await completedFold.click()
+  await assistant.locator(injected).waitFor()
+  assert.equal(await injected.count(), 1, "history and live records keep one stable identity")
+  assert.equal(await injected.getByText("Tool catalog", { exact: true }).isVisible(), false)
+  await openInjection.press("Enter")
+  await injected.getByText("Tool catalog", { exact: true }).waitFor()
+  assert.equal(await injected.getByText("Context injection", { exact: true }).count(), 3)
+  const file = injected.getByRole("button", { name: "Workspace rule · Open exact version" })
+  await page.setViewportSize({ width: 390, height: 850 })
+  const navigationDrawer = page.getByRole("dialog").filter({ has: page.locator("[data-sidebar-toggle]") })
+  if (await navigationDrawer.isVisible()) {
+    await page.keyboard.press("Escape")
+    await navigationDrawer.waitFor({ state: "hidden" })
+  }
+  await file.waitFor()
+  assert.ok(await injected.evaluate(row => row.scrollWidth <= row.clientWidth + 1), "sources fit the narrow conversation pane")
+  await page.setViewportSize({ width: 1500, height: 900 })
+  await file.click()
+  await page.locator('[data-slot="resource-dock"]').getByRole("heading", { name: "Rule used for this turn" }).waitFor()
+  assert.equal(versionReads, 1)
+  assert.equal(new URL(page.url()).pathname, "/chat/" + conversation)
+  await completedFold.click()
+  assert.equal(await injected.count(), 0)
+  assert.equal(await page.getByText("Task complete", { exact: true }).isVisible(), true, "the final answer remains readable")
   assert.equal(await compacted.count(), 1)
   await page.getByRole("tab", { name: "Trajectory", exact: true }).click()
   const trajectory = page.locator('[data-slot="conversation-trajectory"]')
+  await trajectory.getByText("Context injected", { exact: true }).first().click()
+  await trajectory.getByRole("button", { name: "Chat", exact: true }).click()
+  await completedFold.waitFor()
+  await page.getByRole("tab", { name: "Trajectory", exact: true }).click()
   await trajectory.getByText("Context compacted", { exact: true }).first().click()
   await trajectory.getByRole("button", { name: "Node execution" }).click()
   await trajectory.getByText("auto_compact_execute", { exact: true }).waitFor()
@@ -238,6 +314,7 @@ try {
   await earlierRow.waitFor()
   assert.equal(earlierReads, 1)
   assert.equal(await loadOlder.count(), 0)
+  await completedFold.click()
   assert.equal(await injected.count(), 1)
 
   await page.getByRole("treeitem").filter({ hasText: independent.title }).click()
@@ -246,7 +323,7 @@ try {
   assert.equal(await compacted.isVisible(), false)
   assert.equal(await earlierRow.isVisible(), false)
   assert.deepEqual(fixture.errors, [])
-  console.log("live context, paged recovery, private preview, node trajectory, and manual compaction retry passed")
+  console.log("context process disclosure, live handoff, exact rule version, paged recovery, node trajectory, and compaction passed")
 } finally {
   for (const response of streams) response.end()
   await browser?.close()

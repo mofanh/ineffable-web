@@ -1,6 +1,6 @@
 import { useState } from "react"
 import { useTranslation } from "react-i18next"
-import { ArrowUpRightIcon, ChevronRightIcon, ListCollapseIcon, LogInIcon } from "lucide-react"
+import { ArrowDownToLineIcon, ArrowUpRightIcon, ChevronDownIcon, ChevronRightIcon, ListCollapseIcon } from "lucide-react"
 import { OpenResource } from "@/app/dsh/resource-actions"
 import { isWorkspaceResourceId } from "@/lib/workspace-file-reference"
 import type { ContextRecord } from "../model/context-records"
@@ -25,27 +25,36 @@ export function ContextRecordRow({ record }: { record: ContextRecord }) {
   const { t, i18n } = useTranslation()
   const data = record.data
   if (record.kind === "injection") {
-    const sources = Array.isArray(data.sources) ? data.sources : []
-    return <details data-context-record={record.id} className="group/context py-1 text-sm text-muted-foreground">
-      <summary className="flex min-w-0 cursor-pointer list-none items-center gap-2 rounded-md py-1.5 hover:text-foreground [&::-webkit-details-marker]:hidden">
-        <LogInIcon size={14} aria-hidden="true" />
-        <span>{t("chat.contextRecords.injected")}</span>
-        <span className="tabular-nums">{t("chat.contextRecords.sourceCount", { count: data.source_count ?? sources.length })}</span>
-        <ChevronRightIcon size={13} aria-hidden="true" className="group-open/context:rotate-90" />
+    const recorded = Array.isArray(data.sources) ? data.sources : []
+    const sources = recorded.slice(0, 32)
+    const omitted = Math.max(recorded.length, data.source_count ?? 0) - sources.length
+    const title = <><ArrowDownToLineIcon size={14} aria-hidden="true" className="me-1.5 shrink-0" />{t("chat.contextRecords.injected")}</>
+    if (!sources.length && !omitted) return <div data-context-record={record.id} className="chat-context-source">{title}</div>
+
+    return <details data-context-record={record.id} className="group/context">
+      <summary className="chat-process-disclosure list-none rounded-sm [&::-webkit-details-marker]:hidden">
+        {title}
+        <ChevronDownIcon size={13} aria-hidden="true" className="ms-1 shrink-0 motion-safe:transition-transform group-open/context:rotate-180" />
       </summary>
-      <ul className="space-y-1 py-1 ps-6">
-        {sources.slice(0, 32).map((source, index) => {
+      <ul className="pt-1">
+        {sources.map((source, index) => {
           const label = t(`chat.contextRecords.sources.${source.kind}`, { defaultValue: t("chat.contextRecords.sources.runtime_instruction") })
           const file = source.workspace_file
-          return <li key={index} className="flex flex-wrap items-center gap-x-2">
-            <span>{label}</span>
-            {file && [file.workspace_id, file.object_id, file.version_id].every(isWorkspaceResourceId) &&
-              <OpenResource target={{ kind: "document", workspace: file.workspace_id, object: file.object_id, version: file.version_id }}
-                className="inline-flex items-center gap-1 rounded py-1 text-xs hover:text-foreground hover:underline">
-                {t("chat.contextRecords.openVersion")} <ArrowUpRightIcon size={12} aria-hidden="true" />
-              </OpenResource>}
+          return <li key={index} className="chat-context-source">
+            <ArrowDownToLineIcon size={14} aria-hidden="true" className="me-1.5 shrink-0" />
+            <span className="shrink-0">{t("chat.contextRecords.injection")}</span>
+            <span className="chat-process-meta">
+              {file && [file.workspace_id, file.object_id, file.version_id].every(isWorkspaceResourceId)
+                ? <OpenResource target={{ kind: "document", workspace: file.workspace_id, object: file.object_id, version: file.version_id }}
+                    aria-label={`${label} · ${t("chat.contextRecords.openVersion")}`} title={t("chat.contextRecords.openVersion")}
+                    className="inline-flex min-w-0 items-center gap-1 rounded-sm hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-ring">
+                    <span className="chat-process-ellipsis">{label}</span><ArrowUpRightIcon size={12} aria-hidden="true" className="shrink-0" />
+                  </OpenResource>
+                : <span className="chat-process-ellipsis">{label}</span>}
+            </span>
           </li>
         })}
+        {omitted > 0 && <li className="chat-context-source ps-5">{t("chat.contextRecords.omittedSources", { count: omitted })}</li>}
       </ul>
     </details>
   }

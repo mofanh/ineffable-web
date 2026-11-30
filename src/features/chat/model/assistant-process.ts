@@ -3,6 +3,8 @@ import { reportSectionNodeId } from "./agent-report-turns"
 import type { WebNodeView } from "../web-node"
 import { DEFAULT_WEB_PLUGIN_ID } from "../web-node"
 import type { TextWebNodePayload, ToolWebNodePayload } from "../runtime/web-node-projection"
+import { contextInjectionOwner, type ContextRecord } from "./context-records"
+import { assistantStepKey, modelStepKey } from "./conversation-model-measurements"
 
 export function assistantAnswerText(entry: AssistantEntry) {
   const finalIds = finalAssistantBlockIds(entry)
@@ -55,6 +57,64 @@ export type AssistantProcessLayout = {
   groups: AssistantProcessGroup[]
   membership: ReadonlyMap<string, AssistantProcessGroup>
   consolidated: boolean
+}
+
+type ProcessInjection = { nodeId: string; contextRecord: ContextRecord }
+export type AssistantProcessItem = WebNodeView | ProcessInjection
+
+/** Position public context events before the corresponding model step when it
+ * is loaded. The record remains tied to its input even before that step renders. */
+export function projectAssistantProcessItems(
+  entry: AssistantEntry,
+  nodes: readonly WebNodeView[],
+  injections?: readonly ContextRecord[],
+): readonly AssistantProcessItem[] {
+  if (!injections?.length) return nodes
+
+  const positions = new Map(nodes.map((node, index) => [node.nodeId, index]))
+  const additions = new Map<number, ProcessInjection[]>()
+  const parts = entry.reportTurn ?? [entry]
+  let nextSectionStart = nodes.length
+  for (let partIndex = parts.length - 1; partIndex >= 0; partIndex--) {
+    const part = parts[partIndex]
+    if (part.role === "agent-report") {
+      nextSectionStart = positions.get(`report:${part.id}`) ?? nextSectionStart
+      continue
+    }
+    const firstPosition = (segment: AssistantEntry) => {
+      for (const id of segment.pane.blockOrder) {
+        const position = positions.get(reportSectionNodeId(part, partIndex, id))
+        if (position !== undefined) return position
+      }
+    }
+    const start = firstPosition(part)
+    const own = injections.filter(record => contextInjectionOwner(record) === part.timelineUnitId)
+    if (own.length) {
+      const steps = new Map<string, number>()
+      for (const segment of Object.values(part.segments ?? { current: part })) {
+        const step = assistantStepKey(segment)
+        const position = firstPosition(segment)
+        if (step && position !== undefined) steps.set(step, position)
+      }
+      const fallback = part.status === "streaming" && steps.size ? nextSectionStart : start ?? nextSectionStart
+      for (const record of own) {
+        const { run_id: run, execution_epoch: epoch, data: { turn } } = record
+        const step = run && epoch != null && turn != null ? modelStepKey(run, epoch, turn) : null
+        const position = (step ? steps.get(step) : undefined) ?? fallback
+        const row = { nodeId: `context-record/${record.id}`, contextRecord: record }
+        const inserted = additions.get(position)
+        if (inserted) inserted.push(row)
+        else additions.set(position, [row])
+      }
+    }
+    nextSectionStart = start ?? nextSectionStart
+  }
+  const items: AssistantProcessItem[] = []
+  for (const [index, node] of nodes.entries()) {
+    items.push(...(additions.get(index) ?? []), node)
+  }
+  items.push(...(additions.get(nodes.length) ?? []))
+  return items
 }
 
 function blockOwners(entry: AssistantEntry) {
@@ -123,7 +183,7 @@ function canFoldProcessNode(node: WebNodeView, finalAnswerIds: ReadonlySet<strin
  * canonical transcript are untouched; membership retains references only. */
 export function projectAssistantProcessLayout(
   entry: AssistantEntry,
-  nodes: readonly WebNodeView[],
+  nodes: readonly AssistantProcessItem[],
   eligible: (node: WebNodeView) => boolean,
   activeNeedId?: string | null,
   allowConsolidation = true
@@ -153,6 +213,10 @@ export function projectAssistantProcessLayout(
     pending = []
   }
   for (const node of nodes) {
+    if ("contextRecord" in node) {
+      pending.push(node.nodeId)
+      continue
+    }
     if (!eligible(node)) continue
     // A tool can stay visible inside the stage without ending the process group.
     const text = consolidated ? null : textPayload(node)

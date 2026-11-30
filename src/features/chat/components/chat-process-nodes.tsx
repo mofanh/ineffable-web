@@ -3,20 +3,23 @@ import { useTranslation } from "react-i18next"
 import type { ConversationModelAttempt } from "@/lib/api/api-client"
 import type { AssistantEntry } from "../gateway-chat-types"
 import type { WebNodeView } from "../web-node"
-import { canAutoCollapseAssistantProcess, projectAssistantProcessLayout, type AssistantProcessGroup } from "../model/assistant-process"
+import { canAutoCollapseAssistantProcess, projectAssistantProcessItems, projectAssistantProcessLayout, type AssistantProcessGroup, type AssistantProcessItem } from "../model/assistant-process"
+import type { ContextRecord } from "../model/context-records"
 import { ChatProcessButton, ChatTurnSummary, useChatProcessDisclosures, useProcessConsolidation } from "./chat-process"
 import { ChatRowWindow } from "./chat-row-window"
 import { ModelAttempts } from "./model-attempts"
+import { ContextRecordRow } from "./context-record-row"
 
-type Row = { key: string; node: WebNodeView; detail: boolean } | { key: string; group: AssistantProcessGroup }
+type Row = { key: string; node: AssistantProcessItem; detail: boolean } | { key: string; group: AssistantProcessGroup }
 const rowKey = (row: Row) => row.key
-const estimateRow = (row: Row) => "group" in row ? 32 : 120
+const estimateRow = (row: Row) => "group" in row || "contextRecord" in row.node ? 32 : 120
 
 /** One ordered window for nodes and their disclosure controls. Expanding keeps
  * original node identity/order and never remounts a second renderer hierarchy. */
-export function ChatProcessNodes({ entry, nodes, eligible, forceOpen, duration, lastInRun, retries, pinnedKeys, activeNeedId, children }: {
+export function ChatProcessNodes({ entry, nodes, injections, eligible, forceOpen, duration, lastInRun, retries, pinnedKeys, activeNeedId, children }: {
   entry: AssistantEntry
   nodes: WebNodeView[]
+  injections?: readonly ContextRecord[]
   eligible: (node: WebNodeView) => boolean
   forceOpen: boolean
   duration: string | null
@@ -27,18 +30,19 @@ export function ChatProcessNodes({ entry, nodes, eligible, forceOpen, duration, 
   children: (node: WebNodeView) => React.ReactNode
 }) {
   const { t } = useTranslation()
-  const requested = React.useMemo(() => projectAssistantProcessLayout(entry, nodes, eligible, activeNeedId), [entry, nodes, eligible, activeNeedId])
+  const items = React.useMemo(() => projectAssistantProcessItems(entry, nodes, injections), [entry, nodes, injections])
+  const requested = React.useMemo(() => projectAssistantProcessLayout(entry, items, eligible, activeNeedId), [entry, items, eligible, activeNeedId])
   const rootRef = React.useRef<HTMLDivElement>(null)
   const consolidate = useProcessConsolidation(requested.consolidated, rootRef)
   const layout = React.useMemo(() => requested.consolidated && !consolidate
-    ? projectAssistantProcessLayout(entry, nodes, eligible, activeNeedId, false) : requested,
-  [entry, nodes, eligible, activeNeedId, requested, consolidate])
+    ? projectAssistantProcessLayout(entry, items, eligible, activeNeedId, false) : requested,
+  [entry, items, eligible, activeNeedId, requested, consolidate])
   const { isExpanded, toggle } = useChatProcessDisclosures(layout.groups, forceOpen, rootRef)
   const [focusedRow, setFocusedRow] = React.useState<string | null>(null)
   const controls = React.useId()
   const inserted = new Set<string>()
   const rows: Row[] = []
-  for (const node of nodes) {
+  for (const node of items) {
     const group = layout.membership.get(node.nodeId)
     if (group && !inserted.has(group.id)) {
       inserted.add(group.id)
@@ -47,7 +51,7 @@ export function ChatProcessNodes({ entry, nodes, eligible, forceOpen, duration, 
     if (!group || isExpanded(group)) rows.push({ key: node.nodeId, node,
       // Native process rows share a compact rhythm. Replies and resources
       // keep their own spacing and original renderer.
-      detail: Boolean(group) || (["reasoning", "update", "tool", "agent-report"].includes(node.renderer) && eligible(node)),
+      detail: "contextRecord" in node || Boolean(group) || (["reasoning", "update", "tool", "agent-report"].includes(node.renderer) && eligible(node)),
     })
   }
   const pinned = focusedRow ? [...pinnedKeys, focusedRow] : pinnedKeys
@@ -80,7 +84,9 @@ export function ChatProcessNodes({ entry, nodes, eligible, forceOpen, duration, 
             <div className="chat-process-flow-row"
               style={{ "--chat-flow-leading": `${clearance - 4}px` } as React.CSSProperties}
               data-chat-process-row={"group" in row ? "disclosure" : row.detail ? "detail" : "content"}>
-              {"node" in row ? children(row.node) : (
+              {"node" in row ? "contextRecord" in row.node ? <div data-chat-row-key={row.key}>
+                <ContextRecordRow record={row.node.contextRecord} />
+              </div> : children(row.node) : (
                 <div data-chat-row-key={row.key} data-process-group={row.key}>
                   <ChatProcessButton expanded={isExpanded(row.group)} disabled={forceOpen} completed={layout.consolidated} controls={controls}
                     duration={layout.consolidated ? duration : null} onToggle={event => toggle(row.group, event.currentTarget)} />
