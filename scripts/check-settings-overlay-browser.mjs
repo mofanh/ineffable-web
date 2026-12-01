@@ -32,6 +32,7 @@ try {
     ]
     await page.route("**/gateway/v1/models/services", route => route.fulfill({ json: { services: serviceRows } }))
     await page.route("**/gateway/v1/admin/model-services", route => route.fulfill({ json: { services: [] } }))
+    await page.route("**/gateway/v1/admin/models", route => route.fulfill({ json: { profiles: [] } }))
     if (admin) await page.route("**/gateway/v1/auth/me", route => route.fulfill({ json: {
       user: { id: "user", email: "fixture@example.test", display_name: "Fixture owner", role: "admin", status: "active" },
       workspaces: [{ id: workspace, name: "Personal", workspace_type: "personal" }], current_workspace_id: workspace,
@@ -103,11 +104,32 @@ try {
     if (admin) {
       await modelsPanel.getByRole("button", { name: modelCopy.platform, exact: true }).click()
       const platform = modelsPanel.getByRole("region", { name: modelCopy.platformTitle, exact: true })
-      await platform.getByRole("button", { name: modelCopy.add, exact: true }).waitFor()
+      const addProvider = platform.getByRole("button", { name: modelCopy.add, exact: true })
+      await addProvider.waitFor()
       assert.equal(await platform.locator('[data-slot="model-provider"]').count(), 0)
       assert.equal(await modelsPanel.getByRole("link", { name: modelCopy.usage, exact: true }).getAttribute("href"), "/system/model-usage")
       assert.equal(await modelsPanel.locator('a[href="/system/models"],a[href="/system/secrets"]').count(), 0)
-      await platform.getByRole("button", { name: modelCopy.manualSetup, exact: true }).waitFor()
+      assert.equal(await platform.getByRole("list", { name: modelCopy.independentModels, exact: true }).count(), 0)
+      assert.equal(await platform.getByRole("button", { name: /手工与图像模型|Manual and image models/ }).count(), 0)
+      assert.equal(await platform.getByRole("button", { name: modelCopy.addImageModel, exact: true }).count(), 0)
+      await addProvider.click()
+      await page.setViewportSize({ width: 320, height: 900 })
+      const platformEditor = platform.locator('[data-slot="model-provider-editor"]')
+      const customApi = platformEditor.getByRole("button", { name: modelCopy.customApi, exact: true })
+      await customApi.click()
+      await platformEditor.getByRole("button", { name: modelCopy.addManualModel, exact: true }).waitFor()
+      assert.equal(await customApi.getAttribute("aria-pressed"), "true")
+      assert.ok(await platformEditor.evaluate(node => node.scrollWidth <= node.clientWidth + 1))
+      await page.screenshot({ path: join(output, "platform-model-add-320.png"), animations: "disabled" })
+      const addImage = platformEditor.getByRole("button", { name: modelCopy.addImageModel, exact: true })
+      await addImage.click()
+      const imageEditor = page.getByRole("dialog", { name: modelCopy.addImageModel, exact: true })
+      await imageEditor.waitFor()
+      await page.keyboard.press("Escape")
+      await imageEditor.waitFor({ state: "hidden" })
+      await page.waitForFunction(label => document.activeElement?.textContent?.trim() === label, modelCopy.addImageModel)
+      assert.ok(await overlay.isVisible())
+      await page.setViewportSize({ width: 1440, height: 900 })
       await modelsPanel.getByRole("button", { name: modelCopy.personal, exact: true }).click()
       await modelsPanel.getByText("Local relay", { exact: true }).waitFor()
     }
@@ -116,6 +138,7 @@ try {
     await modelsPanel.getByRole("button", { name: modelCopy.add, exact: true }).click()
     const providerEditor = modelsPanel.locator('[data-slot="model-provider-editor"]')
     await providerEditor.getByRole("combobox", { name: modelCopy.provider, exact: true }).waitFor()
+    assert.equal(await providerEditor.getByRole("button", { name: modelCopy.addImageModel, exact: true }).count(), 0)
     // Resize the open modal, never move/remount its controls or underlying owners.
     const modalIdentity = await overlay.elementHandle()
     for (const [step, width] of [1440, 1024, 768, 767, 390, 320, 1440].entries()) {

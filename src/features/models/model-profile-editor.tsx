@@ -51,8 +51,11 @@ function profileDraft(profile: AdminModelProfile): AdminModelProfilePayload {
   }
 }
 
-export function ModelProfileEditor({ profile, token, sessionId, trigger, onBusyChange, onClose }: {
+export type ModelProfileRoute = Pick<AdminModelProfilePayload, "endpoint_kind" | "upstream_base_url">
+
+export function ModelProfileEditor({ profile, initialRoute, token, sessionId, trigger, onBusyChange, onClose }: {
   profile: AdminModelProfile | null
+  initialRoute?: ModelProfileRoute
   token: string
   sessionId: string | null
   trigger: HTMLButtonElement | null
@@ -78,7 +81,10 @@ export function ModelProfileEditor({ profile, token, sessionId, trigger, onBusyC
     return current
   }, [token, targetId, expectedSessionId, serviceId, t])
   const detail = useApiResource({ enabled: Boolean(targetId), load })
-  const baseline = profile ? (detail.data ? profileDraft(detail.data) : null) : emptyModel
+  const creatingImage = !profile && initialRoute?.endpoint_kind === "openai_images"
+  const baseline = profile
+    ? (detail.data ? profileDraft(detail.data) : null)
+    : { ...emptyModel, ...initialRoute, supports_tool_calls: !creatingImage }
   const model = draft ?? baseline
   const ready = model !== null && (!profile || (detail.state === "success" && !detail.error))
   const managed = serviceId !== undefined
@@ -197,7 +203,7 @@ export function ModelProfileEditor({ profile, token, sessionId, trigger, onBusyC
     <>
       <AppDialog
         open
-        title={t(profile ? "system.models.editTitle" : "system.models.addTitle")}
+        title={t(creatingImage ? "modelServices.addImageModel" : profile ? "system.models.editTitle" : "system.models.addTitle")}
         description={profile?.display_name}
         onOpenChange={open => { if (!open) close() }}
         onCloseAutoFocus={event => {
@@ -224,7 +230,7 @@ export function ModelProfileEditor({ profile, token, sessionId, trigger, onBusyC
         <DataState state={profile ? detail.state : "success"} error={detail.error} onRetry={detail.reload}>
           {model && (
             <form id={formId} onSubmit={event => void save(event)}>
-              <ModelProfileFields model={model} disabled={disabled} managed={managed}
+              <ModelProfileFields model={model} disabled={disabled} managed={managed} creatingImage={creatingImage}
                 keySetup={newNamedRef && !rawKey ? (
                   <Button type="button" variant="outline" size="sm" className="mt-2"
                     onClick={event => setKeyTarget({ secretRef: newNamedRef, owner: null, trigger: event.currentTarget })}>
@@ -242,9 +248,10 @@ export function ModelProfileEditor({ profile, token, sessionId, trigger, onBusyC
   )
 }
 
-function ModelProfileFields({ model, managed, disabled, keySetup, onChange }: {
+function ModelProfileFields({ model, managed, creatingImage, disabled, keySetup, onChange }: {
   model: AdminModelProfilePayload
   managed: boolean
+  creatingImage: boolean
   disabled: boolean
   keySetup?: React.ReactNode
   onChange: (update: (current: AdminModelProfilePayload) => AdminModelProfilePayload) => void
@@ -270,7 +277,7 @@ function ModelProfileFields({ model, managed, disabled, keySetup, onChange }: {
                 onChange={event => setField("upstream_base_url", event.target.value)} /></FormControl>
             </FormField>
             <FormField label={t("modelServices.protocol")}>
-              <FormControl><Input required value={model.endpoint_kind}
+              <FormControl><Input required readOnly={creatingImage} value={model.endpoint_kind}
                 onChange={event => setField("endpoint_kind", event.target.value)} /></FormControl>
             </FormField>
             <div className="min-w-0">
@@ -283,29 +290,35 @@ function ModelProfileFields({ model, managed, disabled, keySetup, onChange }: {
             <ToggleField label={t("system.models.form.enable")} checked={model.enabled} onCheckedChange={value => setField("enabled", value)} />
           </>
         )}
-        <FormField label={t("system.models.form.context")}>
-          <FormControl><Input type="number" min={1} value={model.context_window_tokens ?? ""} placeholder={t("system.models.defaultValue")}
-            onChange={event => setField("context_window_tokens", numberOrNull(event.target.value))} /></FormControl>
-        </FormField>
-        <FormField label={t("system.models.form.maxOutput")}>
-          <FormControl><Input type="number" min={1} value={model.max_output_tokens ?? ""} placeholder={t("system.models.defaultValue")}
-            onChange={event => setField("max_output_tokens", numberOrNull(event.target.value))} /></FormControl>
-        </FormField>
+        {!creatingImage && (
+          <>
+            <FormField label={t("system.models.form.context")}>
+              <FormControl><Input type="number" min={1} value={model.context_window_tokens ?? ""} placeholder={t("system.models.defaultValue")}
+                onChange={event => setField("context_window_tokens", numberOrNull(event.target.value))} /></FormControl>
+            </FormField>
+            <FormField label={t("system.models.form.maxOutput")}>
+              <FormControl><Input type="number" min={1} value={model.max_output_tokens ?? ""} placeholder={t("system.models.defaultValue")}
+                onChange={event => setField("max_output_tokens", numberOrNull(event.target.value))} /></FormControl>
+            </FormField>
+          </>
+        )}
       </AppFieldGrid>
-      <AppFieldGrid columns={2}>
-        {([
-          ["supports_tool_calls", "tool"],
-          ["supports_reasoning", "reasoning"],
-          ["supports_vision", "vision"],
-          ["supports_json_schema", "json"],
-        ] as const).map(([field, label]) => (
-          <ToggleField key={field} disabled={disabled} label={t(`system.models.capabilities.${label}`)}
-            checked={model[field]} onCheckedChange={value => setField(field, value)} />
-        ))}
-      </AppFieldGrid>
+      {!creatingImage && (
+        <AppFieldGrid columns={2}>
+          {([
+            ["supports_tool_calls", "tool"],
+            ["supports_reasoning", "reasoning"],
+            ["supports_vision", "vision"],
+            ["supports_json_schema", "json"],
+          ] as const).map(([field, label]) => (
+            <ToggleField key={field} disabled={disabled} label={t(`system.models.capabilities.${label}`)}
+              checked={model[field]} onCheckedChange={value => setField(field, value)} />
+          ))}
+        </AppFieldGrid>
+      )}
       <AppDisclosureSection title={t("system.models.form.advanced")} defaultOpen={false}>
         <AppFieldGrid>
-          {([
+          {!creatingImage && ([
             ["default_temperature", "Temperature"],
             ["default_top_p", "Top P"],
             ["default_frequency_penalty", "Frequency penalty"],

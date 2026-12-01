@@ -45,7 +45,6 @@ try {
    await route.fulfill({status:write && outcome==="failure"?400:200,json:write && outcome==="failure"?{error:"save rejected"}:body})
   })
   await page.goto(`${origin}/scripts/admin-editor-fixture.html?page=${section}&language=en`)
-  await page.getByRole("button",{name:"Manual and image models",exact:true}).click()
   const openEditor=id=>page.getByRole("listitem",{includeHidden:true}).filter({hasText:`Item ${id}`})
     .getByRole("button",{name:section==="models"?"Parameters":"Manage referenced key",exact:true,includeHidden:true})
   await openEditor("a").click()

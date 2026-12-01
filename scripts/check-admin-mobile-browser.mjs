@@ -52,9 +52,6 @@ try {
     })
     await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/scripts/admin-editor-fixture.html?page=${section}&language=${language}`)
     const modelSettings = section === "models" || section === "secrets"
-    if (modelSettings) {
-      await page.getByRole("button", {name:/Manual and image models|手工与图像模型/}).click()
-    }
     const row = page.getByRole(modelSettings ? "listitem" : "row").filter({hasText:longName}).first()
     await row.waitFor()
     await page.waitForLoadState("networkidle")

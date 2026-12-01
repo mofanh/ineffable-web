@@ -11,7 +11,7 @@ try {
   const { emptyPlan } = await server.ssrLoadModule("/src/pages/system-management/shared.tsx")
   const { emptyModel } = await server.ssrLoadModule("/src/features/models/model-profile-defaults.ts")
   browser = await chromium.launch({ executablePath, headless: true })
-  for (const scenario of ["model-options", "model-disabled-key", "plan-cancel", "plan-save", "plan-partial", "plan-create-partial", "plan-load-failure", "plan-stale-load", "plan-session", "user-noop", "user-partial", "user-load-failure", "user-session", "user-unknown", "user-stale-detail", "plan-create-unknown", "user-effective-plan"]) {
+  for (const scenario of ["model-options", "model-disabled-key", "model-image", "plan-cancel", "plan-save", "plan-partial", "plan-create-partial", "plan-load-failure", "plan-stale-load", "plan-session", "user-noop", "user-partial", "user-load-failure", "user-session", "user-unknown", "user-stale-detail", "plan-create-unknown", "user-effective-plan"]) {
     const isModels = scenario.startsWith("model-")
     const hasDisabledKey = scenario === "model-disabled-key"
     const isUsers = scenario.startsWith("user")
@@ -126,14 +126,41 @@ try {
     })
     if (isModels) {
       await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/scripts/admin-editor-fixture.html?page=models`)
-      await page.getByRole("button", { name: "Manual and image models", exact: true }).click()
-      await page.getByRole("button", { name: "Add a model manually", exact: true }).click()
+      await page.getByRole("button", { name: "Add model provider", exact: true }).click()
+      if (scenario === "model-image") {
+        await page.getByRole("button", { name: "Add image generation model", exact: true }).click()
+        const dialog = page.getByRole("dialog", { name: "Add image generation model", exact: true })
+        const protocol = dialog.getByLabel("API protocol", { exact: true })
+        assert.equal(await protocol.inputValue(), "openai_images")
+        assert.equal(await protocol.getAttribute("readonly"), "")
+        assert.equal(await dialog.getByLabel("Context length", { exact: true }).count(), 0)
+        await dialog.getByLabel("Upstream model name", { exact: true }).fill("image-fixture")
+        await dialog.getByLabel("Base URL", { exact: true }).fill("https://images.example/v1")
+        await dialog.getByLabel(/Secret reference/).fill("env:IMAGE_FIXTURE_KEY")
+        await dialog.getByRole("switch", { name: "Enable generation", exact: true }).click()
+        await dialog.getByLabel("Credits reserved per call", { exact: true }).fill("2")
+        await dialog.getByRole("button", { name: "Save model", exact: true }).click()
+        await dialog.waitFor({ state: "hidden" })
+        await page.getByRole("list", { name: "Standalone models" }).getByText("image-fixture", { exact: true }).waitFor()
+        assert.equal(writes.length, 1)
+        assert.equal(writes[0].path, "/gateway/v1/admin/models")
+        assert.equal(writes[0].payload.endpoint_kind, "openai_images")
+        assert.equal(writes[0].payload.supports_tool_calls, false)
+        assert.deepEqual(writes[0].payload.metadata_json.image_generation, { enabled: true, reservation_credits: 2 })
+        assert.deepEqual(errors, [])
+        await page.close()
+        console.log("PASS admin editor: model-image")
+        continue
+      }
+      await page.getByRole("button", { name: "Custom API", exact: true }).click()
+      await page.getByLabel("Base URL", { exact: true }).fill("http://openai-relay:8080/v1")
+      await page.getByRole("button", { name: "Specify a model ID", exact: true }).click()
       const dialog = page.getByRole("dialog", { name: /^(Add|Edit) model$/ })
       const advanced = dialog.getByRole("button", { name: "Advanced settings" })
       const save = dialog.getByRole("button", { name: "Save model" })
       assert.equal(await advanced.getAttribute("aria-expanded"), "false")
       await dialog.getByLabel("Upstream model name").fill("gpt-6.1-sol")
-      await dialog.getByLabel("Base URL").fill("http://openai-relay:8080/v1")
+      assert.equal(await dialog.getByLabel("Base URL").inputValue(), "http://openai-relay:8080/v1")
       await dialog.getByLabel(/Secret reference/).fill("openai-prod")
       await save.click()
       await dialog.getByRole("alert").filter({ hasText: "Configure and enable this referenced key" }).waitFor()
@@ -161,6 +188,7 @@ try {
       }
       const created = writes.find(write => write.method === "POST" && write.path.endsWith("/admin/models")).payload
       assert.equal(created.endpoint_kind, "openai_compatible")
+      assert.equal(created.upstream_base_url, "http://openai-relay:8080/v1")
       assert.equal(created.upstream_api_key_ref, "openai-prod")
       for (const key of ["max_output_tokens", "context_window_tokens", "default_max_tokens", "default_temperature", "default_top_p", "default_frequency_penalty", "default_presence_penalty"]) {
         assert.ok(created[key] == null, `unexpected default ${key}`)

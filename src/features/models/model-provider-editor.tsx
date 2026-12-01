@@ -1,6 +1,6 @@
 import * as React from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronDownIcon } from "lucide-react";
+import { ChevronDownIcon, ImagePlusIcon } from "lucide-react";
 
 import { AsyncButton, ErrorState, FormField, ToggleField } from "@/components/app";
 import { FormControl } from "@/components/app/form";
@@ -13,7 +13,7 @@ import { cn } from "@/lib/utils";
 import { protocols, type ConfigureService, type ModelService, type Protocol, type ServiceScope } from "./api/model-services";
 import { connectionChanged, providerPresets, type ProviderDraft, type ProviderPreset } from "./model-provider-draft";
 
-export function ProviderEditor({ id, draft, pending, writable, modelHeading, scope, plans, planError, reloadPlans, keyReferenceReady, hasReferencedKey, keyReference, onChange, onFetch, onApply, onClose }: {
+export function ProviderEditor({ id, draft, pending, writable, modelHeading, scope, plans, planError, reloadPlans, keyReferenceReady, hasReferencedKey, keyReference, onChange, onAddProfile, onFetch, onApply, onClose }: {
   id: string;
   draft: ProviderDraft;
   pending: ConfigureService["action"] | null;
@@ -27,6 +27,7 @@ export function ProviderEditor({ id, draft, pending, writable, modelHeading, sco
   hasReferencedKey: boolean;
   keyReference?: React.ReactNode;
   onChange: (draft: ProviderDraft) => void;
+  onAddProfile?: (kind: "manual" | "image", trigger: HTMLButtonElement) => void;
   onFetch: () => void;
   onApply: (service: ModelService) => void;
   onClose: () => void;
@@ -38,7 +39,7 @@ export function ProviderEditor({ id, draft, pending, writable, modelHeading, sco
   const { service, preset } = draft;
   const custom = !service && !preset;
   const changed = connectionChanged(draft);
-  const locked = pending !== null || !writable;
+  const locked = pending !== null || (!writable && Boolean(service));
   const planOptions = plans.filter(plan => plan.enabled && !plan.archived_at);
   const candidates = new Map([
     ...(service?.models ?? []).map(model => [model, model] as const),
@@ -109,17 +110,25 @@ export function ProviderEditor({ id, draft, pending, writable, modelHeading, sco
       <form className="min-w-0" onSubmit={submitConnection}>
         <fieldset disabled={locked} className="grid min-w-0 gap-4">
           {!service && (
-            <div role="group" aria-label={t("modelServices.setupMode")}
-              className="grid w-fit max-w-full grid-cols-2 gap-1 rounded-xl bg-muted px-1 py-1">
-              <Button type="button" variant="ghost" aria-pressed={!custom}
-                onClick={custom ? () => selectPreset("openai") : undefined}
-                className="h-auto min-h-8 min-w-0 px-2.5 text-center whitespace-normal aria-pressed:bg-background aria-pressed:shadow-xs">
-                {t("modelServices.providerPresets")}
-              </Button>
-              <Button type="button" variant="ghost" aria-pressed={custom} onClick={selectCustom}
-                className="h-auto min-h-8 min-w-0 px-2.5 text-center whitespace-normal aria-pressed:bg-background aria-pressed:shadow-xs">
-                {t("modelServices.customApi")}
-              </Button>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div role="group" aria-label={t("modelServices.setupMode")}
+                className="grid w-fit max-w-full grid-cols-2 gap-1 rounded-xl bg-muted px-1 py-1">
+                <Button type="button" variant="ghost" aria-pressed={!custom}
+                  onClick={custom ? () => selectPreset("openai") : undefined}
+                  className="h-auto min-h-8 min-w-0 px-2.5 text-center whitespace-normal aria-pressed:bg-background aria-pressed:shadow-xs">
+                  {t("modelServices.providerPresets")}
+                </Button>
+                <Button type="button" variant="ghost" aria-pressed={custom} onClick={selectCustom}
+                  className="h-auto min-h-8 min-w-0 px-2.5 text-center whitespace-normal aria-pressed:bg-background aria-pressed:shadow-xs">
+                  {t("modelServices.customApi")}
+                </Button>
+              </div>
+              {onAddProfile && (
+                <Button type="button" variant="ghost" size="sm" aria-haspopup="dialog"
+                  onClick={event => onAddProfile("image", event.currentTarget)}>
+                  <ImagePlusIcon aria-hidden="true" />{t("modelServices.addImageModel")}
+                </Button>
+              )}
             </div>
           )}
           {preset && (
@@ -173,17 +182,25 @@ export function ProviderEditor({ id, draft, pending, writable, modelHeading, sco
               <CollapsibleContent className="min-w-0 pt-3">{connectionFields}</CollapsibleContent>
             </Collapsible>
           )}
-          <div className="flex flex-wrap justify-end gap-2">
-            {!service && <Button type="button" variant="outline" onClick={onClose}>{t("common.cancel")}</Button>}
-            <AsyncButton
-              type="submit"
-              variant={changed ? "default" : "outline"}
-              disabled={!keyReferenceReady && Boolean(draft.key || draft.clearKey)}
-              isLoading={pending === "create" || pending === "update" || pending === "discover"}
-              loadingLabel={t("modelServices.working")}
-            >
-              {t(changed ? "modelServices.saveDiscover" : "modelServices.discover")}
-            </AsyncButton>
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {onAddProfile && (custom || service) && (
+              <Button type="button" variant="ghost" size="sm" aria-haspopup="dialog" className="mr-auto"
+                onClick={event => onAddProfile("manual", event.currentTarget)}>
+                {t("modelServices.addManualModel")}
+              </Button>
+            )}
+            <div className="ml-auto flex flex-wrap justify-end gap-2">
+              {!service && <Button type="button" variant="outline" onClick={onClose}>{t("common.cancel")}</Button>}
+              <AsyncButton
+                type="submit"
+                variant={changed ? "default" : "outline"}
+                disabled={!writable || (!keyReferenceReady && Boolean(draft.key || draft.clearKey))}
+                isLoading={pending === "create" || pending === "update" || pending === "discover"}
+                loadingLabel={t("modelServices.working")}
+              >
+                {t(changed ? "modelServices.saveDiscover" : "modelServices.discover")}
+              </AsyncButton>
+            </div>
           </div>
         </fieldset>
       </form>

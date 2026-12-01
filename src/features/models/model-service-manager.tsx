@@ -14,13 +14,19 @@ import { invalidateApiResourceCache, useApiResource } from "@/lib/app/use-api-re
 import { cn } from "@/lib/utils";
 import { invalidateModelCatalog } from "./api/invalidate-model-catalog";
 import { configureModelService, listModelServices, type ConfigureService, type ModelService, type ServiceScope } from "./api/model-services";
-import { ModelProfileEditor } from "./model-profile-editor";
+import { ModelProfileEditor, type ModelProfileRoute } from "./model-profile-editor";
 import { connectionChanged, draftFor, type ProviderDraft } from "./model-provider-draft";
 import { ProviderEditor } from "./model-provider-editor";
 import { PlatformModelAccessDialog } from "./platform-model-access-dialog";
 import { ModelKeyReference, ReferencedModelKeyDialog, type ModelKeyTarget } from "./referenced-model-key";
 
 type Action = ConfigureService["action"];
+
+type ProfileEditorTarget = {
+  profile: AdminModelProfile | null;
+  trigger: HTMLButtonElement | null;
+  initialRoute?: ModelProfileRoute;
+};
 
 export function ModelServiceManager({ scope, requestedModelId, onBusyChange }: {
   scope: ServiceScope;
@@ -55,9 +61,8 @@ function Manager({ scope, token, sessionId, requestedModelId, onBusyChange }: {
   const [status, setStatus] = React.useState("");
   const [expandedServiceId, setExpandedServiceId] = React.useState<string | null>(null);
   const [permissions, setPermissions] = React.useState<{ profile: AdminModelProfile; trigger: HTMLButtonElement } | null>(null);
-  const [profileEditor, setProfileEditor] = React.useState<{ profile: AdminModelProfile | null; trigger: HTMLButtonElement | null } | null>(null);
+  const [profileEditor, setProfileEditor] = React.useState<ProfileEditorTarget | null>(null);
   const [keyEditor, setKeyEditor] = React.useState<ModelKeyTarget | null>(null);
-  const [manualOpen, setManualOpen] = React.useState(false);
   const mounted = React.useRef(false);
   const openedModelLink = React.useRef<string | null>(null);
   const inFlight = React.useRef(false);
@@ -83,7 +88,7 @@ function Manager({ scope, token, sessionId, requestedModelId, onBusyChange }: {
     [token, sessionId],
   );
   const platformModels = useApiResource({
-    enabled: scope === "platform" && Boolean(expandedServiceId || manualOpen || requestedModelId),
+    enabled: scope === "platform",
     cacheKey: ["platform-model-profiles", sessionId],
     load: loadPlatformModels,
   });
@@ -94,7 +99,6 @@ function Manager({ scope, token, sessionId, requestedModelId, onBusyChange }: {
       return;
     }
     if (profile.service) setExpandedServiceId(profile.service.id);
-    else setManualOpen(true);
     setProfileEditor({ profile, trigger: null });
   });
   React.useEffect(() => {
@@ -130,15 +134,20 @@ function Manager({ scope, token, sessionId, requestedModelId, onBusyChange }: {
   const activePlans = (plans.data?.plans ?? []).filter(plan => plan.enabled && !plan.archived_at);
   const modelAccessReady = platformModels.state === "success" && !platformModels.error
     && platformAccess.state === "success" && !platformAccess.error && plans.state === "success" && !plans.error;
-  const profilesByService = React.useMemo(() => {
+  const { profilesByService, independentProfiles } = React.useMemo(() => {
     const services = new Map<string, Map<string, AdminModelProfile>>();
+    const independentProfiles: AdminModelProfile[] = [];
     for (const profile of platformModels.data?.profiles ?? []) {
-      if (!profile.service || profile.archived_at) continue;
+      if (profile.archived_at) continue;
+      if (!profile.service) {
+        independentProfiles.push(profile);
+        continue;
+      }
       const profiles = services.get(profile.service.id) ?? new Map<string, AdminModelProfile>();
       profiles.set(profile.upstream_model_name, profile);
       services.set(profile.service.id, profiles);
     }
-    return services;
+    return { profilesByService: services, independentProfiles };
   }, [platformModels.data]);
   const openPlansByModel = new Map<string, string[]>();
   const activePlanNames = new Map(activePlans.map(plan => [plan.id, plan.display_name]));
@@ -191,6 +200,14 @@ function Manager({ scope, token, sessionId, requestedModelId, onBusyChange }: {
   function closeEditor() {
     setDraft(null);
     setError("");
+  }
+
+  function addProfile(kind: "manual" | "image", trigger: HTMLButtonElement) {
+    if (!draft || scope !== "platform") return;
+    const initialRoute: ModelProfileRoute = kind === "image"
+      ? { endpoint_kind: "openai_images", upstream_base_url: "" }
+      : { endpoint_kind: draft.protocol, upstream_base_url: draft.base.trim() };
+    setProfileEditor({ profile: null, trigger, initialRoute });
   }
 
   async function run(action: ConfigureService) {
@@ -340,6 +357,7 @@ function Manager({ scope, token, sessionId, requestedModelId, onBusyChange }: {
         </DataState>
       )}
       onChange={setDraft}
+      onAddProfile={scope === "platform" ? addProfile : undefined}
       onFetch={fetchModels}
       onApply={service => void run({
         action: "select", id: service.id, revision: service.revision,
@@ -354,9 +372,10 @@ function Manager({ scope, token, sessionId, requestedModelId, onBusyChange }: {
       {resource.state !== "error" && resource.error && (
         <ErrorState error={resource.error} onRetry={resource.reload} className="wrap-anywhere" />
       )}
+      {platformModels.error && <ErrorState error={platformModels.error} onRetry={platformModels.reload} className="wrap-anywhere" />}
       {error && <ErrorState error={error} className="wrap-anywhere" />}
       {status && <p role="status" className="text-sm text-muted-foreground">{status}</p>}
-      <DataState state={resource.state} error={resource.error} onRetry={resource.reload}>
+      {(services.length > 0 || resource.state !== "success") && <DataState state={resource.state} error={resource.error} onRetry={resource.reload}>
         {services.length > 0 && (
           <ul className="space-y-2.5" role="list">
             {services.map(service => {
@@ -425,9 +444,8 @@ function Manager({ scope, token, sessionId, requestedModelId, onBusyChange }: {
                   </div>
                   {showModels && (
                     <div className="min-w-0 space-y-2 border-t px-3 py-2 sm:px-4">
-                      {scope === "platform" && (platformModels.error || platformAccess.error || plans.error) && (
-                        <ErrorState error={(platformModels.error ?? platformAccess.error ?? plans.error)?.message ?? ""} onRetry={() => {
-                          void platformModels.reload();
+                      {scope === "platform" && (platformAccess.error || plans.error) && (
+                        <ErrorState error={(platformAccess.error ?? plans.error)?.message ?? ""} onRetry={() => {
                           void platformAccess.reload();
                           void plans.reload();
                         }} />
@@ -474,59 +492,37 @@ function Manager({ scope, token, sessionId, requestedModelId, onBusyChange }: {
             })}
           </ul>
         )}
-        {adding ? <div className={services.length > 0 ? "mt-3" : undefined}>{editor}</div> : (
-          <Button
-            ref={addButton}
-            type="button"
-            variant="outline"
-            className={cn("h-11 w-full rounded-xl border-dashed bg-transparent text-sm", services.length > 0 && "mt-3")}
-            disabled={working || !writable}
-            onClick={event => openEditor(null, event.currentTarget)}
-          >
-            <PlusIcon aria-hidden="true" />{t("modelServices.add")}
-          </Button>
-        )}
-      </DataState>
-      {scope === "platform" && (
-        <section className="min-w-0 rounded-2xl border bg-card">
-          <button type="button" aria-expanded={manualOpen} disabled={working}
-            className="flex w-full items-center justify-between gap-2 rounded-2xl px-4 py-3 text-left text-sm font-medium focus-visible:ring-2 focus-visible:ring-ring"
-            onClick={() => setManualOpen(!manualOpen)}>
-            {t("modelServices.manualSetup")}
-            <ChevronDownIcon aria-hidden="true" className={cn("size-4 shrink-0 text-muted-foreground", manualOpen && "rotate-180")} />
-          </button>
-          {manualOpen && (
-            <div className="min-w-0 border-t px-3 py-2 sm:px-4">
-              <DataState state={platformModels.state} error={platformModels.error} onRetry={platformModels.reload}>
-                <ul className="divide-y">
-                  {(platformModels.data?.profiles ?? []).filter(profile => !profile.service && !profile.archived_at).map(profile => {
-                    const secretRef = profile.upstream_api_key_ref?.trim()
-                    return (
-                      <li key={profile.id} className="flex min-w-0 flex-wrap items-center justify-between gap-2 py-2">
-                        <div className="min-w-0 flex-1 wrap-anywhere">
-                          <div className="text-sm font-medium">{profile.display_name}</div>
-                          <p className="text-xs text-muted-foreground">
-                            {profile.endpoint_kind === "openai_images" ? t("modelServices.imageGeneration") : profile.upstream_model_name}
-                          </p>
-                          {secretRef && <ModelKeyReference secretRef={secretRef} disabled={working}
-                            onEdit={trigger => setKeyEditor({ secretRef, owner: { kind: "model", id: profile.id }, trigger })} />}
-                        </div>
-                        <Button type="button" variant="outline" size="sm" disabled={working}
-                          onClick={event => setProfileEditor({ profile, trigger: event.currentTarget })}>
-                          {t("modelServices.parameters")}
-                        </Button>
-                      </li>
-                    )
-                  })}
-                </ul>
-                <Button type="button" variant="outline" className="my-2" disabled={working || platformModels.state !== "success" || Boolean(platformModels.error)}
-                  onClick={event => setProfileEditor({ profile: null, trigger: event.currentTarget })}>
-                  <PlusIcon aria-hidden="true" />{t("modelServices.addManualModel")}
+      </DataState>}
+      {independentProfiles.length > 0 && (
+        <ul role="list" aria-label={t("modelServices.independentModels")} className="min-w-0 space-y-2.5">
+          {independentProfiles.map(profile => {
+            const secretRef = profile.upstream_api_key_ref?.trim();
+            return (
+              <li key={profile.id} className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-xl border bg-card px-3 py-2.5">
+                <div className="min-w-0 flex-1 wrap-anywhere">
+                  <div className="text-sm font-medium">{profile.display_name}</div>
+                  <p className="text-xs text-muted-foreground">
+                    {profile.endpoint_kind === "openai_images" ? t("modelServices.imageGeneration") : profile.upstream_model_name}
+                  </p>
+                  {secretRef && <ModelKeyReference secretRef={secretRef} disabled={working}
+                    onEdit={trigger => setKeyEditor({ secretRef, owner: { kind: "model", id: profile.id }, trigger })} />}
+                </div>
+                <Button type="button" variant="outline" size="sm" disabled={working}
+                  onClick={event => setProfileEditor({ profile, trigger: event.currentTarget })}>
+                  {t("modelServices.parameters")}
                 </Button>
-              </DataState>
-            </div>
-          )}
-        </section>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {adding ? editor : (
+        <Button ref={addButton} type="button" variant="outline"
+          className="h-11 w-full rounded-xl border-dashed bg-transparent text-sm"
+          disabled={working || (scope === "personal" && !writable)}
+          onClick={event => openEditor(null, event.currentTarget)}>
+          <PlusIcon aria-hidden="true" />{t("modelServices.add")}
+        </Button>
       )}
       {profileEditor && <ModelProfileEditor key={profileEditor.profile?.id ?? "create"} {...profileEditor} token={token} sessionId={sessionId}
         onBusyChange={onBusyChange} onClose={() => setProfileEditor(null)} />}
