@@ -1,58 +1,26 @@
 import * as React from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronDownIcon, PlusIcon } from "lucide-react";
+import { ChevronDownIcon, PlusIcon, ServerIcon, Trash2Icon } from "lucide-react";
 
-import { AsyncButton, DataState, ErrorState, FormField, ToggleField } from "@/components/app";
-import { FormControl } from "@/components/app/form";
+import { DataState, ErrorState } from "@/components/app";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { invalidatePlanAccessReads } from "@/features/admin-management/editor-requests";
 import { useAuthSession } from "@/features/auth/app-session";
-import { listAdminLlmSecrets, listAdminModelProfiles, listAdminPlans, listAdminPlatformModelAccess, type AdminModelProfile, type AdminPlan, type AdminPlanModelAccess } from "@/lib/api/api-client";
+import { listAdminLlmSecrets, listAdminModelProfiles, listAdminPlans, listAdminPlatformModelAccess, type AdminModelProfile, type AdminPlanModelAccess } from "@/lib/api/api-client";
 import { captureAuthSession } from "@/lib/api/auth-session-runtime";
 import { normalizeAppError } from "@/lib/app/api-errors";
 import { confirm } from "@/lib/app/confirm";
 import { invalidateApiResourceCache, useApiResource } from "@/lib/app/use-api-resource";
 import { cn } from "@/lib/utils";
 import { invalidateModelCatalog } from "./api/invalidate-model-catalog";
-import { configureModelService, listModelServices, protocols, type ConfigureService, type ModelService, type Protocol, type ServiceScope } from "./api/model-services";
+import { configureModelService, listModelServices, type ConfigureService, type ModelService, type ServiceScope } from "./api/model-services";
 import { ModelProfileEditor } from "./model-profile-editor";
+import { connectionChanged, draftFor, type ProviderDraft } from "./model-provider-draft";
+import { ProviderEditor } from "./model-provider-editor";
 import { PlatformModelAccessDialog } from "./platform-model-access-dialog";
 import { ModelKeyReference, ReferencedModelKeyDialog, type ModelKeyTarget } from "./referenced-model-key";
 
-type Draft = {
-  requestId: string;
-  service: ModelService | null;
-  name: string;
-  protocol: Protocol;
-  base: string;
-  key: string;
-  clearKey: boolean;
-  models: ReadonlySet<string>;
-  planId: string | null;
-};
 type Action = ConfigureService["action"];
-
-function draftFor(service: ModelService | null): Draft {
-  return {
-    requestId: crypto.randomUUID(),
-    service,
-    name: service?.name ?? "",
-    protocol: service?.protocol ?? "openai_compatible",
-    base: service?.base_url ?? protocols.openai_compatible[1],
-    key: "",
-    clearKey: false,
-    models: new Set(service?.models),
-    planId: null,
-  };
-}
-
-function connectionChanged(draft: Draft) {
-  const { service, name, protocol, base, key, clearKey } = draft;
-  return !service || name.trim() !== service.name || protocol !== service.protocol ||
-    base.trim() !== service.base_url || key.trim() !== "" || clearKey;
-}
 
 export function ModelServiceManager({ scope, requestedModelId, onBusyChange }: {
   scope: ServiceScope;
@@ -81,7 +49,7 @@ function Manager({ scope, token, sessionId, requestedModelId, onBusyChange }: {
   onBusyChange: (busy: boolean) => void;
 }) {
   const { t } = useTranslation();
-  const [draft, setDraft] = React.useState<Draft | null>(null);
+  const [draft, setDraft] = React.useState<ProviderDraft | null>(null);
   const [pending, setPending] = React.useState<Action | null>(null);
   const [error, setError] = React.useState("");
   const [status, setStatus] = React.useState("");
@@ -390,7 +358,7 @@ function Manager({ scope, token, sessionId, requestedModelId, onBusyChange }: {
       {status && <p role="status" className="text-sm text-muted-foreground">{status}</p>}
       <DataState state={resource.state} error={resource.error} onRetry={resource.reload}>
         {services.length > 0 && (
-          <ul className="space-y-3" role="list">
+          <ul className="space-y-2.5" role="list">
             {services.map(service => {
               const expanded = draft?.service?.id === service.id;
               const showModels = expandedServiceId === service.id && !expanded;
@@ -400,29 +368,34 @@ function Manager({ scope, token, sessionId, requestedModelId, onBusyChange }: {
                 : service.models;
               const keyState = t(service.has_key ? "modelServices.keyConfigured" : "modelServices.keyMissing");
               return (
-                <li key={service.id} data-slot="model-provider" className="min-w-0 rounded-2xl border bg-card">
-                  <div className="flex min-h-16 items-center justify-between gap-2 px-3 py-3 sm:gap-4 sm:px-4">
+                <li key={service.id} data-slot="model-provider" className="min-w-0 rounded-xl border bg-card">
+                  <div className="flex min-h-14 items-center gap-2 px-3 py-2.5">
                     <button
                       type="button"
                       aria-expanded={showModels}
                       aria-label={t("modelServices.providerModels", { name: service.name })}
                       disabled={working || expanded}
-                      className="min-w-0 flex-1 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default"
+                      className="flex min-w-0 flex-1 items-center gap-2.5 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default"
                       onClick={() => setExpandedServiceId(showModels ? null : service.id)}
                     >
-                      <span className="flex items-center gap-2">
-                        <ChevronDownIcon aria-hidden="true" className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform", !showModels && "-rotate-90")} />
-                        <span className="truncate text-sm font-semibold" title={service.name}>{service.name}</span>
-                        <span
-                          role="img"
-                          aria-label={keyState}
-                          title={keyState}
-                          className={cn("size-2 shrink-0 rounded-full", service.has_key ? "bg-emerald-500" : "bg-muted-foreground/50")}
-                        />
+                      <span className="hidden size-8 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground sm:grid">
+                        <ServerIcon aria-hidden="true" className="size-4" />
                       </span>
-                      <span className="mt-1 block text-xs text-muted-foreground wrap-anywhere">
-                        {URL.canParse(service.base_url) ? new URL(service.base_url).host : service.base_url} · {t("modelServices.enabledModels", { count: service.models.length })}
+                      <span className="min-w-0 flex-1">
+                        <span className="flex min-w-0 items-center gap-2">
+                          <span className="truncate text-sm font-semibold" title={service.name}>{service.name}</span>
+                          <span
+                            role="img"
+                            aria-label={keyState}
+                            title={keyState}
+                            className={cn("size-1.5 shrink-0 rounded-full", service.has_key ? "bg-emerald-500" : "bg-muted-foreground/50")}
+                          />
+                        </span>
+                        <span className="block text-xs text-muted-foreground">
+                          {t("modelServices.enabledModels", { count: service.models.length })}
+                        </span>
                       </span>
+                      <ChevronDownIcon aria-hidden="true" className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform", showModels && "rotate-180")} />
                     </button>
                     <div className="flex shrink-0 items-center gap-1 sm:gap-2">
                       <Button
@@ -439,12 +412,14 @@ function Manager({ scope, token, sessionId, requestedModelId, onBusyChange }: {
                       <Button
                         type="button"
                         variant="ghost"
-                        className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+                        size="icon"
+                        className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
                         aria-label={t("modelServices.removeProvider", { name: service.name })}
+                        title={t("modelServices.removeProvider", { name: service.name })}
                         disabled={working || !writable}
                         onClick={event => void removeService(service, event.currentTarget)}
                       >
-                        {t("modelServices.remove")}
+                        <Trash2Icon aria-hidden="true" />
                       </Button>
                     </div>
                   </div>
@@ -499,17 +474,12 @@ function Manager({ scope, token, sessionId, requestedModelId, onBusyChange }: {
             })}
           </ul>
         )}
-        {adding ? (
-          <div className={cn("rounded-2xl border bg-card", services.length > 0 && "mt-4")}>
-            <h3 className="px-4 py-3 text-sm font-semibold">{t("modelServices.add")}</h3>
-            {editor}
-          </div>
-        ) : (
+        {adding ? <div className={services.length > 0 ? "mt-3" : undefined}>{editor}</div> : (
           <Button
             ref={addButton}
             type="button"
             variant="outline"
-            className={cn("h-12 w-full rounded-2xl border-dashed bg-transparent text-sm", services.length > 0 && "mt-4")}
+            className={cn("h-11 w-full rounded-xl border-dashed bg-transparent text-sm", services.length > 0 && "mt-3")}
             disabled={working || !writable}
             onClick={event => openEditor(null, event.currentTarget)}
           >
@@ -574,168 +544,5 @@ function Manager({ scope, token, sessionId, requestedModelId, onBusyChange }: {
         onClose={() => setPermissions(null)}
       />}
     </section>
-  );
-}
-
-function ProviderEditor({ id, draft, pending, writable, modelHeading, scope, plans, planError, reloadPlans, keyReferenceReady, hasReferencedKey, keyReference, onChange, onFetch, onApply, onClose }: {
-  id: string;
-  draft: Draft;
-  pending: Action | null;
-  writable: boolean;
-  modelHeading: React.Ref<HTMLHeadingElement>;
-  scope: ServiceScope;
-  plans: readonly AdminPlan[];
-  planError?: string;
-  reloadPlans: () => void;
-  keyReferenceReady: boolean;
-  hasReferencedKey: boolean;
-  keyReference?: React.ReactNode;
-  onChange: (draft: Draft) => void;
-  onFetch: () => void;
-  onApply: (service: ModelService) => void;
-  onClose: () => void;
-}) {
-  const { t } = useTranslation();
-  const [search, setSearch] = React.useState("");
-  const [replacingKey, setReplacingKey] = React.useState(false);
-  const { service } = draft;
-  const changed = connectionChanged(draft);
-  const locked = pending !== null || !writable;
-  const planOptions = plans.filter(plan => plan.enabled && !plan.archived_at);
-  const candidates = new Map([
-    ...(service?.models ?? []).map(model => [model, model] as const),
-    ...(service?.candidates ?? []).map(model => [model.id, model.name || model.id] as const),
-  ]);
-  const query = search.trim().toLowerCase();
-  const matches = [...candidates].filter(([id, name]) => (id + " " + name).toLowerCase().includes(query));
-  const selectionChanged = service && (draft.planId || draft.models.size !== service.models.length ||
-    service.models.some(model => !draft.models.has(model)));
-
-  return (
-    <div id={id} data-slot="model-provider-editor" className="grid gap-4 border-t p-3 sm:p-4">
-      <form onSubmit={event => { event.preventDefault(); onFetch(); }}>
-        <fieldset disabled={locked} className="grid min-w-0 gap-3">
-          <div className="grid gap-3 sm:grid-cols-2">
-            <FormField label={t("modelServices.name")}>
-              <FormControl>
-                <Input maxLength={128} value={draft.name} onChange={event => onChange({ ...draft, name: event.target.value })} />
-              </FormControl>
-            </FormField>
-            <FormField label={t("modelServices.protocol")}>
-              <Select value={draft.protocol} disabled={locked} onValueChange={(value: Protocol) => onChange({
-                ...draft,
-                protocol: value,
-                base: draft.base === protocols[draft.protocol][1] ? protocols[value][1] : draft.base,
-              })}>
-                <FormControl><SelectTrigger className="w-full min-w-0"><SelectValue /></SelectTrigger></FormControl>
-                <SelectContent position="popper" align="start">
-                  {Object.entries(protocols).map(([value, [label]]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}
-                </SelectContent>
-              </Select>
-            </FormField>
-          </div>
-          <FormField label={t("modelServices.address")}>
-            <FormControl>
-              <Input autoFocus={!service} type="url" required value={draft.base} onChange={event => onChange({ ...draft, base: event.target.value })} />
-            </FormControl>
-          </FormField>
-          {keyReference}
-          {keyReferenceReady && hasReferencedKey && (
-            <div>
-              <Button type="button" variant="outline" size="sm" aria-expanded={replacingKey} onClick={() => {
-                if (replacingKey) onChange({ ...draft, key: "", clearKey: false });
-                setReplacingKey(!replacingKey);
-              }}>
-                {t(replacingKey ? "modelServices.cancelDedicatedKey" : "modelServices.useDedicatedKey")}
-              </Button>
-            </div>
-          )}
-          {keyReferenceReady && (!hasReferencedKey || replacingKey) && (
-            <FormField label={t(hasReferencedKey ? "modelServices.dedicatedKey" : "modelServices.key")}
-              description={hasReferencedKey ? t("modelServices.dedicatedKeyHint") : undefined}>
-              <FormControl>
-                <Input
-                  type="password"
-                  autoComplete="new-password"
-                  maxLength={1024}
-                  disabled={draft.clearKey}
-                  placeholder={!hasReferencedKey && service?.has_key ? t("modelServices.keepKey") : undefined}
-                  value={draft.key}
-                  onChange={event => onChange({ ...draft, key: event.target.value })}
-                />
-              </FormControl>
-            </FormField>
-          )}
-          {keyReferenceReady && !hasReferencedKey && service?.has_key && (
-            <ToggleField label={t("modelServices.clearKey")} checked={draft.clearKey} disabled={locked}
-              onCheckedChange={clearKey => onChange({ ...draft, clearKey, key: "" })} />
-          )}
-          <div className="flex flex-wrap justify-end gap-2">
-            {!service && <Button type="button" variant="ghost" onClick={onClose}>{t("common.cancel")}</Button>}
-            <AsyncButton
-              type="submit"
-              variant={changed ? "default" : "outline"}
-              disabled={!keyReferenceReady && Boolean(draft.key || draft.clearKey)}
-              isLoading={pending === "create" || pending === "update" || pending === "discover"}
-              loadingLabel={t("modelServices.working")}
-            >
-              {t(changed ? "modelServices.saveDiscover" : "modelServices.discover")}
-            </AsyncButton>
-          </div>
-        </fieldset>
-      </form>
-      {service && (
-        <div className="space-y-3 border-t pt-4">
-          <h3 ref={modelHeading} tabIndex={-1} className="text-sm font-semibold">{t("modelServices.catalog")}</h3>
-          {candidates.size > 0 ? (
-            <fieldset disabled={locked || changed} className="grid min-w-0 gap-3">
-              <Input aria-label={t("modelServices.filter")} placeholder={t("modelServices.filter")} value={search} onChange={event => setSearch(event.target.value)} />
-              <div className="max-h-56 overflow-y-auto overscroll-contain rounded-xl border">
-                {matches.length === 0 && <p className="p-3 text-sm text-muted-foreground">{t("modelServices.noMatches")}</p>}
-                {matches.map(([model, name]) => (
-                  <label key={model} className="flex min-h-10 cursor-pointer items-center gap-3 border-b px-3 py-2 last:border-b-0 hover:bg-muted/50">
-                    <input
-                      type="checkbox"
-                      className="size-4 shrink-0 accent-primary"
-                      checked={draft.models.has(model)}
-                      onChange={event => {
-                        const next = new Set(draft.models);
-                        if (event.target.checked) next.add(model);
-                        else next.delete(model);
-                        onChange({ ...draft, models: next });
-                      }}
-                    />
-                    <span className="min-w-0 text-sm wrap-anywhere">
-                      {name}
-                      {model !== name && <small className="block text-xs text-muted-foreground">{model}</small>}
-                    </span>
-                  </label>
-                ))}
-              </div>
-              {scope === "platform" && (
-                <FormField label={t("modelServices.plan")}>
-                  <Select value={draft.planId === null ? "unchanged" : "plan:" + draft.planId}
-                    disabled={locked || changed}
-                    onValueChange={value => onChange({ ...draft, planId: value === "unchanged" ? null : value.slice("plan:".length) })}>
-                    <FormControl><SelectTrigger className="w-full min-w-0"><SelectValue /></SelectTrigger></FormControl>
-                    <SelectContent position="popper" align="start">
-                      <SelectItem value="unchanged">{t("modelServices.noGrant")}</SelectItem>
-                      {planOptions.map(plan => (
-                        <SelectItem key={plan.id} value={"plan:" + plan.id}>{plan.display_name}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  {planError && <ErrorState error={planError} onRetry={reloadPlans} />}
-                </FormField>
-              )}
-              <AsyncButton type="button" className="justify-self-end" disabled={!selectionChanged} isLoading={pending === "select"}
-                loadingLabel={t("modelServices.working")} onClick={() => onApply(service)}>
-                {t("modelServices.apply", { count: draft.models.size })}
-              </AsyncButton>
-            </fieldset>
-          ) : <p className="text-sm text-muted-foreground">{t("modelServices.empty")}</p>}
-        </div>
-      )}
-    </div>
   );
 }

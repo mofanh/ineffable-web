@@ -109,9 +109,16 @@ try {
         if (payload.api_key === "fixture-wrong") {
           return route.fulfill({ status: 502, json: { error: "model service returned HTTP 401" } })
         }
-        assert.equal(payload.api_key, "fixture-key")
-        assert.equal(payload.name, "relay.example")
-        assert.equal(payload.protocol, scope === "personal" ? "openai_compatible" : "anthropic_messages")
+        if (payload.name === "Google Gemini") {
+          assert.equal(scope, "personal")
+          assert.equal(payload.api_key, "fixture-preset-key")
+          assert.equal(payload.protocol, "gemini_api")
+          assert.equal(payload.base_url, "https://generativelanguage.googleapis.com/v1beta")
+        } else {
+          assert.equal(payload.api_key, "fixture-key")
+          assert.equal(payload.name, "relay.example")
+          assert.equal(payload.protocol, scope === "personal" ? "openai_compatible" : "anthropic_messages")
+        }
         if (personal) await personalCreateGate
         scopes[scope] = {
           id: scope + "-provider", name: payload.name, protocol: payload.protocol,
@@ -278,7 +285,7 @@ try {
       await section.getByLabel("Dedicated provider API key", { exact: true }).fill("staged-fixture-key")
       await section.getByRole("button", { name: "Cancel key replacement", exact: true }).click()
       assert.equal(await section.getByLabel("Dedicated provider API key", { exact: true }).count(), 0)
-      assert.equal(await section.getByRole("button", { name: "Save connection and fetch models", exact: true }).count(), 0)
+      assert.equal(await section.getByRole("button", { name: "Save and fetch models", exact: true }).count(), 0)
       await section.getByRole("button", { name: "Collapse Standby provider", exact: true }).click()
       await section.getByRole("button", { name: "View models for older.example", exact: true }).click()
       const paused = section.getByRole("listitem").filter({ hasText: "Paused model" }).filter({ has: page.getByText("Disabled", { exact: true }) })
@@ -291,13 +298,14 @@ try {
     }
     assert.equal(await section.locator('[data-slot="model-provider-editor"]').count(), 0)
     await section.getByRole("button", { name: "Add model provider", exact: true }).click()
+    await section.getByRole("button", { name: "Custom API", exact: true }).click()
     if (scope === "platform") {
       await section.getByRole("combobox", { name: "API protocol" }).click()
       await page.getByRole("option", { name: "Anthropic Messages", exact: true }).click()
     }
     await section.getByLabel("Base URL").fill("https://relay.example/v1")
     const key = section.getByLabel("API key", { exact: true })
-    const fetch = section.getByRole("button", { name: "Save connection and fetch models", exact: true })
+    const fetch = section.getByRole("button", { name: "Save and fetch models", exact: true })
     if (scope === "personal") {
       await key.fill("fixture-wrong")
       await fetch.click()
@@ -490,12 +498,37 @@ try {
   await removalDialog.getByRole("button", { name: "Delete", exact: true }).click()
   await remove.waitFor({ state: "hidden" })
   assert.equal(scopes.personal, null)
+
+  await personalSection.getByRole("button", { name: "Add model provider", exact: true }).click()
+  const presetEditor = personalSection.locator('[data-slot="model-provider-editor"]')
+  const presetMode = presetEditor.getByRole("button", { name: "Provider presets", exact: true })
+  const provider = presetEditor.getByRole("combobox", { name: "Provider", exact: true })
+  const presetKey = presetEditor.getByLabel("API key", { exact: true })
+  assert.equal(await presetMode.getAttribute("aria-pressed"), "true")
+  assert.equal(await presetEditor.getByLabel("Base URL").count(), 0)
+  await presetKey.fill("discard-on-provider-change")
+  await provider.click()
+  await page.getByRole("option", { name: "Google Gemini", exact: true }).click()
+  assert.equal(await presetKey.inputValue(), "")
+  await presetMode.click()
+  assert.equal(await provider.textContent(), "Google Gemini")
+  const details = presetEditor.getByRole("button", { name: "Connection settings", exact: true })
+  await details.click()
+  assert.equal(await presetEditor.getByLabel("Base URL").inputValue(), "https://generativelanguage.googleapis.com/v1beta")
+  await details.click()
+  await presetKey.fill("fixture-preset-key")
+  await presetEditor.getByRole("button", { name: "Save and fetch models", exact: true }).click()
+  await personalSection.getByRole("checkbox", { name: /^Fixture Chat/ }).check()
+  await personalSection.getByRole("button", { name: "Enable 1 model", exact: true }).click()
+  await personalSection.getByRole("button", { name: "Edit Google Gemini", exact: true }).waitFor()
+  assert.deepEqual(scopes.personal.models, ["fixture-chat"])
   await overlay.getByRole("button", { name: "Close", exact: true }).click()
   await page.waitForFunction(node => node === document.activeElement, await configure.elementHandle())
   assert.deepEqual(actions, [
     ["personal", "create"], ["personal", "create"], ["personal", "select"], ["personal", "select"],
     ["platform", "create"], ["platform", "select"],
     ["personal", "discover"], ["personal", "remove"],
+    ["personal", "create"], ["personal", "select"],
   ])
   assert.deepEqual(accessWrites, [
     { plan_id: "free", model_profile_id: "platform-fixture-chat", visible: true, usable: false },
@@ -505,7 +538,7 @@ try {
     { plan_id: "free", model_profile_id: "platform-fixture-chat", visible: true, usable: true },
   ])
   assert.deepEqual(errors, [])
-  console.log("Provider settings, migrated catalog, personal and platform discovery, conflict recovery, live composer refresh and deletion passed")
+  console.log("Provider presets, custom connections, migrated catalog, discovery, conflict recovery, live composer refresh and deletion passed")
 } finally {
   await browser?.close()
   await server.close()

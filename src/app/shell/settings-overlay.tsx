@@ -111,13 +111,14 @@ export function SettingsOverlay({ open, section, onSectionChange, onClose, onClo
                   )}
                 </div>
                 {isAdmin && (
-                  <div role="group" aria-label={t("modelServices.scope")} className="my-3 inline-flex gap-1 rounded-xl border p-1">
+                  <div role="group" aria-label={t("modelServices.scope")} className="my-3 inline-flex gap-1 rounded-xl bg-muted p-1">
                     {(["personal", "platform"] as const).map(scope => (
                       <Button
                         key={scope}
                         type="button"
                         size="sm"
-                        variant={scope === activeSection ? "secondary" : "ghost"}
+                        variant="ghost"
+                        className="aria-pressed:bg-background aria-pressed:shadow-xs"
                         aria-pressed={scope === activeSection}
                         disabled={providerBusy}
                         onClick={() => onSectionChange(scope)}

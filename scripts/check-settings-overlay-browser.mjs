@@ -113,6 +113,9 @@ try {
     }
     assert.equal(page.url(), path)
     assert.equal(await page.evaluate(() => history.length), historyLength)
+    await modelsPanel.getByRole("button", { name: modelCopy.add, exact: true }).click()
+    const providerEditor = modelsPanel.locator('[data-slot="model-provider-editor"]')
+    await providerEditor.getByRole("combobox", { name: modelCopy.provider, exact: true }).waitFor()
     // Resize the open modal, never move/remount its controls or underlying owners.
     const modalIdentity = await overlay.elementHandle()
     for (const [step, width] of [1440, 1024, 768, 767, 390, 320, 1440].entries()) {
@@ -128,10 +131,17 @@ try {
       if (width >= 768) { assert.ok(geometry.x >= 24); assert.ok(geometry.y >= 24); assert.ok(geometry.columns.startsWith("188px")) }
       assert.equal(geometry.focusInside, true)
       assert.equal(await modelsPanel.evaluate(node => node.scrollWidth <= node.clientWidth + 1), true)
+      assert.equal(await providerEditor.evaluate(node => node.scrollWidth <= node.clientWidth + 1), true)
       assert.ok(await modalIdentity.evaluate(node => node.isConnected))
       assert.ok(await editorIdentity.evaluate(node => node.isConnected && node.textContent.includes("KEEP_SETTINGS_DIRTY_EDITOR")))
       assert.ok(await composerIdentity.evaluate(node => node.isConnected && node.value === "KEEP_SETTINGS_COMPOSER"))
       if (step === 0 || width === 320) await page.screenshot({ path: join(output, `${language}-${theme}-${width}.png`) })
+      if (width === 320) {
+        await providerEditor.getByRole("button", { name: modelCopy.customApi, exact: true }).click()
+        await providerEditor.getByLabel(modelCopy.address, { exact: true }).waitFor()
+        assert.ok(await providerEditor.evaluate(node => node.scrollWidth <= node.clientWidth + 1))
+        await providerEditor.getByRole("button", { name: modelCopy.providerPresets, exact: true }).click()
+      }
       await page.keyboard.press("Tab")
       assert.ok(await overlay.evaluate(node => node.contains(document.activeElement)), "modal traps keyboard focus")
     }
