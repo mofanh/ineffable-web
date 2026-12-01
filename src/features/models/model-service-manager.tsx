@@ -15,7 +15,7 @@ import { cn } from "@/lib/utils";
 import { invalidateModelCatalog } from "./api/invalidate-model-catalog";
 import { configureModelService, listModelServices, previewModelService, type ConfigureService, type ModelService, type PreviewModelService, type ServiceScope } from "./api/model-services";
 import { ModelProfileEditor, type ModelProfileRoute } from "./model-profile-editor";
-import { draftFor, providerConnection, type ProviderDraft, type ProviderModelSelection } from "./model-provider-draft";
+import { draftFor, providerConnection, providerRoute, providerSelection, type ProviderDraft, type ProviderModelSelection } from "./model-provider-draft";
 import { ProviderEditor } from "./model-provider-editor";
 import { PlatformModelAccessDialog } from "./platform-model-access-dialog";
 import { ProviderModelPicker } from "./provider-model-picker";
@@ -234,7 +234,7 @@ function Manager({ scope, token, sessionId, requestedModelId, onBusyChange }: {
         if (!draft) return;
         const { candidates } = await previewModelService(scope, token, action.connection, sessionId ?? undefined);
         if (!mounted.current || !ownsSession()) return;
-        const selection = picker ?? draft;
+        const selection = picker ?? providerSelection(draft);
         // Keep selected IDs even when the provider stops advertising them.
         const catalog = new Map(selection.candidates.filter(model => selection.models.has(model.id)).map(model => [model.id, model]));
         for (const model of candidates) catalog.set(model.id, model);
@@ -344,7 +344,8 @@ function Manager({ scope, token, sessionId, requestedModelId, onBusyChange }: {
   function openPicker(trigger: HTMLButtonElement, startWithManualEntry: boolean) {
     if (!draft || inFlight.current) return;
     pickerTrigger.current = trigger;
-    setPicker({ candidates: draft.candidates, models: draft.models, planId: draft.planId, startWithManualEntry });
+    const { candidates, models, planId } = providerSelection(draft);
+    setPicker({ candidates, models, planId, startWithManualEntry });
   }
 
   function saveProvider() {
@@ -352,14 +353,15 @@ function Manager({ scope, token, sessionId, requestedModelId, onBusyChange }: {
     const { service, name, requestId } = draft;
     const connection = providerConnection(draft);
     if (connection.api_key !== undefined && !keyReferenceReady) return;
-    const models = draft.selectionConfirmed
-      ? draft.candidates.filter(candidate => draft.models.has(candidate.id))
+    const selection = providerSelection(draft);
+    const models = selection.confirmed
+      ? selection.candidates.filter(candidate => selection.models.has(candidate.id))
       : null;
     if (!service && !models?.length) return;
     const config = {
       ...connection,
       name: name.trim() || new URL(connection.base_url).host,
-      selection: { models, plan_id: models?.length ? draft.planId ?? undefined : undefined },
+      selection: { models, plan_id: models?.length ? selection.planId ?? undefined : undefined },
     };
     void run(service
       ? { ...config, action: "update", id: service.id, revision: service.revision }
@@ -573,7 +575,10 @@ function Manager({ scope, token, sessionId, requestedModelId, onBusyChange }: {
           onRefresh={() => fetchModels()}
           onApply={({ candidates, models, planId }) => {
             if (inFlight.current) return;
-            setDraft({ ...draft, candidates, models, planId, selectionConfirmed: true });
+            setDraft({
+              ...draft,
+              selection: { route: providerRoute(draft.protocol, draft.base), candidates, models, planId },
+            });
             closePicker();
           }}
           onClose={closePicker}

@@ -113,7 +113,7 @@ try {
           assert.equal(payload.api_key, "fixture-preset-key")
           return route.fulfill({ status: 502, json: { error: "provider does not expose a model directory" } })
         }
-        assert.equal(payload.base_url, "https://relay.example/v1")
+        assert.equal(payload.base_url.replace(/\/+$/, ""), "https://relay.example/v1")
         assert.equal(payload.protocol, personal ? "openai_compatible" : "anthropic_messages")
         if (service) {
           assert.deepEqual(payload.target, { id: service.id, revision: service.revision })
@@ -162,8 +162,14 @@ try {
           }
           scopes[scope] = { ...service, revision: service.revision + 1, name: payload.name }
         } else {
-          assert.deepEqual(payload.selection.models, [])
-          scopes[scope] = { ...service, revision: service.revision + 1, candidates: [], models: [] }
+          if (payload.selection.models.length) {
+            assert.equal(payload.base_url, "https://relay.example/v1/")
+            assert.deepEqual(payload.selection.models, [{ id: "fixture-extra" }, candidates[0]])
+          }
+          scopes[scope] = {
+            ...service, revision: service.revision + 1, candidates: payload.selection.models,
+            models: payload.selection.models.map(model => model.id).sort(),
+          }
         }
       } else if (payload.action === "remove") {
         assert.equal(payload.id, service.id)
@@ -580,10 +586,32 @@ try {
   assert.equal(scopes.personal.revision, originalProvider.revision + 2)
   assert.deepEqual(scopes.personal.models, ["fixture-chat"])
   await personalSection.getByRole("button", { name: "Edit Renamed relay", exact: true }).click()
-  await personalEditor.getByRole("button", { name: "Choose models", exact: true }).click()
-  await chatModel.uncheck()
+  await personalEditor.getByRole("button", { name: "Connection settings", exact: true }).click()
+  const specifyModel = personalEditor.getByRole("button", { name: "Specify a model ID", exact: true })
+  await savedAddress.fill("https://different.example/v1")
+  await specifyModel.click()
+  assert.equal(await chatModel.count(), 0, "the picker excludes models from a different connection")
+  await modelDialog.getByRole("button", { name: "Cancel", exact: true }).click()
+  await savedAddress.fill("https://relay.example/v1/")
+  await personalEditor.getByRole("button", { name: "Fetch available models", exact: true }).click()
+  await chatModel.waitFor()
+  assert.equal(await chatModel.isChecked(), true)
+  await modelDialog.getByRole("button", { name: "Cancel", exact: true }).click()
+  await specifyModel.click()
+  assert.equal(await chatModel.isChecked(), true)
+  await modelDialog.getByLabel("Upstream model ID", { exact: true }).fill("fixture-extra")
   await applySelection.click()
+  await savedAddress.fill("https://different.example/v1")
+  await savedAddress.fill("https://relay.example/v1/")
   assert.deepEqual(scopes.personal.models, ["fixture-chat"])
+  await personalEditor.getByRole("button", { name: "Save provider", exact: true }).click()
+  await personalEditor.waitFor({ state: "hidden" })
+  assert.deepEqual(scopes.personal.models, ["fixture-chat", "fixture-extra"])
+  await personalSection.getByRole("button", { name: "Edit Renamed relay", exact: true }).click()
+  await personalEditor.getByRole("button", { name: "Choose models", exact: true }).click()
+  await modelDialog.getByRole("button", { name: "Deselect all results", exact: true }).click()
+  await applySelection.click()
+  assert.deepEqual(scopes.personal.models, ["fixture-chat", "fixture-extra"])
   await personalEditor.getByRole("button", { name: "Save provider", exact: true }).click()
   await personalEditor.waitFor({ state: "hidden" })
   assert.deepEqual(scopes.personal.models, [])
@@ -657,7 +685,8 @@ try {
   assert.deepEqual(actions, [
     ["personal", "preview"], ["personal", "preview"], ["personal", "preview"], ["personal", "preview"], ["personal", "create"],
     ["platform", "preview"], ["platform", "create"],
-    ["personal", "preview"], ["personal", "update"], ["personal", "update"], ["personal", "update"], ["personal", "remove"],
+    ["personal", "preview"], ["personal", "update"], ["personal", "update"],
+    ["personal", "preview"], ["personal", "update"], ["personal", "update"], ["personal", "remove"],
     ["personal", "preview"], ["personal", "create"],
   ])
   assert.deepEqual(accessWrites, [

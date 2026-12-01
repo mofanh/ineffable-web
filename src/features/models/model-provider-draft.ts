@@ -15,8 +15,8 @@ export type ProviderModelSelection = {
   planId: string | null;
 };
 
-export type ProviderDraft = ProviderModelSelection & {
-  selectionConfirmed: boolean;
+export type ProviderDraft = {
+  selection: (ProviderModelSelection & { route: string }) | null;
   requestId: string;
   service: ModelService | null;
   preset: ProviderPreset | null;
@@ -27,16 +27,34 @@ export type ProviderDraft = ProviderModelSelection & {
   clearKey: boolean;
 };
 
-export function providerSelection(service: ModelService | null): ProviderModelSelection {
+// Keep draft selections attached to their connection while the address field is being edited.
+export function providerRoute(protocol: Protocol, address: string): string {
+  const raw = address.trim();
+  if (!URL.canParse(raw)) return `${protocol} ${raw}`;
+  const url = new URL(raw);
+  if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
+    return `${protocol} ${raw}`;
+  }
+  let base = url.href.replace(/\/+$/, "");
+  if (protocol === "anthropic_messages" && !base.endsWith("/v1")) base += "/v1";
+  if (protocol === "gemini_api" && /^\/+$/u.test(url.pathname)) base += "/v1beta";
+  return `${protocol} ${base}`;
+}
+
+export function providerSelection(draft: ProviderDraft): ProviderModelSelection & { confirmed: boolean } {
+  const route = providerRoute(draft.protocol, draft.base);
+  if (draft.selection?.route === route) return { ...draft.selection, confirmed: true };
+  const saved = draft.service;
+  const service = saved && providerRoute(saved.protocol, saved.base_url) === route ? saved : null;
   const candidates = new Map<string, ModelCandidate>(service?.models.map(id => [id, { id }]));
   for (const candidate of service?.candidates ?? []) candidates.set(candidate.id, candidate);
-  return { candidates: [...candidates.values()], models: new Set(service?.models), planId: null };
+  return { candidates: [...candidates.values()], models: new Set(service?.models), planId: null, confirmed: false };
 }
 
 export function draftFor(service: ModelService | null): ProviderDraft {
   const defaults = providerPresets.openai;
   return {
-    selectionConfirmed: false,
+    selection: null,
     requestId: crypto.randomUUID(),
     service,
     preset: service ? null : "openai",
@@ -45,7 +63,6 @@ export function draftFor(service: ModelService | null): ProviderDraft {
     base: service?.base_url ?? defaults.base,
     key: "",
     clearKey: false,
-    ...providerSelection(service),
   };
 }
 

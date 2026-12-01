@@ -168,7 +168,7 @@ export function ProviderModelPicker({
             <FormField label={t("modelServices.upstreamModelId")} error={manualError}>
               <div className="flex items-center gap-2">
                 <FormControl>
-                  <Input ref={manualInput} autoFocus className="min-w-0" maxLength={256}
+                  <Input ref={manualInput} autoFocus className="min-w-0" maxLength={protocol === "gemini_api" ? 263 : 256}
                     value={manualId} disabled={locked} spellCheck={false} onChange={event => {
                       setManualId(event.target.value);
                       setManualError("");

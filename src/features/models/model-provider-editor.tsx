@@ -39,24 +39,25 @@ export function ProviderEditor({
   const [addressInvalid, setAddressInvalid] = React.useState(false);
   const { service, preset } = draft;
   const custom = !service && !preset;
-  const selectedChanged = service && draft.selectionConfirmed && (Boolean(draft.planId) ||
-    service.models.length !== draft.models.size || service.models.some(id => !draft.models.has(id)));
+  const { candidates, models, planId, confirmed } = providerSelection(draft);
+  const selectedChanged = service && confirmed && (Boolean(planId) ||
+    service.models.length !== models.size || service.models.some(id => !models.has(id)));
   const changed = connectionChanged(draft) || selectedChanged;
   const locked = pending !== null || (!writable && Boolean(service));
   const credentialLocked = !keyReferenceReady && Boolean(draft.key || draft.clearKey);
-  const selected = draft.candidates.filter(candidate => draft.models.has(candidate.id));
+  const selected = candidates.filter(candidate => models.has(candidate.id));
 
   function selectPreset(next: ProviderPreset) {
     if (next === preset) return;
     setShowKey(false);
     setAddressInvalid(false);
-    onChange({ ...draft, ...providerSelection(null), ...providerPresets[next], selectionConfirmed: false, preset: next, key: "" });
+    onChange({ ...draft, ...providerPresets[next], selection: null, preset: next, key: "" });
   }
 
   function changeMode(nextCustom: boolean) {
     if (nextCustom === custom) return;
     const next = inactiveDraft ?? {
-      ...draft, ...providerSelection(null), selectionConfirmed: false,
+      ...draft, selection: null,
       preset: null, name: "", protocol: "openai_compatible", base: "", key: "",
     };
     setInactiveDraft(draft);
@@ -76,14 +77,7 @@ export function ProviderEditor({
   }
 
   function changeRoute(base: string, protocol: Protocol) {
-    const next = { ...draft, base, protocol };
-    if (base.trim() === draft.base.trim() && protocol === draft.protocol) {
-      onChange(next);
-      return;
-    }
-    // A catalog from the previous address must not become the new provider's default.
-    const restored = service && base.trim() === service.base_url && protocol === service.protocol;
-    onChange({ ...next, ...providerSelection(restored ? service : null), selectionConfirmed: false });
+    onChange({ ...draft, base, protocol });
   }
 
   const connectionFields = (
@@ -240,14 +234,14 @@ export function ProviderEditor({
               </ul>
             )}
             <div className="flex flex-wrap items-center gap-2">
-              {draft.candidates.length > 0 && (
+              {candidates.length > 0 && (
                 <Button type="button" variant="ghost" size="sm" aria-haspopup="dialog"
-                  onClick={event => onChooseModels(event.currentTarget, false)}>
+                  onClick={event => { if (validateAddress()) onChooseModels(event.currentTarget, false); }}>
                   {t("modelServices.chooseModels")}
                 </Button>
               )}
               <Button type="button" variant="ghost" size="sm" aria-haspopup="dialog"
-                onClick={event => onChooseModels(event.currentTarget, true)}>
+                onClick={event => { if (validateAddress()) onChooseModels(event.currentTarget, true); }}>
                 <PlusIcon aria-hidden="true" />
                 {t("modelServices.addManualModel")}
               </Button>
