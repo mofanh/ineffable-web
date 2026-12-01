@@ -21,8 +21,12 @@ try {
   })
   let retiredCalls = 0
   const creates = []
+  const createdConversations = new Map()
   let releaseCreate
-  const createGate = new Promise(resolve => { releaseCreate = resolve })
+  const holdCreate = () => new Promise(resolve => { releaseCreate = resolve })
+  let createGate = holdCreate()
+  let rejectFirstCursor = true
+  let admittedInput = null
   const workspace = "00000000-0000-0000-0000-000000000001"
   const root = { id: "today", title: "2026-09-15", last_message_at: "2026-09-15T10:00:00Z", current_run_id: "failed-root-run", current_run: {id:"failed-root-run",status:"failed",is_streaming:false,is_live:false} }
   const old = { ...root, id: "old", title: "2026-09-14", current_run_id:null, current_run:null }
@@ -42,17 +46,26 @@ try {
     if (path.endsWith("auth/me")) body = { user: { id: "owner", status: "active", role: "user" }, workspaces: [{ id: workspace, name: "Workspace", workspace_type: "personal" }], current_workspace_id: workspace }
     else if (path.endsWith("conversations/preferences")) body = { timezone: "Asia/Shanghai", version: 0, defaults_json: {} }
     else if (path.endsWith("conversations/list")) body = {
-      conversations: [root, old, task].map(project),
+      conversations: [root, old, task, ...createdConversations.values()].map(project),
       working_directories: [directory],
     }
     else if (path.endsWith("conversations/today")) { retiredCalls++; body = root }
     else if (path.endsWith("conversations/create")) {
       const payload = route.request().postDataJSON()
       creates.push(payload)
+      const id = "created-" + creates.length
       await createGate
-      body = { id: task.id, title: payload.title, working_directory_id: payload.working_directory_id, current_run: null }
+      body = { id, title: payload.title, working_directory_id: payload.working_directory_id, current_run: null }
+      createdConversations.set(id, body)
     }
-    else if (path.endsWith("conversations/get")) body = project(url.searchParams.get("conversation_id") === "old" ? old : url.searchParams.get("conversation_id") === "task" ? task : root)
+    else if (path.endsWith("/events") && url.searchParams.get("conversation_id") === "created-1" && rejectFirstCursor) {
+      rejectFirstCursor = false
+      return route.fulfill({ status: 503, json: { error: "Cursor temporarily unavailable" } })
+    }
+    else if (path.endsWith("conversations/get")) {
+      const id = url.searchParams.get("conversation_id")
+      body = project(createdConversations.get(id) ?? [old, task].find(conversation => conversation.id === id) ?? root)
+    }
     else if (path.endsWith("/messages")) body = { messages: [{ id: "history", conversation_id: url.searchParams.get("conversation_id"), message_seq: 1, role: "user", message_type: "input", content: "EXISTING_DAILY_HISTORY", metadata_json: { input_progress: { message_id: "history", conversation_id: url.searchParams.get("conversation_id"), phase: "accepted", kind: "pre_input", task_source: { conversation_id: "old", run_id: "source-run" } } }, created_at: "2026-09-15T10:00:00Z" }, { id: "result", conversation_id: url.searchParams.get("conversation_id"), message_seq: 2, role: "system", message_type: "system", content: "Task run status data", metadata_json: { task_result: { conversation_id: "task", run_id: "task-run", outcome: "completed", title: "Task result card" } }, created_at: "2026-09-15T10:00:01Z" }], next_seq: 0, page: { has_older: false, before: null } }
 
     else if (path.endsWith("models/profiles")) body = { profiles: [{ id: "model", display_name: "Model", supports_tool_calls: true, enabled: true }] }
@@ -63,8 +76,18 @@ try {
     else if (path.endsWith("/send")) {
       sends.push(route.request().postDataJSON())
       const payload=sends.at(-1)
+      if (payload.conversation_id === "created-3") {
+        return route.fulfill({ contentType: "text/event-stream", body: ": receipt unavailable\n\n" })
+      }
       runs.set(payload.conversation_id,{id:`new-${payload.conversation_id}`,status:"streaming",is_live:true,is_streaming:true,execution_epoch:1,lifecycle_seq:9,version:1})
+      if (payload.conversation_id === "created-1") {
+        admittedInput = { conversation_id: payload.conversation_id, input_request_id: payload.input_request_id, message_id: "admitted-draft-input", phase: "queued", kind: "ordinary" }
+        return route.fulfill({ contentType: "text/event-stream", body: ": receipt lost\n\n" })
+      }
       return route.fulfill({json:{status:"queued",pending_id:sends.length,message_id:`input-${sends.length}`,conversation_id:payload.conversation_id,input_request_id:payload.input_request_id}})
+    }
+    else if (path.endsWith("/created-1/pending-inputs") && admittedInput) {
+      body = { pending_inputs: [], input_progress: [admittedInput] }
     }
     else if (path.endsWith("/subscribe")) {
       const id=url.searchParams.get("conversation_id"),run=runs.get(id)
@@ -119,11 +142,45 @@ try {
   assert.equal(await directoryPicker.isDisabled(), true)
   assert.equal((await creating).postDataJSON().working_directory_id, directory.id)
   releaseCreate()
-  await page.waitForFunction(() => document.querySelector("[data-selection]")?.textContent === "task")
-  assert.equal(sends[1].conversation_id, task.id)
+  await page.getByText("Cursor temporarily unavailable", { exact: true }).waitFor()
+  await page.waitForFunction(() => document.querySelector("textarea")?.getAttribute("aria-busy") === "false")
+  assert.equal(creates.length, 1)
+  assert.equal(sends.length, 1, "the cursor failure occurred before sending the draft")
+  assert.equal(await directoryPicker.isDisabled(), true, "an allocated conversation keeps its directory on retry")
+  assert.equal(await composer.inputValue(), "Draft report")
+  await composer.press("Enter")
+  await page.waitForFunction(() => document.querySelector("[data-selection]")?.textContent === "created-1")
+  assert.equal(creates.length, 1, "the retry uses the original conversation")
+  assert.equal(sends.length, 2, "a lost receipt is reconciled without repeating the send")
+  assert.equal(await composer.inputValue(), "", "confirmed admission clears the submitted draft")
+  assert.equal(sends[1].conversation_id, "created-1")
   assert.equal(sends[1].content, "Draft report\n\n" + reference)
   assert.equal(sends[1].sandbox.environment_id, "machine-two", "the explicit Sandbox selection still applies")
   assert.equal(await directoryPicker.count(), 0, "the picker disappears after first send")
+
+  createGate = holdCreate()
+  const newChat = page.getByRole("button", { name: "New conversation", exact: true })
+  await newChat.click()
+  await directoryPicker.click()
+  await weekly.click()
+  await composer.fill("Another draft")
+  const anotherCreate = page.waitForRequest(request => request.url().endsWith("/conversations/create"))
+  await composer.press("Enter")
+  await anotherCreate
+  await newChat.click()
+  await directoryPicker.click()
+  await page.getByRole("option", { name: "Default directory", exact: true }).click()
+  await directoryPicker.filter({ hasText: "Default directory" }).waitFor()
+  const backgroundSend = page.waitForResponse(response => response.url().endsWith("/conversations/send"))
+  releaseCreate()
+  await backgroundSend
+  assert.equal(await page.locator("[data-selection]").textContent(), "new", "the old submission leaves the new draft selected")
+  await composer.fill("Unconfirmed draft")
+  await composer.press("Enter")
+  await page.waitForFunction(() => document.querySelector("[data-selection]")?.textContent === "created-3")
+  await page.getByText("First message delivery is unconfirmed", { exact: true }).waitFor()
+  assert.equal(await composer.inputValue(), "Unconfirmed draft", "an unconfirmed receipt keeps the user's draft in the original conversation")
+  assert.deepEqual(sends.map(send => send.conversation_id), ["old", "created-1", "created-2", "created-3"])
   assert.deepEqual(errors, [])
   console.log("ordinary conversation browser checks passed")
 } finally {

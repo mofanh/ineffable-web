@@ -69,6 +69,7 @@ type ChatComposerProps = {
   draftDirectory?: {
     value: string
     options: ConversationWorkingDirectory[]
+    locked?: boolean
     onChange: (value: string) => void
   }
   getConversationSelectionIdentity?: ReturnType<typeof useConversationSession>["getConversationSelectionIdentity"]
@@ -518,7 +519,7 @@ export function ChatComposer({
         </div>}
 
         {draftDirectory && (
-          <div className="min-w-0 px-1.5">
+          <div className="w-fit max-w-full px-1.5" title={draftDirectory.locked ? t("chat.composer.directoryAlreadySet") : undefined}>
             <ComposerSingleSelect
               label={t("chat.composer.workingDirectory")}
               value={draftDirectory.value}
@@ -540,7 +541,7 @@ export function ChatComposer({
                 }),
               ]}
               icon={<FolderIcon className="size-3.5 shrink-0" />}
-              disabled={isSubmittingInput}
+              disabled={isSubmittingInput || draftDirectory.locked}
               className="w-fit max-w-full gap-1.5 px-2.5 text-[13px]"
               onValueChange={draftDirectory.onChange}
             />
