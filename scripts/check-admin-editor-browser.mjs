@@ -26,6 +26,12 @@ try {
     let plans = ["free", "pro"].map(id => ({ ...structuredClone(emptyPlan), id, name: id, display_name: id === "free" ? "Free" : "Pro", archived_at: null }))
     if (scenario === "user-effective-plan") plans.push({ ...plans[1], id: "disabled", enabled: false })
     const models = ["one", "two"].map(id => ({ id, display_name: `Model ${id}`, upstream_model_name: id, enabled: true, archived_at: null }))
+    if (isModels) {
+      Object.assign(models[1], emptyModel, {
+        display_name: "Referenced profile", upstream_model_name: "fixture-existing",
+        upstream_base_url: "http://openai-relay:8080/v1",
+      })
+    }
     if (scenario === "model-options") {
       Object.assign(models[0], emptyModel, {
         display_name: "Existing profile", upstream_model_name: "gpt-4o", upstream_base_url: "http://relay/v1",
@@ -63,13 +69,14 @@ try {
       let body = {}
       if (path.endsWith("auth/me")) body = { user: { id: "admin", role: "admin", email: "admin@example.com", display_name: "Admin", status: "active" }, workspaces: [] }
       else if (path.endsWith("conversations/list")) body = { conversations: [] }
-      else if (isModels && write && /\/admin\/models(?:\/one)?$/.test(path)) {
-        body = { profile: { ...payload, id: method === "POST" ? "created" : "one", display_name: payload.display_name || payload.upstream_model_name } }
-        if (method === "PUT") Object.assign(models[0], body.profile, { default_max_tokens: payload.max_output_tokens })
+      else if (isModels && write && /\/admin\/models(?:\/(?:one|two))?$/.test(path)) {
+        const id = method === "POST" ? "created" : path.split("/").at(-1)
+        body = { profile: { ...payload, id, display_name: payload.display_name || payload.upstream_model_name } }
+        if (method === "PUT") Object.assign(models.find(model => model.id === id), body.profile, { default_max_tokens: payload.max_output_tokens })
         else models.push(body.profile)
       }
       else if (path.endsWith("admin/models")) body = { profiles: models }
-      else if (path.endsWith("admin/models/one")) body = { profile: models[0] }
+      else if (/\/admin\/models\/(one|two)$/.test(path)) body = { profile: models.find(model => model.id === path.split("/").at(-1)) }
       else if (path.endsWith("admin/model-services")) body = { services: [] }
       else if (path.endsWith("admin/llm/secrets")) {
         if (write) {
@@ -152,12 +159,13 @@ try {
         console.log("PASS admin editor: model-image")
         continue
       }
-      await page.getByRole("button", { name: "Custom API", exact: true }).click()
-      await page.getByLabel("Base URL", { exact: true }).fill("http://openai-relay:8080/v1")
-      await page.getByRole("button", { name: "Specify a model ID", exact: true }).click()
-      const dialog = page.getByRole("dialog", { name: /^(Add|Edit) model$/ })
+      await page.locator('[data-slot="model-provider-editor"]').getByRole("button", { name: "Cancel", exact: true }).click()
+      const referencedProfile = page.getByRole("listitem").filter({ hasText: "Referenced profile" })
+      await referencedProfile.getByRole("button", { name: "Parameters", exact: true }).click()
+      const dialog = page.getByRole("dialog", { name: "Edit model", exact: true })
       const advanced = dialog.getByRole("button", { name: "Advanced settings" })
       const save = dialog.getByRole("button", { name: "Save model" })
+      await dialog.getByLabel("Upstream model name").waitFor()
       assert.equal(await advanced.getAttribute("aria-expanded"), "false")
       await dialog.getByLabel("Upstream model name").fill("gpt-6.1-sol")
       assert.equal(await dialog.getByLabel("Base URL").inputValue(), "http://openai-relay:8080/v1")
@@ -186,12 +194,12 @@ try {
           secret_ref: "openai-prod", secret: "", status: "active", metadata_json: null,
         })
       }
-      const created = writes.find(write => write.method === "POST" && write.path.endsWith("/admin/models")).payload
-      assert.equal(created.endpoint_kind, "openai_compatible")
-      assert.equal(created.upstream_base_url, "http://openai-relay:8080/v1")
-      assert.equal(created.upstream_api_key_ref, "openai-prod")
+      const updatedReference = writes.find(write => write.method === "PUT" && write.path.endsWith("/admin/models/two")).payload
+      assert.equal(updatedReference.endpoint_kind, "openai_compatible")
+      assert.equal(updatedReference.upstream_base_url, "http://openai-relay:8080/v1")
+      assert.equal(updatedReference.upstream_api_key_ref, "openai-prod")
       for (const key of ["max_output_tokens", "context_window_tokens", "default_max_tokens", "default_temperature", "default_top_p", "default_frequency_penalty", "default_presence_penalty"]) {
-        assert.ok(created[key] == null, `unexpected default ${key}`)
+        assert.ok(updatedReference[key] == null, `unexpected default ${key}`)
       }
       if (hasDisabledKey) {
         assert.deepEqual(errors, [])

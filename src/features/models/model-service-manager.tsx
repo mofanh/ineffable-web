@@ -13,15 +13,16 @@ import { confirm } from "@/lib/app/confirm";
 import { invalidateApiResourceCache, useApiResource } from "@/lib/app/use-api-resource";
 import { cn } from "@/lib/utils";
 import { invalidateModelCatalog } from "./api/invalidate-model-catalog";
-import { configureModelService, listModelServices, type ConfigureService, type ModelService, type ServiceScope } from "./api/model-services";
+import { configureModelService, listModelServices, previewModelService, type ConfigureService, type ModelService, type PreviewModelService, type ServiceScope } from "./api/model-services";
 import { ModelProfileEditor, type ModelProfileRoute } from "./model-profile-editor";
-import { connectionChanged, draftFor, type ProviderDraft } from "./model-provider-draft";
+import { draftFor, providerConnection, type ProviderDraft, type ProviderModelSelection } from "./model-provider-draft";
 import { ProviderEditor } from "./model-provider-editor";
 import { PlatformModelAccessDialog } from "./platform-model-access-dialog";
 import { ProviderModelPicker } from "./provider-model-picker";
 import { ModelKeyReference, ReferencedModelKeyDialog, type ModelKeyTarget } from "./referenced-model-key";
 
-type Action = ConfigureService["action"];
+type ServiceRequest = ConfigureService | { action: "preview"; connection: PreviewModelService };
+type PickerDraft = ProviderModelSelection & { startWithManualEntry: boolean };
 type Feedback = {
   area: "list" | "connection" | "picker";
   tone: "error" | "status";
@@ -62,8 +63,8 @@ function Manager({ scope, token, sessionId, requestedModelId, onBusyChange }: {
 }) {
   const { t } = useTranslation();
   const [draft, setDraft] = React.useState<ProviderDraft | null>(null);
-  const [choosing, setChoosing] = React.useState(false);
-  const [pending, setPending] = React.useState<Action | null>(null);
+  const [picker, setPicker] = React.useState<PickerDraft | null>(null);
+  const [pending, setPending] = React.useState<ServiceRequest["action"] | null>(null);
   const [feedback, setFeedback] = React.useState<Feedback | null>(null);
   const [expandedServiceId, setExpandedServiceId] = React.useState<string | null>(null);
   const [permissions, setPermissions] = React.useState<{ profile: AdminModelProfile; trigger: HTMLButtonElement } | null>(null);
@@ -75,7 +76,7 @@ function Manager({ scope, token, sessionId, requestedModelId, onBusyChange }: {
   const editorTrigger = React.useRef<HTMLButtonElement | null>(null);
   const removeTrigger = React.useRef<HTMLButtonElement | null>(null);
   const addButton = React.useRef<HTMLButtonElement>(null);
-  const pickerTrigger = React.useRef<HTMLButtonElement>(null);
+  const pickerTrigger = React.useRef<HTMLButtonElement | null>(null);
   const editorId = React.useId();
   const load = React.useCallback(
     () => listModelServices(scope, token, sessionId ?? undefined),
@@ -84,7 +85,7 @@ function Manager({ scope, token, sessionId, requestedModelId, onBusyChange }: {
   const resource = useApiResource({ cacheKey: ["model-services", scope, sessionId], load });
   const loadPlans = React.useCallback(() => listAdminPlans(token), [token]);
   const plans = useApiResource({
-    enabled: scope === "platform" && Boolean(draft?.service || expandedServiceId),
+    enabled: scope === "platform" && Boolean(picker || expandedServiceId),
     cacheKey: ["model-service-plans", sessionId],
     load: loadPlans,
   });
@@ -192,54 +193,69 @@ function Manager({ scope, token, sessionId, requestedModelId, onBusyChange }: {
   }, [draft, working]);
 
   function openEditor(service: ModelService | null, trigger: HTMLButtonElement) {
+    if (inFlight.current) return;
     editorTrigger.current = trigger;
+    setPicker(null);
     setDraft(draftFor(service));
     setFeedback(null);
   }
 
   function closeEditor() {
+    if (inFlight.current) return;
     setDraft(null);
-    setChoosing(false);
+    setPicker(null);
     setFeedback(null);
   }
 
   function closePicker() {
     if (inFlight.current) return;
-    setChoosing(false);
-    if (draft?.service) setDraft({ ...draft, models: new Set(draft.service.models), planId: null });
+    setPicker(null);
     if (feedback?.area === "picker") setFeedback(null);
   }
 
-  function addProfile(kind: "manual" | "image", trigger: HTMLButtonElement) {
+  function addImageModel(trigger: HTMLButtonElement) {
     if (!draft || scope !== "platform") return;
-    const initialRoute: ModelProfileRoute = kind === "image"
-      ? { endpoint_kind: "openai_images", upstream_base_url: "" }
-      : { endpoint_kind: draft.protocol, upstream_base_url: draft.base.trim() };
-    setProfileEditor({ profile: null, trigger, initialRoute });
+    setProfileEditor({
+      profile: null, trigger, initialRoute: { endpoint_kind: "openai_images", upstream_base_url: "" },
+    });
   }
 
-  async function run(action: ConfigureService) {
+  async function run(action: ServiceRequest) {
     if (inFlight.current || !writable) return;
     const ownsSession = captureAuthSession(token, sessionId ?? undefined);
     if (!ownsSession()) return;
-    const area = action.action === "remove" ? "list" : choosing ? "picker" : "connection";
+    const area = action.action === "remove" ? "list" : picker ? "picker" : "connection";
     inFlight.current = true;
     onBusyChange(true);
     setPending(action.action);
     setFeedback(null);
     try {
+      if (action.action === "preview") {
+        if (!draft) return;
+        const { candidates } = await previewModelService(scope, token, action.connection, sessionId ?? undefined);
+        if (!mounted.current || !ownsSession()) return;
+        const selection = picker ?? draft;
+        // Keep selected IDs even when the provider stops advertising them.
+        const catalog = new Map(selection.candidates.filter(model => selection.models.has(model.id)).map(model => [model.id, model]));
+        for (const model of candidates) catalog.set(model.id, model);
+        setPicker({
+          candidates: [...catalog.values()],
+          models: selection.models,
+          planId: selection.planId,
+          startWithManualEntry: picker?.startWithManualEntry ?? catalog.size === 0,
+        });
+        return;
+      }
       const { id, service } = await configureModelService(scope, token, action, sessionId ?? undefined);
       if (!ownsSession()) return;
-      if (action.action !== "discover") {
-        invalidateModelCatalog(sessionId, token);
-        if (scope === "platform") {
-          invalidateApiResourceCache(["system-model-usage", sessionId]);
-          invalidateApiResourceCache(["platform-model-profiles", sessionId]);
-          invalidateApiResourceCache(["platform-model-settings", sessionId]);
-          invalidatePlanAccessReads(sessionId);
-          invalidateApiResourceCache(["system-plans", sessionId]);
-          invalidateApiResourceCache(["model-credential-references", sessionId]);
-        }
+      invalidateModelCatalog(sessionId, token);
+      if (scope === "platform") {
+        invalidateApiResourceCache(["system-model-usage", sessionId]);
+        invalidateApiResourceCache(["platform-model-profiles", sessionId]);
+        invalidateApiResourceCache(["platform-model-settings", sessionId]);
+        invalidatePlanAccessReads(sessionId);
+        invalidateApiResourceCache(["system-plans", sessionId]);
+        invalidateApiResourceCache(["model-credential-references", sessionId]);
       }
       if (!mounted.current) {
         invalidateApiResourceCache(["model-services", scope, sessionId]);
@@ -257,48 +273,31 @@ function Manager({ scope, token, sessionId, requestedModelId, onBusyChange }: {
       });
 
       if (action.action === "remove") {
-        if (draft?.service?.id === target) closeEditor();
+        if (draft?.service?.id === target) setDraft(null);
         if (expandedServiceId === target) setExpandedServiceId(null);
         const removed = services.find(item => item.id === target);
         if (removed) setFeedback({ area: "list", tone: "status", message: t("modelServices.removed", { name: removed.name }) });
         return;
       }
       if (!service) return;
-      if (action.action === "select") {
-        closeEditor();
-        setExpandedServiceId(service.id);
-        setFeedback({ area: "list", tone: "status", message: t("modelServices.applied", { name: service.name }) });
-      } else {
-        const next = draftFor(service);
-        if (draft?.service?.id === service.id && draft.service.base_url === service.base_url &&
-          draft.service.protocol === service.protocol) {
-          const available = new Set([...service.models, ...service.candidates.map(model => model.id)]);
-          next.models = new Set([...draft.models].filter(model => available.has(model)));
-          next.planId = draft.planId;
-        }
-        setDraft(next);
-        const hasModels = service.models.length > 0 || service.candidates.length > 0;
-        setChoosing(choosing || hasModels);
-        if (!hasModels && !choosing) {
-          setFeedback({ area: "connection", tone: "status", message: t("modelServices.empty") });
-        } else if (action.action === "create" || action.action === "update") {
-          setFeedback({ area: "connection", tone: "status", message: t("modelServices.connectionSaved") });
-        }
-      }
+      setDraft(null);
+      setExpandedServiceId(service.id);
+      setFeedback({ area: "list", tone: "status", message: t("modelServices.saved", { name: service.name }) });
     } catch (cause) {
       if (!mounted.current || !ownsSession()) return;
       const failure = normalizeAppError(cause, { fallbackMessage: t("modelServices.failed") });
       setFeedback({ area, tone: "error", message: failure.message });
       if (failure.status === 409 || failure.status === 404) {
         const current = await resource.reload();
-        if (!mounted.current || !ownsSession() || !current || !("id" in action)) return;
-        const updated = current.services.find(service => service.id === action.id);
-        if (draft?.service?.id === action.id) {
-          if (updated) setDraft(draftFor(updated));
-          else closeEditor();
+        const serviceId = action.action === "preview" ? action.connection.target?.id : "id" in action ? action.id : undefined;
+        if (!mounted.current || !ownsSession() || !current || !serviceId) return;
+        const updated = current.services.find(service => service.id === serviceId);
+        if (draft?.service?.id === serviceId) {
+          setDraft(updated ? draftFor(updated) : null);
+          setPicker(null);
         }
         setFeedback({
-          area: updated ? area : "list",
+          area: updated && area !== "list" ? "connection" : "list",
           tone: "error",
           message: t(updated ? "modelServices.changed" : "modelServices.removedElsewhere"),
         });
@@ -327,20 +326,38 @@ function Manager({ scope, token, sessionId, requestedModelId, onBusyChange }: {
     await run({ action: "remove", id: service.id, revision: service.revision });
   }
 
-  function fetchModels() {
+  function fetchModels(trigger?: HTMLButtonElement) {
+    if (!draft || inFlight.current) return;
+    const { service } = draft;
+    const connection = providerConnection(draft);
+    if (connection.api_key !== undefined && !keyReferenceReady) return;
+    if (trigger) pickerTrigger.current = trigger;
+    void run({
+      action: "preview",
+      connection: {
+        ...connection,
+        target: service ? { id: service.id, revision: service.revision } : undefined,
+      },
+    });
+  }
+
+  function openPicker(trigger: HTMLButtonElement, startWithManualEntry: boolean) {
+    if (!draft || inFlight.current) return;
+    pickerTrigger.current = trigger;
+    setPicker({ candidates: draft.candidates, models: draft.models, planId: draft.planId, startWithManualEntry });
+  }
+
+  function saveProvider() {
     if (!draft) return;
-    const { service, name, protocol, key, clearKey, requestId } = draft;
-    if ((key.trim() || clearKey) && !keyReferenceReady) return;
-    if (service && !connectionChanged(draft)) {
-      void run({ action: "discover", id: service.id, revision: service.revision });
-      return;
-    }
-    const base = draft.base.trim();
+    const { service, name, requestId } = draft;
+    const connection = providerConnection(draft);
+    if (connection.api_key !== undefined && !keyReferenceReady) return;
+    const models = draft.candidates.filter(candidate => draft.models.has(candidate.id));
+    if (!service && models.length === 0) return;
     const config = {
-      name: name.trim() || new URL(base).host,
-      protocol,
-      base_url: base,
-      api_key: clearKey ? "" : key.trim() || undefined,
+      ...connection,
+      name: name.trim() || new URL(connection.base_url).host,
+      selection: { models, plan_id: models.length ? draft.planId ?? undefined : undefined },
     };
     void run(service
       ? { ...config, action: "update", id: service.id, revision: service.revision }
@@ -360,7 +377,6 @@ function Manager({ scope, token, sessionId, requestedModelId, onBusyChange }: {
       draft={draft}
       pending={pending}
       writable={writable}
-      pickerTrigger={pickerTrigger}
       keyReferenceReady={keyReferenceReady}
       hasReferencedKey={Boolean(referencedKey)}
       keyReference={scope === "platform" && draftServiceId && (
@@ -371,11 +387,14 @@ function Manager({ scope, token, sessionId, requestedModelId, onBusyChange }: {
         </DataState>
       )}
       error={feedback?.area === "connection" && feedback.tone === "error" ? feedback.message : undefined}
-      status={feedback?.area === "connection" && feedback.tone === "status" ? feedback.message : undefined}
-      onChange={setDraft}
-      onAddProfile={scope === "platform" ? addProfile : undefined}
+      onChange={next => {
+        setDraft(next);
+        if (feedback?.area === "connection") setFeedback(null);
+      }}
+      onAddImageModel={scope === "platform" ? addImageModel : undefined}
       onFetch={fetchModels}
-      onChooseModels={() => setChoosing(true)}
+      onChooseModels={openPicker}
+      onSave={saveProvider}
       onClose={closeEditor}
     />
   );
@@ -535,27 +554,24 @@ function Manager({ scope, token, sessionId, requestedModelId, onBusyChange }: {
           <PlusIcon aria-hidden="true" />{t("modelServices.add")}
         </Button>
       )}
-      {choosing && draft?.service && (
+      {picker && draft && (
         <ProviderModelPicker
-          service={draft.service}
-          models={draft.models}
-          planId={draft.planId}
+          name={draft.name.trim() || draft.service?.name || t("modelServices.add")}
+          selection={picker}
+          activeCount={draft.service?.models.length ?? 0}
+          startWithManualEntry={picker.startWithManualEntry}
           plans={scope === "platform" ? activePlans : undefined}
           planError={plans.error?.message}
           reloadPlans={plans.reload}
-          pending={pending}
+          loading={pending === "preview"}
           writable={writable}
           error={feedback?.area === "picker" ? feedback.message : undefined}
-          onModelsChange={models => setDraft({ ...draft, models })}
-          onPlanChange={planId => setDraft({ ...draft, planId })}
-          onRefresh={fetchModels}
-          onApply={() => {
-            const { service, models, planId } = draft;
-            if (!service) return;
-            void run({
-              action: "select", id: service.id, revision: service.revision,
-              models: [...models], plan_id: models.size > 0 ? planId ?? undefined : undefined,
-            });
+          onChange={next => setPicker({ ...next, startWithManualEntry: picker.startWithManualEntry })}
+          onRefresh={() => fetchModels()}
+          onApply={({ candidates, models, planId }) => {
+            if (inFlight.current) return;
+            setDraft({ ...draft, candidates, models, planId });
+            closePicker();
           }}
           onClose={closePicker}
           onCloseAutoFocus={event => {

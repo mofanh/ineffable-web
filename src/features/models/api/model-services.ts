@@ -13,6 +13,7 @@ export const protocols = {
 } as const;
 export type Protocol = keyof typeof protocols;
 export type ServiceScope = "personal" | "platform";
+export type ModelCandidate = { id: string; name?: string };
 export type ModelService = {
   id: string;
   revision: number;
@@ -20,26 +21,25 @@ export type ModelService = {
   protocol: Protocol;
   base_url: string;
   has_key: boolean;
-  candidates: { id: string; name?: string }[];
+  candidates: ModelCandidate[];
   models: string[];
 };
-type Config = {
-  name: string;
+export type ProviderConnection = {
   protocol: Protocol;
   base_url: string;
   api_key?: string;
 };
+type Config = ProviderConnection & {
+  name: string;
+  selection: { models: ModelCandidate[]; plan_id?: string };
+};
+export type PreviewModelService = ProviderConnection & {
+  target?: Pick<ModelService, "id" | "revision">;
+};
 export type ConfigureService =
   | ({ action: "create"; request_id: string } & Config)
   | ({ action: "update"; id: string; revision: number } & Config)
-  | { action: "discover" | "remove"; id: string; revision: number }
-  | {
-      action: "select";
-      id: string;
-      revision: number;
-      models: string[];
-      plan_id?: string;
-    };
+  | { action: "remove"; id: string; revision: number };
 const path = (scope: ServiceScope) =>
   scope === "personal"
     ? "/gateway/v1/models/services"
@@ -49,6 +49,14 @@ export function listModelServices(scope: ServiceScope, token: string, expectedSe
   return requestApiJson<{ services: ModelService[] }>(path(scope), {
     accessToken: token,
     expectedSessionId,
+  });
+}
+export function previewModelService(scope: ServiceScope, token: string, body: PreviewModelService, expectedSessionId?: string) {
+  return requestApiJson<{ candidates: ModelCandidate[] }>(path(scope) + "/preview", {
+    accessToken: token,
+    expectedSessionId,
+    method: "POST",
+    body,
   });
 }
 export function configureModelService(

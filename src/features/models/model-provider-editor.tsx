@@ -1,6 +1,6 @@
 import * as React from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronDownIcon, EyeIcon, EyeOffIcon, ImagePlusIcon } from "lucide-react";
+import { ChevronDownIcon, EyeIcon, EyeOffIcon, ImagePlusIcon, PlusIcon } from "lucide-react";
 
 import { AsyncButton, FormField, ToggleField } from "@/components/app";
 import { FormControl } from "@/components/app/form";
@@ -10,26 +10,25 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import { protocols, type ConfigureService, type Protocol } from "./api/model-services";
-import { connectionChanged, providerPresets, type ProviderDraft, type ProviderPreset } from "./model-provider-draft";
+import { connectionChanged, providerPresets, providerSelection, type ProviderDraft, type ProviderPreset } from "./model-provider-draft";
 
 export function ProviderEditor({
-  id, draft, pending, writable, pickerTrigger, keyReferenceReady, hasReferencedKey, keyReference,
-  error, status, onChange, onAddProfile, onFetch, onChooseModels, onClose,
+  id, draft, pending, writable, keyReferenceReady, hasReferencedKey, keyReference,
+  error, onChange, onAddImageModel, onFetch, onChooseModels, onSave, onClose,
 }: {
   id: string;
   draft: ProviderDraft;
-  pending: ConfigureService["action"] | null;
+  pending: ConfigureService["action"] | "preview" | null;
   writable: boolean;
-  pickerTrigger: React.Ref<HTMLButtonElement>;
   keyReferenceReady: boolean;
   hasReferencedKey: boolean;
   keyReference?: React.ReactNode;
   error?: string;
-  status?: string;
   onChange: (draft: ProviderDraft) => void;
-  onAddProfile?: (kind: "manual" | "image", trigger: HTMLButtonElement) => void;
-  onFetch: () => void;
-  onChooseModels: () => void;
+  onAddImageModel?: (trigger: HTMLButtonElement) => void;
+  onFetch: (trigger: HTMLButtonElement) => void;
+  onChooseModels: (trigger: HTMLButtonElement, manual: boolean) => void;
+  onSave: () => void;
   onClose: () => void;
 }) {
   const { t } = useTranslation();
@@ -40,22 +39,23 @@ export function ProviderEditor({
   const [addressInvalid, setAddressInvalid] = React.useState(false);
   const { service, preset } = draft;
   const custom = !service && !preset;
-  const changed = connectionChanged(draft);
+  const changed = !service || connectionChanged(draft) || Boolean(draft.planId) ||
+    service.models.length !== draft.models.size || service.models.some(id => !draft.models.has(id));
   const locked = pending !== null || (!writable && Boolean(service));
-  const canChooseModels = service && (service.models.length > 0 || service.candidates.length > 0);
-  const canAddManualModel = onAddProfile && (custom || service);
+  const credentialLocked = !keyReferenceReady && Boolean(draft.key || draft.clearKey);
+  const selected = draft.candidates.filter(candidate => draft.models.has(candidate.id));
 
   function selectPreset(next: ProviderPreset) {
     if (next === preset) return;
     setShowKey(false);
     setAddressInvalid(false);
-    onChange({ ...draft, ...providerPresets[next], preset: next, key: "" });
+    onChange({ ...draft, ...providerSelection(null), ...providerPresets[next], preset: next, key: "" });
   }
 
   function changeMode(nextCustom: boolean) {
     if (nextCustom === custom) return;
     const next = inactiveDraft ?? {
-      ...draft, preset: null, name: "", protocol: "openai_compatible", base: "", key: "",
+      ...draft, ...providerSelection(null), preset: null, name: "", protocol: "openai_compatible", base: "", key: "",
     };
     setInactiveDraft(draft);
     setShowKey(false);
@@ -63,15 +63,25 @@ export function ProviderEditor({
     onChange(next);
   }
 
-  function submitConnection(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (changed && !URL.canParse(draft.base.trim())) {
+  function validateAddress() {
+    if (!URL.canParse(draft.base.trim())) {
       setAddressInvalid(true);
       setDetailsOpen(true);
-      return;
+      return false;
     }
     setShowKey(false);
-    onFetch();
+    return true;
+  }
+
+  function changeRoute(base: string, protocol: Protocol) {
+    const next = { ...draft, base, protocol };
+    if (base.trim() === draft.base.trim() && protocol === draft.protocol) {
+      onChange(next);
+      return;
+    }
+    // A catalog from the previous address must not become the new provider's default.
+    const restored = service && base.trim() === service.base_url && protocol === service.protocol;
+    onChange({ ...next, ...providerSelection(restored ? service : null) });
   }
 
   const connectionFields = (
@@ -81,17 +91,15 @@ export function ProviderEditor({
           <Input className="bg-background" autoFocus={custom} type="url" required
             value={draft.base} onChange={event => {
               setAddressInvalid(false);
-              onChange({ ...draft, base: event.target.value });
+              changeRoute(event.target.value, draft.protocol);
             }} />
         </FormControl>
       </FormField>
       <div className="grid min-w-0 gap-3 @min-[26rem]/provider-editor:grid-cols-2">
         <FormField label={t("modelServices.protocol")}>
-          <Select value={draft.protocol} disabled={locked} onValueChange={(value: Protocol) => onChange({
-            ...draft,
-            protocol: value,
-            base: draft.base === protocols[draft.protocol][1] ? protocols[value][1] : draft.base,
-          })}>
+          <Select value={draft.protocol} disabled={locked} onValueChange={(value: Protocol) => {
+            changeRoute(draft.base === protocols[draft.protocol][1] ? protocols[value][1] : draft.base, value);
+          }}>
             <FormControl><SelectTrigger className="w-full min-w-0 bg-background"><SelectValue /></SelectTrigger></FormControl>
             <SelectContent position="popper" align="start">
               {Object.entries(protocols).map(([value, [label]]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}
@@ -118,7 +126,10 @@ export function ProviderEditor({
   return (
     <div id={id} data-slot="model-provider-editor"
       className={cn("@container/provider-editor grid min-w-0 gap-4 rounded-xl bg-muted/45 p-3 sm:p-4", service && "mx-2 mb-2")}>
-      <form className="min-w-0" onSubmit={submitConnection}>
+      <form className="min-w-0" onSubmit={event => {
+        event.preventDefault();
+        if (validateAddress()) onSave();
+      }}>
         <fieldset disabled={locked} className="grid min-w-0 gap-4">
           {!service && (
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -134,9 +145,9 @@ export function ProviderEditor({
                   {t("modelServices.customApi")}
                 </Button>
               </div>
-              {onAddProfile && (
+              {onAddImageModel && (
                 <Button type="button" variant="ghost" size="sm" aria-haspopup="dialog"
-                  onClick={event => onAddProfile("image", event.currentTarget)}>
+                  onClick={event => onAddImageModel(event.currentTarget)}>
                   <ImagePlusIcon aria-hidden="true" />{t("modelServices.addImageModel")}
                 </Button>
               )}
@@ -210,37 +221,43 @@ export function ProviderEditor({
               <CollapsibleContent className="min-w-0 pt-3">{connectionFields}</CollapsibleContent>
             </Collapsible>
           )}
-          {error && <p role="alert" className="text-sm wrap-anywhere text-destructive">{error}</p>}
-          {status && !changed && <p role="status" className="text-sm text-muted-foreground">{status}</p>}
-          <div className="flex flex-wrap items-center justify-end gap-2">
-            {(canChooseModels || canAddManualModel) && (
-              <div className="mr-auto flex flex-wrap items-center gap-2">
-                {canChooseModels && (
-                  <Button ref={pickerTrigger} type="button" variant="outline" aria-haspopup="dialog"
-                    disabled={changed} onClick={onChooseModels}>
-                    {t("modelServices.chooseModels")}
-                  </Button>
-                )}
-                {canAddManualModel && (
-                  <Button type="button" variant="ghost" size="sm" aria-haspopup="dialog"
-                    onClick={event => onAddProfile?.("manual", event.currentTarget)}>
-                    {t("modelServices.addManualModel")}
-                  </Button>
-                )}
-              </div>
-            )}
-            <div className="ml-auto flex flex-wrap justify-end gap-2">
-              {!service && <Button type="button" variant="outline" onClick={onClose}>{t("common.cancel")}</Button>}
-              <AsyncButton
-                type="submit"
-                variant={changed ? "default" : "outline"}
-                disabled={!writable || (!keyReferenceReady && Boolean(draft.key || draft.clearKey))}
-                isLoading={pending === "create" || pending === "update" || pending === "discover"}
-                loadingLabel={t("modelServices.fetching")}
-              >
-                {t(changed ? "modelServices.saveDiscover" : "modelServices.discover")}
+          <div className="min-w-0 space-y-2 border-t pt-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-sm font-medium">{t("modelServices.catalog")}</span>
+              <AsyncButton type="button" variant="outline" size="sm" disabled={!writable || credentialLocked}
+                isLoading={pending === "preview"} loadingLabel={t("modelServices.fetching")}
+                onClick={event => { if (validateAddress()) onFetch(event.currentTarget); }}>
+                {t("modelServices.discover")}
               </AsyncButton>
             </div>
+            {selected.length > 0 && (
+              <ul role="list" className="max-h-28 overflow-y-auto divide-y rounded-lg border bg-background">
+                {selected.map(model => (
+                  <li key={model.id} className="px-3 py-1.5 text-sm wrap-anywhere">{model.name || model.id}</li>
+                ))}
+              </ul>
+            )}
+            <div className="flex flex-wrap items-center gap-2">
+              {draft.candidates.length > 0 && (
+                <Button type="button" variant="ghost" size="sm" aria-haspopup="dialog"
+                  onClick={event => onChooseModels(event.currentTarget, false)}>
+                  {t("modelServices.chooseModels")}
+                </Button>
+              )}
+              <Button type="button" variant="ghost" size="sm" aria-haspopup="dialog"
+                onClick={event => onChooseModels(event.currentTarget, true)}>
+                <PlusIcon aria-hidden="true" />
+                {t("modelServices.addManualModel")}
+              </Button>
+            </div>
+          </div>
+          {error && <p role="alert" className="text-sm wrap-anywhere text-destructive">{error}</p>}
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button type="button" variant="outline" onClick={onClose}>{t("common.cancel")}</Button>
+            <AsyncButton type="submit" disabled={!writable || !changed || credentialLocked || (!service && selected.length === 0)}
+              isLoading={pending === "create" || pending === "update"} loadingLabel={t("modelServices.working")}>
+              {t("modelServices.saveProvider")}
+            </AsyncButton>
           </div>
         </fieldset>
       </form>

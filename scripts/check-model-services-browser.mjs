@@ -67,8 +67,8 @@ try {
   let signalGrantWritten
   const grantWritten = new Promise(resolve => { signalGrantWritten = resolve })
   let conflictOnce = true
-  let finishPersonalCreate
-  const personalCreateGate = new Promise(resolve => { finishPersonalCreate = resolve })
+  let finishPersonalPreview
+  const personalPreviewGate = new Promise(resolve => { finishPersonalPreview = resolve })
   const actions = []
   const errors = []
   page.on("pageerror", error => errors.push(error.message))
@@ -104,41 +104,62 @@ try {
         ] } })
       }
       const payload = route.request().postDataJSON()
-      actions.push([scope, payload.action])
-      if (payload.action === "create") {
+      if (path.endsWith("/preview")) {
+        actions.push([scope, "preview"])
         if (payload.api_key === "fixture-wrong") {
           return route.fulfill({ status: 502, json: { error: "model service returned HTTP 401" } })
         }
+        if (payload.protocol === "gemini_api") {
+          assert.equal(payload.api_key, "fixture-preset-key")
+          return route.fulfill({ status: 502, json: { error: "provider does not expose a model directory" } })
+        }
+        assert.equal(payload.base_url, "https://relay.example/v1")
+        assert.equal(payload.protocol, personal ? "openai_compatible" : "anthropic_messages")
+        if (service) {
+          assert.deepEqual(payload.target, { id: service.id, revision: service.revision })
+          assert.equal(payload.api_key, undefined)
+        } else {
+          assert.equal(payload.target, undefined)
+          assert.equal(payload.api_key, "fixture-key")
+        }
+        if (personal) await personalPreviewGate
+        return route.fulfill({ json: { candidates } })
+      }
+      actions.push([scope, payload.action])
+      if (payload.action === "create") {
         if (payload.name === "Google Gemini") {
           assert.equal(scope, "personal")
           assert.equal(payload.api_key, "fixture-preset-key")
           assert.equal(payload.protocol, "gemini_api")
           assert.equal(payload.base_url, "https://generativelanguage.googleapis.com/v1beta")
+          assert.deepEqual(payload.selection.models, [{ id: "fixture-unlisted" }])
         } else {
           assert.equal(payload.api_key, "fixture-key")
           assert.equal(payload.name, "relay.example")
           assert.equal(payload.protocol, scope === "personal" ? "openai_compatible" : "anthropic_messages")
+          assert.deepEqual(payload.selection.models, [candidates[0]])
         }
-        if (personal) await personalCreateGate
+        assert.equal(payload.selection.plan_id, personal ? undefined : "free")
+        assert.equal(service, null, "preview and selection must leave the saved provider untouched")
         scopes[scope] = {
           id: scope + "-provider", name: payload.name, protocol: payload.protocol,
-          base_url: payload.base_url, revision: 1, has_key: true, candidates, models: [],
+          base_url: payload.base_url, revision: 1, has_key: true,
+          candidates: payload.selection.models, models: payload.selection.models.map(model => model.id),
         }
-      } else if (payload.action === "select") {
+        if (!personal) platformAccess = [{ plan_id: "free", model_profile_id: "platform-fixture-chat", visible: true, usable: true }]
+      } else if (payload.action === "update") {
+        assert.equal(scope, "personal")
+        assert.equal(payload.id, service.id)
         assert.equal(payload.revision, service.revision)
-        assert.deepEqual(payload.models, ["fixture-chat"])
-        assert.equal(payload.plan_id, personal ? undefined : "free")
-        if (personal && conflictOnce) {
+        assert.equal(payload.api_key, undefined)
+        assert.equal(payload.name, "Renamed relay")
+        assert.deepEqual(payload.selection.models, [candidates[0]])
+        if (conflictOnce) {
           conflictOnce = false
           scopes[scope] = { ...service, revision: service.revision + 1 }
           return route.fulfill({ status: 409, json: { error: "model service changed" } })
         }
-        scopes[scope] = { ...service, revision: service.revision + 1, models: payload.models }
-        if (!personal) platformAccess = [{ plan_id: "free", model_profile_id: "platform-fixture-chat", visible: true, usable: true }]
-      } else if (payload.action === "discover") {
-        assert.equal(payload.revision, service.revision)
-        assert.equal(payload.api_key, undefined)
-        scopes[scope] = { ...service, revision: service.revision + 1 }
+        scopes[scope] = { ...service, revision: service.revision + 1, name: payload.name }
       } else if (payload.action === "remove") {
         assert.equal(payload.id, service.id)
         assert.equal(payload.revision, service.revision)
@@ -292,7 +313,7 @@ try {
       await section.getByLabel("Dedicated provider API key", { exact: true }).fill("staged-fixture-key")
       await section.getByRole("button", { name: "Cancel key replacement", exact: true }).click()
       assert.equal(await section.getByLabel("Dedicated provider API key", { exact: true }).count(), 0)
-      assert.equal(await section.getByRole("button", { name: "Save and fetch models", exact: true }).count(), 0)
+      assert.equal(await section.getByRole("button", { name: "Save provider", exact: true }).isDisabled(), true)
       await section.getByRole("button", { name: "Collapse Standby provider", exact: true }).click()
       await section.getByRole("button", { name: "View models for older.example", exact: true }).click()
       const paused = section.getByRole("listitem").filter({ hasText: "Paused model" }).filter({ has: page.getByText("Disabled", { exact: true }) })
@@ -312,7 +333,9 @@ try {
     }
     await section.getByLabel("Base URL").fill("https://relay.example/v1")
     const key = section.getByLabel("API key", { exact: true })
-    const fetch = section.getByRole("button", { name: "Save and fetch models", exact: true })
+    const fetch = section.getByRole("button", { name: "Fetch available models", exact: true })
+    const save = section.getByRole("button", { name: "Save provider", exact: true })
+    assert.equal(await save.isDisabled(), true)
     if (scope === "personal") {
       await key.fill("fixture-wrong")
       await fetch.click()
@@ -328,10 +351,10 @@ try {
       assert.equal(await overlay.getByRole("button", { name: "Platform", exact: true }).isDisabled(), true)
       await page.keyboard.press("Escape")
       assert.ok(await overlay.isVisible())
-      finishPersonalCreate()
+      finishPersonalPreview()
     }
     await modelDialog.waitFor()
-    assert.deepEqual(scopes[scope].models, [])
+    assert.equal(scopes[scope], null)
     assert.ok(await modelDialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1 && el.getBoundingClientRect().right <= innerWidth))
     assert.ok(await modelDialog.evaluate(el => {
       const [cancel, confirm] = el.querySelectorAll('[data-slot="app-dialog-footer"] button')
@@ -340,7 +363,6 @@ try {
     if (scope === "personal") {
       const search = modelDialog.getByRole("searchbox", { name: "Search models", exact: true })
       assert.equal(await search.evaluate(el => el === document.activeElement), true)
-      assert.equal(await applySelection.isDisabled(), true)
       await otherModel.check()
       await search.fill("fixture-chat")
       assert.equal(await otherModel.count(), 0)
@@ -353,18 +375,20 @@ try {
       await search.fill("missing model")
       await modelDialog.getByText("No matching models", { exact: true }).waitFor()
       await search.fill("")
-      const revision = scopes.personal.revision
       const refreshModels = modelDialog.getByRole("button", { name: "Refresh model list", exact: true })
+      const refreshed = page.waitForResponse(response => response.url().endsWith("/models/services/preview"))
       await refreshModels.click()
+      await refreshed
       await refreshModels.waitFor()
-      assert.equal(scopes.personal.revision, revision + 1)
+      assert.equal(scopes.personal, null)
       assert.equal(await otherModel.isChecked(), true)
       await page.keyboard.press("Escape")
       await modelDialog.waitFor({ state: "hidden" })
-      const chooseModels = section.getByRole("button", { name: "Choose models", exact: true })
-      await page.waitForFunction(el => el === document.activeElement, await chooseModels.elementHandle())
-      assert.deepEqual(scopes.personal.models, [])
-      await chooseModels.click()
+      await page.waitForFunction(el => el === document.activeElement, await fetch.elementHandle())
+      assert.equal(scopes.personal, null)
+      assert.equal(await key.inputValue(), "fixture-key")
+      assert.equal(await save.isDisabled(), true)
+      await fetch.click()
       assert.equal(await otherModel.isChecked(), false)
     }
     await chatModel.check()
@@ -373,12 +397,10 @@ try {
       await page.getByRole("option", { name: "Free", exact: true }).click()
     }
     await applySelection.click()
-    if (scope === "personal") {
-      await modelDialog.getByRole("alert").filter({ hasText: "Review the latest settings" }).waitFor()
-      assert.equal(await chatModel.isChecked(), false)
-      await chatModel.check()
-      await applySelection.click()
-    }
+    await modelDialog.waitFor({ state: "hidden" })
+    assert.equal(scopes[scope], null)
+    if (scope === "platform") assert.deepEqual(platformAccess, [])
+    await save.click()
     const provider = section.locator('[data-slot="model-provider"]').filter({ hasText: "relay.example" })
     await provider.getByRole("button", { name: "Edit relay.example", exact: true }).waitFor()
     await provider.getByText("1 enabled", { exact: false }).waitFor()
@@ -529,14 +551,25 @@ try {
   assert.equal(page.url(), origin + "/models")
   await personalSection.getByRole("button", { name: "Edit relay.example", exact: true }).click()
   assert.equal(await personalSection.getByLabel("API key", { exact: true }).inputValue(), "")
-  const discoveryResult = page.waitForResponse(response => response.url().endsWith("/models/services/configure"))
-  await personalSection.getByRole("button", { name: "Fetch models", exact: true }).click()
-  await discoveryResult
+  const originalProvider = scopes.personal
+  await personalSection.getByRole("button", { name: "Fetch available models", exact: true }).click()
   await modelDialog.getByRole("checkbox", { name: /^Fixture Chat/ }).waitFor()
   assert.equal(await chatModel.isChecked(), true)
   await modelDialog.getByRole("button", { name: "Cancel", exact: true }).click()
-  await personalSection.getByRole("button", { name: "Collapse relay.example", exact: true }).click()
-  const remove = personalSection.getByRole("button", { name: "Delete relay.example", exact: true })
+  assert.equal(scopes.personal, originalProvider)
+  const personalEditor = personalSection.locator('[data-slot="model-provider-editor"]')
+  await personalEditor.getByRole("button", { name: "Connection settings", exact: true }).click()
+  const personalName = personalEditor.getByLabel("Service name (optional)", { exact: true })
+  await personalName.fill("Renamed relay")
+  await personalEditor.getByRole("button", { name: "Save provider", exact: true }).click()
+  await personalEditor.getByRole("alert").filter({ hasText: "Review the latest settings" }).waitFor()
+  assert.equal(scopes.personal.revision, originalProvider.revision + 1)
+  assert.equal(await personalName.inputValue(), "relay.example")
+  await personalName.fill("Renamed relay")
+  await personalEditor.getByRole("button", { name: "Save provider", exact: true }).click()
+  await personalSection.getByRole("button", { name: "Edit Renamed relay", exact: true }).waitFor()
+  assert.equal(scopes.personal.revision, originalProvider.revision + 2)
+  const remove = personalSection.getByRole("button", { name: "Delete Renamed relay", exact: true })
   const removalDialog = page.getByRole("alertdialog", { name: "Delete model provider?", exact: true })
   await remove.click()
   await removalDialog.getByRole("button", { name: "Cancel", exact: true }).click()
@@ -581,18 +614,30 @@ try {
   assert.equal(await presetEditor.getByLabel("Base URL").inputValue(), "https://custom-draft.example/v1")
   assert.equal(await presetKey.inputValue(), "fixture-custom-draft")
   await presetMode.click()
-  await presetEditor.getByRole("button", { name: "Save and fetch models", exact: true }).click()
-  await chatModel.check()
+  await presetEditor.getByRole("button", { name: "Fetch available models", exact: true }).click()
+  await presetEditor.getByRole("alert").filter({ hasText: "provider does not expose a model directory" }).waitFor()
+  await presetEditor.getByRole("button", { name: "Specify a model ID", exact: true }).click()
+  const modelId = modelDialog.getByLabel("Upstream model ID", { exact: true })
+  await page.waitForFunction(node => node === document.activeElement, await modelId.elementHandle())
+  await modelId.fill("  fixture-unlisted  ")
   await applySelection.click()
+  await modelDialog.waitFor({ state: "hidden" })
+  assert.equal(scopes.personal, null)
+  await presetEditor.getByRole("button", { name: "Save provider", exact: true }).click()
   await personalSection.getByRole("button", { name: "Edit Google Gemini", exact: true }).waitFor()
-  assert.deepEqual(scopes.personal.models, ["fixture-chat"])
+  assert.deepEqual(scopes.personal.models, ["fixture-unlisted"])
   await overlay.getByRole("button", { name: "Close", exact: true }).click()
   await page.waitForFunction(node => node === document.activeElement, await configure.elementHandle())
+  await catalog.getByText("fixture-unlisted · Personal · Google Gemini", { exact: true }).waitFor()
+  await page.goto(origin + "/chat")
+  await picker.click()
+  await page.getByRole("option", { name: /^fixture-unlisted · Personal · Google Gemini/ }).click()
+  await picker.filter({ hasText: "fixture-unlisted · Personal · Google Gemini" }).waitFor()
   assert.deepEqual(actions, [
-    ["personal", "create"], ["personal", "create"], ["personal", "discover"], ["personal", "select"], ["personal", "select"],
-    ["platform", "create"], ["platform", "select"],
-    ["personal", "discover"], ["personal", "remove"],
-    ["personal", "create"], ["personal", "select"],
+    ["personal", "preview"], ["personal", "preview"], ["personal", "preview"], ["personal", "preview"], ["personal", "create"],
+    ["platform", "preview"], ["platform", "create"],
+    ["personal", "preview"], ["personal", "update"], ["personal", "update"], ["personal", "remove"],
+    ["personal", "preview"], ["personal", "create"],
   ])
   assert.deepEqual(accessWrites, [
     { plan_id: "free", model_profile_id: "platform-fixture-chat", visible: true, usable: false },
