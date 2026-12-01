@@ -27,6 +27,8 @@ try {
   let createGate = holdCreate()
   let rejectFirstCursor = true
   let admittedInput = null
+  let releaseFirstSend
+  const firstSendGate = new Promise(resolve => { releaseFirstSend = resolve })
   const workspace = "00000000-0000-0000-0000-000000000001"
   const root = { id: "today", title: "2026-09-15", last_message_at: "2026-09-15T10:00:00Z", current_run_id: "failed-root-run", current_run: {id:"failed-root-run",status:"failed",is_streaming:false,is_live:false} }
   const old = { ...root, id: "old", title: "2026-09-14", current_run_id:null, current_run:null }
@@ -81,13 +83,18 @@ try {
       }
       runs.set(payload.conversation_id,{id:`new-${payload.conversation_id}`,status:"streaming",is_live:true,is_streaming:true,execution_epoch:1,lifecycle_seq:9,version:1})
       if (payload.conversation_id === "created-1") {
-        admittedInput = { conversation_id: payload.conversation_id, input_request_id: payload.input_request_id, message_id: "admitted-draft-input", phase: "queued", kind: "ordinary" }
+        admittedInput = { conversation_id: payload.conversation_id, input_request_id: payload.input_request_id, message_id: "00000000-0000-0000-0000-000000000004", phase: "queued", kind: "ordinary" }
+        await firstSendGate
         return route.fulfill({ contentType: "text/event-stream", body: ": receipt lost\n\n" })
       }
       return route.fulfill({json:{status:"queued",pending_id:sends.length,message_id:`input-${sends.length}`,conversation_id:payload.conversation_id,input_request_id:payload.input_request_id}})
     }
     else if (path.endsWith("/created-1/pending-inputs") && admittedInput) {
-      body = { pending_inputs: [], input_progress: [admittedInput] }
+      const ids = url.searchParams.get("message_ids")?.split(",") ?? []
+      body = {
+        pending_inputs: [{ id: 2, message_id: admittedInput.message_id }],
+        input_progress: ids.includes(admittedInput.message_id) ? [admittedInput] : [],
+      }
     }
     else if (path.endsWith("/subscribe")) {
       const id=url.searchParams.get("conversation_id"),run=runs.get(id)
@@ -148,8 +155,18 @@ try {
   assert.equal(sends.length, 1, "the cursor failure occurred before sending the draft")
   assert.equal(await directoryPicker.isDisabled(), true, "an allocated conversation keeps its directory on retry")
   assert.equal(await composer.inputValue(), "Draft report")
+  const sending = page.waitForRequest(request => request.url().endsWith("/conversations/send"))
+  await composer.press("Enter")
+  await sending
+  await nav.getByRole("treeitem").filter({ hasText: "2026-09-14" }).click()
+  await page.waitForFunction(() => document.querySelector("[data-selection]")?.textContent === "old")
+  await page.getByRole("button", { name: "Return to existing draft", exact: true }).click()
+  await page.waitForFunction(() => document.querySelector("[data-selection]")?.textContent === "new")
+  assert.equal(await directoryPicker.isDisabled(), true, "returning to the same draft keeps the submitted directory")
+  assert.equal(await composer.inputValue(), "Draft report")
   await composer.press("Enter")
   await page.waitForFunction(() => document.querySelector("[data-selection]")?.textContent === "created-1")
+  releaseFirstSend()
   assert.equal(creates.length, 1, "the retry uses the original conversation")
   assert.equal(sends.length, 2, "a lost receipt is reconciled without repeating the send")
   assert.equal(await composer.inputValue(), "", "confirmed admission clears the submitted draft")

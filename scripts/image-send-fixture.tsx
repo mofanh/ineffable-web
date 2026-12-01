@@ -25,6 +25,7 @@ function Fixture() {
     <button onClick={() => void session.logout()}>Logout</button>
     <button onClick={() => session.selectConversation("other")}>Select other</button>
     <button onClick={() => session.selectConversation("first")}>Select first</button>
+    {withNavigation && <button onClick={() => session.restoreConversation(null)}>Return to existing draft</button>}
     <button onClick={() => void session.createConversation("helper")}>Create through session</button>
     <button type="button" onClick={() => startSession.current?.()}>{t("chat.header.newChat")}</button>
   </div><RequireAuth><SidebarProvider><TooltipProvider><NewSessionAction.Provider value={startSession}>
