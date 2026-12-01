@@ -199,7 +199,7 @@ assert.match(
 )
 assert.match(
   sidebarSource,
-  /onSelectConversation=\{selectConversationTarget\}/
+  /onSelectConversation=\{\(id\)\s*=>\s*\{\s*selectConversationTarget\(id\)/
 )
 assert.doesNotMatch(
   sidebarSource,
