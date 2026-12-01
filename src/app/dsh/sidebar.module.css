@@ -24,6 +24,10 @@
   padding-bottom: 0;
 }
 
+.directoryGroups :global([data-icon="dsw-icon-folder-open-regular"]) {
+  color: var(--dsw-alias-state-business-primary);
+}
+
 .conversationNavigation :global([data-sidebar-list-area])::-webkit-scrollbar {
   width: var(--dsh-scrollbar-width);
   background: transparent;

@@ -1,11 +1,14 @@
 import assert from "node:assert/strict"
 import { existsSync } from "node:fs"
 import { chromium } from "playwright-core"
-import { createServer } from "vite"
+import { createServer, preview } from "vite"
 import { installShellFixture } from "./shell-performance-fixture.mjs"
 
 const executablePath = [process.env.CHROME_PATH, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/google-chrome", "/usr/bin/chromium"].find(path => path && existsSync(path))
-const server = await createServer({ logLevel: "error", server: { host: "127.0.0.1", port: 0, watch: null, hmr: false } })
+const production = process.argv.includes("--production")
+const server = production
+  ? await preview({ preview: { host: "127.0.0.1", port: 0 } })
+  : await createServer({ logLevel: "error", server: { host: "127.0.0.1", port: 0, watch: null, hmr: false } })
 
 function observeMotion() {
   const motion = window.sidebarMotion = { moves: [], exits: [], searches: [] }
@@ -95,7 +98,7 @@ function typography(locator) {
 
 let browser
 try {
-  await server.listen()
+  if (!production) await server.listen()
   const root = "http://127.0.0.1:" + server.httpServer.address().port
   browser = await chromium.launch({ executablePath, ignoreDefaultArgs: ["--hide-scrollbars"], args: ["--disable-features=OverlayScrollbar"] })
   const page = await browser.newPage({ viewport: { width: 1280, height: 850 } })
@@ -587,9 +590,10 @@ try {
 
   const grouped = await browser.newPage({ viewport: { width: 1280, height: 850 } })
   const directoryFixture = await installShellFixture(grouped, false)
+  await grouped.addInitScript(observeMotion)
   await grouped.addInitScript(() => localStorage.setItem("ineffable.chat.sandbox.new", "recent"))
-  const rootDirectory = { id: "root", environment_id: "machine", path: ".", title: "Home machine" }
-  const projectDirectory = { id: "project", environment_id: "machine", path: "project", title: "Project directory" }
+  const rootDirectory = { id: "root", environment_id: "machine", path: ".", title: "Home machine", created_at: "2026-11-20T00:00:00Z" }
+  const projectDirectory = { id: "project", environment_id: "machine", path: "project", title: "Project directory", created_at: "2026-11-20T00:00:00Z" }
   const directories = [rootDirectory, projectDirectory]
   const directoryConversations = [
     { id: "project-chat", title: "Project conversation", status: "active", working_directory_id: "project" },
@@ -660,12 +664,46 @@ try {
   const [sessionBounds, defaultBounds] = await Promise.all([secondRow.boundingBox(), defaultFolder.boundingBox()])
   assert.equal(defaultBounds.y - sessionBounds.y - sessionBounds.height, 4,
     "the last session in a directory is followed by only the DSH group margin")
+  const projectFolder = groups.locator('[data-row-key="workspace:project"]')
+  const folderColors = row => row.locator('svg[data-icon^="dsw-icon-folder-"]').evaluate(icon => {
+    const reference = document.createElement("span")
+    reference.style.color = "var(--dsw-alias-state-business-primary)"
+    icon.parentElement.append(reference)
+    const colors = { actual: getComputedStyle(icon).color, accent: getComputedStyle(reference).color }
+    reference.remove()
+    return colors
+  })
+  for (const row of [projectFolder, defaultFolder]) {
+    const { actual, accent } = await folderColors(row)
+    assert.equal(actual, accent, "every expanded directory uses the blue accent")
+  }
+  await projectFolder.click()
+  assert.equal(await firstRow.count(), 0, "collapsed session rows leave the interactive list")
+  assert.equal(await projectFolder.getAttribute("aria-expanded"), "false")
+  await grouped.mouse.move(800, 100)
+  const collapsed = await folderColors(projectFolder)
+  assert.notEqual(collapsed.actual, collapsed.accent)
+  await grouped.waitForFunction(() => window.sidebarMotion.moves.includes("workspace:default"))
+  await grouped.waitForFunction(() => window.sidebarMotion.exits.some(exit => exit.inert && exit.title.includes("Project conversation")))
+  await defaultFolder.evaluate(async row => { await Promise.allSettled(row.getAnimations().map(animation => animation.finished)) })
+  await projectFolder.press("ArrowRight")
+  await firstRow.waitFor()
+  await grouped.waitForFunction(() => window.sidebarMotion.moves.filter(key => key === "workspace:default").length >= 2)
+  await defaultFolder.press("ArrowLeft")
+  await grouped.waitForFunction(() => window.sidebarMotion.exits.some(exit => exit.inert && exit.title.includes("Default conversation")))
+  await defaultFolder.press("ArrowRight")
+  await groups.locator('[data-row-key="session:default-chat"]').waitFor()
+
   await groups.getByRole("button", { name: "View options" }).click()
   await grouped.getByRole("menuitem", { name: "By directory tree", exact: true }).click()
+  await grouped.emulateMedia({ reducedMotion: "reduce" })
+  const motionBeforeReduced = await grouped.evaluate(() => window.sidebarMotion)
   await folder("Home machine").press("ArrowLeft")
   assert.equal(await folder("Project directory").count(), 0, "folding a directory hides its descendants")
   await folder("Home machine").press("ArrowRight")
   await groups.getByText("Project conversation", { exact: true }).waitFor()
+  assert.deepEqual(await grouped.evaluate(() => window.sidebarMotion), motionBeforeReduced, "directory folding respects reduced motion")
+  await grouped.emulateMedia({ reducedMotion: "no-preference" })
   const platformModifier = await grouped.evaluate(() => /Mac|iPhone|iPad/.test(navigator.platform) ? "Meta" : "Control")
   await grouped.keyboard.press(platformModifier + "+Alt+K")
   const groupSearch = groups.getByRole("searchbox")
@@ -750,5 +788,5 @@ try {
   assert.deepEqual(fixture.errors, [])
   console.log("Sidebar: hover, keyboard, unread epoch, pin, rename, archive/restore, paged body search, stale query and old-session navigation passed")
   console.log("Sidebar: in-place search, keyboard focus, row motion, reduced motion and long-list scroll handoff passed")
-  console.log("Sidebar: working-directory picker, compact group spacing, directory tree, persisted drag order and automatic older pages passed")
+  console.log("Sidebar: directory icon color, group motion, directory tree, picker, persisted drag order and automatic older pages passed")
 } finally { await browser?.close(); await server.close() }

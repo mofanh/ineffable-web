@@ -1,9 +1,11 @@
 import { useState } from "react"
 import { clsx } from "clsx"
+import { AnimatedRows } from "@deepseek-ai/dsh-client-ui-primitives/src/AnimatedRows.tsx"
 import { HoverCardGroup } from "@deepseek-ai/dsh-client-ui-primitives/src/HoverCardGroup.tsx"
 import { ProjectRowItem } from "@deepseek-ai/dsh-client-ui-workspace/src/client/rows/Rows.tsx"
 import section from "@deepseek-ai/dsh-client-ui-workspace/src/client/rows/WorkspaceBrowser.module.css"
-import { SessionRows } from "./session-rows"
+import { SESSION_PAGE_SIZE, SessionOverflow, sessionPage } from "./session-rows"
+import styles from "./sidebar.module.css"
 
 function parentDirectories(directories) {
   const byPath = new Map(directories.map(directory => [JSON.stringify([directory.environment_id, directory.path]), directory.id]))
@@ -22,8 +24,11 @@ function parentDirectories(directories) {
 export function WorkingDirectoryGroups({ items, directories, selected, selectionVersion, visible, archivedOnly, tree, label, labels, defaultLabel, ready, resetKey,
   preferences, onStart, onMenu, menu, menuButton, renderRow }) {
   const [closed, setClosed] = useState(() => new Set())
+  const [revealed, setRevealed] = useState(() => new Map())
+  const [userChanges, setUserChanges] = useState(0)
   const [previousSelection, setPreviousSelection] = useState({ id: null, group: undefined, version: -1, ancestors: "" })
   const [drag, setDrag] = useState(null)
+  if (!visible) return null
   const parents = tree ? parentDirectories(directories) : new Map()
   const grouped = new Map([[null, []], ...directories.map(directory => [directory.id, []])])
   for (const item of items) (grouped.get(item.workingDirectoryId) ?? grouped.get(null)).push(item)
@@ -37,7 +42,7 @@ export function WorkingDirectoryGroups({ items, directories, selected, selection
   }
   const children = new Map()
   for (const directory of preferences.sort(directories, "directories")) {
-    if (visible && archivedOnly && !occupied.has(directory.id)) continue
+    if (archivedOnly && !occupied.has(directory.id)) continue
     const parent = parents.get(directory.id) ?? null
     const siblings = children.get(parent) ?? []
     siblings.push(directory)
@@ -48,18 +53,31 @@ export function WorkingDirectoryGroups({ items, directories, selected, selection
   const currentAncestors = new Set()
   for (let key = parents.get(currentGroup); key !== undefined; key = parents.get(key)) currentAncestors.add(key)
   const ancestors = [...currentAncestors].join(",")
-  if (visible && (selected !== previousSelection.id || currentGroup !== previousSelection.group ||
-      selectionVersion !== previousSelection.version || ancestors !== previousSelection.ancestors)) {
+  if (selected !== previousSelection.id || currentGroup !== previousSelection.group ||
+      selectionVersion !== previousSelection.version || ancestors !== previousSelection.ancestors) {
     setPreviousSelection({ id: selected, group: currentGroup, version: selectionVersion, ancestors })
     if (closed.has(currentGroup) || [...currentAncestors].some(key => closed.has(key))) {
       setClosed(new Set([...closed].filter(key => key !== currentGroup && !currentAncestors.has(key))))
     }
   }
+  const rowKeys = []
+  // Remember the rendered pages so closing a directory also discards the pages of its descendants.
+  const visibleLimits = new Map()
   function renderGroup(directory, depth = 0) {
     const id = directory?.id ?? null
-    const rows = preferences.sort(grouped.get(id), id ?? "default")
+    const key = id ?? "default"
+    const rows = preferences.sort(grouped.get(id), key)
     const title = directory?.title ?? defaultLabel
     const expanded = !closed.has(id)
+    const page = expanded ? sessionPage(rows, selected, !archivedOnly, revealed.get(id) ?? SESSION_PAGE_SIZE) : null
+    const overflowKey = "overflow:" + key
+    rowKeys.push("workspace:" + key)
+    if (page) {
+      if (page.limit > SESSION_PAGE_SIZE) visibleLimits.set(id, page.limit)
+      for (const item of page.rows) rowKeys.push("session:" + item.id)
+      if (page.overflow) rowKeys.push(overflowKey)
+    }
+    const nested = expanded && id ? children.get(id)?.map(child => renderGroup(child, depth + 1)) : null
     const toggle = () => setClosed(previous => {
       const next = new Set(previous)
       if (next.has(id)) next.delete(id)
@@ -71,7 +89,7 @@ export function WorkingDirectoryGroups({ items, directories, selected, selection
       event.preventDefault()
       onMenu(directory, event.currentTarget, point)
     }
-    const containsCurrent = rows.some(item => item.id === selected)
+    const containsCurrent = currentGroup === id
     const stamp = Date.parse(directory?.created_at ?? "")
     function dropPosition(event) {
       if (!id || !drag || drag.id === id || parents.get(drag.id) !== parents.get(id)) return null
@@ -80,7 +98,7 @@ export function WorkingDirectoryGroups({ items, directories, selected, selection
         ? (event.clientY < heading.top + heading.height / 2 ? "before" : "after")
         : null
     }
-    return <div key={id ?? "default"} className={clsx(section.groupSection, drag?.over === id &&
+    return <div key={key} className={clsx(section.groupSection, drag?.over === id &&
       (drag.half === "before" ? section.workspaceDropBefore : section.workspaceDropAfter))}
       style={{ "--dsh-workspace-indent": `${depth * 16}px` }}
       onDragOver={event => {
@@ -100,7 +118,7 @@ export function WorkingDirectoryGroups({ items, directories, selected, selection
         setDrag(null)
       }}>
       <ProjectRowItem group={{
-        key: id ?? "default", workspaceId: directory?.id, label: title, cwd: directory?.path,
+        key, workspaceId: directory?.id, label: title, cwd: directory?.path,
         createdAt: Number.isFinite(stamp) ? stamp : undefined, expanded, sessionCount: rows.length, containsCurrent,
       }} containsCurrentDescendant={currentAncestors.has(id)}
         useWorkspaceAccess={(_id, action) => !archivedOnly &&
@@ -125,20 +143,28 @@ export function WorkingDirectoryGroups({ items, directories, selected, selection
         useContextMenuTarget={select => select(menu?.directory ? { kind: "workspace", value: { workspaceId: menu.directory.id } } : null)}
         renderFactorySlot={(name, props) => name === "contextMenu.button" && directory && menuButton(directory, props.className, props.label)}
         t={(key, args) => key === "group.ungrouped" ? defaultLabel : labels(key, args)} />
-      {expanded && <>
-        <SessionRows items={rows} selected={selected} labels={labels} label={title}
-          role="group" ready={ready} resetKey={resetKey} collapse={!archivedOnly} filtering={!visible || !rows.length} renderRow={renderRow} />
-        {id && children.get(id)?.map(child => renderGroup(child, depth + 1))}
-      </>}
+      {page?.rows.length > 0 && <div role="group" aria-label={title} className={section.flatList}>
+        {page.rows.map(renderRow)}
+        <SessionOverflow overflow={page.overflow} rowKey={overflowKey} labels={labels} onChange={limit => {
+          setRevealed(current => new Map(current).set(id, limit))
+          setUserChanges(value => value + 1)
+        }} />
+      </div>}
+      {nested}
     </div>
   }
 
-  return <div hidden={!visible}>
-    <HoverCardGroup className={section.treeBody}>
-      <div className={section.list} role="tree" aria-label={label}>
-        {children.get(null)?.map(directory => renderGroup(directory))}
-        {(!visible || grouped.get(null).length > 0) && renderGroup(null)}
-      </div>
-    </HoverCardGroup>
-  </div>
+  const roots = children.get(null)?.map(directory => renderGroup(directory))
+  const defaultGroup = grouped.get(null).length > 0 ? renderGroup(null) : null
+  if (visibleLimits.size !== revealed.size || [...visibleLimits].some(([id, limit]) => revealed.get(id) !== limit)) {
+    setRevealed(visibleLimits)
+  }
+
+  return <HoverCardGroup className={clsx(section.treeBody, styles.directoryGroups)}>
+    <AnimatedRows className={section.list} role="tree" label={label} rowKeys={rowKeys}
+      ready={ready} resetKey={resetKey + ":" + userChanges}>
+      {roots}
+      {defaultGroup}
+    </AnimatedRows>
+  </HoverCardGroup>
 }
