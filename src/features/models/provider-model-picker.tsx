@@ -64,7 +64,7 @@ export function ProviderModelPicker({
     const entered = manualId.trim();
     if (!entered) return selection;
     const id = protocol === "gemini_api" ? entered.replace(/^models\//, "") : entered;
-    if (!id || new TextEncoder().encode(id).length > 256 || /\p{Cc}/u.test(id)
+    if (!id || id.includes("\0")
       || (protocol === "gemini_api" && !/^[A-Za-z0-9_.-]+$/.test(id))) {
       setManualError(t("modelServices.invalidModelId"));
       return;
@@ -168,7 +168,7 @@ export function ProviderModelPicker({
             <FormField label={t("modelServices.upstreamModelId")} error={manualError}>
               <div className="flex items-center gap-2">
                 <FormControl>
-                  <Input ref={manualInput} autoFocus className="min-w-0" maxLength={protocol === "gemini_api" ? 263 : 256}
+                  <Input ref={manualInput} autoFocus className="min-w-0"
                     value={manualId} disabled={locked} spellCheck={false} onChange={event => {
                       setManualId(event.target.value);
                       setManualError("");

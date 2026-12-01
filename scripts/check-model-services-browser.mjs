@@ -80,7 +80,7 @@ try {
     service?.models.map(model => ({
       ...emptyModel,
       id: `${scope}-${model}`,
-      display_name: candidates.find(candidate => candidate.id === model)?.name ?? model,
+      display_name: service.candidates.find(candidate => candidate.id === model)?.name ?? model,
       upstream_model_name: model,
       upstream_base_url: service.base_url,
       endpoint_kind: service.protocol,
@@ -167,7 +167,8 @@ try {
             assert.deepEqual(payload.selection.models, [{ id: "fixture-extra" }, candidates[0]])
           }
           scopes[scope] = {
-            ...service, revision: service.revision + 1, candidates: payload.selection.models,
+            ...service, revision: service.revision + 1,
+            candidates: [...service.candidates, ...payload.selection.models.filter(model => !service.candidates.some(candidate => candidate.id === model.id))],
             models: payload.selection.models.map(model => model.id).sort(),
           }
         }
@@ -615,6 +616,11 @@ try {
   await personalEditor.getByRole("button", { name: "Save provider", exact: true }).click()
   await personalEditor.waitFor({ state: "hidden" })
   assert.deepEqual(scopes.personal.models, [])
+  await personalSection.getByRole("button", { name: "Edit Renamed relay", exact: true }).click()
+  await personalEditor.getByRole("button", { name: "Choose models", exact: true }).click()
+  assert.equal(await chatModel.isChecked(), false, "disabled model profiles remain in the configured catalog")
+  await modelDialog.getByRole("button", { name: "Cancel", exact: true }).click()
+  await personalSection.getByRole("button", { name: "Collapse Renamed relay", exact: true }).click()
   const remove = personalSection.getByRole("button", { name: "Delete Renamed relay", exact: true })
   const removalDialog = page.getByRole("alertdialog", { name: "Delete model provider?", exact: true })
   await remove.click()
