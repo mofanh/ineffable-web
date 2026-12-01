@@ -307,6 +307,13 @@ function findToolInEntries(entries: ChatEntry[], toolId: string, runId: string) 
   return null
 }
 
+type DraftInputSubmission = {
+  key: string
+  id: string
+  state: "submitted" | "admitted" | "rejected"
+  clearSubmitted?: () => void
+}
+
 type GatewayChatSidebarProps = {
   visible?: boolean
   headerTarget?: HTMLElement | null
@@ -404,7 +411,7 @@ export function GatewayChatSidebar({
   const reservedDraft = React.useRef<{
     key: string
     conversation: Promise<{ id: string }>
-    input?: { id: string; confirmed: boolean; clearSubmitted?: () => void }
+    input?: DraftInputSubmission
   } | null>(null)
   const submissionLifecycleRef = React.useRef(0)
   const [forkingReply, setForkingReply] = React.useState<{
@@ -3962,8 +3969,17 @@ export function GatewayChatSidebar({
     }
 
     if (!ownsSession()) { releaseSubmission(); return false }
-    const priorInput = reservation?.input
-    const input = priorInput ?? { id: crypto.randomUUID(), confirmed: false, clearSubmitted }
+    const previousInput = reservation?.input
+    const priorInput = previousInput?.state === "rejected" ? undefined : previousInput
+    const inputKey = reservation
+      ? JSON.stringify([content, images, mode, submissionModelProfileId, sandboxPayload, iterationRequestedForSubmission, submissionRuntimeOverrides, submissionCapabilityExposure])
+      : ""
+    const input: DraftInputSubmission = priorInput ?? {
+      key: inputKey,
+      id: previousInput?.key === inputKey ? previousInput.id : crypto.randomUUID(),
+      state: "submitted",
+      clearSubmitted,
+    }
     const inputRequestId = input.id
     let accepted = false
     const handoffCreatedConversation = (hasStreamReceipt: boolean) => {
@@ -4009,7 +4025,7 @@ export function GatewayChatSidebar({
     const acceptSubmission = (hasStreamReceipt = true) => {
       if (accepted) return
       accepted = true
-      input.confirmed = true
+      input.state = "admitted"
       handoffCreatedConversation(hasStreamReceipt)
       releaseSubmission()
       if (!priorInput && ownsSession() && typeof window !== "undefined") {
@@ -4046,7 +4062,7 @@ export function GatewayChatSidebar({
     }
 
     const reconcileFirstInput = async () => {
-      const waiting = input.confirmed ? null : await getPendingInputs(accessToken, targetConversationId).catch(() => null)
+      const waiting = input.state === "admitted" ? null : await getPendingInputs(accessToken, targetConversationId).catch(() => null)
       if (!isCurrentSubmission()) return false
       // The queue provides the message IDs. Gateway only includes input progress for requested IDs.
       const messageIds = waiting?.pending_inputs?.slice(0, 128).map(item => item.message_id) ?? []
@@ -4056,17 +4072,18 @@ export function GatewayChatSidebar({
         const fact = parseInputProgress(value)
         return fact?.conversation_id === targetConversationId && fact.input_request_id === inputRequestId
       })
-      const history = foundInQueue || input.confirmed ? null
+      const history = foundInQueue || input.state === "admitted" ? null
         : await getConversationMessages(accessToken, targetConversationId, { limit: 20 }).catch(() => null)
       if (!isCurrentSubmission()) return false
       const foundInHistory = history?.messages?.some(message =>
         message.conversation_id === targetConversationId && message.role === "user" &&
         message.metadata_json?.input_request_id === inputRequestId
       )
-      if (input.confirmed || foundInQueue || foundInHistory) {
+      if (input.state === "admitted" || foundInQueue || foundInHistory) {
         acceptSubmission(false)
         return true
       }
+      if (input.state === "rejected") return false
       handoffCreatedConversation(false)
       notify.warning({
         title: i18n.t("chat.gateway.sendReceiptUnknown"),
@@ -4126,7 +4143,10 @@ export function GatewayChatSidebar({
       if (accepted) return true
       const { status } = normalizeAppError(sendError)
       const rejected = status != null && status >= 400 && status < 500 && status !== 408
-      if (rejected && reservation?.input === input) reservation.input = undefined
+      if (rejected && reservation?.input === input) {
+        input.state = "rejected"
+        input.clearSubmitted = undefined
+      }
       if (!isCurrentSubmission()) return false
       if (reservation && !controller.signal.aborted && !rejected) return await reconcileFirstInput()
       reconcileAgentIterationHandoff(targetConversationId, submissionAgentEvolutionWorkspaceId)
