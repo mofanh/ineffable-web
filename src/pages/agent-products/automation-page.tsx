@@ -273,22 +273,24 @@ export function AutomationPage() {
           tone: "green",
         },
       ]}
-      headerActions={
-        <Button
-          variant="outline"
-          disabled={automationResource.isRefreshing}
-          onClick={() => void verifyActions()}
-          aria-label={t("automation.page.refreshLabel")}
-        >
-          <RotateCw
-            className={automationResource.isRefreshing ? "animate-spin" : ""}
-          />
-          <span className="hidden sm:inline">{t("automation.page.refresh")}</span>
-        </Button>
+      actions={
+        <>
+          <Button
+            variant="outline"
+            disabled={automationResource.isRefreshing}
+            onClick={() => void verifyActions()}
+            aria-label={t("automation.page.refreshLabel")}
+          >
+            <RotateCw className={automationResource.isRefreshing ? "animate-spin" : ""} />
+            <span className="hidden sm:inline">{t("automation.page.refresh")}</span>
+          </Button>
+          <Button onClick={() => { setError(null); setEditor({ session: currentSessionId, automation: null }) }}>
+            <Plus className="size-4" />{t("automation.form.createTitle")}
+          </Button>
+        </>
       }
     >
       <ErrorState error={error} title={t("common.operationFailed")} />
-      <div className="flex justify-end"><Button onClick={() => { setError(null); setEditor({ session: currentSessionId, automation: null }) }}><Plus className="size-4" />{t("automation.form.createTitle")}</Button></div>
 
       {lastRunConversationId ? (
         <Notice tone="success" title={t("interaction.receivedTask")}>

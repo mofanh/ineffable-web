@@ -209,6 +209,11 @@ export function ModelCenterPage() {
     <AppMetricPage
       title={t("modelCenter.title")}
       subtitle={t("modelCenter.subtitle")}
+      actions={
+        <Button type="button" variant="outline" onClick={event => openSettings(event.currentTarget, "personal")}>
+          <Settings2Icon />{t("modelServices.configure")}
+        </Button>
+      }
       metrics={[
         {
           label: t("modelCenter.visibleModels"),
@@ -251,11 +256,6 @@ export function ModelCenterPage() {
               <GaugeIcon className="size-3.5" />
               {t("modelCenter.results", { count: filteredProfiles.length })}
             </span>
-          }
-          actions={
-            <Button type="button" variant="outline" onClick={event => openSettings(event.currentTarget, "personal")}>
-              <Settings2Icon />{t("modelServices.configure")}
-            </Button>
           }
         />
 

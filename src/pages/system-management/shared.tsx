@@ -153,7 +153,7 @@ export function SystemPageShell({
             }))
           : metrics
       }
-      headerActions={
+      actions={
         <Button
           type="button"
           variant="outline"

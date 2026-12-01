@@ -11,7 +11,7 @@ import {
 import { requestApiJson } from "@/lib/api/base-client"
 import { normalizeAppError } from "@/lib/app/api-errors"
 import { useApiResource } from "@/lib/app/use-api-resource"
-import { DataState } from "@/components/app"
+import { AppPage, DataState } from "@/components/app"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 
@@ -169,8 +169,7 @@ export function BuiltinPluginsPage() {
   })
   const d = resource.data?.deployment
   return (
-    <main className="mx-auto w-full max-w-4xl p-5 md:p-10">
-      <h1 className="mb-6 text-2xl font-semibold">{t("builtin.title")}</h1>
+    <AppPage title={t("builtin.title")}>
       <DataState state={resource.state} error={resource.error} onRetry={resource.reload}>
         {d && accessToken && resource.data && (
           <>
@@ -277,6 +276,6 @@ export function BuiltinPluginsPage() {
           </>
         )}
       </DataState>
-    </main>
+    </AppPage>
   )
 }

@@ -62,6 +62,14 @@ try {
       assert.ok(widths.document <= width + 1, `${section}: page overflow`)
       assert.ok(await page.locator('[data-slot="card"]').evaluateAll(cards => cards.every(card => card.scrollWidth <= card.clientWidth + 1)), `${section}: card content clipped`)
       assert.ok(widths.table <= widths.container + 1, `${section}: table overflow`)
+      if (!modelSettings) {
+        const inset = await page.locator('[data-slot="app-page"]').evaluate(frame => {
+          const heading = frame.querySelector("h1").getBoundingClientRect()
+          const metrics = frame.querySelector('[data-slot="metric-page"]').getBoundingClientRect()
+          return { page: heading.left - frame.getBoundingClientRect().left, shared: Math.abs(metrics.left - heading.left) }
+        })
+        assert.ok(inset.page >= 15 && inset.shared <= 1, `${section}: title and metrics must share the inset content edge`)
+      }
     }
     if (!measure && section === "usage") {
       const chart = page.locator('[data-slot="chart"]').first()

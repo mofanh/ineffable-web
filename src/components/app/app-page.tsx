@@ -16,8 +16,8 @@ export function AppPage({
   className?: string
 }) {
   return (
-    <main className={cn("flex min-h-full flex-col overflow-y-auto bg-background px-6 py-8", className)}>
-      <div className="mx-auto w-full max-w-5xl space-y-8">
+    <main data-slot="app-page" className={cn("@container/app-page min-h-full min-w-0 bg-background", className)}>
+      <div className="mx-auto w-full max-w-6xl space-y-6 px-4 py-6 @min-[40rem]/app-page:px-8 @min-[40rem]/app-page:py-8">
         <PageHeader title={title} description={description} actions={actions} />
         {children}
       </div>
@@ -35,16 +35,16 @@ export function PageHeader({
   actions?: React.ReactNode
 }) {
   return (
-    <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
-      <div className="min-w-0 space-y-2">
-        <h1 className="text-2xl font-semibold text-foreground">{title}</h1>
+    <div className="flex flex-col gap-4 @min-[40rem]/app-page:flex-row @min-[40rem]/app-page:items-start @min-[40rem]/app-page:justify-between">
+      <div className="min-w-0 space-y-1">
+        <h1 className="text-2xl font-semibold tracking-tight text-foreground">{title}</h1>
         {description ? (
           <p className="max-w-2xl text-sm leading-6 text-muted-foreground">
             {description}
           </p>
         ) : null}
       </div>
-      {actions ? <div className="shrink-0">{actions}</div> : null}
+      {actions ? <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div> : null}
     </div>
   )
 }

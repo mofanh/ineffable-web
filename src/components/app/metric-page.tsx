@@ -1,7 +1,7 @@
 import * as React from "react"
 import { Search } from "lucide-react"
 
-import { useAppHeader } from "@/app/shell/app-header-context"
+import { AppPage } from "@/components/app/app-page"
 import {
   Card,
   CardContent,
@@ -24,39 +24,27 @@ export function AppMetricPage({
   title,
   subtitle,
   metrics,
-  headerActions,
+  actions,
   children,
 }: {
   title: string
   subtitle: string
   metrics: AppMetricCard[]
-  headerActions?: React.ReactNode
+  actions?: React.ReactNode
   children: React.ReactNode
 }) {
-  const { setHeaderContent } = useAppHeader()
-
-  React.useEffect(() => {
-    setHeaderContent(headerActions ? { trailing: headerActions } : null)
-    return () => setHeaderContent(null)
-  }, [headerActions, setHeaderContent])
-
   return (
-    <div data-slot="metric-page" className="@container/metric-page min-w-0 space-y-4">
-      <section className="space-y-1">
-        <h1 className="text-xl font-semibold tracking-tight text-foreground">{title}</h1>
-        <p className="text-muted-foreground max-w-3xl text-sm leading-6">
-          {subtitle}
-        </p>
-      </section>
+    <AppPage title={title} description={subtitle} actions={actions}>
+      <div data-slot="metric-page" className="@container/metric-page min-w-0 space-y-4">
+        <section data-slot="metric-page-metrics" className={cn("grid grid-cols-1 gap-2", metrics.length === 2 ? "@min-[40rem]/metric-page:grid-cols-2" : metrics.length === 1 ? "grid-cols-1" : "@min-[40rem]/metric-page:grid-cols-3")}>
+          {metrics.map((metric) => (
+            <MetricPanel key={metric.label} metric={metric} />
+          ))}
+        </section>
 
-      <section data-slot="metric-page-metrics" className={cn("grid grid-cols-1 gap-2", metrics.length === 2 ? "@min-[40rem]/metric-page:grid-cols-2" : metrics.length === 1 ? "grid-cols-1" : "@min-[40rem]/metric-page:grid-cols-3")}>
-        {metrics.map((metric) => (
-          <MetricPanel key={metric.label} metric={metric} />
-        ))}
-      </section>
-
-      {children}
-    </div>
+        {children}
+      </div>
+    </AppPage>
   )
 }
 
