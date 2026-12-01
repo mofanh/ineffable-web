@@ -1,6 +1,6 @@
 import * as React from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronDownIcon, PlusIcon, ServerIcon, Trash2Icon } from "lucide-react";
+import { ChevronDownIcon, PlusIcon, Trash2Icon } from "lucide-react";
 
 import { DataState, ErrorState } from "@/components/app";
 import { Button } from "@/components/ui/button";
@@ -18,9 +18,15 @@ import { ModelProfileEditor, type ModelProfileRoute } from "./model-profile-edit
 import { connectionChanged, draftFor, type ProviderDraft } from "./model-provider-draft";
 import { ProviderEditor } from "./model-provider-editor";
 import { PlatformModelAccessDialog } from "./platform-model-access-dialog";
+import { ProviderModelPicker } from "./provider-model-picker";
 import { ModelKeyReference, ReferencedModelKeyDialog, type ModelKeyTarget } from "./referenced-model-key";
 
 type Action = ConfigureService["action"];
+type Feedback = {
+  area: "list" | "connection" | "picker";
+  tone: "error" | "status";
+  message: string;
+};
 
 type ProfileEditorTarget = {
   profile: AdminModelProfile | null;
@@ -56,9 +62,9 @@ function Manager({ scope, token, sessionId, requestedModelId, onBusyChange }: {
 }) {
   const { t } = useTranslation();
   const [draft, setDraft] = React.useState<ProviderDraft | null>(null);
+  const [choosing, setChoosing] = React.useState(false);
   const [pending, setPending] = React.useState<Action | null>(null);
-  const [error, setError] = React.useState("");
-  const [status, setStatus] = React.useState("");
+  const [feedback, setFeedback] = React.useState<Feedback | null>(null);
   const [expandedServiceId, setExpandedServiceId] = React.useState<string | null>(null);
   const [permissions, setPermissions] = React.useState<{ profile: AdminModelProfile; trigger: HTMLButtonElement } | null>(null);
   const [profileEditor, setProfileEditor] = React.useState<ProfileEditorTarget | null>(null);
@@ -69,8 +75,7 @@ function Manager({ scope, token, sessionId, requestedModelId, onBusyChange }: {
   const editorTrigger = React.useRef<HTMLButtonElement | null>(null);
   const removeTrigger = React.useRef<HTMLButtonElement | null>(null);
   const addButton = React.useRef<HTMLButtonElement>(null);
-  const modelHeading = React.useRef<HTMLHeadingElement>(null);
-  const focusDiscoveredModels = React.useRef(false);
+  const pickerTrigger = React.useRef<HTMLButtonElement>(null);
   const editorId = React.useId();
   const load = React.useCallback(
     () => listModelServices(scope, token, sessionId ?? undefined),
@@ -95,7 +100,7 @@ function Manager({ scope, token, sessionId, requestedModelId, onBusyChange }: {
   const openModelLink = React.useEffectEvent((id: string) => {
     const profile = platformModels.data?.profiles.find(item => item.id === id && !item.archived_at);
     if (!profile) {
-      setError(t("modelServices.modelUnavailable"));
+      setFeedback({ area: "list", tone: "error", message: t("modelServices.modelUnavailable") });
       return;
     }
     if (profile.service) setExpandedServiceId(profile.service.id);
@@ -174,10 +179,6 @@ function Manager({ scope, token, sessionId, requestedModelId, onBusyChange }: {
 
   React.useLayoutEffect(() => {
     if (working) return;
-    if (focusDiscoveredModels.current) {
-      focusDiscoveredModels.current = false;
-      modelHeading.current?.focus();
-    }
     if (!draft && editorTrigger.current) {
       const trigger = editorTrigger.current;
       editorTrigger.current = null;
@@ -193,13 +194,20 @@ function Manager({ scope, token, sessionId, requestedModelId, onBusyChange }: {
   function openEditor(service: ModelService | null, trigger: HTMLButtonElement) {
     editorTrigger.current = trigger;
     setDraft(draftFor(service));
-    setError("");
-    setStatus("");
+    setFeedback(null);
   }
 
   function closeEditor() {
     setDraft(null);
-    setError("");
+    setChoosing(false);
+    setFeedback(null);
+  }
+
+  function closePicker() {
+    if (inFlight.current) return;
+    setChoosing(false);
+    if (draft?.service) setDraft({ ...draft, models: new Set(draft.service.models), planId: null });
+    if (feedback?.area === "picker") setFeedback(null);
   }
 
   function addProfile(kind: "manual" | "image", trigger: HTMLButtonElement) {
@@ -214,11 +222,11 @@ function Manager({ scope, token, sessionId, requestedModelId, onBusyChange }: {
     if (inFlight.current || !writable) return;
     const ownsSession = captureAuthSession(token, sessionId ?? undefined);
     if (!ownsSession()) return;
+    const area = action.action === "remove" ? "list" : choosing ? "picker" : "connection";
     inFlight.current = true;
     onBusyChange(true);
     setPending(action.action);
-    setError("");
-    setStatus("");
+    setFeedback(null);
     try {
       const { id, service } = await configureModelService(scope, token, action, sessionId ?? undefined);
       if (!ownsSession()) return;
@@ -252,14 +260,14 @@ function Manager({ scope, token, sessionId, requestedModelId, onBusyChange }: {
         if (draft?.service?.id === target) closeEditor();
         if (expandedServiceId === target) setExpandedServiceId(null);
         const removed = services.find(item => item.id === target);
-        if (removed) setStatus(t("modelServices.removed", { name: removed.name }));
+        if (removed) setFeedback({ area: "list", tone: "status", message: t("modelServices.removed", { name: removed.name }) });
         return;
       }
       if (!service) return;
       if (action.action === "select") {
         closeEditor();
         setExpandedServiceId(service.id);
-        setStatus(t("modelServices.applied", { name: service.name }));
+        setFeedback({ area: "list", tone: "status", message: t("modelServices.applied", { name: service.name }) });
       } else {
         const next = draftFor(service);
         if (draft?.service?.id === service.id && draft.service.base_url === service.base_url &&
@@ -268,22 +276,32 @@ function Manager({ scope, token, sessionId, requestedModelId, onBusyChange }: {
           next.models = new Set([...draft.models].filter(model => available.has(model)));
           next.planId = draft.planId;
         }
-        focusDiscoveredModels.current = true;
         setDraft(next);
-        if (action.action === "create" || action.action === "update") {
-          setStatus(t("modelServices.connectionSaved"));
+        const hasModels = service.models.length > 0 || service.candidates.length > 0;
+        setChoosing(choosing || hasModels);
+        if (!hasModels && !choosing) {
+          setFeedback({ area: "connection", tone: "status", message: t("modelServices.empty") });
+        } else if (action.action === "create" || action.action === "update") {
+          setFeedback({ area: "connection", tone: "status", message: t("modelServices.connectionSaved") });
         }
       }
     } catch (cause) {
       if (!mounted.current || !ownsSession()) return;
       const failure = normalizeAppError(cause, { fallbackMessage: t("modelServices.failed") });
-      setError(failure.message);
+      setFeedback({ area, tone: "error", message: failure.message });
       if (failure.status === 409 || failure.status === 404) {
         const current = await resource.reload();
         if (!mounted.current || !ownsSession() || !current || !("id" in action)) return;
         const updated = current.services.find(service => service.id === action.id);
-        if (draft?.service?.id === action.id) setDraft(updated ? draftFor(updated) : null);
-        setError(t(updated ? "modelServices.changed" : "modelServices.removedElsewhere"));
+        if (draft?.service?.id === action.id) {
+          if (updated) setDraft(draftFor(updated));
+          else closeEditor();
+        }
+        setFeedback({
+          area: updated ? area : "list",
+          tone: "error",
+          message: t(updated ? "modelServices.changed" : "modelServices.removedElsewhere"),
+        });
       }
     } finally {
       inFlight.current = false;
@@ -342,11 +360,7 @@ function Manager({ scope, token, sessionId, requestedModelId, onBusyChange }: {
       draft={draft}
       pending={pending}
       writable={writable}
-      modelHeading={modelHeading}
-      scope={scope}
-      plans={plans.data?.plans ?? []}
-      planError={plans.error?.message}
-      reloadPlans={plans.reload}
+      pickerTrigger={pickerTrigger}
       keyReferenceReady={keyReferenceReady}
       hasReferencedKey={Boolean(referencedKey)}
       keyReference={scope === "platform" && draftServiceId && (
@@ -356,13 +370,12 @@ function Manager({ scope, token, sessionId, requestedModelId, onBusyChange }: {
             onEdit={trigger => setKeyEditor({ secretRef: referencedKey, owner: { kind: "service", id: draftServiceId }, trigger })} />}
         </DataState>
       )}
+      error={feedback?.area === "connection" && feedback.tone === "error" ? feedback.message : undefined}
+      status={feedback?.area === "connection" && feedback.tone === "status" ? feedback.message : undefined}
       onChange={setDraft}
       onAddProfile={scope === "platform" ? addProfile : undefined}
       onFetch={fetchModels}
-      onApply={service => void run({
-        action: "select", id: service.id, revision: service.revision,
-        models: [...draft.models], plan_id: draft.planId ?? undefined,
-      })}
+      onChooseModels={() => setChoosing(true)}
       onClose={closeEditor}
     />
   );
@@ -373,8 +386,9 @@ function Manager({ scope, token, sessionId, requestedModelId, onBusyChange }: {
         <ErrorState error={resource.error} onRetry={resource.reload} className="wrap-anywhere" />
       )}
       {platformModels.error && <ErrorState error={platformModels.error} onRetry={platformModels.reload} className="wrap-anywhere" />}
-      {error && <ErrorState error={error} className="wrap-anywhere" />}
-      {status && <p role="status" className="text-sm text-muted-foreground">{status}</p>}
+      {feedback?.area === "list" && (feedback.tone === "error"
+        ? <ErrorState error={feedback.message} className="wrap-anywhere" />
+        : <p role="status" className="text-sm text-muted-foreground">{feedback.message}</p>)}
       {(services.length > 0 || resource.state !== "success") && <DataState state={resource.state} error={resource.error} onRetry={resource.reload}>
         {services.length > 0 && (
           <ul className="space-y-2.5" role="list">
@@ -397,9 +411,6 @@ function Manager({ scope, token, sessionId, requestedModelId, onBusyChange }: {
                       className="flex min-w-0 flex-1 items-center gap-2.5 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default"
                       onClick={() => setExpandedServiceId(showModels ? null : service.id)}
                     >
-                      <span className="hidden size-8 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground sm:grid">
-                        <ServerIcon aria-hidden="true" className="size-4" />
-                      </span>
                       <span className="min-w-0 flex-1">
                         <span className="flex min-w-0 items-center gap-2">
                           <span className="truncate text-sm font-semibold" title={service.name}>{service.name}</span>
@@ -431,14 +442,14 @@ function Manager({ scope, token, sessionId, requestedModelId, onBusyChange }: {
                       <Button
                         type="button"
                         variant="ghost"
-                        size="icon"
-                        className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                        className="size-8 px-0 text-destructive hover:bg-destructive/10 hover:text-destructive sm:w-auto sm:px-2.5"
                         aria-label={t("modelServices.removeProvider", { name: service.name })}
                         title={t("modelServices.removeProvider", { name: service.name })}
                         disabled={working || !writable}
                         onClick={event => void removeService(service, event.currentTarget)}
                       >
-                        <Trash2Icon aria-hidden="true" />
+                        <Trash2Icon aria-hidden="true" className="sm:hidden" />
+                        <span className="hidden sm:inline">{t("modelServices.remove")}</span>
                       </Button>
                     </div>
                   </div>
@@ -523,6 +534,38 @@ function Manager({ scope, token, sessionId, requestedModelId, onBusyChange }: {
           onClick={event => openEditor(null, event.currentTarget)}>
           <PlusIcon aria-hidden="true" />{t("modelServices.add")}
         </Button>
+      )}
+      {choosing && draft?.service && (
+        <ProviderModelPicker
+          service={draft.service}
+          models={draft.models}
+          planId={draft.planId}
+          plans={scope === "platform" ? activePlans : undefined}
+          planError={plans.error?.message}
+          reloadPlans={plans.reload}
+          pending={pending}
+          writable={writable}
+          error={feedback?.area === "picker" ? feedback.message : undefined}
+          onModelsChange={models => setDraft({ ...draft, models })}
+          onPlanChange={planId => setDraft({ ...draft, planId })}
+          onRefresh={fetchModels}
+          onApply={() => {
+            const { service, models, planId } = draft;
+            if (!service) return;
+            void run({
+              action: "select", id: service.id, revision: service.revision,
+              models: [...models], plan_id: models.size > 0 ? planId ?? undefined : undefined,
+            });
+          }}
+          onClose={closePicker}
+          onCloseAutoFocus={event => {
+            const target = pickerTrigger.current ?? editorTrigger.current;
+            if (target?.isConnected && !target.disabled) {
+              event.preventDefault();
+              target.focus({ preventScroll: true });
+            }
+          }}
+        />
       )}
       {profileEditor && <ModelProfileEditor key={profileEditor.profile?.id ?? "create"} {...profileEditor} token={token} sessionId={sessionId}
         onBusyChange={onBusyChange} onClose={() => setProfileEditor(null)} />}

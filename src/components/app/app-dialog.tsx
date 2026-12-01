@@ -6,7 +6,7 @@ import { useTranslation } from "react-i18next"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 
-export type AppDialogMaxWidth = "lg" | "xl" | "2xl" | "3xl" | "6xl"
+export type AppDialogMaxWidth = "sm" | "lg" | "xl" | "2xl" | "3xl" | "6xl"
 
 export function AppDialog({
   open,
@@ -39,6 +39,7 @@ export function AppDialog({
             footer
               ? "grid-rows-[auto_minmax(0,1fr)_auto]"
               : "grid-rows-[auto_minmax(0,1fr)]",
+            maxWidth === "sm" && "max-w-sm",
             maxWidth === "lg" && "max-w-lg",
             maxWidth === "xl" && "max-w-xl",
             maxWidth === "2xl" && "max-w-2xl",

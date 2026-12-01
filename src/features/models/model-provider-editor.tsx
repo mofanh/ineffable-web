@@ -1,85 +1,93 @@
 import * as React from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronDownIcon, ImagePlusIcon } from "lucide-react";
+import { ChevronDownIcon, EyeIcon, EyeOffIcon, ImagePlusIcon } from "lucide-react";
 
-import { AsyncButton, ErrorState, FormField, ToggleField } from "@/components/app";
+import { AsyncButton, FormField, ToggleField } from "@/components/app";
 import { FormControl } from "@/components/app/form";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import type { AdminPlan } from "@/lib/api/api-client";
 import { cn } from "@/lib/utils";
-import { protocols, type ConfigureService, type ModelService, type Protocol, type ServiceScope } from "./api/model-services";
+import { protocols, type ConfigureService, type Protocol } from "./api/model-services";
 import { connectionChanged, providerPresets, type ProviderDraft, type ProviderPreset } from "./model-provider-draft";
 
-export function ProviderEditor({ id, draft, pending, writable, modelHeading, scope, plans, planError, reloadPlans, keyReferenceReady, hasReferencedKey, keyReference, onChange, onAddProfile, onFetch, onApply, onClose }: {
+export function ProviderEditor({
+  id, draft, pending, writable, pickerTrigger, keyReferenceReady, hasReferencedKey, keyReference,
+  error, status, onChange, onAddProfile, onFetch, onChooseModels, onClose,
+}: {
   id: string;
   draft: ProviderDraft;
   pending: ConfigureService["action"] | null;
   writable: boolean;
-  modelHeading: React.Ref<HTMLHeadingElement>;
-  scope: ServiceScope;
-  plans: readonly AdminPlan[];
-  planError?: string;
-  reloadPlans: () => void;
+  pickerTrigger: React.Ref<HTMLButtonElement>;
   keyReferenceReady: boolean;
   hasReferencedKey: boolean;
   keyReference?: React.ReactNode;
+  error?: string;
+  status?: string;
   onChange: (draft: ProviderDraft) => void;
   onAddProfile?: (kind: "manual" | "image", trigger: HTMLButtonElement) => void;
   onFetch: () => void;
-  onApply: (service: ModelService) => void;
+  onChooseModels: () => void;
   onClose: () => void;
 }) {
   const { t } = useTranslation();
-  const [search, setSearch] = React.useState("");
+  const [inactiveDraft, setInactiveDraft] = React.useState<ProviderDraft | null>(null);
   const [replacingKey, setReplacingKey] = React.useState(false);
   const [detailsOpen, setDetailsOpen] = React.useState(false);
+  const [showKey, setShowKey] = React.useState(false);
+  const [addressInvalid, setAddressInvalid] = React.useState(false);
   const { service, preset } = draft;
   const custom = !service && !preset;
   const changed = connectionChanged(draft);
   const locked = pending !== null || (!writable && Boolean(service));
-  const planOptions = plans.filter(plan => plan.enabled && !plan.archived_at);
-  const candidates = new Map([
-    ...(service?.models ?? []).map(model => [model, model] as const),
-    ...(service?.candidates ?? []).map(model => [model.id, model.name || model.id] as const),
-  ]);
-  const query = search.trim().toLowerCase();
-  const matches = [...candidates].filter(([id, name]) => (id + " " + name).toLowerCase().includes(query));
-  const selectionChanged = service && (draft.planId || draft.models.size !== service.models.length ||
-    service.models.some(model => !draft.models.has(model)));
+  const canChooseModels = service && (service.models.length > 0 || service.candidates.length > 0);
+  const canAddManualModel = onAddProfile && (custom || service);
 
   function selectPreset(next: ProviderPreset) {
     if (next === preset) return;
+    setShowKey(false);
+    setAddressInvalid(false);
     onChange({ ...draft, ...providerPresets[next], preset: next, key: "" });
   }
 
-  function selectCustom() {
-    if (custom) return;
-    onChange({ ...draft, preset: null, name: "", protocol: "openai_compatible", base: "", key: "" });
+  function changeMode(nextCustom: boolean) {
+    if (nextCustom === custom) return;
+    const next = inactiveDraft ?? {
+      ...draft, preset: null, name: "", protocol: "openai_compatible", base: "", key: "",
+    };
+    setInactiveDraft(draft);
+    setShowKey(false);
+    setAddressInvalid(false);
+    onChange(next);
   }
 
   function submitConnection(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (changed && !URL.canParse(draft.base.trim())) {
+      setAddressInvalid(true);
       setDetailsOpen(true);
       return;
     }
+    setShowKey(false);
     onFetch();
   }
 
   const connectionFields = (
     <div className="grid min-w-0 gap-3">
-      <FormField label={t("modelServices.address")}>
+      <FormField label={t("modelServices.address")} error={addressInvalid ? t("modelServices.invalidAddress") : undefined}>
         <FormControl>
-          <Input className="bg-background" autoFocus={custom} type="url" required readOnly={Boolean(preset)}
-            value={draft.base} onChange={event => onChange({ ...draft, base: event.target.value })} />
+          <Input className="bg-background" autoFocus={custom} type="url" required
+            value={draft.base} onChange={event => {
+              setAddressInvalid(false);
+              onChange({ ...draft, base: event.target.value });
+            }} />
         </FormControl>
       </FormField>
       <div className="grid min-w-0 gap-3 @min-[26rem]/provider-editor:grid-cols-2">
         <FormField label={t("modelServices.protocol")}>
-          <Select value={draft.protocol} disabled={locked || Boolean(preset)} onValueChange={(value: Protocol) => onChange({
+          <Select value={draft.protocol} disabled={locked} onValueChange={(value: Protocol) => onChange({
             ...draft,
             protocol: value,
             base: draft.base === protocols[draft.protocol][1] ? protocols[value][1] : draft.base,
@@ -99,7 +107,10 @@ export function ProviderEditor({ id, draft, pending, writable, modelHeading, sco
       </div>
       {keyReferenceReady && !hasReferencedKey && service?.has_key && (
         <ToggleField label={t("modelServices.clearKey")} checked={draft.clearKey} disabled={locked}
-          onCheckedChange={clearKey => onChange({ ...draft, clearKey, key: "" })} />
+          onCheckedChange={clearKey => {
+            setShowKey(false);
+            onChange({ ...draft, clearKey, key: "" });
+          }} />
       )}
     </div>
   );
@@ -114,11 +125,11 @@ export function ProviderEditor({ id, draft, pending, writable, modelHeading, sco
               <div role="group" aria-label={t("modelServices.setupMode")}
                 className="grid w-fit max-w-full grid-cols-2 gap-1 rounded-xl bg-muted px-1 py-1">
                 <Button type="button" variant="ghost" aria-pressed={!custom}
-                  onClick={custom ? () => selectPreset("openai") : undefined}
+                  onClick={() => changeMode(false)}
                   className="h-auto min-h-8 min-w-0 px-2.5 text-center whitespace-normal aria-pressed:bg-background aria-pressed:shadow-xs">
                   {t("modelServices.providerPresets")}
                 </Button>
-                <Button type="button" variant="ghost" aria-pressed={custom} onClick={selectCustom}
+                <Button type="button" variant="ghost" aria-pressed={custom} onClick={() => changeMode(true)}
                   className="h-auto min-h-8 min-w-0 px-2.5 text-center whitespace-normal aria-pressed:bg-background aria-pressed:shadow-xs">
                   {t("modelServices.customApi")}
                 </Button>
@@ -146,7 +157,10 @@ export function ProviderEditor({ id, draft, pending, writable, modelHeading, sco
           {keyReferenceReady && hasReferencedKey && (
             <div>
               <Button type="button" variant="outline" size="sm" aria-expanded={replacingKey} onClick={() => {
-                if (replacingKey) onChange({ ...draft, key: "", clearKey: false });
+                if (replacingKey) {
+                  setShowKey(false);
+                  onChange({ ...draft, key: "", clearKey: false });
+                }
                 setReplacingKey(!replacingKey);
               }}>
                 {t(replacingKey ? "modelServices.cancelDedicatedKey" : "modelServices.useDedicatedKey")}
@@ -156,19 +170,33 @@ export function ProviderEditor({ id, draft, pending, writable, modelHeading, sco
           {keyReferenceReady && (!hasReferencedKey || replacingKey) && (
             <FormField label={t(hasReferencedKey ? "modelServices.dedicatedKey" : "modelServices.key")}
               description={hasReferencedKey ? t("modelServices.dedicatedKeyHint") : undefined}>
-              <FormControl>
-                <Input
-                  className="bg-background"
-                  autoFocus={Boolean(preset)}
-                  type="password"
-                  autoComplete="new-password"
-                  maxLength={1024}
-                  disabled={draft.clearKey}
-                  placeholder={!hasReferencedKey && service?.has_key ? t("modelServices.keepKey") : undefined}
-                  value={draft.key}
-                  onChange={event => onChange({ ...draft, key: event.target.value })}
-                />
-              </FormControl>
+              <div className="relative">
+                <FormControl>
+                  <Input
+                    className="bg-background pr-9"
+                    autoFocus={Boolean(preset)}
+                    type={showKey ? "text" : "password"}
+                    autoComplete="new-password"
+                    spellCheck={false}
+                    maxLength={1024}
+                    disabled={draft.clearKey}
+                    placeholder={!hasReferencedKey && service?.has_key ? t("modelServices.keepKey") : undefined}
+                    value={draft.key}
+                    onChange={event => {
+                      if (!event.target.value) setShowKey(false);
+                      onChange({ ...draft, key: event.target.value });
+                    }}
+                  />
+                </FormControl>
+                {draft.key && (
+                  <Button type="button" variant="ghost" size="icon-sm"
+                    className="absolute top-1/2 right-0.5 -translate-y-1/2 text-muted-foreground"
+                    aria-label={t(showKey ? "modelServices.hideKey" : "modelServices.showKey")}
+                    onClick={() => setShowKey(!showKey)}>
+                    {showKey ? <EyeOffIcon aria-hidden="true" /> : <EyeIcon aria-hidden="true" />}
+                  </Button>
+                )}
+              </div>
             </FormField>
           )}
           {!custom && (
@@ -182,12 +210,24 @@ export function ProviderEditor({ id, draft, pending, writable, modelHeading, sco
               <CollapsibleContent className="min-w-0 pt-3">{connectionFields}</CollapsibleContent>
             </Collapsible>
           )}
+          {error && <p role="alert" className="text-sm wrap-anywhere text-destructive">{error}</p>}
+          {status && !changed && <p role="status" className="text-sm text-muted-foreground">{status}</p>}
           <div className="flex flex-wrap items-center justify-end gap-2">
-            {onAddProfile && (custom || service) && (
-              <Button type="button" variant="ghost" size="sm" aria-haspopup="dialog" className="mr-auto"
-                onClick={event => onAddProfile("manual", event.currentTarget)}>
-                {t("modelServices.addManualModel")}
-              </Button>
+            {(canChooseModels || canAddManualModel) && (
+              <div className="mr-auto flex flex-wrap items-center gap-2">
+                {canChooseModels && (
+                  <Button ref={pickerTrigger} type="button" variant="outline" aria-haspopup="dialog"
+                    disabled={changed} onClick={onChooseModels}>
+                    {t("modelServices.chooseModels")}
+                  </Button>
+                )}
+                {canAddManualModel && (
+                  <Button type="button" variant="ghost" size="sm" aria-haspopup="dialog"
+                    onClick={event => onAddProfile?.("manual", event.currentTarget)}>
+                    {t("modelServices.addManualModel")}
+                  </Button>
+                )}
+              </div>
             )}
             <div className="ml-auto flex flex-wrap justify-end gap-2">
               {!service && <Button type="button" variant="outline" onClick={onClose}>{t("common.cancel")}</Button>}
@@ -196,7 +236,7 @@ export function ProviderEditor({ id, draft, pending, writable, modelHeading, sco
                 variant={changed ? "default" : "outline"}
                 disabled={!writable || (!keyReferenceReady && Boolean(draft.key || draft.clearKey))}
                 isLoading={pending === "create" || pending === "update" || pending === "discover"}
-                loadingLabel={t("modelServices.working")}
+                loadingLabel={t("modelServices.fetching")}
               >
                 {t(changed ? "modelServices.saveDiscover" : "modelServices.discover")}
               </AsyncButton>
@@ -204,58 +244,6 @@ export function ProviderEditor({ id, draft, pending, writable, modelHeading, sco
           </div>
         </fieldset>
       </form>
-      {service && (
-        <div className="min-w-0 space-y-3 border-t pt-4">
-          <h3 ref={modelHeading} tabIndex={-1} className="text-sm font-semibold">{t("modelServices.catalog")}</h3>
-          {candidates.size > 0 ? (
-            <fieldset disabled={locked || changed} className="grid min-w-0 gap-3">
-              <Input aria-label={t("modelServices.filter")} placeholder={t("modelServices.filter")} value={search} onChange={event => setSearch(event.target.value)} />
-              <div className="max-h-56 overflow-y-auto overscroll-contain rounded-xl border bg-background">
-                {matches.length === 0 && <p className="p-3 text-sm text-muted-foreground">{t("modelServices.noMatches")}</p>}
-                {matches.map(([model, name]) => (
-                  <label key={model} className="flex min-h-10 cursor-pointer items-center gap-3 border-b px-3 py-2 last:border-b-0 hover:bg-muted/50">
-                    <input
-                      type="checkbox"
-                      className="size-4 shrink-0 accent-primary"
-                      checked={draft.models.has(model)}
-                      onChange={event => {
-                        const next = new Set(draft.models);
-                        if (event.target.checked) next.add(model);
-                        else next.delete(model);
-                        onChange({ ...draft, models: next });
-                      }}
-                    />
-                    <span className="min-w-0 text-sm wrap-anywhere">
-                      {name}
-                      {model !== name && <small className="block text-xs text-muted-foreground">{model}</small>}
-                    </span>
-                  </label>
-                ))}
-              </div>
-              {scope === "platform" && (
-                <FormField label={t("modelServices.plan")}>
-                  <Select value={draft.planId === null ? "unchanged" : "plan:" + draft.planId}
-                    disabled={locked || changed}
-                    onValueChange={value => onChange({ ...draft, planId: value === "unchanged" ? null : value.slice("plan:".length) })}>
-                    <FormControl><SelectTrigger className="w-full min-w-0"><SelectValue /></SelectTrigger></FormControl>
-                    <SelectContent position="popper" align="start">
-                      <SelectItem value="unchanged">{t("modelServices.noGrant")}</SelectItem>
-                      {planOptions.map(plan => (
-                        <SelectItem key={plan.id} value={"plan:" + plan.id}>{plan.display_name}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  {planError && <ErrorState error={planError} onRetry={reloadPlans} />}
-                </FormField>
-              )}
-              <AsyncButton type="button" className="justify-self-end" disabled={!selectionChanged} isLoading={pending === "select"}
-                loadingLabel={t("modelServices.working")} onClick={() => onApply(service)}>
-                {t("modelServices.apply", { count: draft.models.size })}
-              </AsyncButton>
-            </fieldset>
-          ) : <p className="text-sm text-muted-foreground">{t("modelServices.empty")}</p>}
-        </div>
-      )}
     </div>
   );
 }
