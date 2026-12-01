@@ -30,12 +30,13 @@ import { SidebarFooter } from "@/components/ui/sidebar"
 import type {
   CapabilityExposurePolicy,
   CapabilityExposureSelection,
-  CapabilityCatalogEntry, CapabilityCatalogSkill,
+  CapabilityCatalogEntry, CapabilityCatalogSkill, ConversationWorkingDirectory,
 } from "@/lib/api/api-client"
 import {
   ArrowUpIcon,
   BotIcon,
   BoxIcon,
+  FolderIcon,
   GripVerticalIcon,
   LoaderCircleIcon,
   RotateCcwIcon,
@@ -65,6 +66,11 @@ export type ModelProfileOption = {
 
 type ChatComposerProps = {
   conversations?: { id: string; title?: string | null }[]
+  draftDirectory?: {
+    value: string
+    options: ConversationWorkingDirectory[]
+    onChange: (value: string) => void
+  }
   getConversationSelectionIdentity?: ReturnType<typeof useConversationSession>["getConversationSelectionIdentity"]
   inputDisabledReason?: string
   renderAttachmentActions?: (insertReference?: () => void) => React.ReactNode
@@ -133,6 +139,7 @@ type ChatComposerProps = {
 
 export function ChatComposer({
   attachedImages = [], renderAttachmentActions, onOpenTrajectory, onCompact, imageAttachments, imageCount = 0, imagesReady = true, onImageFiles,
+  draftDirectory,
   composer,
   isSending,
   canStop = isSending,
@@ -510,6 +517,35 @@ export function ChatComposer({
           </button>)}
         </div>}
 
+        {draftDirectory && (
+          <div className="min-w-0 px-1.5">
+            <ComposerSingleSelect
+              label={t("chat.composer.workingDirectory")}
+              value={draftDirectory.value}
+              placeholder={t("sidebarDirectory.default")}
+              emptyLabel={t("chat.composer.noMatchingWorkingDirectories")}
+              searchPlaceholder={t("chat.composer.searchWorkingDirectories")}
+              options={[
+                { value: "", label: t("sidebarDirectory.default") },
+                ...draftDirectory.options.map(directory => {
+                  const environment = sandboxOptions.find(option => option.environmentId === directory.environment_id)
+                  const path = directory.path === "." ? t("sidebarDirectory.root") : directory.path
+                  const details = environment ? `${environment.label} · ${path}` : path
+                  return {
+                    value: directory.id,
+                    label: directory.title,
+                    searchText: details,
+                    supportingContent: <span className="truncate" title={details}>{details}</span>,
+                  }
+                }),
+              ]}
+              icon={<FolderIcon className="size-3.5 shrink-0" />}
+              disabled={isSubmittingInput}
+              className="w-fit max-w-full gap-1.5 px-2.5 text-[13px]"
+              onValueChange={draftDirectory.onChange}
+            />
+          </div>
+        )}
         <InputGroup className="chat-composer-card h-auto">
           {imageCount > 0 ? <InputGroupAddon align="block-start" className="min-w-0 px-3 pt-3 pb-0">{imageAttachments}</InputGroupAddon> : null}
           {visibleFileReferences.length > 0 && <InputGroupAddon align="block-start" className="min-w-0 px-3 pt-3 pb-0"><WorkspaceFileTags references={visibleFileReferences} onRemove={editable ? uri => onComposerChange(joinFileReferences(draft.text, draft.references.filter(ref => referenceUri(ref) !== uri))) : undefined} /></InputGroupAddon>}

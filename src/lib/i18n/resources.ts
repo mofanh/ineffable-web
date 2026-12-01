@@ -993,6 +993,9 @@ export const resources = {
           contextHint: "来自最近一次成功模型请求的实测输入。",
         },
         composer: {
+          workingDirectory: "工作目录",
+          searchWorkingDirectories: "搜索工作目录",
+          noMatchingWorkingDirectories: "没有匹配的工作目录",
           runSettings: "运行设置",
           queue: "待执行 ({{count}})",
           heldInputs: "待处理 ({{count}})",
@@ -3197,6 +3200,9 @@ export const resources = {
           contextHint: "Measured input from the latest successful model request.",
         },
         composer: {
+          workingDirectory: "Working directory",
+          searchWorkingDirectories: "Search working directories",
+          noMatchingWorkingDirectories: "No matching working directories",
           runSettings: "Run settings",
           queue: "Waiting ({{count}})",
           heldInputs: "Needs attention ({{count}})",

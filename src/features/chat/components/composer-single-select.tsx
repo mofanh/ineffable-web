@@ -33,6 +33,7 @@ type ComposerSingleSelectProps = {
   searchPlaceholder?: string
   loading?: boolean
   loadingLabel?: string
+  disabled?: boolean
   error?: string | null
   onRetry?: () => void
   retryLabel?: string
@@ -51,6 +52,7 @@ export function ComposerSingleSelect({
   searchPlaceholder,
   loading = false,
   loadingLabel,
+  disabled,
   error,
   onRetry,
   retryLabel,
@@ -132,6 +134,7 @@ export function ComposerSingleSelect({
           aria-label={`${label}: ${selectedOption?.label ?? placeholder}`}
           title={selectedOption?.label ?? placeholder}
           aria-busy={loading}
+          disabled={disabled}
         >
           {icon}
           <span className="sr-only">{label}: </span>
@@ -218,6 +221,7 @@ export function ComposerSingleSelect({
               type="button"
               role="option"
               aria-selected={option.value === value}
+              disabled={disabled}
               tabIndex={option.value === rovingOptionValue ? 0 : -1}
               className="focus:bg-accent focus:text-accent-foreground relative flex w-full cursor-default items-start min-h-9 gap-1.5 rounded-lg px-2.5 py-1.5 pr-7 text-left outline-none select-none"
               onKeyDown={(event) => handleOptionKeyDown(event, index)}

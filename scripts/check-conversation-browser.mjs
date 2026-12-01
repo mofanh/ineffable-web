@@ -20,11 +20,18 @@ try {
     localStorage.setItem("ineffable.chat.new_conversation_draft", "true")
   })
   let retiredCalls = 0
-  let createCalls = 0
+  const creates = []
+  let releaseCreate
+  const createGate = new Promise(resolve => { releaseCreate = resolve })
   const workspace = "00000000-0000-0000-0000-000000000001"
   const root = { id: "today", title: "2026-09-15", last_message_at: "2026-09-15T10:00:00Z", current_run_id: "failed-root-run", current_run: {id:"failed-root-run",status:"failed",is_streaming:false,is_live:false} }
   const old = { ...root, id: "old", title: "2026-09-14", current_run_id:null, current_run:null }
   const task = { id: "task", title: "Independent task", current_run: null }
+  const directory = { id: "weekly", environment_id: "machine-one", path: "projects/weekly", title: "Weekly reports", created_at: "2026-09-14T10:00:00Z" }
+  const machines = [
+    [directory.environment_id, "Machine One"],
+    ["machine-two", "Machine Two"],
+  ]
   const sends = []
   const runs = new Map()
   const project = conversation => runs.has(conversation.id) ? {...conversation,current_run_id:runs.get(conversation.id).id,current_run:runs.get(conversation.id)} : conversation
@@ -34,13 +41,25 @@ try {
     let body = { items: [], profiles: [], environments: [], pending_inputs: [], events: [], next_seq: 0 }
     if (path.endsWith("auth/me")) body = { user: { id: "owner", status: "active", role: "user" }, workspaces: [{ id: workspace, name: "Workspace", workspace_type: "personal" }], current_workspace_id: workspace }
     else if (path.endsWith("conversations/preferences")) body = { timezone: "Asia/Shanghai", version: 0, defaults_json: {} }
-    else if (path.endsWith("conversations/list")) body = { conversations: [root, old, task].map(project) }
+    else if (path.endsWith("conversations/list")) body = {
+      conversations: [root, old, task].map(project),
+      working_directories: [directory],
+    }
     else if (path.endsWith("conversations/today")) { retiredCalls++; body = root }
-    else if (path.endsWith("conversations/create")) { createCalls++; body = { id: "task", title: "Task", current_run: null } }
+    else if (path.endsWith("conversations/create")) {
+      const payload = route.request().postDataJSON()
+      creates.push(payload)
+      await createGate
+      body = { id: task.id, title: payload.title, working_directory_id: payload.working_directory_id, current_run: null }
+    }
     else if (path.endsWith("conversations/get")) body = project(url.searchParams.get("conversation_id") === "old" ? old : url.searchParams.get("conversation_id") === "task" ? task : root)
     else if (path.endsWith("/messages")) body = { messages: [{ id: "history", conversation_id: url.searchParams.get("conversation_id"), message_seq: 1, role: "user", message_type: "input", content: "EXISTING_DAILY_HISTORY", metadata_json: { input_progress: { message_id: "history", conversation_id: url.searchParams.get("conversation_id"), phase: "accepted", kind: "pre_input", task_source: { conversation_id: "old", run_id: "source-run" } } }, created_at: "2026-09-15T10:00:00Z" }, { id: "result", conversation_id: url.searchParams.get("conversation_id"), message_seq: 2, role: "system", message_type: "system", content: "Task run status data", metadata_json: { task_result: { conversation_id: "task", run_id: "task-run", outcome: "completed", title: "Task result card" } }, created_at: "2026-09-15T10:00:01Z" }], next_seq: 0, page: { has_older: false, before: null } }
 
     else if (path.endsWith("models/profiles")) body = { profiles: [{ id: "model", display_name: "Model", supports_tool_calls: true, enabled: true }] }
+    else if (path.endsWith("sandbox/environments")) body = {
+      providers: machines.map(([id, name]) => ({ provider_id: id, display_name: name, status: "online" })),
+      environments: machines.map(([id]) => ({ environment_id: id, provider_id: id, status: "ready" })),
+    }
     else if (path.endsWith("/send")) {
       sends.push(route.request().postDataJSON())
       const payload=sends.at(-1)
@@ -68,6 +87,8 @@ try {
   await page.getByText("Task instruction from another conversation",{exact:true}).waitFor()
   await page.getByText("This run completed",{exact:true}).waitFor()
   const composer=page.locator("textarea").first()
+  const directoryPicker = page.getByRole("button", { name: /^Working directory:/ })
+  assert.equal(await directoryPicker.count(), 0, "the picker belongs to the new draft")
   await composer.fill("Continue this old conversation")
   await composer.press("Enter")
   await page.getByText(/ROOT_FAILURE_FIXTURE/).first().waitFor()
@@ -75,7 +96,34 @@ try {
   await page.getByRole("button",{name:"New conversation",exact:true}).click()
   await page.waitForFunction(() => document.querySelector("[data-selection]")?.textContent === "new")
   assert.equal(retiredCalls,0)
-  assert.equal(createCalls,0,"opening a draft does not create a persisted conversation")
+  await directoryPicker.filter({ hasText: "Default directory" }).waitFor()
+  const reference = "[weekly.md](workspace://00000000-0000-0000-0000-000000000001/00000000-0000-0000-0000-000000000002/00000000-0000-0000-0000-000000000003)"
+  await composer.fill("Draft report\n\n" + reference)
+  await directoryPicker.click()
+  const weekly = page.getByRole("option", { name: /Weekly reports.*projects\/weekly/ })
+  await weekly.click()
+  const sandboxPicker = page.getByRole("button", { name: /^Choose a Sandbox environment:/ })
+  await sandboxPicker.filter({ hasText: "Machine One" }).waitFor()
+  await directoryPicker.filter({ hasText: "Weekly reports" }).click()
+  await page.getByRole("option", { name: "Default directory", exact: true }).click()
+  await directoryPicker.filter({ hasText: "Default directory" }).click()
+  await weekly.click()
+  await sandboxPicker.click()
+  await page.getByRole("option", { name: /Machine Two/ }).click()
+  await directoryPicker.filter({ hasText: "Weekly reports" }).waitFor()
+  assert.equal(await composer.inputValue(), "Draft report")
+  assert.equal(creates.length, 0, "opening the picker and changing settings stay on the draft")
+  const creating = page.waitForRequest(request => request.url().endsWith("/conversations/create"))
+  await composer.press("Enter")
+  await page.waitForFunction(() => document.querySelector("textarea")?.getAttribute("aria-busy") === "true")
+  assert.equal(await directoryPicker.isDisabled(), true)
+  assert.equal((await creating).postDataJSON().working_directory_id, directory.id)
+  releaseCreate()
+  await page.waitForFunction(() => document.querySelector("[data-selection]")?.textContent === "task")
+  assert.equal(sends[1].conversation_id, task.id)
+  assert.equal(sends[1].content, "Draft report\n\n" + reference)
+  assert.equal(sends[1].sandbox.environment_id, "machine-two", "the explicit Sandbox selection still applies")
+  assert.equal(await directoryPicker.count(), 0, "the picker disappears after first send")
   assert.deepEqual(errors, [])
   console.log("ordinary conversation browser checks passed")
 } finally {

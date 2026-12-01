@@ -3900,9 +3900,9 @@ export function GatewayChatSidebar({
     let targetConversationId = submissionConversationId
     let reservation: typeof reservedDraft.current = null
     if (!targetConversationId) {
-      const key = JSON.stringify([currentSessionId, resourceDraft.draft ?? newDraftGeneration])
+      const workingDirectoryId = draftDirectory?.id
+      const key = JSON.stringify([currentSessionId, resourceDraft.draft ?? newDraftGeneration, workingDirectoryId])
       if (reservedDraft.current?.key !== key) {
-        const workingDirectoryId = draftDirectory?.id
         reservedDraft.current = { key,
           conversation: createConversation(buildConversationTitle(content), { select: false, workingDirectoryId }) }
       }
@@ -4097,6 +4097,20 @@ export function GatewayChatSidebar({
       composerDraft.clearSubmitted(submittedRevision)
       imageDraft.clear(submittedImageIds)
     }, submittedImages)
+  }
+
+  function handleDraftWorkingDirectoryChange(directoryId: string) {
+    const identity = getConversationSelectionIdentity()
+    if (identity.sessionId !== currentSessionId || identity.version !== imageReferenceSelectionVersion ||
+        currentConversationIdRef.current !== null || pendingSubmissionRef.current) return
+    if (directoryId && (directoryId === draftDirectory?.id ||
+        !workingDirectories.some(directory => directory.id === directoryId))) return
+    setDraftWorkingDirectory(directoryId ? {
+      sessionId: identity.sessionId,
+      selectionVersion: identity.version,
+      directoryId,
+      sandboxOverride: null,
+    } : null)
   }
 
   function handleSandboxEnvironmentChange(value: string) {
@@ -4545,6 +4559,11 @@ export function GatewayChatSidebar({
 
               <ChatComposer
                 conversations={conversations}
+                draftDirectory={!currentConversationId ? {
+                  value: draftDirectory?.id ?? "",
+                  options: workingDirectories,
+                  onChange: handleDraftWorkingDirectoryChange,
+                } : undefined}
                 getConversationSelectionIdentity={getConversationSelectionIdentity}
                 attachedImages={imageDraft.images}
                 imageCount={imageDraft.items.length}
