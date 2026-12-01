@@ -153,13 +153,18 @@ try {
         assert.equal(payload.revision, service.revision)
         assert.equal(payload.api_key, undefined)
         assert.equal(payload.name, "Renamed relay")
-        assert.deepEqual(payload.selection.models, [candidates[0]])
-        if (conflictOnce) {
-          conflictOnce = false
-          scopes[scope] = { ...service, revision: service.revision + 1 }
-          return route.fulfill({ status: 409, json: { error: "model service changed" } })
+        if (payload.selection.models === null) {
+          assert.equal(payload.base_url, "https://relay.example/v1/")
+          if (conflictOnce) {
+            conflictOnce = false
+            scopes[scope] = { ...service, revision: service.revision + 1 }
+            return route.fulfill({ status: 409, json: { error: "model service changed" } })
+          }
+          scopes[scope] = { ...service, revision: service.revision + 1, name: payload.name }
+        } else {
+          assert.deepEqual(payload.selection.models, [])
+          scopes[scope] = { ...service, revision: service.revision + 1, candidates: [], models: [] }
         }
-        scopes[scope] = { ...service, revision: service.revision + 1, name: payload.name }
       } else if (payload.action === "remove") {
         assert.equal(payload.id, service.id)
         assert.equal(payload.revision, service.revision)
@@ -560,15 +565,28 @@ try {
   const personalEditor = personalSection.locator('[data-slot="model-provider-editor"]')
   await personalEditor.getByRole("button", { name: "Connection settings", exact: true }).click()
   const personalName = personalEditor.getByLabel("Service name (optional)", { exact: true })
+  const savedAddress = personalEditor.getByLabel("Base URL", { exact: true })
+  await savedAddress.fill("https://relay.example/v1/")
   await personalName.fill("Renamed relay")
   await personalEditor.getByRole("button", { name: "Save provider", exact: true }).click()
   await personalEditor.getByRole("alert").filter({ hasText: "Review the latest settings" }).waitFor()
   assert.equal(scopes.personal.revision, originalProvider.revision + 1)
   assert.equal(await personalName.inputValue(), "relay.example")
+  assert.equal(await savedAddress.inputValue(), "https://relay.example/v1")
+  await savedAddress.fill("https://relay.example/v1/")
   await personalName.fill("Renamed relay")
   await personalEditor.getByRole("button", { name: "Save provider", exact: true }).click()
   await personalSection.getByRole("button", { name: "Edit Renamed relay", exact: true }).waitFor()
   assert.equal(scopes.personal.revision, originalProvider.revision + 2)
+  assert.deepEqual(scopes.personal.models, ["fixture-chat"])
+  await personalSection.getByRole("button", { name: "Edit Renamed relay", exact: true }).click()
+  await personalEditor.getByRole("button", { name: "Choose models", exact: true }).click()
+  await chatModel.uncheck()
+  await applySelection.click()
+  assert.deepEqual(scopes.personal.models, ["fixture-chat"])
+  await personalEditor.getByRole("button", { name: "Save provider", exact: true }).click()
+  await personalEditor.waitFor({ state: "hidden" })
+  assert.deepEqual(scopes.personal.models, [])
   const remove = personalSection.getByRole("button", { name: "Delete Renamed relay", exact: true })
   const removalDialog = page.getByRole("alertdialog", { name: "Delete model provider?", exact: true })
   await remove.click()
@@ -619,7 +637,10 @@ try {
   await presetEditor.getByRole("button", { name: "Specify a model ID", exact: true }).click()
   const modelId = modelDialog.getByLabel("Upstream model ID", { exact: true })
   await page.waitForFunction(node => node === document.activeElement, await modelId.elementHandle())
-  await modelId.fill("  fixture-unlisted  ")
+  await modelId.fill("models/extra/path")
+  await applySelection.click()
+  await modelDialog.getByText("Enter a valid upstream model ID.", { exact: true }).waitFor()
+  await modelId.fill("  models/fixture-unlisted  ")
   await applySelection.click()
   await modelDialog.waitFor({ state: "hidden" })
   assert.equal(scopes.personal, null)
@@ -636,7 +657,7 @@ try {
   assert.deepEqual(actions, [
     ["personal", "preview"], ["personal", "preview"], ["personal", "preview"], ["personal", "preview"], ["personal", "create"],
     ["platform", "preview"], ["platform", "create"],
-    ["personal", "preview"], ["personal", "update"], ["personal", "update"], ["personal", "remove"],
+    ["personal", "preview"], ["personal", "update"], ["personal", "update"], ["personal", "update"], ["personal", "remove"],
     ["personal", "preview"], ["personal", "create"],
   ])
   assert.deepEqual(accessWrites, [

@@ -352,12 +352,14 @@ function Manager({ scope, token, sessionId, requestedModelId, onBusyChange }: {
     const { service, name, requestId } = draft;
     const connection = providerConnection(draft);
     if (connection.api_key !== undefined && !keyReferenceReady) return;
-    const models = draft.candidates.filter(candidate => draft.models.has(candidate.id));
-    if (!service && models.length === 0) return;
+    const models = draft.selectionConfirmed
+      ? draft.candidates.filter(candidate => draft.models.has(candidate.id))
+      : null;
+    if (!service && !models?.length) return;
     const config = {
       ...connection,
       name: name.trim() || new URL(connection.base_url).host,
-      selection: { models, plan_id: models.length ? draft.planId ?? undefined : undefined },
+      selection: { models, plan_id: models?.length ? draft.planId ?? undefined : undefined },
     };
     void run(service
       ? { ...config, action: "update", id: service.id, revision: service.revision }
@@ -557,6 +559,7 @@ function Manager({ scope, token, sessionId, requestedModelId, onBusyChange }: {
       {picker && draft && (
         <ProviderModelPicker
           name={draft.name.trim() || draft.service?.name || t("modelServices.add")}
+          protocol={draft.protocol}
           selection={picker}
           activeCount={draft.service?.models.length ?? 0}
           startWithManualEntry={picker.startWithManualEntry}
@@ -570,7 +573,7 @@ function Manager({ scope, token, sessionId, requestedModelId, onBusyChange }: {
           onRefresh={() => fetchModels()}
           onApply={({ candidates, models, planId }) => {
             if (inFlight.current) return;
-            setDraft({ ...draft, candidates, models, planId });
+            setDraft({ ...draft, candidates, models, planId, selectionConfirmed: true });
             closePicker();
           }}
           onClose={closePicker}

@@ -31,7 +31,7 @@ export type ProviderConnection = {
 };
 type Config = ProviderConnection & {
   name: string;
-  selection: { models: ModelCandidate[]; plan_id?: string };
+  selection: { models: ModelCandidate[] | null; plan_id?: string };
 };
 export type PreviewModelService = ProviderConnection & {
   target?: Pick<ModelService, "id" | "revision">;

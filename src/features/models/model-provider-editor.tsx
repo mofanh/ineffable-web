@@ -39,8 +39,9 @@ export function ProviderEditor({
   const [addressInvalid, setAddressInvalid] = React.useState(false);
   const { service, preset } = draft;
   const custom = !service && !preset;
-  const changed = !service || connectionChanged(draft) || Boolean(draft.planId) ||
-    service.models.length !== draft.models.size || service.models.some(id => !draft.models.has(id));
+  const selectedChanged = service && draft.selectionConfirmed && (Boolean(draft.planId) ||
+    service.models.length !== draft.models.size || service.models.some(id => !draft.models.has(id)));
+  const changed = connectionChanged(draft) || selectedChanged;
   const locked = pending !== null || (!writable && Boolean(service));
   const credentialLocked = !keyReferenceReady && Boolean(draft.key || draft.clearKey);
   const selected = draft.candidates.filter(candidate => draft.models.has(candidate.id));
@@ -49,13 +50,14 @@ export function ProviderEditor({
     if (next === preset) return;
     setShowKey(false);
     setAddressInvalid(false);
-    onChange({ ...draft, ...providerSelection(null), ...providerPresets[next], preset: next, key: "" });
+    onChange({ ...draft, ...providerSelection(null), ...providerPresets[next], selectionConfirmed: false, preset: next, key: "" });
   }
 
   function changeMode(nextCustom: boolean) {
     if (nextCustom === custom) return;
     const next = inactiveDraft ?? {
-      ...draft, ...providerSelection(null), preset: null, name: "", protocol: "openai_compatible", base: "", key: "",
+      ...draft, ...providerSelection(null), selectionConfirmed: false,
+      preset: null, name: "", protocol: "openai_compatible", base: "", key: "",
     };
     setInactiveDraft(draft);
     setShowKey(false);
@@ -81,7 +83,7 @@ export function ProviderEditor({
     }
     // A catalog from the previous address must not become the new provider's default.
     const restored = service && base.trim() === service.base_url && protocol === service.protocol;
-    onChange({ ...next, ...providerSelection(restored ? service : null) });
+    onChange({ ...next, ...providerSelection(restored ? service : null), selectionConfirmed: false });
   }
 
   const connectionFields = (

@@ -16,6 +16,7 @@ export type ProviderModelSelection = {
 };
 
 export type ProviderDraft = ProviderModelSelection & {
+  selectionConfirmed: boolean;
   requestId: string;
   service: ModelService | null;
   preset: ProviderPreset | null;
@@ -35,6 +36,7 @@ export function providerSelection(service: ModelService | null): ProviderModelSe
 export function draftFor(service: ModelService | null): ProviderDraft {
   const defaults = providerPresets.openai;
   return {
+    selectionConfirmed: false,
     requestId: crypto.randomUUID(),
     service,
     preset: service ? null : "openai",

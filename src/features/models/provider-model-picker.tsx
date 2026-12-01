@@ -9,16 +9,18 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import type { AdminPlan } from "@/lib/api/api-client";
 import { cn } from "@/lib/utils";
+import type { Protocol } from "./api/model-services";
 import type { ProviderModelSelection } from "./model-provider-draft";
 
 // Mirrors the Gateway selection limit while allowing existing larger selections to be edited.
 const MAX_ENABLED_MODELS = 128;
 
 export function ProviderModelPicker({
-  name, selection, activeCount, startWithManualEntry, plans, planError, reloadPlans, loading, writable,
+  name, protocol, selection, activeCount, startWithManualEntry, plans, planError, reloadPlans, loading, writable,
   error, onChange, onRefresh, onApply, onClose, onCloseAutoFocus,
 }: {
   name: string;
+  protocol: Protocol;
   selection: ProviderModelSelection;
   activeCount: number;
   startWithManualEntry: boolean;
@@ -59,9 +61,11 @@ export function ProviderModelPicker({
   }
 
   function selectionWithManualModel() {
-    const id = manualId.trim();
-    if (!id) return selection;
-    if (new TextEncoder().encode(id).length > 256 || /\p{Cc}/u.test(id)) {
+    const entered = manualId.trim();
+    if (!entered) return selection;
+    const id = protocol === "gemini_api" ? entered.replace(/^models\//, "") : entered;
+    if (!id || new TextEncoder().encode(id).length > 256 || /\p{Cc}/u.test(id)
+      || (protocol === "gemini_api" && !/^[A-Za-z0-9_.-]+$/.test(id))) {
       setManualError(t("modelServices.invalidModelId"));
       return;
     }
