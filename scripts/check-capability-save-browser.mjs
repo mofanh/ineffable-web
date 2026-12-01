@@ -132,7 +132,7 @@ try {
   await settle(false)
   await waitForSelection("Clean tools")
 
-  await page.getByLabel("New conversation", { exact: true }).click()
+  await page.getByRole("button", { name: "New conversation", exact: true }).click()
   await waitForSelection("Smart tools")
   await select("Clean tools")
   holdCreatedDetail = true
