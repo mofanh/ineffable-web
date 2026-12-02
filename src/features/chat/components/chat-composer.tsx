@@ -66,6 +66,7 @@ type ChatComposerProps = {
   }
   getConversationSelectionIdentity?: ReturnType<typeof useConversationSession>["getConversationSelectionIdentity"]
   inputDisabledReason?: string
+  sendDisabledReason?: string
   renderAttachmentActions?: (insertReference?: () => void) => React.ReactNode
   onOpenTrajectory?: () => void
   onCompact?: () => boolean
@@ -186,6 +187,7 @@ export function ChatComposer({
   onResumePreInputQueue,
   onClearPreInputQueue,
   inputDisabledReason,
+  sendDisabledReason,
 }: ChatComposerProps) {
   const { t } = useTranslation()
   const [menuScope, setMenuScope] = React.useState<string | null>(null)
@@ -467,7 +469,7 @@ export function ChatComposer({
         className="space-y-1.5"
         onSubmit={(event) => {
           event.preventDefault()
-          if (!isCommand && !inputDisabledReason) onSend()
+          if (!isCommand && !inputDisabledReason && !sendDisabledReason) onSend()
         }}
       >
         {imageCount > 0 && selectedModel && !selectedModel.supports_vision && auxiliaryVisionAvailable ? <Notice>{t("images.auxiliaryHint")}</Notice> : null}
@@ -618,14 +620,14 @@ export function ChatComposer({
                   className="chat-composer-send rounded-full"
                   data-queueing={isSending || undefined}
                   data-submitting={isSubmittingInput || undefined}
-                  disabled={isCommand || Boolean(inputDisabledReason) || (!composer.trim() && imageCount === 0) || !imagesReady || isSubmittingInput || (imageCount > 0 && !supportsImageInput)}
-                  title={
+                  disabled={isCommand || Boolean(inputDisabledReason || sendDisabledReason) || (!composer.trim() && imageCount === 0) || !imagesReady || isSubmittingInput || (imageCount > 0 && !supportsImageInput)}
+                  title={sendDisabledReason ?? (
                     isSubmittingInput
                       ? t("chat.composer.submitting")
                       : isSending
-                      ? t("chat.composer.enqueue")
-                      : t("chat.composer.sendMessage")
-                  }
+                        ? t("chat.composer.enqueue")
+                        : t("chat.composer.sendMessage")
+                  )}
                 >
                   {isSubmittingInput ? (
                     <LoaderCircleIcon className="motion-safe:animate-spin" />

@@ -32,6 +32,8 @@ try {
       localStorage.setItem("ineffable.auth.session_id", "fixture-session")
       localStorage.setItem("ineffable.auth.access_expires_at", String(Date.now() / 1000 + 3600))
       localStorage.setItem("ineffable.chat.new_conversation_draft", "true")
+      // Receipt feedback exercises a send against a known model while history is still in flight.
+      localStorage.setItem("ineffable.chat.model.first", "model")
     })
     await page.route("**/gateway/**", async route => {
       const path = new URL(route.request().url()).pathname

@@ -21,12 +21,14 @@ try {
       localStorage.setItem("ineffable.auth.access_expires_at", String(Date.now() / 1000 + 3600))
       localStorage.setItem("ineffable.auth.workspace_id", "personal")
       localStorage.setItem("ineffable.chat.new_conversation_draft", "true")
-      localStorage.setItem("ineffable.chat.model.first", "model-one")
+      if (!sessionStorage.getItem("cold-reasoning-reload")) {
+        localStorage.setItem("ineffable.chat.model.first", "model-one")
+      }
       localStorage.setItem("ineffable.chat.model.other", "model-two")
       if (scenario.startsWith("sandbox-")) localStorage.setItem("ineffable.chat.sandbox.first", "environment")
     }, scenario)
     let failModels = scenario === "model-failure", missingModels = false, modelReads = 0, releaseModels
-    let movedPreference = false, stalePreferenceReads = 0
+    let movedPreference = false, coldHistoryGate, coldHistoryStarted = false
     let nextModels = scenario === "model-malformed" ? { body: { profiles: {} } } : null
     let nextSandbox = scenario === "sandbox-malformed" ? { body: { environments: [] } } : null
     const scoped = (id, scope) => ({ id, display_name: "Shared model", usable: true, service: { id: scope + "-service", name: "Connection", scope } })
@@ -42,7 +44,7 @@ try {
       let body = { items: [], profiles: [], environments: [], providers: [], pending_inputs: [], events: [], next_seq: 0 }
       if (path.endsWith("/send")) {
         const payload = route.request().postDataJSON(); sends.push(payload)
-        return route.fulfill({ contentType: "text/event-stream", body: `data: ${JSON.stringify({ status: "queued", pending_id: sends.length, queue_len: sends.length, conversation_id: payload.conversation_id, message_id: `input-${Date.now()}`, input_request_id: payload.input_request_id, ...(reasoning ? { canonical_seq: sends.length + 2 } : {}) })}\n\n` })
+        return route.fulfill({ contentType: "text/event-stream", body: `data: ${JSON.stringify({ status: "queued", pending_id: sends.length, queue_len: sends.length, conversation_id: payload.conversation_id, message_id: `input-${Date.now()}`, input_request_id: payload.input_request_id, ...(reasoning ? { canonical_seq: sends.length + 3 } : {}) })}\n\n` })
       }
       if (path.endsWith("/subscribe")) return route.fulfill({ contentType: "text/event-stream", body: ": heartbeat\n\n" })
       if (path.endsWith("auth/me")) body = { user: { id: "owner", status: "active", role: "user" }, workspaces: [{ id: "personal", name: "Personal", workspace_type: "personal" }] }
@@ -60,9 +62,19 @@ try {
         }] : []
         body = { messages, next_seq: 0, page: { has_older: false, before: null } }
         if (reasoningConversation) {
-          if (sends.length > 0 && !movedPreference) stalePreferenceReads++
+          if (coldHistoryGate) {
+            coldHistoryStarted = true
+            await coldHistoryGate
+          }
+          if (sends.length > 0 && !movedPreference) {
+            messages.push({
+              ...messages[0],
+              id: "previous-history-update", timeline_unit_id: "message:previous-history-update",
+              canonical_seq: 3, timeline_seq: 3, content: "Previous reply loaded",
+            })
+          }
           body.latest_input_runtime_preference = {
-            canonical_seq: movedPreference ? 4 : 1,
+            canonical_seq: movedPreference ? 5 : 1,
             model_profile_id: "model-one",
             reasoning_effort: movedPreference ? "high" : null,
             sandbox_environment_id: null,
@@ -127,16 +139,37 @@ try {
       await wait(() => sends.length === 1, "reasoning level reaches send request")
       assert.equal(sends[0].model_profile_id, "model-one")
       assert.equal(sends[0].runtime_overrides.reasoning_effort, "high")
-      await wait(() => stalePreferenceReads > 0, "read a snapshot older than the queued receipt")
+      await page.getByText("Previous reply loaded", { exact: true }).waitFor()
       await send("still high while the first input is queued")
       await wait(() => sends.length === 2, "another message can queue")
       assert.equal(sends[1].runtime_overrides.reasoning_effort, "high", "earlier history cannot undo an accepted effort")
       movedPreference = true
       await page.getByRole("button", { name: "Select other", exact: true }).click()
       await modelPicker.filter({ hasText: "Model Two" }).waitFor()
-      await page.evaluate(() => localStorage.removeItem("ineffable.chat.model.first"))
+      await page.evaluate(() => {
+        localStorage.removeItem("ineffable.chat.model.first")
+        localStorage.removeItem("ineffable.chat.runtime-selection-draft.first")
+        sessionStorage.setItem("cold-reasoning-reload", "true")
+      })
+      let releaseColdHistory
+      coldHistoryGate = new Promise(resolve => { releaseColdHistory = resolve })
+      await page.reload()
       await page.getByRole("button", { name: "Select first", exact: true }).click()
+      await wait(() => coldHistoryStarted, "cold conversation requests its latest preferences")
+      const textarea = page.locator("textarea")
+      await textarea.fill("restore high before sending")
+      const sendButton = page.locator("button.chat-composer-send")
+      assert.equal(await sendButton.isDisabled(), true, "a cold conversation waits for its stored selection")
+      await textarea.press("Enter")
+      assert.equal(sends.length, 2, "keyboard submission also waits for restoration")
+      assert.equal(await textarea.inputValue(), "restore high before sending")
+      coldHistoryGate = null
+      releaseColdHistory()
       await page.getByRole("button", { name: /Choose a model: Model One · Reasoning effort High/ }).waitFor()
+      assert.equal(await sendButton.isEnabled(), true)
+      await send("restore high before sending")
+      await wait(() => sends.length === 3, "restored conversation sends normally")
+      assert.equal(sends[2].runtime_overrides.reasoning_effort, "high")
       await modelPicker.click()
       await page.getByRole("button", { name: /^Choose a model Model One/ }).last().click()
       await page.getByRole("option", { name: "Model Two", exact: true }).click()
@@ -145,9 +178,9 @@ try {
       assert.equal(await effortRow.count(), 0, "a model without levels opens its list directly")
       await page.keyboard.press("Escape")
       await send("new model, provider default")
-      await wait(() => sends.length === 3, "another model submits")
-      assert.equal(sends[2].model_profile_id, "model-two")
-      assert.equal(sends[2].runtime_overrides.reasoning_effort, undefined, "changing model cannot reuse its prior effort")
+      await wait(() => sends.length === 4, "another model submits")
+      assert.equal(sends[3].model_profile_id, "model-two")
+      assert.equal(sends[3].runtime_overrides.reasoning_effort, undefined, "changing model cannot reuse its prior effort")
     } else if (scenario === "service-ownership") {
       await modelPicker.click()
       const platform = page.getByRole("group", { name: "Connection · Platform", exact: true })

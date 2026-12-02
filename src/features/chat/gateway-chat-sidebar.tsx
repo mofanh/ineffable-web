@@ -484,6 +484,15 @@ export function GatewayChatSidebar({
   const selectedSandboxEnvironmentId = draftDirectory
     ? activeDraft?.sandboxOverride ?? draftDirectory.environment_id
     : configuredSandboxEnvironmentId
+  const awaitingRuntimeSelection = React.useMemo(() => {
+    if (!currentConversationId || currentConversationId === hydratedConversationId) return false
+    if (typeof window === "undefined") return true
+    const cached = readCachedComposerRuntimeSelection(window.localStorage, currentConversationId)
+    return !cached.modelProfileId ||
+      cached.modelProfileId !== selectedModelProfileId ||
+      cached.reasoningEffort !== selectedReasoningEffort ||
+      cached.sandboxEnvironmentId !== selectedSandboxEnvironmentId
+  }, [currentConversationId, hydratedConversationId, selectedModelProfileId, selectedReasoningEffort, selectedSandboxEnvironmentId])
   const [capabilityExposureSelection, setCapabilityExposureSelection] =
     React.useState<CapabilityExposureSelection | null>(null)
   const [capabilityExposurePolicy, setCapabilityExposurePolicy] =
@@ -3757,6 +3766,7 @@ export function GatewayChatSidebar({
     if (!accessToken || (!content.trim() && images.length === 0)) {
       return
     }
+    if (awaitingRuntimeSelection) return false
     if (!requireRequestIdSupport("chat.gateway.sendFailedTitle")) return false
     if (selectedModelProfileId && !isModelCatalogLoaded) {
       notify.error({ title: i18n.t("chat.gateway.sendFailedTitle"), description: i18n.t(modelCatalog.error ? "chat.composer.modelCatalogFailed" : "chat.composer.catalogLoading") })
@@ -4678,6 +4688,7 @@ export function GatewayChatSidebar({
                 isSending={isSending}
                 canStop={canStop}
                 isSubmittingInput={isSubmittingInput}
+                sendDisabledReason={awaitingRuntimeSelection ? i18n.t("chat.composer.conversationRuntimeUnconfirmed") : undefined}
                 canPromoteToGuided={
                   selectedRuntime?.currentRun?.accepts_guided_input === true
                 }

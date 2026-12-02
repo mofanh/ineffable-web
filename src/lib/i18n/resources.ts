@@ -1135,6 +1135,7 @@ export const resources = {
           modelCatalogFailed: "模型列表读取失败，请重试。",
           sandboxCatalogFailed: "运行环境列表读取失败，请重试。",
           modelUnconfirmed: "所选模型待确认",
+          conversationRuntimeUnconfirmed: "会话模型与推理等级尚未恢复",
           sandboxUnconfirmed: "所选环境待确认",
           sandboxSyncing: "正在同步 Sandbox 环境",
           sandboxTitle: "选择 Sandbox 环境；展开时自动刷新",
@@ -3396,6 +3397,7 @@ export const resources = {
           modelCatalogFailed: "Could not load models. Try again.",
           sandboxCatalogFailed: "Could not load environments. Try again.",
           modelUnconfirmed: "Selected model not yet confirmed",
+          conversationRuntimeUnconfirmed: "Waiting for this conversation’s model and reasoning effort",
           sandboxUnconfirmed: "Selected environment not yet confirmed",
           sandboxSyncing: "Syncing Sandbox environments",
           sandboxTitle:
