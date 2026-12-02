@@ -15,11 +15,11 @@ import { MAX_ENABLED_MODELS, ProviderModelCatalog } from "./provider-model-catal
 
 export function ProviderEditor({
   id, draft, pending, writable, keyReferenceReady, hasReferencedKey, keyReference,
-  error, onChange, onAddImageModel, onFetch, onChooseModels, onSave, onClose,
+  error, onChange, onAddImageModel, onFetch, onRestore, onChooseModels, onSave, onClose,
 }: {
   id: string;
   draft: ProviderDraft;
-  pending: ConfigureService["action"] | "preview" | null;
+  pending: ConfigureService["action"] | "preview" | "restore" | null;
   writable: boolean;
   keyReferenceReady: boolean;
   hasReferencedKey: boolean;
@@ -28,6 +28,7 @@ export function ProviderEditor({
   onChange: (draft: ProviderDraft) => void;
   onAddImageModel?: (trigger: HTMLButtonElement) => void;
   onFetch: (trigger: HTMLButtonElement) => void;
+  onRestore: () => void;
   onChooseModels: (trigger: HTMLButtonElement) => void;
   onSave: () => void;
   onClose: () => void;
@@ -224,6 +225,14 @@ export function ProviderEditor({
           <ProviderModelCatalog key={route} protocol={draft.protocol} selection={selection}
             limit={Math.max(MAX_ENABLED_MODELS, service?.models.length ?? 0)} disabled={locked || !writable}
             actions={<>
+              {models.size > 0 && (
+                <AsyncButton type="button" variant="ghost" size="sm" disabled={!writable || credentialLocked}
+                  isLoading={pending === "restore"} loadingLabel={t("modelServices.restoringModels")}
+                  title={t("modelServices.restoreModelsHint")}
+                  onClick={() => { if (validateAddress()) onRestore(); }}>
+                  {t("modelServices.restoreModels")}
+                </AsyncButton>
+              )}
               <AsyncButton type="button" variant="outline" size="sm" disabled={!writable || credentialLocked}
                 isLoading={pending === "preview"} loadingLabel={t("modelServices.fetching")}
                 onClick={event => { if (validateAddress()) onFetch(event.currentTarget); }}>

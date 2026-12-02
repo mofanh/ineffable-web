@@ -263,9 +263,11 @@ function ModelProfileFields({ model, managed, creatingImage, disabled, keySetup,
   return (
     <fieldset disabled={disabled} className="min-w-0 space-y-4">
       <AppFieldGrid>
-        <FormField label={t("system.models.form.displayName")}>
-          <FormControl><Input value={model.display_name} onChange={event => setField("display_name", event.target.value)} /></FormControl>
-        </FormField>
+        {!managed && (
+          <FormField label={t("system.models.form.displayName")}>
+            <FormControl><Input value={model.display_name} onChange={event => setField("display_name", event.target.value)} /></FormControl>
+          </FormField>
+        )}
         <FormField label={t("system.models.form.upstreamModel")}>
           <FormControl><Input required disabled={managed} value={model.upstream_model_name}
             onChange={event => setField("upstream_model_name", event.target.value)} /></FormControl>
@@ -290,7 +292,7 @@ function ModelProfileFields({ model, managed, creatingImage, disabled, keySetup,
             <ToggleField label={t("system.models.form.enable")} checked={model.enabled} onCheckedChange={value => setField("enabled", value)} />
           </>
         )}
-        {!creatingImage && (
+        {!creatingImage && !managed && (
           <>
             <FormField label={t("system.models.form.context")}>
               <FormControl><Input type="number" min={1} value={model.context_window_tokens ?? ""} placeholder={t("system.models.defaultValue")}
@@ -310,7 +312,7 @@ function ModelProfileFields({ model, managed, creatingImage, disabled, keySetup,
             ["supports_reasoning", "reasoning"],
             ["supports_vision", "vision"],
             ["supports_json_schema", "json"],
-          ] as const).map(([field, label]) => (
+          ] as const).filter(([field]) => !managed || (field !== "supports_vision" && field !== "supports_reasoning")).map(([field, label]) => (
             <ToggleField key={field} disabled={disabled} label={t(`system.models.capabilities.${label}`)}
               checked={model[field]} onCheckedChange={value => setField(field, value)} />
           ))}

@@ -77,6 +77,7 @@ try {
     { id: "fixture-alt", name: "Fixture Other" },
   ]
   const catalogLevels = { efforts: ["low", "medium", "high"], default_effort: null }
+  const catalogDetails = { context_window_tokens: 64000, max_output_tokens: 4096, supports_vision: false }
   const platformModel = {
     ...candidates[0],
     reasoning: { efforts: ["low", "high"], default_effort: "high" },
@@ -131,7 +132,10 @@ try {
         }
         if (personal) await personalPreviewGate
         return route.fulfill({ json: {
-          candidates: personal ? candidates : [{ ...candidates[0], catalog_reasoning: catalogLevels }, candidates[1]],
+          candidates: personal ? candidates : [
+            { ...candidates[0], catalog_reasoning: catalogLevels, details: catalogDetails },
+            candidates[1],
+          ],
         } })
       }
       actions.push([scope, payload.action])
@@ -463,6 +467,23 @@ try {
       await page.getByRole("option", { name: "Fixture Chat · Personal · relay.example" }).click()
       await page.getByRole("button", { name: "Choose a model: Fixture Chat · Personal · relay.example", exact: true }).waitFor()
     } else {
+      await provider.getByRole("button", { name: "Edit relay.example", exact: true }).click()
+      const row = provider.locator('[data-slot="provider-model-row"]')
+      await row.getByRole("button", { name: "Expand settings for Fixture Chat", exact: true }).click()
+      await row.getByRole("textbox", { name: "Model display name", exact: true }).fill("Customized chat")
+      const restore = provider.getByRole("button", { name: "Restore model defaults", exact: true })
+      for (const _ of [1, 2]) {
+        await restore.click()
+        const outputLimit = row.getByRole("spinbutton", { name: "Maximum output tokens" })
+        await page.waitForFunction(el => el.value === "4096", await outputLimit.elementHandle())
+        await restore.waitFor()
+      }
+      assert.equal(await row.getByRole("textbox", { name: "Model display name", exact: true }).inputValue(), "Fixture Chat")
+      assert.equal(await row.getByRole("spinbutton", { name: "Context window" }).inputValue(), "64000")
+      assert.equal(await row.getByRole("checkbox", { name: "Images" }).isChecked(), false)
+      assert.equal(await row.getByRole("combobox", { name: "Default level", exact: true }).textContent(), "Provider default")
+      assert.equal(scopes.platform.candidates[0].details.max_output_tokens, 8192, "restoration stays in the provider draft")
+      await provider.getByRole("button", { name: "Cancel", exact: true }).click()
       const planDialog = page.getByRole("dialog", { name: "Plan access", exact: true })
       const planAccess = provider.getByRole("button", { name: "Plan access", exact: true })
       await provider.getByText("Available to Free", { exact: true }).waitFor()
@@ -484,12 +505,15 @@ try {
       await upstream.waitFor()
       assert.equal(await parameters.getByLabel("Upstream model name").inputValue(), "fixture-chat")
       assert.equal(await upstream.isDisabled(), true)
-      await parameters.getByLabel("Context length", { exact: true }).fill("32000")
+      assert.equal(await parameters.getByLabel("Context length", { exact: true }).count(), 0)
+      assert.equal(await parameters.getByLabel("Display name", { exact: true }).count(), 0)
+      await parameters.getByRole("button", { name: "Advanced settings", exact: true }).click()
+      await parameters.getByLabel("Temperature", { exact: true }).fill("0.25")
       await parameters.getByRole("button", { name: "Save model", exact: true }).click()
       await parameters.waitFor({ state: "hidden" })
       assert.equal(page.url(), beforeEdit)
       assert.equal(modelWrites[0].id, "platform-fixture-chat")
-      assert.equal(modelWrites[0].update.context_window_tokens, 32000)
+      assert.equal(modelWrites[0].update.default_temperature, 0.25)
       assert.equal(modelWrites[0].update.upstream_api_key_ref, null)
       assert.equal(modelWrites[0].update.upstream_base_url, "https://relay.example/v1")
       assert.equal(modelWrites[0].update.endpoint_kind, "anthropic_messages")
@@ -733,7 +757,7 @@ try {
   await page.getByRole("button", { name: "Choose a model: fixture-unlisted · Personal · Google Gemini", exact: true }).waitFor()
   assert.deepEqual(actions, [
     ["personal", "preview"], ["personal", "preview"], ["personal", "preview"], ["personal", "preview"], ["personal", "create"],
-    ["platform", "preview"], ["platform", "preview"], ["platform", "create"],
+    ["platform", "preview"], ["platform", "preview"], ["platform", "create"], ["platform", "preview"], ["platform", "preview"],
     ["personal", "preview"], ["personal", "update"], ["personal", "update"],
     ["personal", "preview"], ["personal", "update"], ["personal", "update"], ["personal", "remove"],
     ["personal", "preview"], ["personal", "create"],

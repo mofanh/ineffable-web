@@ -22,7 +22,7 @@ import { MAX_ENABLED_MODELS } from "./provider-model-catalog";
 import { ProviderModelPicker } from "./provider-model-picker";
 import { ModelKeyReference, ReferencedModelKeyDialog, type ModelKeyTarget } from "./referenced-model-key";
 
-type ServiceRequest = ConfigureService | { action: "preview"; connection: PreviewModelService };
+type ServiceRequest = ConfigureService | { action: "preview"; connection: PreviewModelService; restore: boolean };
 type Feedback = {
   area: "list" | "connection" | "picker";
   tone: "error" | "status";
@@ -64,7 +64,7 @@ function Manager({ scope, token, sessionId, requestedModelId, onBusyChange }: {
   const { t } = useTranslation();
   const [draft, setDraft] = React.useState<ProviderDraft | null>(null);
   const [picker, setPicker] = React.useState<ProviderModelSelection | null>(null);
-  const [pending, setPending] = React.useState<ServiceRequest["action"] | null>(null);
+  const [pending, setPending] = React.useState<ServiceRequest["action"] | "restore" | null>(null);
   const [feedback, setFeedback] = React.useState<Feedback | null>(null);
   const [expandedServiceId, setExpandedServiceId] = React.useState<string | null>(null);
   const [permissions, setPermissions] = React.useState<{ profile: AdminModelProfile; trigger: HTMLButtonElement } | null>(null);
@@ -227,7 +227,7 @@ function Manager({ scope, token, sessionId, requestedModelId, onBusyChange }: {
     const area = action.action === "remove" ? "list" : picker ? "picker" : "connection";
     inFlight.current = true;
     onBusyChange(true);
-    setPending(action.action);
+    setPending(action.action === "preview" && action.restore ? "restore" : action.action);
     setFeedback(null);
     try {
       if (action.action === "preview") {
@@ -235,6 +235,23 @@ function Manager({ scope, token, sessionId, requestedModelId, onBusyChange }: {
         const { candidates } = await previewModelService(scope, token, action.connection, sessionId ?? undefined);
         if (!mounted.current || !ownsSession()) return;
         const selection = picker ?? providerSelection(draft);
+        if (action.restore) {
+          const defaults = new Map(candidates.map(model => [model.id, model]));
+          const models = selection.candidates.map(model => {
+            const original = defaults.get(model.id);
+            if (!selection.models.has(model.id) || !original) return model;
+            return {
+              ...original,
+              details: original.details ?? model.details,
+              inherit_reasoning: Boolean(model.reasoning || model.inherit_reasoning),
+            };
+          });
+          setDraft({
+            ...draft,
+            selection: { ...selection, candidates: models, route: providerRoute(draft.protocol, draft.base) },
+          });
+          return;
+        }
         const previous = new Map(selection.candidates.map(model => [model.id, model]));
         // Keep selected IDs even when the provider stops advertising them.
         const catalog = new Map(selection.candidates.filter(model => selection.models.has(model.id)).map(model => [model.id, model]));
@@ -329,7 +346,7 @@ function Manager({ scope, token, sessionId, requestedModelId, onBusyChange }: {
     await run({ action: "remove", id: service.id, revision: service.revision });
   }
 
-  function fetchModels(trigger?: HTMLButtonElement) {
+  function fetchModels(trigger?: HTMLButtonElement, restore = false) {
     if (!draft || inFlight.current) return;
     const { service } = draft;
     const connection = providerConnection(draft);
@@ -337,6 +354,7 @@ function Manager({ scope, token, sessionId, requestedModelId, onBusyChange }: {
     if (trigger) pickerTrigger.current = trigger;
     void run({
       action: "preview",
+      restore,
       connection: {
         ...connection,
         target: service ? { id: service.id, revision: service.revision } : undefined,
@@ -405,6 +423,7 @@ function Manager({ scope, token, sessionId, requestedModelId, onBusyChange }: {
       }}
       onAddImageModel={scope === "platform" ? addImageModel : undefined}
       onFetch={fetchModels}
+      onRestore={() => fetchModels(undefined, true)}
       onChooseModels={openPicker}
       onSave={saveProvider}
       onClose={closeEditor}
