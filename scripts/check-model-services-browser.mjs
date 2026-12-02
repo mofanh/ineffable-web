@@ -56,6 +56,7 @@ try {
   const keyWrites = []
   let additionalKeyOwner = false
   const scopes = { personal: null, platform: null }
+  let geminiDirectoryAvailable = false
   let platformAccess = []
   const accessWrites = []
   let holdNextPlanRead = false
@@ -121,6 +122,12 @@ try {
         }
         if (payload.protocol === "gemini_api") {
           assert.equal(payload.api_key, "fixture-preset-key")
+          if (geminiDirectoryAvailable) {
+            return route.fulfill({ json: { candidates: [
+              { id: "fixture-unlisted" },
+              { id: "gemini-3.1-pro-preview", catalog_reasoning: { efforts: ["low", "medium", "high"] } },
+            ] } })
+          }
           return route.fulfill({ status: 502, json: { error: "provider does not expose a model directory" } })
         }
         assert.equal(payload.base_url.replace(/\/+$/, ""), "https://relay.example/v1")
@@ -791,6 +798,16 @@ try {
   assert.deepEqual(await geminiRow.getByRole("combobox", { name: "Level 3", exact: true }).locator("option").allTextContents(), ["High", "Minimal"])
   assert.equal(await geminiRow.getByRole("button", { name: "Custom effort level", exact: true }).count(), 0)
   await geminiRow.getByRole("button", { name: "Restore catalog levels", exact: true }).click()
+  geminiDirectoryAvailable = true
+  await presetEditor.getByRole("button", { name: "Fetch available models", exact: true }).click()
+  await modelDialog.getByRole("checkbox", { name: /^gemini-3\.1-pro-preview/u }).check()
+  await applySelection.click()
+  const proModel = geminiRow.filter({ has: page.locator('input[value="gemini-3.1-pro-preview"]') })
+  await proModel.getByRole("button", { name: "Expand settings for gemini-3.1-pro-preview", exact: true }).click()
+  await proModel.getByRole("textbox", { name: "API value for High", exact: true }).waitFor()
+  assert.deepEqual(await proModel.getByRole("combobox", { name: "Level 3", exact: true }).locator("option").allTextContents(), ["High"])
+  assert.equal(await proModel.getByRole("button", { name: "Add effort level", exact: true }).count(), 0)
+  await proModel.getByRole("button", { name: "Remove gemini-3.1-pro-preview", exact: true }).click()
   assert.equal(scopes.personal, null)
   await presetEditor.getByRole("button", { name: "Save provider", exact: true }).click()
   await personalSection.getByRole("button", { name: "Edit Google Gemini", exact: true }).waitFor()
@@ -807,7 +824,7 @@ try {
     ["platform", "preview"], ["platform", "preview"], ["platform", "create"], ["platform", "preview"], ["platform", "preview"],
     ["personal", "preview"], ["personal", "update"], ["personal", "update"],
     ["personal", "preview"], ["personal", "update"], ["personal", "update"], ["personal", "remove"],
-    ["personal", "preview"], ["personal", "create"],
+    ["personal", "preview"], ["personal", "preview"], ["personal", "create"],
   ])
   assert.deepEqual(accessWrites, [
     { plan_id: "free", model_profile_id: "platform-fixture-chat", visible: true, usable: false },

@@ -34,7 +34,7 @@ try {
     const scoped = (id, scope) => ({ id, display_name: "Shared model", usable: true, service: { id: scope + "-service", name: "Connection", scope } })
     const profiles = scenario === "service-ownership" ? { profiles: [scoped("model-one", "platform"), scoped("model-two", "personal")] } : { profiles: [{ id: "model-one", display_name: "Model One", enabled: true }, { id: "model-two", display_name: "Model Two", enabled: true }] }
     if (reasoning) {
-      profiles.profiles[0].reasoning = { efforts: ["low", "high"], default_effort: "low" }
+      profiles.profiles[0].reasoning = { efforts: ["off", "none", "low", "high"], default_effort: "low" }
       for (const index of [3, 4, 5]) profiles.profiles.push({ id: `model-${index}`, display_name: `Model ${index}`, enabled: true })
     }
     const sandbox = { providers: [{ provider_id: "provider", display_name: "Device", status: "online" }], environments: [{ environment_id: "environment", provider_id: "provider", status: "ready" }] }
@@ -122,7 +122,7 @@ try {
       await effortRow.click()
       const effortList = page.getByRole("listbox", { name: "Reasoning effort" })
       await effortList.waitFor()
-      assert.deepEqual(await effortList.getByRole("option").allTextContents(), ["Default (Low)", "Low", "High"])
+      assert.deepEqual(await effortList.getByRole("option").allTextContents(), ["Default (Low)", "Off", "Off (none)", "Low", "High"])
       await page.keyboard.press("Escape")
       assert.equal(await effortRow.evaluate(row => row === document.activeElement), true)
       await page.keyboard.press("Escape")

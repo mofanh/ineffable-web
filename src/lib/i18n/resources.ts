@@ -1096,7 +1096,7 @@ export const resources = {
           reasoningUnavailable: "档位不可用",
           reasoningEffortUnavailable: "当前模型已不支持所选推理等级，请重新选择。",
           backToModelOptions: "返回模型选项",
-          effort: { off: "关闭", none: "关闭", minimal: "最低", low: "低", medium: "中", high: "高", xhigh: "极高", max: "最高" },
+          effort: { off: "关闭", none: "关闭", explicitNone: "关闭（none）", minimal: "最低", low: "低", medium: "中", high: "高", xhigh: "极高", max: "最高" },
           modelTools: "工具调用",
           capabilityModeLabel: "能力暴露模式",
           capabilityModeHint: "控制本轮模型可见的已授权工具；不会扩大权限",
@@ -3373,7 +3373,7 @@ export const resources = {
           reasoningUnavailable: "Level unavailable",
           reasoningEffortUnavailable: "This model no longer offers the selected reasoning effort. Choose another level.",
           backToModelOptions: "Back to model options",
-          effort: { off: "Off", none: "Off", minimal: "Minimal", low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" },
+          effort: { off: "Off", none: "Off", explicitNone: "Off (none)", minimal: "Minimal", low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" },
           modelTools: "Tool use",
           capabilityModeLabel: "Capability exposure",
           capabilityModeHint:

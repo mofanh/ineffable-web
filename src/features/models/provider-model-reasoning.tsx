@@ -29,12 +29,15 @@ export function ProviderModelReasoning({ model, protocol, disabled, onChange }: 
   const efforts = options?.efforts ?? [];
   const wireValues = options?.wire_values ?? {};
   const fixedValues = protocol === "gemini_api";
-  const allowedLevels = fixedValues ? geminiLevels : availableLevels;
+  const allowedLevels = fixedValues ? model.catalog_reasoning?.efforts ?? geminiLevels : availableLevels;
   const freeLevels = allowedLevels.filter(level => !efforts.includes(level) && (level !== "off" || !efforts.includes("none")));
   const nextLevel = freeLevels[0];
   const customId = customLevel?.trim() ?? "";
   const validCustom = /^[a-z][a-z0-9_-]{0,31}$/u.test(customId) && !efforts.includes(customId);
-  const label = (id: string) => id === "none" || availableLevels.includes(id) ? t(`chat.composer.effort.${id}`) : id;
+  const label = (id: string) => {
+    if (id === "none" && efforts.includes("off")) return t("chat.composer.effort.explicitNone");
+    return id === "none" || availableLevels.includes(id) ? t(`chat.composer.effort.${id}`) : id;
+  };
   const valueFor = (id: string) => Object.hasOwn(wireValues, id) ? wireValues[id] : undefined;
 
   function updateReasoning(reasoning: ModelReasoningOptions) {

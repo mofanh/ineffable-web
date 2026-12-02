@@ -62,8 +62,10 @@ export function ModelProfileSelect({
   const selected = profiles.find(profile => profile.id === value && profile.usable !== false)
   const reasoning = selected?.reasoning
   const levels = reasoning?.efforts ?? []
-  const effortLabel = (effort: string) => translatedEfforts.has(effort)
-    ? t(`chat.composer.effort.${effort}`) : effort
+  const effortLabel = (effort: string) => {
+    if (effort === "none" && levels.includes("off")) return t("chat.composer.effort.explicitNone")
+    return translatedEfforts.has(effort) ? t(`chat.composer.effort.${effort}`) : effort
+  }
   const effortOptions: ComposerSingleSelectOption[] = [
     {
       value: DEFAULT_EFFORT,
