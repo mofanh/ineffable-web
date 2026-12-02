@@ -1,13 +1,14 @@
 import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { useTranslation } from "react-i18next"
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom"
-import { ArrowLeft, Boxes, ChevronDown, ChevronRight, Globe2, RotateCw, Terminal, Workflow } from "lucide-react"
+import { ArrowLeft, Boxes, ChevronDown, Globe2, RotateCw, Terminal, Workflow } from "lucide-react"
 import { Contribution } from "@/app/dsh/frame-seats"
-import { AppPage, DataState, ErrorState, FormField } from "@/components/app"
+import { AppPage, DataState, ErrorState, FormField, FormSection } from "@/components/app"
 import { FormControl } from "@/components/app/form"
 import { Button } from "@/components/ui/button"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { Input } from "@/components/ui/input"
+import { Skeleton } from "@/components/ui/skeleton"
 import { useAuthSession, useConversationSession, useWorkspaceSession } from "@/features/auth/app-session"
 import { getConversationPreferences, listConversationCapabilityCatalog, listSandboxWorkspaceEnvironments } from "@/lib/api/api-client"
 import { captureAuthSession } from "@/lib/api/auth-session-runtime"
@@ -38,10 +39,10 @@ type Preference = { revision: number; max_concurrency: number | null }
 type Builtins = { deployment: Policy; subagent: Preference }
 
 const plugins = [
-  { id: "subagents", title: "builtin.subagents", summary: "builtin.subagentsSummary", icon: Boxes, tone: "bg-indigo-500/10 text-indigo-600 dark:text-indigo-400" },
-  { id: "web", title: "builtin.web", summary: "builtin.webSummary", icon: Globe2, tone: "bg-teal-500/10 text-teal-700 dark:text-teal-400" },
-  { id: "loop", title: "builtin.loop", summary: "builtin.loopSummary", icon: Workflow, tone: "bg-violet-500/10 text-violet-600 dark:text-violet-400" },
-  { id: "sandbox", title: "builtin.sandbox", summary: "builtin.sandboxSummary", icon: Terminal, tone: "bg-sky-500/10 text-sky-700 dark:text-sky-400" },
+  { id: "subagents", title: "builtin.subagents", summary: "builtin.subagentsSummary", icon: Boxes, tone: "text-indigo-600 dark:text-indigo-400" },
+  { id: "web", title: "builtin.web", summary: "builtin.webSummary", icon: Globe2, tone: "text-teal-700 dark:text-teal-400" },
+  { id: "loop", title: "builtin.loop", summary: "builtin.loopSummary", icon: Workflow, tone: "text-violet-600 dark:text-violet-400" },
+  { id: "sandbox", title: "builtin.sandbox", summary: "builtin.sandboxSummary", icon: Terminal, tone: "text-sky-700 dark:text-sky-400" },
 ] as const
 
 type BuiltinId = (typeof plugins)[number]["id"]
@@ -49,17 +50,16 @@ type BuiltinId = (typeof plugins)[number]["id"]
 function DeploymentSettings({ values }: { values: [string, ReactNode][] }) {
   const { t } = useTranslation()
   return (
-    <section className="space-y-3">
-      <h2 className="text-sm font-semibold">{t("builtin.deployment")}</h2>
-      <dl className="divide-y rounded-lg border text-sm">
+    <FormSection title={t("builtin.deployment")}>
+      <dl className="grid gap-x-8 gap-y-4 @min-[20rem]/app-page:grid-cols-2">
         {values.map(([label, value]) => (
-          <div key={label} className="grid gap-x-6 gap-y-1 px-4 py-3 @min-[32rem]/app-page:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)]">
-            <dt className="text-muted-foreground">{label}</dt>
-            <dd className="min-w-0 wrap-anywhere">{value}</dd>
+          <div key={label} className="min-w-0 space-y-1 wrap-anywhere">
+            <dt className="text-[13px] leading-5 text-muted-foreground">{label}</dt>
+            <dd className="text-sm leading-5 tabular-nums">{value}</dd>
           </div>
         ))}
       </dl>
-    </section>
+    </FormSection>
   )
 }
 
@@ -110,11 +110,11 @@ function LimitEditor({ token, session, data, onSaved, reload }: {
   }
 
   return (
-    <form onSubmit={(event) => { event.preventDefault(); void save() }} className="space-y-3">
+    <form onSubmit={(event) => { event.preventDefault(); void save() }} className="max-w-lg space-y-4">
       <FormField label={t("builtin.personalLimit")} description={t("builtin.limitHelp", { max })}>
         <FormControl>
           <Input
-            className="max-w-48"
+            className="h-9 max-w-40 tabular-nums max-md:h-11"
             type="number"
             min={1}
             max={max}
@@ -130,14 +130,16 @@ function LimitEditor({ token, session, data, onSaved, reload }: {
         title={t("common.operationFailed")}
         onRetry={error?.status === 409 ? () => void reload() : undefined}
       />
-      <Button disabled={saving || !changed || !valid || error?.status === 409} size="sm" type="submit">{t("common.save")}</Button>
+      <Button disabled={saving || !changed || !valid || error?.status === 409} className="max-md:min-h-11" type="submit">
+        {t("common.save")}
+      </Button>
     </form>
   )
 }
 
-const environmentSelectClass = "h-9 w-full min-w-0 rounded-md border border-input bg-background px-2.5 text-sm focus-visible:outline-2 focus-visible:outline-ring"
+const environmentSelectClass = "h-9 w-full min-w-0 rounded-lg border border-input bg-background px-2.5 text-base focus-visible:outline-2 focus-visible:outline-ring max-md:h-11 md:text-sm dark:bg-input/30"
 
-function SandboxSettings({ policy, token, session }: { policy: Policy; token: string; session: string | null }) {
+function SandboxEnvironmentPreview({ token, session }: { token: string; session: string | null }) {
   const { t } = useTranslation()
   const { currentConversationId } = useConversationSession()
   const { workspaces } = useWorkspaceSession()
@@ -163,77 +165,78 @@ function SandboxSettings({ policy, token, session }: { policy: Policy; token: st
   const defaultName = defaultProvider ? providerNames.get(defaultProvider.provider_id) : null
 
   return (
-    <div className="space-y-6">
-      <DeploymentSettings values={[
-        [t("builtin.sandbox"), t(policy.sandbox_enabled ? "builtin.enabled" : "builtin.disabled")],
-        [t("builtin.timeout"), `${policy.command_timeout_seconds} s`],
-        [t("builtin.yield"), `${policy.terminal_yield_ms} ms`],
-        [t("builtin.output"), `${policy.terminal_output_bytes.toLocaleString()} B`],
-      ]} />
-      <section className="space-y-4">
-        <h2 className="text-sm font-semibold">{t("builtin.environmentPreview")}</h2>
-        <DataState state={prefs.state} error={prefs.error} onRetry={prefs.reload}>
-          <ErrorState error={prefs.error} onRetry={prefs.reload} />
-          <p className="text-sm wrap-anywhere text-muted-foreground">
-            {t("builtin.defaultEnvironment")} · {defaultEnvironment ? defaultName || t("builtin.configured") : t("chat.composer.noSandbox")}
-          </p>
-        </DataState>
-        <div className="grid gap-3 @min-[32rem]/app-page:grid-cols-2">
-          <FormField label={t("builtin.location")}>
+    <FormSection title={t("builtin.environmentPreview")}>
+      <DataState
+        state={prefs.state}
+        error={prefs.error}
+        onRetry={prefs.reload}
+        loadingFallback={<Skeleton className="h-5 w-48 max-w-full" />}
+      >
+        <ErrorState error={prefs.error} onRetry={prefs.reload} />
+        <p className="text-sm wrap-anywhere text-muted-foreground">
+          {t("builtin.defaultEnvironment")} · {defaultEnvironment ? defaultName || t("builtin.configured") : t("chat.composer.noSandbox")}
+        </p>
+      </DataState>
+      <div className="grid gap-4 @min-[32rem]/app-page:grid-cols-2">
+        <FormField label={t("builtin.location")}>
+          <FormControl>
+            <select className={environmentSelectClass} value={space} onChange={(event) => { setSpace(event.target.value); setEnvironment("") }}>
+              <option value="">{t("builtin.personalMachines")}</option>
+              {workspaces.map((workspace) => (
+                <option key={workspace.id} value={workspace.id}>{workspace.name}</option>
+              ))}
+            </select>
+          </FormControl>
+        </FormField>
+        <DataState
+          state={envs.state}
+          error={envs.error}
+          onRetry={envs.reload}
+          loadingFallback={<Skeleton className="h-16 w-full max-md:h-[4.5rem]" />}
+        >
+          <ErrorState error={envs.error} onRetry={envs.reload} />
+          <FormField label={t("builtin.environment")}>
             <FormControl>
-              <select className={environmentSelectClass} value={space} onChange={(event) => { setSpace(event.target.value); setEnvironment("") }}>
-                <option value="">{t("builtin.personalMachines")}</option>
-                {workspaces.map((workspace) => (
-                  <option key={workspace.id} value={workspace.id}>{workspace.name}</option>
+              <select className={environmentSelectClass} value={environment} onChange={(event) => setEnvironment(event.target.value)}>
+                <option value="">{t("chat.composer.noSandbox")}</option>
+                {envs.data?.environments.map((item) => (
+                  <option key={item.environment_id} value={item.environment_id}>
+                    {providerNames.get(item.provider_id) || item.environment_id}
+                  </option>
                 ))}
               </select>
             </FormControl>
           </FormField>
-          <DataState state={envs.state} error={envs.error} onRetry={envs.reload}>
-            <ErrorState error={envs.error} onRetry={envs.reload} />
-            <FormField label={t("builtin.environment")}>
-              <FormControl>
-                <select className={environmentSelectClass} value={environment} onChange={(event) => setEnvironment(event.target.value)}>
-                  <option value="">{t("chat.composer.noSandbox")}</option>
-                  {envs.data?.environments.map((item) => (
-                    <option key={item.environment_id} value={item.environment_id}>
-                      {providerNames.get(item.provider_id) || item.environment_id}
-                    </option>
-                  ))}
-                </select>
-              </FormControl>
-            </FormField>
+        </DataState>
+      </div>
+      <Collapsible open={showCapabilities} onOpenChange={setShowCapabilities}>
+        <CollapsibleTrigger asChild>
+          <Button type="button" variant="outline" className="max-md:min-h-11" disabled={!envs.data}>
+            {t("builtin.authorized")}
+            <ChevronDown className={cn("motion-safe:transition-transform", showCapabilities && "rotate-180")} />
+          </Button>
+        </CollapsibleTrigger>
+        <CollapsibleContent className="pt-3">
+          {capabilities.data && <ErrorState error={capabilities.error} onRetry={capabilities.reload} className="mb-3" />}
+          <DataState
+            state={capabilities.state}
+            error={capabilities.error}
+            empty={capabilities.data?.items.length === 0}
+            emptyTitle={t("builtin.noCapabilities")}
+            onRetry={capabilities.reload}
+          >
+            <ul className="max-h-60 divide-y overflow-auto border-y text-sm">
+              {capabilities.data?.items.map((item) => (
+                <li key={JSON.stringify(item.key)} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 py-2 wrap-anywhere">
+                  <span className="min-w-0 font-medium">{item.name}</span>
+                  <span className="min-w-0 text-muted-foreground">{item.provider_name}</span>
+                </li>
+              ))}
+            </ul>
           </DataState>
-        </div>
-        <Collapsible open={showCapabilities} onOpenChange={setShowCapabilities}>
-          <CollapsibleTrigger asChild>
-            <Button type="button" size="sm" variant="outline" disabled={!envs.data}>
-              {t("builtin.authorized")}
-              <ChevronDown className={cn("motion-safe:transition-transform", showCapabilities && "rotate-180")} />
-            </Button>
-          </CollapsibleTrigger>
-          <CollapsibleContent className="pt-3">
-            {capabilities.data && <ErrorState error={capabilities.error} onRetry={capabilities.reload} className="mb-3" />}
-            <DataState
-              state={capabilities.state}
-              error={capabilities.error}
-              empty={capabilities.data?.items.length === 0}
-              emptyTitle={t("builtin.noCapabilities")}
-              onRetry={capabilities.reload}
-            >
-              <ul className="max-h-60 divide-y overflow-auto rounded-md border text-sm">
-                {capabilities.data?.items.map((item) => (
-                  <li key={JSON.stringify(item.key)} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-3 py-2 wrap-anywhere">
-                    <span className="min-w-0 font-medium">{item.name}</span>
-                    <span className="min-w-0 text-sm text-muted-foreground">{item.provider_name}</span>
-                  </li>
-                ))}
-              </ul>
-            </DataState>
-          </CollapsibleContent>
-        </Collapsible>
-      </section>
-    </div>
+        </CollapsibleContent>
+      </Collapsible>
+    </FormSection>
   )
 }
 
@@ -250,7 +253,7 @@ function PluginSettings({ id, data, token, session, onSaved, reload }: {
   switch (id) {
     case "subagents":
       return (
-        <div className="space-y-6">
+        <div className="space-y-8">
           <LimitEditor key={data.subagent.revision} token={token} session={session} data={data} onSaved={onSaved} reload={reload} />
           <DeploymentSettings values={[
             [t("builtin.depth"), d.subagent_depth],
@@ -273,7 +276,17 @@ function PluginSettings({ id, data, token, session, onSaved, reload }: {
         [t("builtin.turns"), d.max_turns],
       ]} />
     case "sandbox":
-      return <SandboxSettings token={token} session={session} policy={d} />
+      return (
+        <div className="space-y-8">
+          <SandboxEnvironmentPreview token={token} session={session} />
+          <DeploymentSettings values={[
+            [t("builtin.sandbox"), t(d.sandbox_enabled ? "builtin.enabled" : "builtin.disabled")],
+            [t("builtin.timeout"), `${d.command_timeout_seconds} s`],
+            [t("builtin.yield"), `${d.terminal_yield_ms} ms`],
+            [t("builtin.output"), `${d.terminal_output_bytes.toLocaleString()} B`],
+          ]} />
+        </div>
+      )
   }
 }
 
@@ -309,6 +322,7 @@ export function BuiltinPluginsPage() {
 
   return (
     <AppPage
+      contentClassName="max-w-5xl"
       title={t(selected?.title ?? "builtin.title")}
       description={selected ? t(selected.summary) : undefined}
       breadcrumbs={selected ? (
@@ -320,7 +334,7 @@ export function BuiltinPluginsPage() {
         </Button>
       ) : undefined}
       actions={selected ? undefined : (
-        <Button variant="outline" className="max-md:size-11 max-md:p-0" aria-label={t("common.refresh")}
+        <Button type="button" variant="ghost" className="max-md:size-11 max-md:p-0" aria-label={t("common.refresh")}
           disabled={resource.isLoading || resource.isRefreshing} onClick={() => void resource.reload()}>
           <RotateCw className={resource.isRefreshing ? "motion-safe:animate-spin" : ""} />
           <span className="max-md:sr-only">{t("common.refresh")}</span>
@@ -330,22 +344,24 @@ export function BuiltinPluginsPage() {
       {resource.data && <ErrorState error={resource.error} onRetry={resource.reload} />}
       <DataState state={resource.state} error={resource.error} onRetry={resource.reload}>
         {selected ? resource.data && accessToken && (
-          <PluginSettings
-            key={`${currentSessionId}:${selected.id}`}
-            id={selected.id}
-            token={accessToken}
-            session={currentSessionId}
-            data={resource.data}
-            reload={resource.reload}
-            onSaved={(subagent) => resource.setData((current) => {
-              const previous = current ?? resource.data!
-              return previous.subagent.revision > subagent.revision ? previous : { ...previous, subagent }
-            })}
-          />
+          <div className="max-w-2xl">
+            <PluginSettings
+              key={`${currentSessionId}:${selected.id}`}
+              id={selected.id}
+              token={accessToken}
+              session={currentSessionId}
+              data={resource.data}
+              reload={resource.reload}
+              onSaved={(subagent) => resource.setData((current) => {
+                const previous = current ?? resource.data!
+                return previous.subagent.revision > subagent.revision ? previous : { ...previous, subagent }
+              })}
+            />
+          </div>
         ) : (
           <section className="space-y-3">
-            <h2 className="text-sm font-semibold">{t("builtin.builtins")}</h2>
-            <ul ref={list} className="divide-y rounded-xl border">
+            <h2 className="text-sm font-medium">{t("builtin.builtins")}</h2>
+            <ul ref={list} className="grid grid-cols-1 gap-1.5">
               {plugins.map(({ id, title, summary, icon: Icon, tone }) => (
                 <li key={id}>
                   <Contribution name="plugins.item" id={id}>
@@ -353,16 +369,17 @@ export function BuiltinPluginsPage() {
                       to={`/plugins?plugin=${id}`}
                       state={{ fromPluginList: true }}
                       data-builtin-plugin={id}
-                      className="flex items-center gap-3 rounded-lg px-3 py-3 outline-none transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring @min-[32rem]/app-page:px-4"
+                      aria-labelledby={`builtin-plugin-${id}-title`}
+                      aria-describedby={`builtin-plugin-${id}-summary`}
+                      className="-mx-2 flex min-w-0 items-center gap-3 rounded-lg px-2 py-2 outline-none transition-colors hover:bg-muted/60 active:bg-muted focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                     >
-                      <span className={cn("flex size-10 shrink-0 items-center justify-center rounded-lg", tone)}>
+                      <span className={cn("flex size-11 shrink-0 items-center justify-center rounded-xl border border-border/75 bg-muted/25", tone)}>
                         <Icon aria-hidden="true" className="size-5" />
                       </span>
-                      <span className="min-w-0 flex-1 wrap-anywhere">
-                        <span className="block text-sm font-medium">{t(title)}</span>
-                        <span className="mt-0.5 block text-sm leading-5 text-muted-foreground">{t(summary)}</span>
+                      <span className="flex min-w-0 flex-1 flex-col gap-1">
+                        <span id={`builtin-plugin-${id}-title`} className="text-sm leading-5 font-medium wrap-anywhere">{t(title)}</span>
+                        <span id={`builtin-plugin-${id}-summary`} className="truncate text-[13px] leading-[18px] text-muted-foreground">{t(summary)}</span>
                       </span>
-                      <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
                     </Link>
                   </Contribution>
                 </li>

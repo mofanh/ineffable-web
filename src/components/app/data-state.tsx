@@ -15,6 +15,7 @@ export function DataState({
   emptyTitle,
   emptyDescription,
   loadingLabel,
+  loadingFallback,
   onRetry,
   children,
 }: {
@@ -24,6 +25,7 @@ export function DataState({
   emptyTitle?: string
   emptyDescription?: string
   loadingLabel?: string
+  loadingFallback?: React.ReactNode
   onRetry?: () => void
   children: React.ReactNode
 }) {
@@ -33,9 +35,11 @@ export function DataState({
   if (state === "loading" || state === "idle") {
     return (
       <div className="space-y-3" aria-label={resolvedLoadingLabel}>
-        <Skeleton className="h-12 w-full" />
-        <Skeleton className="h-12 w-full" />
-        <Skeleton className="h-12 w-2/3" />
+        {loadingFallback ?? <>
+          <Skeleton className="h-12 w-full" />
+          <Skeleton className="h-12 w-full" />
+          <Skeleton className="h-12 w-2/3" />
+        </>}
       </div>
     )
   }

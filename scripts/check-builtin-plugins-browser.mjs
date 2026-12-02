@@ -145,6 +145,15 @@ try {
     await compact.waitForURL(base + "/plugins")
     await drawer.waitFor({ state: "hidden" })
     await opener.and(compact.locator(":focus")).waitFor()
+    const pluginRows = compact.locator("[data-builtin-plugin]")
+    await pluginRows.last().waitFor()
+    const { rowHeights, rightEdge, viewportEdge } = await pluginRows.evaluateAll((rows) => ({
+      rowHeights: rows.map((item) => item.offsetHeight),
+      rightEdge: Math.max(...rows.map((item) => item.getBoundingClientRect().right)),
+      viewportEdge: rows[0].closest("main").getBoundingClientRect().right,
+    }))
+    assert.ok(rowHeights.every((height) => height <= 68), `plugin summaries fit compact rows at ${width}px: ${rowHeights.join(", ")}`)
+    assert.ok(rightEdge <= viewportEdge + 1, `plugin rows stay within the ${width}px viewport`)
     const row = compact.getByRole("link", { name: language === "zh-CN" ? /^子智能体/ : /^Subagents/ })
     await row.tap()
     const header = compact.locator('[data-slot="app-page-header"]')
@@ -159,7 +168,10 @@ try {
     await compact.goto(base + "/plugins?plugin=sandbox")
     const title = language === "zh-CN" ? "Sandbox 与终端" : "Sandbox and terminal"
     const pageMain = compact.getByRole("main").filter({ has: compact.getByRole("heading", { name: title, exact: true }) })
-    await pageMain.getByRole("combobox").last().waitFor()
+    const environmentControl = pageMain.getByRole("combobox").last()
+    const deploymentHeading = pageMain.getByRole("heading", { name: language === "zh-CN" ? "部署配置" : "Deployment settings" })
+    await environmentControl.waitFor()
+    assert.ok((await environmentControl.boundingBox()).y < (await deploymentHeading.boundingBox()).y, "environment controls precede deployment settings")
     assert.equal(await pageMain.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), true)
     await pageMain.getByRole("button", { name: backTitle, exact: true }).tap()
     await compact.waitForURL(base + "/plugins")

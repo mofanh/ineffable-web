@@ -14,6 +14,7 @@ export function AppPage({
   actions,
   children,
   className,
+  contentClassName,
 }: {
   title: string
   description?: string
@@ -21,10 +22,14 @@ export function AppPage({
   actions?: React.ReactNode
   children: React.ReactNode
   className?: string
+  contentClassName?: string
 }) {
   return (
     <main data-slot="app-page" className={cn("@container/app-page min-h-full min-w-0 bg-background", className)}>
-      <div className="mx-auto w-full max-w-6xl space-y-6 px-4 py-6 max-md:space-y-4 max-md:pt-2 @min-[40rem]/app-page:px-8 @min-[40rem]/app-page:py-8">
+      <div className={cn(
+        "mx-auto w-full max-w-6xl space-y-6 px-4 py-6 max-md:space-y-4 max-md:pt-2 @min-[40rem]/app-page:px-8 @min-[40rem]/app-page:py-8",
+        contentClassName,
+      )}>
         <PageHeader title={title} description={description} breadcrumbs={breadcrumbs} actions={actions} />
         {children}
       </div>
