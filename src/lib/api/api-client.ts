@@ -416,6 +416,7 @@ export type ConversationMessagesResponse = {
 export type ModelReasoningOptions = {
   efforts: string[]
   default_effort?: string | null
+  wire_values?: Record<string, string | null>
 }
 
 export type ModelProfile = {

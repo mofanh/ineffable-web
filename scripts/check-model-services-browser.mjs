@@ -81,7 +81,7 @@ try {
   let partialPlatformCatalog = false
   const platformModel = {
     ...candidates[0],
-    reasoning: { efforts: ["low", "high"], default_effort: "high" },
+    reasoning: { efforts: ["low", "high"], default_effort: "high", wire_values: { high: "max" } },
     details: { context_window_tokens: 128000, max_output_tokens: 8192, supports_vision: true },
   }
   const profiles = () => Object.entries(scopes).flatMap(([scope, service]) =>
@@ -92,7 +92,8 @@ try {
       upstream_model_name: model,
       upstream_base_url: service.base_url,
       endpoint_kind: service.protocol,
-      reasoning: service.candidates.find(candidate => candidate.id === model)?.reasoning,
+      reasoning: service.candidates.find(candidate => candidate.id === model)?.reasoning
+        ?? (model === "fixture-chat" ? catalogLevels : undefined),
       usable: scope === "personal" || platformAccess.some(row => row.model_profile_id === `platform-${model}` && row.usable),
       service: { id: service.id, name: service.name, scope },
       enabled: true,
@@ -133,9 +134,9 @@ try {
         }
         if (personal) await personalPreviewGate
         return route.fulfill({ json: {
-          candidates: personal ? candidates : [
-            { ...candidates[0], catalog_reasoning: catalogLevels, details: partialPlatformCatalog
-              ? { ...catalogDetails, max_output_tokens: null, supports_vision: null }
+          candidates: [
+            { ...candidates[0], catalog_reasoning: catalogLevels, details: personal ? undefined
+              : partialPlatformCatalog ? { ...catalogDetails, max_output_tokens: null, supports_vision: null }
               : catalogDetails },
             candidates[1],
           ],
@@ -436,9 +437,14 @@ try {
     if (scope === "platform") {
       assert.deepEqual(platformAccess, [])
       const row = section.locator('[data-slot="provider-model-row"]')
-      await row.getByRole("button", { name: "Expand settings for Fixture Chat", exact: true }).click()
+      await row.getByRole("textbox", { name: "Model display name", exact: true }).focus()
       assert.equal(await row.getByRole("switch", { name: "Reasoning effort" }).getAttribute("aria-checked"), "true")
-      await row.getByRole("button", { name: "Medium", exact: true }).click()
+      await row.getByText("Levels from the model catalog", { exact: true }).waitFor()
+      await row.getByRole("button", { name: "Remove Medium level", exact: true }).click()
+      assert.deepEqual(await row.locator('input[aria-label^="API value"]').evaluateAll(inputs => inputs.map(input => input.getAttribute("aria-label"))), [
+        "API value for Low", "API value for High",
+      ])
+      await row.getByRole("textbox", { name: "API value for High", exact: true }).fill("max")
       await row.getByRole("combobox", { name: "Default level", exact: true }).click()
       await page.getByRole("option", { name: "High", exact: true }).click()
       await row.getByRole("spinbutton", { name: "Context window" }).fill("128000")
@@ -449,7 +455,8 @@ try {
       await refreshed
       await applySelection.click()
       await modelDialog.waitFor({ state: "hidden" })
-      assert.equal(await row.getByRole("button", { name: "Medium", exact: true }).getAttribute("aria-pressed"), "false")
+      assert.equal(await row.getByRole("button", { name: "Remove Medium level", exact: true }).count(), 0)
+      assert.equal(await row.getByRole("textbox", { name: "API value for High", exact: true }).inputValue(), "max")
       assert.equal(await row.getByRole("combobox", { name: "Default level", exact: true }).textContent(), "High")
       assert.equal(await row.getByRole("spinbutton", { name: "Maximum output tokens" }).inputValue(), "8192")
       assert.equal(scopes.platform, null, "inline model edits stay in the provider draft until saved")
@@ -468,11 +475,18 @@ try {
       assert.equal(await composer.inputValue(), "Keep this draft through model setup")
       await openComposerModels()
       await page.getByRole("option", { name: "Fixture Chat · Personal · relay.example" }).click()
-      await page.getByRole("button", { name: "Choose a model: Fixture Chat · Personal · relay.example", exact: true }).waitFor()
+      const chatModelTrigger = page.getByRole("button", { name: /^Choose a model: Fixture Chat · Personal · relay.example/ })
+      await chatModelTrigger.click()
+      await page.getByRole("button", { name: /^Reasoning effort/ }).click()
+      const efforts = page.getByRole("listbox", { name: "Reasoning effort" })
+      assert.deepEqual(await efforts.getByRole("option").allTextContents(), ["Default", "Low", "Medium", "High"])
+      await efforts.getByRole("option", { name: "High", exact: true }).click()
+      await page.getByRole("button", { name: /^Choose a model: Fixture Chat · Personal · relay.example · Reasoning effort High$/ }).waitFor()
     } else {
       await provider.getByRole("button", { name: "Edit relay.example", exact: true }).click()
       const row = provider.locator('[data-slot="provider-model-row"]')
       await row.getByRole("button", { name: "Expand settings for Fixture Chat", exact: true }).click()
+      assert.equal(await row.getByRole("textbox", { name: "API value for High", exact: true }).inputValue(), "max")
       await row.getByRole("textbox", { name: "Model display name", exact: true }).fill("Customized chat")
       const restore = provider.getByRole("button", { name: "Restore model defaults", exact: true })
       const contextLimit = row.getByRole("spinbutton", { name: "Context window" })
@@ -489,6 +503,7 @@ try {
       assert.equal(await contextLimit.inputValue(), "64000")
       assert.equal(await row.getByRole("checkbox", { name: "Images" }).isChecked(), false)
       assert.equal(await row.getByRole("combobox", { name: "Default level", exact: true }).textContent(), "Provider default")
+      assert.equal(await row.getByRole("textbox", { name: "API value for High", exact: true }).inputValue(), "high")
       assert.equal(scopes.platform.candidates[0].details.max_output_tokens, 8192, "restoration stays in the provider draft")
       await provider.getByRole("button", { name: "Cancel", exact: true }).click()
       const planDialog = page.getByRole("dialog", { name: "Plan access", exact: true })
@@ -631,7 +646,7 @@ try {
     await page.getByRole("option", { name: `Fixture Chat · ${label} · relay.example` }).waitFor()
   }
   await page.getByRole("option", { name: "Fixture Chat · Personal · relay.example" }).click()
-  await page.getByRole("button", { name: "Choose a model: Fixture Chat · Personal · relay.example", exact: true }).waitFor()
+  await page.getByRole("button", { name: /^Choose a model: Fixture Chat · Personal · relay.example/ }).waitFor()
   await page.goto(origin + "/models")
   await configure.click()
   assert.equal(page.url(), origin + "/models")
@@ -644,7 +659,9 @@ try {
   await modelDialog.getByRole("button", { name: "Cancel", exact: true }).click()
   assert.equal(scopes.personal, originalProvider)
   const personalEditor = personalSection.locator('[data-slot="model-provider-editor"]')
-  await personalEditor.getByRole("button", { name: "Connection settings", exact: true }).click()
+  const usingSavedKey = personalEditor.getByText("Using the saved API key", { exact: true })
+  await usingSavedKey.waitFor()
+  await personalEditor.getByRole("button", { name: "Custom settings", exact: true }).click()
   const personalName = personalEditor.getByLabel("Service name (optional)", { exact: true })
   const savedAddress = personalEditor.getByLabel("Base URL", { exact: true })
   await savedAddress.fill("https://relay.example/v1/")
@@ -661,9 +678,10 @@ try {
   assert.equal(scopes.personal.revision, originalProvider.revision + 2)
   assert.deepEqual(scopes.personal.models, ["fixture-chat"])
   await personalSection.getByRole("button", { name: "Edit Renamed relay", exact: true }).click()
-  await personalEditor.getByRole("button", { name: "Connection settings", exact: true }).click()
+  await personalEditor.getByRole("button", { name: "Custom settings", exact: true }).click()
   const specifyModel = personalEditor.getByRole("button", { name: "Specify a model ID", exact: true })
   await savedAddress.fill("https://different.example/v1")
+  await usingSavedKey.waitFor({ state: "hidden" })
   await specifyModel.click()
   assert.equal(await personalEditor.locator('[data-slot="provider-model-row"]').count(), 0, "the catalog excludes models from a different connection")
   await savedAddress.fill("https://relay.example/v1/")
@@ -673,7 +691,7 @@ try {
   await modelDialog.getByRole("button", { name: "Cancel", exact: true }).click()
   await specifyModel.click()
   assert.equal(await personalEditor.getByRole("textbox", { name: "Model display name" }).inputValue(), "Fixture Chat")
-  const manualModel = personalEditor.getByLabel("Upstream model ID", { exact: true })
+  const manualModel = personalEditor.getByLabel("Upstream model ID", { exact: true }).and(personalEditor.locator("input:not([readonly])"))
   await manualModel.fill("fixture-extra")
   await manualModel.press("Enter")
   await savedAddress.fill("https://different.example/v1")
@@ -719,7 +737,7 @@ try {
   assert.equal(await presetKey.inputValue(), "")
   await presetMode.click()
   assert.equal(await provider.textContent(), "Google Gemini")
-  const details = presetEditor.getByRole("button", { name: "Connection settings", exact: true })
+  const details = presetEditor.getByRole("button", { name: "Custom settings", exact: true })
   await details.click()
   assert.equal(await presetEditor.getByLabel("Base URL").inputValue(), "https://generativelanguage.googleapis.com/v1beta")
   await details.click()
@@ -750,7 +768,8 @@ try {
   await presetEditor.getByText("Enter a valid upstream model ID.", { exact: true }).waitFor()
   await modelId.fill("  models/fixture-unlisted  ")
   await modelId.press("Enter")
-  await presetEditor.locator('[data-slot="provider-model-row"]').getByText("fixture-unlisted", { exact: true }).waitFor()
+  const rowIdentity = presetEditor.locator('[data-slot="provider-model-row"]').getByLabel("Upstream model ID", { exact: true })
+  assert.equal(await rowIdentity.inputValue(), "fixture-unlisted")
   assert.equal(scopes.personal, null)
   await presetEditor.getByRole("button", { name: "Save provider", exact: true }).click()
   await personalSection.getByRole("button", { name: "Edit Google Gemini", exact: true }).waitFor()

@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { ChevronDownIcon, PlusIcon, XIcon } from "lucide-react";
+import { ChevronRightIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { FormField } from "@/components/app";
@@ -28,12 +28,22 @@ export function ProviderModelCatalog({ selection, protocol, limit, disabled, act
   onChange: (selection: ProviderModelSelection) => void;
 }) {
   const { t } = useTranslation();
-  const [expanded, setExpanded] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [manualOpen, setManualOpen] = useState(false);
   const [manualId, setManualId] = useState("");
   const [manualError, setManualError] = useState("");
   const { candidates, models } = selection;
   const selected = candidates.filter(candidate => models.has(candidate.id));
+
+  function setModelOpen(id: string, open: boolean) {
+    setExpanded(current => {
+      if (current.has(id) === open) return current;
+      const next = new Set(current);
+      if (open) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }
 
   function changeModel(model: ModelCandidate) {
     onChange({ ...selection, candidates: candidates.map(candidate => candidate.id === model.id ? model : candidate) });
@@ -60,7 +70,7 @@ export function ProviderModelCatalog({ selection, protocol, limit, disabled, act
       candidates: candidates.some(candidate => candidate.id === id) ? candidates : [...candidates, { id }],
       models: new Set(models).add(id),
     });
-    setExpanded(id);
+    setModelOpen(id, true);
     setManualId("");
     setManualOpen(false);
     setManualError("");
@@ -79,32 +89,37 @@ export function ProviderModelCatalog({ selection, protocol, limit, disabled, act
       )}
       {selected.map(model => {
         const details = model.details ?? emptyDetails;
+        const modelLabel = model.name || model.id;
+        const open = expanded.has(model.id);
         const setDetails = (patch: Partial<ModelCatalogDetails>) => changeModel({ ...model, details: { ...details, ...patch } });
         return (
-          <Collapsible key={model.id} data-slot="provider-model-row" className="rounded-lg border bg-card"
-            open={expanded === model.id} onOpenChange={open => setExpanded(open ? model.id : null)}>
-            <div className="flex flex-wrap items-center gap-1.5 p-2">
-              <code className="min-w-0 flex-1 truncate px-2 text-xs text-muted-foreground" title={model.id}>{model.id}</code>
-              <Input className="h-8 min-w-0 flex-[1.25] bg-background" maxLength={256} value={model.name ?? ""}
+          <Collapsible key={model.id} data-slot="provider-model-row" className="rounded-xl border"
+            open={open} onOpenChange={next => setModelOpen(model.id, next)}>
+            <div className="grid min-w-0 grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)_auto_auto] items-center gap-1.5 p-2">
+              <Input readOnly className="bg-background" aria-label={t("modelServices.upstreamModelId")}
+                value={model.id} title={model.id} />
+              <Input className="bg-background" maxLength={256} value={model.name ?? ""}
                 placeholder={model.id} aria-label={t("modelServices.modelName")}
+                onFocus={() => setModelOpen(model.id, true)}
                 onChange={event => changeModel({ ...model, name: event.target.value })} />
               <CollapsibleTrigger asChild>
-                <Button type="button" variant="ghost" size="icon-sm" disabled={disabled}
-                  aria-label={t("modelServices.modelDetails", { model: model.name || model.id })}>
-                  <ChevronDownIcon aria-hidden="true" className="transition-transform in-data-[state=open]:rotate-180 motion-reduce:transition-none" />
+                <Button type="button" variant="ghost" size="icon-sm" disabled={disabled} className="group text-muted-foreground"
+                  aria-label={t("modelServices.modelDetails", { model: modelLabel })}
+                  title={t("modelServices.modelDetails", { model: modelLabel })}>
+                  <ChevronRightIcon aria-hidden="true" className="size-4 transition-transform group-data-[state=open]:rotate-90 motion-reduce:transition-none" />
                 </Button>
               </CollapsibleTrigger>
-              <Button type="button" variant="ghost" size="icon-sm" disabled={disabled}
+              <Button type="button" variant="ghost" size="icon-sm" disabled={disabled} className="text-muted-foreground hover:text-destructive"
                 onClick={() => {
                   const next = new Set(models);
                   next.delete(model.id);
-                  if (expanded === model.id) setExpanded(null);
+                  setModelOpen(model.id, false);
                   onChange({ ...selection, models: next });
-                }} aria-label={t("modelServices.removeModel", { model: model.name || model.id })}>
-                <XIcon aria-hidden="true" />
+                }} aria-label={t("modelServices.removeModel", { model: modelLabel })}>
+                <Trash2Icon aria-hidden="true" />
               </Button>
             </div>
-            <CollapsibleContent className="space-y-3 border-t px-3 py-3">
+            <CollapsibleContent className="space-y-3 px-3 pt-2 pb-3">
               <div className="grid gap-3 @min-[22rem]/provider-editor:grid-cols-2">
                 <FormField label={t("modelCenter.contextWindow")}>
                   <FormControl>
@@ -133,7 +148,7 @@ export function ProviderModelCatalog({ selection, protocol, limit, disabled, act
                   </label>
                 </div>
               </fieldset>
-              <ProviderModelReasoning model={model} disabled={disabled} onChange={changeModel} />
+              <ProviderModelReasoning model={model} protocol={protocol} disabled={disabled} onChange={changeModel} />
             </CollapsibleContent>
           </Collapsible>
         );

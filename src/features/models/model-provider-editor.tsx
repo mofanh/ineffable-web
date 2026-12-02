@@ -51,6 +51,8 @@ export function ProviderEditor({
   const locked = pending !== null || (!writable && Boolean(service));
   const credentialLocked = !keyReferenceReady && Boolean(draft.key || draft.clearKey);
   const route = providerRoute(draft.protocol, draft.base);
+  const canKeepKey = !hasReferencedKey && service?.has_key
+    && providerRoute(service.protocol, service.base_url) === route;
 
   function selectPreset(next: ProviderPreset) {
     if (next === preset) return;
@@ -192,7 +194,7 @@ export function ProviderEditor({
                     spellCheck={false}
                     maxLength={1024}
                     disabled={draft.clearKey}
-                    placeholder={!hasReferencedKey && service?.has_key ? t("modelServices.keepKey") : undefined}
+                    placeholder={canKeepKey ? t("modelServices.keepKey") : undefined}
                     value={draft.key}
                     onChange={event => {
                       if (!event.target.value) setShowKey(false);
@@ -209,6 +211,11 @@ export function ProviderEditor({
                   </Button>
                 )}
               </div>
+              {canKeepKey && !draft.key && !draft.clearKey && (
+                <p className="text-xs text-emerald-700 dark:text-emerald-400">
+                  {t("modelServices.usingSavedKey")}
+                </p>
+              )}
             </FormField>
           )}
           {!custom && (
