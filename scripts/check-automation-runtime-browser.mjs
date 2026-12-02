@@ -232,7 +232,8 @@ try {
   // Exercise actual mobile page contents, including translated actions and long
   // unbroken identifiers; an outer card clipping overflow is not sufficient.
   for (const language of ["en-US", "zh-CN"]) for (const width of [320, 390, 600, 1440]) {
-    const mobile = await browser.newPage({ viewport: { width, height: 844 }, locale: language })
+    const touch = width < 768
+    const mobile = await browser.newPage({ viewport: { width, height: 844 }, locale: language, isMobile: touch, hasTouch: touch })
     const docked = width >= 1024
     const mobileFixture = await installShellFixture(mobile, docked, { leftOpen: false })
     await mobile.addInitScript(language => {
@@ -251,6 +252,7 @@ try {
       } })
     })
     await mobile.route("**/gateway/v1/automations/mobile/runs", route => route.fulfill({ json: { runs } }))
+    await mobile.route("**/gateway/v1/workspaces/list", route => route.fulfill({ json: { workspaces: [] } }))
     let resolvePage
     const testLoadingFocus = width === 390 && language === "en-US"
     if (testLoadingFocus) {
@@ -263,7 +265,8 @@ try {
     await mobile.goto(`http://127.0.0.1:${server.httpServer.address().port}/automation`, { waitUntil: "commit" })
     const surface = mobile.locator('[data-slot="resource-workbench"]')
     const header = surface.locator('[data-slot="app-page-header"]')
-    const opener = header.locator('[data-sidebar-opener]')
+    const navigation = surface.locator('[data-slot="workbench-page-navigation"]')
+    const opener = navigation.locator('[data-sidebar-opener]')
     if (testLoadingFocus) {
       await surface.getByRole("status", { name: "Loading page", exact: true }).waitFor()
       await opener.press("Enter")
@@ -280,10 +283,42 @@ try {
     await mobile.waitForLoadState("networkidle")
     await mobile.evaluate(() => document.fonts.ready)
     const title = language === "zh-CN" ? "自动任务" : "Automation"
-    assert.equal(await header.getByRole("heading", { name: title, level: 1, exact: true }).count(), 1)
+    const heading = header.getByRole("heading", { name: title, level: 1, exact: true })
+    assert.equal(await heading.count(), 1)
     assert.equal(await surface.getByText(title, { exact: true }).count(), 1, "only the page heading names the current page")
-    assert.equal(await header.getByRole("button", { name: language === "zh-CN" ? "新建自动任务" : "Create automation", exact: true }).count(), 1)
-    assert.equal(await header.locator('[data-sidebar-opener]').count(), width < 768 ? 1 : 0)
+    const createTitle = language === "zh-CN" ? "新建自动任务" : "Create automation"
+    const create = header.getByRole("button", { name: createTitle, exact: true })
+    assert.equal(await create.count(), 1)
+    assert.equal(await opener.count(), touch ? 1 : 0)
+    if (touch) {
+      const [entry, titleBox, createBox] = await Promise.all([opener.boundingBox(), heading.boundingBox(), create.boundingBox()])
+      assert.ok(entry.x < 16 && entry.y < 12 && entry.width >= 44 && entry.height >= 44, "the drawer control is a touch target at the top left")
+      assert.ok(createBox.y >= titleBox.y - 1 && createBox.y < titleBox.y + titleBox.height, "creation is in the mobile title row")
+      await create.tap()
+      const editor = mobile.getByRole("dialog", { name: createTitle, exact: true })
+      const close = editor.getByRole("button", { name: language === "zh-CN" ? "关闭" : "Close", exact: true })
+      const body = editor.locator('[data-slot="app-dialog-body"]')
+      const save = editor.getByRole("button", { name: language === "zh-CN" ? "保存任务" : "Save automation", exact: true })
+      await close.and(mobile.locator(":focus")).waitFor()
+      const bounds = await editor.boundingBox()
+      assert.ok(Math.abs(bounds.x) <= 1 && Math.abs(bounds.y) <= 1 && Math.abs(bounds.width - width) <= 1 && Math.abs(bounds.height - 844) <= 1, "the mobile editor fills the viewport")
+      await body.evaluate(el => { el.scrollTop = el.scrollHeight })
+      assert.ok(await body.evaluate(el => el.scrollTop > 0), "the form scrolls within the editor")
+      const saveBounds = await save.boundingBox()
+      assert.ok(saveBounds.y + saveBounds.height <= 845 && saveBounds.height >= 44, "the save action stays in reach")
+      await close.tap()
+      await editor.waitFor({ state: "hidden" })
+      await create.and(mobile.locator(":focus")).waitFor()
+      assert.equal(await item.getByRole("button", { name: language === "zh-CN" ? "立即运行" : "Run now", exact: true }).count(), 0)
+      const actions = item.getByRole("button", { name: language === "zh-CN" ? "任务操作" : "Task actions", exact: true })
+      await actions.tap()
+      await mobile.getByRole("menuitem", { name: language === "zh-CN" ? "立即运行" : "Run now", exact: true }).waitFor()
+      await mobile.getByRole("menuitem", { name: language === "zh-CN" ? "编辑" : "Edit", exact: true }).tap()
+      const editing = mobile.getByRole("dialog", { name: language === "zh-CN" ? "编辑自动任务" : "Edit automation", exact: true })
+      await editing.getByRole("button", { name: language === "zh-CN" ? "取消" : "Cancel", exact: true }).tap()
+      await editing.waitFor({ state: "hidden" })
+      await actions.and(mobile.locator(":focus")).waitFor()
+    }
     assert.equal(await mobile.locator('[data-slot="chat-workbench"]').isVisible(), false, "global automation route hides, but retains, conversation")
     assert.equal(await mobile.getByRole("button", { name: language === "zh-CN" ? "返回会话与资源" : "Show conversation and resource", exact: true }).count(), 0, "global pages do not expose contextual split controls")
     if (docked) {
@@ -302,7 +337,7 @@ try {
     assert.equal(await item.locator('[data-slot="automation-run"]').count(), runs.length, "all run records remain available")
     assert.ok(await item.evaluate(element => {
       const box = element.getBoundingClientRect()
-      return element.scrollWidth <= element.clientWidth + 1 && [...element.querySelectorAll('button, [data-slot="badge"]')].every(control => {
+      return element.scrollWidth <= element.clientWidth + 1 && [...element.querySelectorAll('button, [data-slot="badge"]')].filter(control => control.checkVisibility()).every(control => {
         const bounds = control.getBoundingClientRect()
         return bounds.width > 0 && bounds.left >= box.left && bounds.right <= box.right + 1
       })
@@ -310,7 +345,7 @@ try {
     assert.ok(await mobile.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), "automation page fits the phone viewport")
     if (width === 390) {
       await item.locator('[data-slot="automation-run"]').last().scrollIntoViewIfNeeded()
-      assert.ok(await surface.evaluate(el => el.firstElementChild.scrollTop > 0), "the long history scrolls within the page")
+      assert.ok(await surface.locator('[data-slot="app-page-scroll"]').evaluate(el => el.scrollTop > 0), "the long history scrolls within the page")
       assert.ok(await opener.evaluate(el => {
         const bounds = el.getBoundingClientRect()
         return bounds.top >= 0 && bounds.bottom <= innerHeight
@@ -320,7 +355,12 @@ try {
       await mobile.keyboard.press("Escape")
       await mobile.getByRole("dialog").waitFor({ state: "hidden" })
       await opener.and(mobile.locator(":focus")).waitFor()
-      await header.getByRole("button", { name: language === "zh-CN" ? "会话" : "Conversations", exact: true }).click()
+      const historyLength = await mobile.evaluate(() => history.length)
+      await opener.tap()
+      await mobile.getByRole("dialog").getByRole("button", { name: title, exact: true }).tap()
+      await mobile.getByRole("dialog").waitFor({ state: "hidden" })
+      assert.equal(await mobile.evaluate(() => history.length), historyLength, "reselecting the current page does not add a history entry")
+      await navigation.getByRole("button", { name: language === "zh-CN" ? "会话" : "Conversations", exact: true }).tap()
       await mobile.locator('[data-slot="chat-workbench"]').waitFor()
     }
     assert.deepEqual(mobileFixture.errors, [])

@@ -40,7 +40,7 @@ export function DshSidebar({ onNavigationSeat, collapsed, drawer, width, startSe
   const { t, i18n } = useTranslation()
   const { currentUser, currentSessionId } = useAuthSession()
   const { openSettings } = useSettingsOverlay()
-  const { pathname } = useLocation()
+  const { pathname, search, hash } = useLocation()
   const navigate = useNavigate()
   const shortcutTimer = useRef(null)
   const pins = useMemo(createPanelPins, [currentSessionId])
@@ -73,7 +73,7 @@ export function DshSidebar({ onNavigationSeat, collapsed, drawer, width, startSe
   const selectPanel = id => {
     if (!paths[id]) return
     if (drawer && !collapsed) toggleSidebar()
-    navigate(paths[id])
+    if (pathname !== paths[id] || search || hash) navigate(paths[id])
   }
   function renderSlot(name, props, options) {
     switch (name) {

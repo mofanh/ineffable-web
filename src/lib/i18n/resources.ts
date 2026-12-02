@@ -656,6 +656,7 @@ export const resources = {
         },
         page: {
           title: "自动任务",
+          create: "新建",
           refreshLabel: "刷新自动任务",
           refresh: "刷新",
           listTitle: "任务列表",
@@ -2890,6 +2891,7 @@ export const resources = {
         },
         page: {
           title: "Automation",
+          create: "New",
           refreshLabel: "Refresh automations",
           refresh: "Refresh",
           listTitle: "Tasks",

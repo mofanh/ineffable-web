@@ -229,15 +229,18 @@ export function AutomationPage() {
         <>
           <Button
             variant="outline"
+            className="max-md:size-11 max-md:p-0"
             disabled={automationResource.isRefreshing}
             onClick={() => void verifyActions()}
             aria-label={t("automation.page.refreshLabel")}
           >
             <RotateCw className={automationResource.isRefreshing ? "motion-safe:animate-spin" : ""} />
-            {t("automation.page.refresh")}
+            <span className="max-md:sr-only">{t("automation.page.refresh")}</span>
           </Button>
-          <Button ref={createTrigger} onClick={startCreateAutomation}>
-            <Plus />{t("automation.form.createTitle")}
+          <Button ref={createTrigger} className="max-md:h-11" aria-label={t("automation.form.createTitle")} onClick={startCreateAutomation}>
+            <Plus />
+            <span className="md:hidden">{t("automation.page.create")}</span>
+            <span className="max-md:hidden">{t("automation.form.createTitle")}</span>
           </Button>
         </>
       }
@@ -267,6 +270,7 @@ export function AutomationPage() {
                   <Button
                     key={status}
                     size="sm"
+                    className="max-md:h-10"
                     variant={filter === status ? "secondary" : "ghost"}
                     aria-pressed={filter === status}
                     onClick={() => setFilter(status)}

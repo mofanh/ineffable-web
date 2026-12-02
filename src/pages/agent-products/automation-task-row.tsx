@@ -135,19 +135,22 @@ export function AutomationTaskRow({
           <ChevronDown className={cn("mt-0.5 size-4 shrink-0 text-muted-foreground motion-safe:transition-transform", open && "rotate-180")} aria-hidden="true" />
         </CollapsibleTrigger>
         <div className="flex shrink-0 items-center gap-0.5 pt-1">
-          <Button size="sm" variant="outline" className="px-2 @min-[32rem]/automation-row:px-2.5"
+          <Button size="sm" variant="outline" className="px-2 max-md:hidden @min-[32rem]/automation-row:px-2.5"
             disabled={Boolean(actionState) || !active} onClick={() => runAction("run")}>
             <Play className="size-3.5" aria-hidden="true" />
             <span className="sr-only @min-[32rem]/automation-row:not-sr-only">{t("automation.page.runNow")}</span>
           </Button>
           <DropdownMenu modal={false}>
             <DropdownMenuTrigger asChild>
-              <Button ref={menuTrigger} type="button" variant="ghost" size="icon-sm" aria-label={t("automation.page.taskActions")} disabled={Boolean(actionState)}>
+              <Button ref={menuTrigger} type="button" variant="ghost" size="icon-sm" className="max-md:size-11" aria-label={t("automation.page.taskActions")} disabled={Boolean(actionState)}>
                 <Ellipsis aria-hidden="true" />
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
+            <DropdownMenuContent align="end" className="max-md:[&_[data-slot=dropdown-menu-item]]:min-h-11">
               <DropdownMenuItem onSelect={() => edit(menuTrigger.current)}><Edit3 />{t("automation.page.edit")}</DropdownMenuItem>
+              <DropdownMenuItem className="md:hidden" disabled={!active} onSelect={() => runAction("run")}>
+                <Play />{t("automation.page.runNow")}
+              </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => runAction("toggle")}>
                 {active ? <Pause /> : <Play />}
                 {active ? t("automation.page.pause") : t("automation.page.enable")}

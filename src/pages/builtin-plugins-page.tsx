@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState, type ReactNode } from "react"
+import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { useTranslation } from "react-i18next"
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom"
 import { ArrowLeft, Boxes, ChevronDown, ChevronRight, Globe2, RotateCw, Terminal, Workflow } from "lucide-react"
@@ -284,6 +284,17 @@ export function BuiltinPluginsPage() {
   const location = useLocation()
   const navigate = useNavigate()
   const selected = plugins.find((plugin) => plugin.id === params.get("plugin"))
+  const back = useRef<HTMLButtonElement>(null)
+  const list = useRef<HTMLUListElement>(null)
+  const previousPlugin = useRef<BuiltinId | null>(null)
+  useLayoutEffect(() => {
+    if (selected) {
+      back.current?.focus()
+    } else if (previousPlugin.current) {
+      list.current?.querySelector<HTMLAnchorElement>(`[data-builtin-plugin="${previousPlugin.current}"]`)?.focus()
+    }
+    previousPlugin.current = selected?.id ?? null
+  }, [selected])
   const resource = useApiResource({
     enabled: Boolean(accessToken),
     cacheKey: ["builtin-config", currentSessionId],
@@ -297,16 +308,19 @@ export function BuiltinPluginsPage() {
     <AppPage
       title={t(selected?.title ?? "builtin.title")}
       description={selected ? t(selected.summary) : undefined}
-      actions={selected ? (
-        <Button variant="outline" onClick={() => {
+      breadcrumbs={selected ? (
+        <Button ref={back} variant="ghost" className="-ms-2 px-2 text-muted-foreground max-md:min-h-11" onClick={() => {
           if (location.state?.fromPluginList === true) void navigate(-1)
           else void navigate("/plugins", { replace: true })
         }}>
           <ArrowLeft />{t("builtin.back")}
         </Button>
-      ) : (
-        <Button variant="outline" disabled={resource.isLoading || resource.isRefreshing} onClick={() => void resource.reload()}>
-          <RotateCw className={resource.isRefreshing ? "motion-safe:animate-spin" : ""} />{t("common.refresh")}
+      ) : undefined}
+      actions={selected ? undefined : (
+        <Button variant="outline" className="max-md:size-11 max-md:p-0" aria-label={t("common.refresh")}
+          disabled={resource.isLoading || resource.isRefreshing} onClick={() => void resource.reload()}>
+          <RotateCw className={resource.isRefreshing ? "motion-safe:animate-spin" : ""} />
+          <span className="max-md:sr-only">{t("common.refresh")}</span>
         </Button>
       )}
     >
@@ -328,13 +342,14 @@ export function BuiltinPluginsPage() {
         ) : (
           <section className="space-y-3">
             <h2 className="text-sm font-semibold">{t("builtin.builtins")}</h2>
-            <ul className="divide-y rounded-xl border">
+            <ul ref={list} className="divide-y rounded-xl border">
               {plugins.map(({ id, title, summary, icon: Icon, tone }) => (
                 <li key={id}>
                   <Contribution name="plugins.item" id={id}>
                     <Link
                       to={`/plugins?plugin=${id}`}
                       state={{ fromPluginList: true }}
+                      data-builtin-plugin={id}
                       className="flex items-center gap-3 rounded-lg px-3 py-3 outline-none transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring @min-[32rem]/app-page:px-4"
                     >
                       <span className={cn("flex size-10 shrink-0 items-center justify-center rounded-lg", tone)}>

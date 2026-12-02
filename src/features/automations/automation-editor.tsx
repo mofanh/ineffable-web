@@ -44,9 +44,10 @@ export function AutomationEditor({ automation, shared, inline = false, close, on
     if (shared || isCurrent()) close()
   }
 
-  const footer = <AppDialogFooter>
-    <Button type="button" variant="outline" disabled={saving} onClick={close}>{t("automation.form.cancel")}</Button>
+  const footer = <AppDialogFooter className={inline ? undefined : "max-md:px-4 max-md:pb-[max(0.5rem,env(safe-area-inset-bottom))]"}>
+    <Button type="button" variant="outline" className={inline ? undefined : "max-md:h-11"} disabled={saving} onClick={close}>{t("automation.form.cancel")}</Button>
     <AsyncButton type="submit" form={fieldId("edit-form")} isLoading={saving} loadingLabel={t("automation.form.saving")}
+      className={inline ? undefined : "max-md:h-11"}
       disabled={!hasRevision || conflict || createUncertain || !runtimeConfig?.model_profile_id}>{t("automation.form.save")}</AsyncButton>
   </AppDialogFooter>
   const title = t(automation ? "automation.form.editTitle" : "automation.form.createTitle")
@@ -319,7 +320,7 @@ export function AutomationEditor({ automation, shared, inline = false, close, on
   if (inline) return <section className="grid gap-4 p-4" aria-label={title}>
     <h2 className="font-semibold">{title}</h2>{fields}{footer}
   </section>
-  return <AppDialog open title={title} description={t("automation.form.dialogDescription")} footer={footer}
+  return <AppDialog open fullscreenOnMobile title={title} description={t("automation.form.dialogDescription")} footer={footer}
     onCloseAutoFocus={onCloseAutoFocus}
     onOpenChange={open => { if (!open && !draft.snapshot.saving) close() }}>{fields}</AppDialog>
 }

@@ -175,12 +175,13 @@ function WorkbenchContent({ frame, dock, geometry }: {
               <ChatWorkbench visible={showChat} headerTarget={headerTarget} navigationTarget={navigationSeat?.target ?? null} onReveal={revealChat} onNewChat={revealNewChat} />
             </ConversationListScroller.Provider>
           </section>)
-  const resourceNavigationControls = !showChat && <>
-    {drawer && <SidebarTrigger data-sidebar-opener="" aria-label={t("shell.sidebar.toggle")} title={t("shell.sidebar.toggle")} />}
-    <Button variant="ghost" size="icon-sm" onClick={() => { pendingFocus.current = "opener"; revealChat() }} aria-label={t("workbench.conversations")} title={t("workbench.conversations")}><MessageSquareTextIcon /></Button>
-  </>
+  const returnToConversation = <Button variant="ghost" size="icon-sm" className={global && drawer ? "size-11" : undefined}
+    onClick={() => { pendingFocus.current = "opener"; revealChat() }} aria-label={t("workbench.conversations")} title={t("workbench.conversations")}><MessageSquareTextIcon /></Button>
   const resourceChrome = <div data-slot="workbench-resource-header" className="flex shrink-0 items-center gap-0.5">
-    {resourceNavigationControls}
+    {!showChat && <>
+      {drawer && <SidebarTrigger data-sidebar-opener="" aria-label={t("shell.sidebar.toggle")} title={t("shell.sidebar.toggle")} />}
+      {returnToConversation}
+    </>}
     {!compact && <Button variant="ghost" size="icon-sm" onClick={() => dock.tabs.action("setMode", resourceFocused ? "push" : "fullscreen")} aria-label={t(resourceFocused ? "workbench.split" : "workbench.focus")} title={t(resourceFocused ? "workbench.split" : "workbench.focus")}>
       {resourceFocused ? <MinimizeIcon /> : <MaximizeIcon />}
     </Button>}
@@ -192,10 +193,17 @@ function WorkbenchContent({ frame, dock, geometry }: {
             "h-full",
             showChat ? "shrink-0 border-l" : "flex-1",
           )}>
-            {global ? (
+            {global ? <>
+              {drawer && (
+                <div data-slot="workbench-page-navigation" className="flex h-[50px] shrink-0 items-center justify-between px-1">
+                  <SidebarTrigger data-sidebar-opener="" className="size-11" aria-expanded={navigationExpanded}
+                    aria-label={t("shell.sidebar.toggle")} title={t("shell.sidebar.toggle")} />
+                  {returnToConversation}
+                </div>
+              )}
               <div data-slot="app-page-scroll" className="min-h-0 min-w-0 flex-1 overflow-auto">
                 <AppPageNavigationContext.Provider value={{
-                  controls: resourceNavigationControls,
+                  controls: drawer ? null : returnToConversation,
                   breadcrumbs: ancestors.length > 0 && (
                     <Breadcrumb>
                       <BreadcrumbList>
@@ -222,7 +230,7 @@ function WorkbenchContent({ frame, dock, geometry }: {
                   </Suspense>
                 </AppPageNavigationContext.Provider>
               </div>
-            ) : <ResourceDock navigation={dock} chrome={resourceChrome} visible={showResource} />}
+            </> : <ResourceDock navigation={dock} chrome={resourceChrome} visible={showResource} />}
           </section>)
   return <DockActions.Provider value={actions}><NewSessionAction.Provider value={newSessionAction}><FrameSeats.Provider value={{ sidebar: (geometry: SidebarGeometry) =>
     <Suspense fallback={null}><DshSidebar {...geometry} onNavigationSeat={setNavigationSeat} toggleSidebar={frame.toggleSidebar} startSession={() => newSessionAction.current?.()} /></Suspense>, main: <>{chat}{global && resource}</>, rightbar: global ? null : resource, fullscreen: resourceFocused, visible: showResource && !global }}>
