@@ -241,6 +241,16 @@ try {
   await openAction("Restore space")
   await page.getByRole("alertdialog").getByRole("button", { name: "Restore space", exact: true }).click()
   await page.getByRole("button", { name: "Edit file", exact: true }).waitFor()
+  const teamName = team.name
+  team.name = "工作空间".repeat(300)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(`${origin}/team-spaces/${team.id}/members`)
+  const membersHeader = page.locator('[data-slot="app-page-header"]')
+  await membersHeader.getByText(team.name, { exact: true }).waitFor()
+  assert.equal(await membersHeader.evaluate(el => getComputedStyle(el).position), "static", "a tall heading scrolls with the page")
+  await page.locator('select[aria-label*="next-owner"]').click({ trial: true })
+  team.name = teamName
+  await page.setViewportSize({ width: 1500, height: 950 })
   await page.goto(`${origin}/team-spaces/${team.id}/members`)
   await page.locator('select[aria-label*="next-owner"]').selectOption("owner")
   assert.equal(soleOwner, true)

@@ -164,7 +164,7 @@ function WorkbenchContent({ frame, dock, geometry }: {
 
   const chat = (<section aria-label={t("workbench.conversations")} data-slot="chat-workbench" onPointerDownCapture={() => setCompactChat(navigationKey)} onFocusCapture={() => setCompactChat(navigationKey)} className={cn("min-h-0 min-w-0 flex-1 flex-col", showChat ? "flex" : "hidden")}>
             <header data-slot="workbench-conversation-header" className="conversation-header">
-              {drawer ? <SidebarTrigger data-sidebar-opener="" aria-label={t("shell.sidebar.toggle")} title={t("shell.sidebar.toggle")} /> : null}
+              {drawer && showChat ? <SidebarTrigger data-sidebar-opener="" aria-label={t("shell.sidebar.toggle")} title={t("shell.sidebar.toggle")} /> : null}
               <div ref={setHeaderTarget} data-slot="conversation-header-content" className="flex min-w-0 flex-1 items-center gap-1" />
               {!showResource && <button ref={resourceOpener} type="button" className="conversation-header-action" onClick={openResource}
                 aria-label={t("workbench.resources")} title={t("workbench.resources")}>
@@ -193,7 +193,7 @@ function WorkbenchContent({ frame, dock, geometry }: {
             showChat ? "shrink-0 border-l" : "flex-1",
           )}>
             {global ? (
-              <div className="min-h-0 min-w-0 flex-1 overflow-auto">
+              <div data-slot="app-page-scroll" className="min-h-0 min-w-0 flex-1 overflow-auto">
                 <AppPageNavigationContext.Provider value={{
                   controls: resourceNavigationControls,
                   breadcrumbs: ancestors.length > 0 && (

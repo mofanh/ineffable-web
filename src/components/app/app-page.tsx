@@ -40,9 +40,28 @@ export function PageHeader({
   actions?: React.ReactNode
 }) {
   const navigation = React.useContext(AppPageNavigationContext)
+  const headerRef = React.useRef<HTMLElement>(null)
+  const [fitsViewport, setFitsViewport] = React.useState(false)
+
+  React.useLayoutEffect(() => {
+    const header = headerRef.current
+    const scrollport = header?.closest<HTMLElement>('[data-slot="app-page-scroll"]')
+    if (!header || !scrollport) return
+    // Keep room for the page when descriptions or ancestor names wrap.
+    const update = () => setFitsViewport(header.offsetHeight * 2 <= scrollport.clientHeight)
+    const observer = new ResizeObserver(update)
+    observer.observe(header)
+    observer.observe(scrollport)
+    update()
+    return () => observer.disconnect()
+  }, [])
 
   return (
-    <header data-slot="app-page-header" className={cn("space-y-2", navigation && "sticky top-0 z-10 bg-background py-2")}>
+    <header ref={headerRef} data-slot="app-page-header" className={cn(
+      "space-y-2",
+      navigation && "bg-background py-2",
+      navigation && fitsViewport && "sticky top-0 z-10",
+    )}>
       {navigation?.breadcrumbs}
       <div className="flex flex-wrap items-start gap-x-3 gap-y-4">
         <div className="min-w-0 flex-1 space-y-1">

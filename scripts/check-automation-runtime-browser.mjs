@@ -251,13 +251,34 @@ try {
       } })
     })
     await mobile.route("**/gateway/v1/automations/mobile/runs", route => route.fulfill({ json: { runs } }))
-    await mobile.goto(`http://127.0.0.1:${server.httpServer.address().port}/automation`)
-    const item = mobile.locator('[data-slot="automation-item"]')
-    await item.getByText(longName, { exact: true }).waitFor()
-    await mobile.waitForLoadState("networkidle")
-    await mobile.evaluate(() => document.fonts.ready)
+    let resolvePage
+    const testLoadingFocus = width === 390 && language === "en-US"
+    if (testLoadingFocus) {
+      const loading = new Promise(resolve => { resolvePage = resolve })
+      await mobile.route(url => url.pathname === "/src/pages/agent-products/automation-page.tsx", async route => {
+        await loading
+        await route.continue()
+      })
+    }
+    await mobile.goto(`http://127.0.0.1:${server.httpServer.address().port}/automation`, { waitUntil: "commit" })
     const surface = mobile.locator('[data-slot="resource-workbench"]')
     const header = surface.locator('[data-slot="app-page-header"]')
+    const opener = header.locator('[data-sidebar-opener]')
+    if (testLoadingFocus) {
+      await surface.getByRole("status", { name: "Loading page", exact: true }).waitFor()
+      await opener.press("Enter")
+      await mobile.getByRole("dialog").waitFor()
+      resolvePage()
+    }
+    const item = mobile.locator('[data-slot="automation-item"]')
+    await item.getByText(longName, { exact: true }).waitFor()
+    if (testLoadingFocus) {
+      await mobile.keyboard.press("Escape")
+      await mobile.getByRole("dialog").waitFor({ state: "hidden" })
+      await opener.and(mobile.locator(":focus")).waitFor()
+    }
+    await mobile.waitForLoadState("networkidle")
+    await mobile.evaluate(() => document.fonts.ready)
     const title = language === "zh-CN" ? "自动任务" : "Automation"
     assert.equal(await header.getByRole("heading", { name: title, level: 1, exact: true }).count(), 1)
     assert.equal(await surface.getByText(title, { exact: true }).count(), 1, "only the page heading names the current page")
@@ -288,7 +309,6 @@ try {
     }), "task actions, runtime configuration and run statuses fit the card")
     assert.ok(await mobile.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), "automation page fits the phone viewport")
     if (width === 390) {
-      const opener = header.locator('[data-sidebar-opener]')
       await item.locator('[data-slot="automation-run"]').last().scrollIntoViewIfNeeded()
       assert.ok(await surface.evaluate(el => el.firstElementChild.scrollTop > 0), "the long history scrolls within the page")
       assert.ok(await opener.evaluate(el => {
