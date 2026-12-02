@@ -59,7 +59,7 @@ export function AutomationEditor({ automation, shared, inline = false, close, on
     >
       <ErrorState error={conflict || !hasRevision ? t("automation.form.revisionConflict") : error} />
       {createUncertain && <Notice tone="warning">{t("automation.form.verifyCreation")}</Notice>}
-      <fieldset disabled={saving} className="contents">
+      <fieldset disabled={saving} className="min-w-0 space-y-5">
       <FormSection className="space-y-4">
         <FormField
           htmlFor={fieldId("name")}
