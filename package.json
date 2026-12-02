@@ -33,8 +33,6 @@
     "check:file-references": "tsx scripts/check-workspace-file-references.mjs && node scripts/check-file-references-browser.mjs",
     "check:request-efficiency": "tsx scripts/check-request-efficiency.mjs",
     "check:request-efficiency-browser": "node scripts/check-file-references-browser.mjs",
-    "check:sandbox-delivery-browser": "node scripts/check-sandbox-delivery-browser.mjs",
-    "check:sandbox-delivery": "node --experimental-strip-types scripts/check-sandbox-delivery.mjs",
     "check:polling": "node --experimental-strip-types scripts/check-page-activity-policy.mjs",
     "check:responsive-layout": "tsx scripts/check-responsive-layout.mjs",
     "check:chunk-recovery": "node --experimental-strip-types scripts/check-chunk-load-recovery.mjs",

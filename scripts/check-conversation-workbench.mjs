@@ -22,7 +22,7 @@ const checks = [
   ["check:composer-settings"], ["check:capability-save"], ["check:run-observations"],
   ["check:file-references"], ["check:images"], ["check:workspace-rule"],
   ["check:workspace-directory"], ["check:workspace-delete"], ["check:workspace-lifecycle"], ["check:workspace-navigation"],
-  ["check:logic-invariants"], ["check:sandbox-delivery"], ["check:sandbox-delivery-browser"],
+  ["check:logic-invariants"],
   ["check:admin-mobile"], ["check:admin-editor"], ["check:automation-runtime"],
   ["check:dsh-resource-dock"], ["check:code-preview"], ["check:dsh-host"],
   ["check:channels"], ["check:toast"], ["check:telemetry"], ["check:chunk-recovery"],

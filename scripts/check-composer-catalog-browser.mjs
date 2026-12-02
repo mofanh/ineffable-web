@@ -37,7 +37,15 @@ try {
       profiles.profiles[0].reasoning = { efforts: ["off", "none", "low", "high"], default_effort: "low" }
       for (const index of [3, 4, 5]) profiles.profiles.push({ id: `model-${index}`, display_name: `Model ${index}`, enabled: true })
     }
-    const sandbox = { providers: [{ provider_id: "provider", display_name: "Device", status: "online" }], environments: [{ environment_id: "environment", provider_id: "provider", status: "ready" }] }
+    const sandbox = {
+      providers: [{
+        provider_id: "provider", display_name: "Device", status: "online",
+        ...(scenario === "sandbox-refresh" ? {
+          result_delivery: { pending_results: 2, oldest_pending_seconds: 60, inspection_failed: false },
+        } : {}),
+      }],
+      environments: [{ environment_id: "environment", provider_id: "provider", status: "ready" }],
+    }
     const conversation = id => ({ id, title: id, current_run: null })
     await page.route("**/gateway/v1/**", async route => {
       const path = new URL(route.request().url()).pathname
@@ -225,6 +233,19 @@ try {
       assert.equal(sends.length, 1, "a successful empty directory must reject the removed selection")
     } else if (scenario === "sandbox-refresh") {
       await sandboxPicker.filter({ hasText: "Device" }).waitFor()
+      const deliveryWarning = /Delivering Sandbox results|Sandbox result delivery|Result pending confirmation/i
+      const composerWarnings = await page.getByText(deliveryWarning).count()
+      await Promise.all([
+        page.waitForResponse(response => response.url().endsWith("/sandbox/environments")),
+        sandboxPicker.click(),
+      ])
+      const environmentOption = page.getByRole("option", { name: /Device/ })
+      await environmentOption.waitFor()
+      assert.deepEqual({
+        composer: composerWarnings,
+        environment: await environmentOption.getByText(deliveryWarning).count(),
+      }, { composer: 0, environment: 0 }, "device-wide result delivery metrics do not appear in the conversation")
+      await page.keyboard.press("Escape")
       let release, started
       const gate = new Promise(resolve => { release = resolve })
       const pending = new Promise(resolve => { started = resolve })

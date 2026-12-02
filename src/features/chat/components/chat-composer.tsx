@@ -7,9 +7,7 @@ import { WorkspaceFileMenu, type FileMenuHandle } from "./workspace-file-menu"
 import { WorkspaceFileTags } from "./workspace-file-tags"
 import { referenceMatchesImage, fileMentionAt, splitFileReferences, joinFileReferences, mergeReferences, referenceUri, MAX_FILE_REFERENCES, type WorkspaceFileReference } from "@/lib/workspace-file-reference"
 import { notify } from "@/lib/app/notifications"
-import type { SandboxResultDeliveryHealth } from "@/lib/api/api-client"
 import { Notice } from "@/components/app/notice"
-import { sandboxDeliveryPresentation } from "@/features/chat/model/sandbox-delivery-presentation"
 import { ComposerRunSettings } from "@/features/chat/components/composer-run-settings"
 import * as React from "react"
 import { useTranslation } from "react-i18next"
@@ -102,7 +100,7 @@ type ChatComposerProps = {
   sandboxCatalogError: string | null
   selectedModelProfileId: string
   selectedReasoningEffort?: string
-  sandboxOptions: { environmentId: string; label: string; status: string; resultDelivery?: SandboxResultDeliveryHealth | null }[]
+  sandboxOptions: { environmentId: string; label: string; status: string }[]
   isRefreshingSandboxOptions: boolean
   selectedSandboxEnvironmentId: string
   capabilityExposureSelection: CapabilityExposureSelection | null
@@ -235,30 +233,20 @@ export function ChatComposer({
         searchText: t("chat.composer.noSandboxDescription"),
         supportingContent: t("chat.composer.noSandboxDescription"),
       },
-      ...sandboxOptions.map((option) => {
-        const delivery = sandboxDeliveryPresentation(option.resultDelivery)
-        return {
-          value: option.environmentId,
-          label: option.label,
-          searchText: option.status,
-          supportingContent: (
-            <div className="space-y-0.5">
-              <StatusBadge
-                status={option.status}
-                label={t(`chat.composer.sandboxStatus.${option.status}`, {
-                  defaultValue: option.status,
-                })}
-                className="px-1.5 py-0 text-[10px]"
-              />
-              {delivery ? (
-                <span className="block text-[11px] leading-4 text-muted-foreground">
-                  {t(delivery.key, { count: delivery.count })}
-                </span>
-              ) : null}
-            </div>
-          ),
-        }
-      }),
+      ...sandboxOptions.map((option) => ({
+        value: option.environmentId,
+        label: option.label,
+        searchText: option.status,
+        supportingContent: (
+          <StatusBadge
+            status={option.status}
+            label={t(`chat.composer.sandboxStatus.${option.status}`, {
+              defaultValue: option.status,
+            })}
+            className="px-1.5 py-0 text-[10px]"
+          />
+        ),
+      })),
     ],
     [sandboxOptions, selectedSandboxEnvironmentId, isSandboxCatalogLoaded, t]
   )
@@ -361,13 +349,10 @@ export function ChatComposer({
     firstHoldReason && queuedItems.every(item => item.holdReason === firstHoldReason) ? firstHoldReason : null
   )
 
-  const delivery = sandboxDeliveryPresentation(sandboxOptions.find((option) => option.environmentId === selectedSandboxEnvironmentId)?.resultDelivery)
-
   return (
     <SidebarFooter
       className="@container/chat-composer w-full p-0"
     >
-      {delivery?.showWarning ? <Notice tone="warning" className="mb-2">{t(delivery.key, { count: delivery.count })}</Notice> : null}
       {queuedItems.length > 0 ? (
         <div className="mb-1.5 space-y-1.5">
           <div className="flex min-h-6 items-center justify-between gap-2 px-1 text-[11px] font-medium text-muted-foreground">

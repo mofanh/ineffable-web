@@ -1385,7 +1385,6 @@ export function GatewayChatSidebar({
       environmentId: environment.environment_id,
       label: sandboxOptionLabel(environment, providersById.get(environment.provider_id)),
       status: environment.status,
-      resultDelivery: providersById.get(environment.provider_id)?.result_delivery,
     }))
   }, [sandboxCatalog.data])
 
