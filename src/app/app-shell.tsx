@@ -22,7 +22,7 @@ import { getRouteKind, getRouteMeta } from "@/routes/navigation"
 import { SettingsOverlayProvider } from "@/app/shell/settings-overlay-context"
 
 import { useWorkbenchProfile } from "@/app/dsh/workbench-profile"
-import { ConversationListScroller, FrameSeats, NewSessionAction, type ConversationNavigationSeat, type SidebarGeometry } from "@/app/dsh/frame-seats"
+import { ConversationListScroller, ConversationReturnContext, FrameSeats, NewSessionAction, type ConversationNavigationSeat, type SidebarGeometry } from "@/app/dsh/frame-seats"
 import { DockActions, type ResourceActions } from "@/app/dsh/resource-actions"
 import { ResourceDock } from "@/app/dsh/resource-dock"
 import { matchSidebarShortcut } from "@/app/dsh/sidebar-shortcuts.js"
@@ -73,6 +73,15 @@ function WorkbenchContent({ frame, dock, geometry }: {
   const { currentConversationId } = useConversationSession()
   const [headerTarget, setHeaderTarget] = useState<HTMLDivElement | null>(null)
   const [navigationSeat, setNavigationSeat] = useState<ConversationNavigationSeat | null>(null)
+  const [sidebarConversationId, setSidebarConversationId] = useState<string | null>(null)
+  const [hasDraft, setHasDraft] = useState(false)
+  const conversationReturn = useMemo(() => ({
+    registerSidebarConversation(id: string) {
+      setSidebarConversationId(id)
+      return () => setSidebarConversationId(current => current === id ? null : current)
+    },
+    setHasDraft,
+  }), [])
   const newSessionAction = useRef<(() => void) | null>(null)
   const resourceSection = useRef<HTMLElement>(null)
   const resourceOpener = useRef<HTMLButtonElement>(null)
@@ -80,6 +89,10 @@ function WorkbenchContent({ frame, dock, geometry }: {
   const pendingFocus = useRef<"resource" | "opener" | null>(null)
   const hasResource = !!dock.layout?.expanded || !!dock.layout?.floats.length
   const global = kind === "global"
+  const draftToResume = !currentConversationId && (hasDraft ||
+    Object.values(dock.layout?.tabs ?? {}).some(tab => tab.kind !== "guide"))
+  const showPageReturn = drawer || !navigationExpanded || draftToResume ||
+    (currentConversationId !== null && sidebarConversationId !== currentConversationId)
   const globalRoute = global ? getRouteMeta(pathname) : undefined
   const breadcrumbs = global
     ? getWorkspaceBreadcrumbs(pathname, currentWorkspace, workspaces, t) ?? globalRoute?.breadcrumbs ?? []
@@ -112,7 +125,7 @@ function WorkbenchContent({ frame, dock, geometry }: {
 
   const revealChat = useCallback((id: string | null = currentConversationId) => {
     if (global && window.location.pathname === pathname) {
-      void navigate(conversationPath(id), drawer ? { state: { showCompactChat: true } } : undefined)
+      void navigate(conversationPath(id), { state: { showCompactChat: true } })
     }
     if (dock.layout?.mode === "fullscreen") dock.tabs.action("setMode", "push")
     setCompactChat(navigationKey)
@@ -192,8 +205,11 @@ function WorkbenchContent({ frame, dock, geometry }: {
               <ChatWorkbench visible={showChat} headerTarget={headerTarget} navigationTarget={navigationSeat?.target ?? null} onReveal={revealChat} onNewChat={revealNewChat} />
             </ConversationListScroller.Provider>
           </section>)
+  const returnLabel = t(global
+    ? draftToResume ? "workbench.continueDraft" : "workbench.returnToConversation"
+    : "workbench.conversations")
   const returnToConversation = <Button variant="ghost" size="icon-sm" className={global && drawer ? "size-11" : undefined}
-    onClick={() => { pendingFocus.current = "opener"; revealChat() }} aria-label={t("workbench.conversations")} title={t("workbench.conversations")}><MessageSquareTextIcon /></Button>
+    onClick={() => { pendingFocus.current = "opener"; revealChat() }} aria-label={returnLabel} title={returnLabel}><MessageSquareTextIcon /></Button>
   const resourceChrome = <div data-slot="workbench-resource-header" className="flex shrink-0 items-center gap-0.5">
     {!showChat && <>
       {drawer && <SidebarTrigger data-sidebar-opener="" aria-label={t("shell.sidebar.toggle")} title={t("shell.sidebar.toggle")} />}
@@ -220,7 +236,7 @@ function WorkbenchContent({ frame, dock, geometry }: {
               )}
               <div data-slot="app-page-scroll" className="min-h-0 min-w-0 flex-1 overflow-auto">
                 <AppPageNavigationContext.Provider value={{
-                  controls: drawer ? null : returnToConversation,
+                  controls: !drawer && showPageReturn ? returnToConversation : null,
                   breadcrumbs: ancestors.length > 0 && (
                     <Breadcrumb>
                       <BreadcrumbList>
@@ -249,10 +265,10 @@ function WorkbenchContent({ frame, dock, geometry }: {
               </div>
             </> : <ResourceDock navigation={dock} chrome={resourceChrome} visible={showResource} />}
           </section>)
-  return <DockActions.Provider value={actions}><NewSessionAction.Provider value={newSessionAction}><FrameSeats.Provider value={{ sidebar: (geometry: SidebarGeometry) =>
+  return <DockActions.Provider value={actions}><NewSessionAction.Provider value={newSessionAction}><ConversationReturnContext.Provider value={conversationReturn}><FrameSeats.Provider value={{ sidebar: (geometry: SidebarGeometry) =>
     <Suspense fallback={null}><DshSidebar {...geometry} onNavigationSeat={setNavigationSeat} toggleSidebar={frame.toggleSidebar} startSession={() => newSessionAction.current?.()} /></Suspense>, main: <>{chat}{global && resource}</>, rightbar: global ? null : resource, fullscreen: resourceFocused, visible: showResource && !global }}>
     <div data-slot="dsh-workbench" className="isolate h-full min-h-0 w-full min-w-0">{frame.root}</div>
-  </FrameSeats.Provider></NewSessionAction.Provider></DockActions.Provider>
+  </FrameSeats.Provider></ConversationReturnContext.Provider></NewSessionAction.Provider></DockActions.Provider>
 }
 
 // Retain workspace-specific context when a page does not supply its own crumbs.

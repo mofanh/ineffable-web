@@ -106,7 +106,10 @@ try {
     else if (url.includes("conversations/list")) body = { conversations: [{id:"conversation-a",title:"Existing conversation"}] }
     else if (url.includes("models/profiles")) body = { profiles: [{ id: "model-a", display_name: "Model A" }] }
     else if (url.includes("workspaces/list")) body = { workspaces: [] }
-    else if (url.includes("sandbox/environments")) body = { providers: [], environments: [] }
+    else if (url.includes("sandbox/environments")) body = {
+      providers: [{ provider_id: "provider", status: "online", display_name: "Sandbox A" }],
+      environments: [{ environment_id: "sandbox-a", provider_id: "provider", status: "ready" }],
+    }
     else if (url.includes("capability-catalog")) body = { items: [] }
     else if (url.includes("capability-exposure/policy")) body = { capability_exposure_policy: { policy: { allowed_modes: ["smart", "custom"], exposure_budget: { max_count: 12 } } } }
     await route.fulfill({ json: body })
@@ -140,7 +143,11 @@ try {
   ])
   assert.deepEqual(historyReads, ["A", "A"], "refresh revalidates only the open run history")
   await rowA.getByRole("button", { name: "Rule", exact: true }).click()
-  await rowA.getByRole("button", { name: "Runtime configuration", exact: true }).click()
+  await rowA.getByText("Model A", { exact: true }).waitFor()
+  await rowA.getByText("Sandbox A", { exact: true }).waitFor()
+  assert.equal(await rowA.getByRole("button", { name: "Runtime configuration", exact: true }).count(), 0)
+  await rowA.getByRole("button", { name: "Task actions", exact: true }).click()
+  await editorPage.getByRole("menuitem", { name: "Edit", exact: true }).click()
   await editorPage.locator("#automation-name").fill("A changed")
   await editorPage.locator('button[type="submit"][form="automation-edit-form"]').click()
   await editorPage.waitForFunction(() => document.querySelector('button[form="automation-edit-form"]')?.disabled === true)
@@ -151,12 +158,13 @@ try {
   await response
   await editorPage.getByRole("dialog",{name:/^(Edit|Create) automation$/}).waitFor({state:"hidden"})
   await rowB.getByRole("button", { name: "B", exact: true }).click()
-  await rowB.getByRole("button", { name: "Runtime configuration", exact: true }).click()
+  const rowBMenu = rowB.getByRole("button", { name: "Task actions", exact: true })
+  await rowBMenu.click()
+  await editorPage.getByRole("menuitem", { name: "Edit", exact: true }).click()
   await editorPage.locator("#automation-name").fill("B draft")
   assert.equal(await editorPage.locator("#automation-name").inputValue(),"B draft")
   await editorPage.keyboard.press("Escape")
-  await editorPage.waitForFunction(() => document.activeElement?.textContent === "Runtime configuration")
-  const rowBMenu = rowB.getByRole("button", { name: "Task actions", exact: true })
+  await rowBMenu.and(editorPage.locator(":focus")).waitFor()
   await rowBMenu.press("Enter")
   await editorPage.getByRole("menuitem", { name: "Edit", exact: true }).press("Enter")
   await editorPage.getByRole("dialog", { name: "Edit automation" }).waitFor()
@@ -209,6 +217,7 @@ try {
   await editorPage.getByText("The request result is not confirmed. Refresh and verify before acting again.", { exact: false }).waitFor()
   await editorPage.getByRole("button", { name: "Refresh automations", exact: true }).click()
   await rowA.getByText("Paused", { exact: true }).waitFor()
+  assert.equal(await rowA.getByRole("button", { name: "Run now", exact: true }).count(), 0, "paused tasks show the enable action without a disabled quick run")
   await status.getByRole("button", { name: "Paused", exact: true }).click()
   assert.equal(await rowB.count(), 0)
   await rowA.getByRole("button", { name: "Task actions", exact: true }).click()
@@ -361,7 +370,7 @@ try {
       await mobile.getByRole("dialog").getByRole("button", { name: title, exact: true }).tap()
       await mobile.getByRole("dialog").waitFor({ state: "hidden" })
       assert.equal(await mobile.evaluate(() => history.length), historyLength, "reselecting the current page does not add a history entry")
-      await navigation.getByRole("button", { name: language === "zh-CN" ? "会话" : "Conversations", exact: true }).tap()
+      await navigation.getByRole("button", { name: language === "zh-CN" ? "返回会话" : "Return to conversation", exact: true }).tap()
       await mobile.locator('[data-slot="chat-workbench"]').waitFor()
     }
     assert.deepEqual(mobileFixture.errors, [])

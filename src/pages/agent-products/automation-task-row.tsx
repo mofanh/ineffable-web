@@ -7,7 +7,8 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { automationTriggerLabel } from "@/features/automations/automation-trigger-label"
 import { useAuthSession } from "@/features/auth/app-session"
-import { listAutomationRuns, type Automation, type AutomationRun } from "@/lib/api/api-client"
+import { modelChoiceLabel } from "@/features/models/api/model-services"
+import { listAutomationRuns, listModelProfiles, listSandboxWorkspaceEnvironments, type Automation, type AutomationRun, type AutomationRuntimeConfig } from "@/lib/api/api-client"
 import { useApiResource } from "@/lib/app/use-api-resource"
 import { i18n, normalizeLanguage } from "@/lib/i18n/i18n"
 import { cn } from "@/lib/utils"
@@ -75,6 +76,37 @@ function RunHistory({ automationId, openConversation }: {
   )
 }
 
+function RuntimeSummary({ config }: { config: AutomationRuntimeConfig }) {
+  const { t } = useTranslation()
+  const { accessToken, currentSessionId } = useAuthSession()
+  const environmentId = config.sandbox?.environment_id
+  const workspaceId = config.workspace_id
+  // Use the same catalogs as the conversation composer and automation editor.
+  const { data: models } = useApiResource({
+    enabled: Boolean(accessToken && config.model_profile_id),
+    cacheKey: ["chat-model-profiles", currentSessionId, accessToken],
+    load: useCallback(() => listModelProfiles(accessToken ?? ""), [accessToken]),
+  })
+  const { data: environments } = useApiResource({
+    enabled: Boolean(accessToken && environmentId),
+    cacheKey: ["automation-environments", accessToken, workspaceId],
+    load: useCallback(() => listSandboxWorkspaceEnvironments(accessToken, workspaceId), [accessToken, workspaceId]),
+  })
+  const model = models?.profiles.find(profile => profile.id === config.model_profile_id)
+  const environment = environments?.environments.find(item => item.environment_id === environmentId)
+  const provider = environments?.providers.find(item => item.provider_id === environment?.provider_id)
+  return <>
+    <div className="min-w-0">
+      <dt className="text-xs text-muted-foreground">{t("chat.composer.model")}</dt>
+      <dd className="leading-6 wrap-anywhere">{model ? modelChoiceLabel(model) : config.model_profile_id || "—"}</dd>
+    </div>
+    <div className="min-w-0">
+      <dt className="text-xs text-muted-foreground">{t("chat.composer.sandbox")}</dt>
+      <dd className="leading-6 wrap-anywhere">{provider?.display_name || environmentId || t("automation.runtime.none")}</dd>
+    </div>
+  </>
+}
+
 export function AutomationTaskRow({
   automation, latestRun, conversationTitle, open, onOpenChange, actionState, verifying, edit,
   runAction, verify, openConversation,
@@ -135,11 +167,11 @@ export function AutomationTaskRow({
           <ChevronDown className={cn("mt-0.5 size-4 shrink-0 text-muted-foreground motion-safe:transition-transform", open && "rotate-180")} aria-hidden="true" />
         </CollapsibleTrigger>
         <div className="flex shrink-0 items-center gap-0.5 pt-1">
-          <Button size="sm" variant="outline" className="px-2 max-md:hidden @min-[32rem]/automation-row:px-2.5"
-            disabled={Boolean(actionState) || !active} onClick={() => runAction("run")}>
+          {active && <Button size="sm" variant="outline" className="px-2 max-md:hidden @min-[32rem]/automation-row:px-2.5"
+            disabled={Boolean(actionState)} onClick={() => runAction("run")}>
             <Play className="size-3.5" aria-hidden="true" />
             <span className="sr-only @min-[32rem]/automation-row:not-sr-only">{t("automation.page.runNow")}</span>
-          </Button>
+          </Button>}
           <DropdownMenu modal={false}>
             <DropdownMenuTrigger asChild>
               <Button ref={menuTrigger} type="button" variant="ghost" size="icon-sm" className="max-md:size-11" aria-label={t("automation.page.taskActions")} disabled={Boolean(actionState)}>
@@ -148,9 +180,9 @@ export function AutomationTaskRow({
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="max-md:[&_[data-slot=dropdown-menu-item]]:min-h-11">
               <DropdownMenuItem onSelect={() => edit(menuTrigger.current)}><Edit3 />{t("automation.page.edit")}</DropdownMenuItem>
-              <DropdownMenuItem className="md:hidden" disabled={!active} onSelect={() => runAction("run")}>
+              {active && <DropdownMenuItem className="md:hidden" onSelect={() => runAction("run")}>
                 <Play />{t("automation.page.runNow")}
-              </DropdownMenuItem>
+              </DropdownMenuItem>}
               <DropdownMenuItem onSelect={() => runAction("toggle")}>
                 {active ? <Pause /> : <Play />}
                 {active ? t("automation.page.pause") : t("automation.page.enable")}
@@ -197,12 +229,8 @@ export function AutomationTaskRow({
                 <dt className="text-xs text-muted-foreground">{t("automation.page.latestRun")}</dt>
                 <dd className="leading-6"><RunTime value={automation.last_run_at} /></dd>
               </div>
+              {automation.runtime_config && <RuntimeSummary config={automation.runtime_config} />}
             </dl>
-            {automation.runtime_config ? (
-              <Button size="sm" variant="outline" disabled={Boolean(actionState)} onClick={(event) => edit(event.currentTarget)}>
-                {t("automation.runtime.title")}
-              </Button>
-            ) : null}
           </div>
         )}
       </CollapsibleContent>

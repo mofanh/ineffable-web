@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useEffectEvent, useRef, useState } from "react"
+import { Fragment, useCallback, useContext, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react"
 import { useLocation } from "react-router-dom"
 import { useTranslation } from "react-i18next"
 import {
@@ -27,7 +27,7 @@ import { captureConversationNavigation } from "@/routes/conversation-path"
 import { AppDialog, AppDialogFooter } from "@/components/app/app-dialog"
 import { Button } from "@/components/ui/button"
 import { viewLocale } from "./view-locale"
-import { ConversationListScroller } from "./frame-seats"
+import { ConversationListScroller, ConversationReturnContext } from "./frame-seats"
 import { SessionSearchHeader } from "./session-search-header"
 import { SessionRows } from "./session-rows"
 import { WorkingDirectoryGroups } from "./working-directory-groups"
@@ -39,6 +39,12 @@ import { matchSidebarShortcut, sidebarShortcut } from "./sidebar-shortcuts"
 export function DshSessionList(props) {
   const { currentSessionId, currentUser, accessToken } = useAuthSession()
   return <SessionList key={currentSessionId + ":" + currentUser?.id} {...props} session={currentSessionId} token={accessToken} owner={currentUser?.id} />
+}
+
+function CurrentSidebarConversation({ id }) {
+  const register = useContext(ConversationReturnContext)?.registerSidebarConversation
+  useLayoutEffect(() => register?.(id), [register, id])
+  return null
 }
 
 function readToggleAction(item) {
@@ -337,9 +343,16 @@ function SessionList({ items, selected, onSelect, onStartDirectory, token, sessi
       if (owns()) setRemovingDirectory(false)
     }
   }
+  function conversationRow(item, content) {
+    return <Fragment key={item.id}>
+      {content}
+      {item.id === selected && !item.archived && <CurrentSidebarConversation id={item.id} />}
+    </Fragment>
+  }
+
   function renderSearchResult(item) {
     const selectedRow = selected === item.id
-    return <div key={item.id} role="treeitem" tabIndex={0} aria-selected={selectedRow}
+    return conversationRow(item, <div role="treeitem" tabIndex={0} aria-selected={selectedRow}
       className={[row.searchResultRow, selectedRow && row.selected, item.archived && row.archived].filter(Boolean).join(" ")}
       onClick={() => openItem(item)} {...contextHandlers(item, { onKeyDown(event) {
         if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); openItem(item) }
@@ -350,7 +363,7 @@ function SessionList({ items, selected, onSelect, onStartDirectory, token, sessi
         <span className={row.rowActions}>{menuButton(item, row.iconButton, labels("actions.session.aria", { name: item.title }))}</span>
       </div>
       {item.snippet && <div className={row.searchResultMeta}><span className={row.searchResultSnippet}>{item.snippet}</span></div>}
-    </div>
+    </div>)
   }
   function renderRow(item) {
     const state = item.runtimeStatus
@@ -359,7 +372,7 @@ function SessionList({ items, selected, onSelect, onStartDirectory, token, sessi
       updatedAt: Number.isFinite(date) ? date : now, running: state === "running", runningSubagentCount: 0,
       completed: state === "completed_unread" || state === "failed", failed: state === "failed",
       pendingInteraction: state === "awaiting_human" ? (item.pendingNeed === "approval" ? "approval" : "question") : undefined }
-    return <SessionNodeItem key={item.id} node={node} currentId={selected} now={now} onOpen={() => openItem(item)}
+    return conversationRow(item, <SessionNodeItem node={node} currentId={selected} now={now} onOpen={() => openItem(item)}
       drag={rowDrag(item)}
       useContextMenu={() => ({ getTriggerProps: (_target, handlers) => ({ ...contextHandlers(item, handlers), onClick: event => clickRow(item, event) }) })}
       useContextMenuTarget={select => select(menu?.item ? { kind: "session", value: { sessionId: menu.item.id } } : null)}
@@ -389,7 +402,7 @@ function SessionList({ items, selected, onSelect, onStartDirectory, token, sessi
         if (state === "suspended" && key === "status.idle") return t("chat.header.status.suspended")
         if (!Number.isFinite(date) && (key.startsWith("time.") || key.startsWith("hoverTime."))) return ""
         return labels(key, values)
-      }} />
+      }} />)
   }
 
   const listLabel = t("workbench.conversations")

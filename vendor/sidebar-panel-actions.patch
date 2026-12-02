@@ -1,0 +1,80 @@
+--- packages/client/ui-sidebar/src/client/SidebarRoot.tsx
++++ packages/client/ui-sidebar/src/client/SidebarRoot.tsx
+@@ -77,4 +77,5 @@
+           aria-label={label}
+           aria-describedby={trailing}
++          data-sidebar-panel={id}
+           aria-current={active ? 'page' : undefined}
+           onClick={() => {
+@@ -96,11 +97,5 @@
+       </Tooltip>
+       {wide && canUnpin && <Tooltip label={unpinTooltip} side="bottom" align="end" delayMs={500} portal>
+-        <button type="button" className={css.panelUnpin} aria-label={unpinLabel} onClick={(event) => {
+-          // Unpin is rendered only while this navigation also renders More.
+-          const navigation = event.currentTarget.closest('nav') as HTMLElement
+-          const more = navigation.querySelector('button[aria-haspopup="menu"]') as HTMLButtonElement
+-          focusWithoutRing(more)
+-          setPinned(id, false)
+-        }}>
++        <button type="button" className={css.panelUnpin} aria-label={unpinLabel} onClick={() => { setPinned(id, false) }}>
+           <IconPinFillRegular size={14} />
+         </button>
+@@ -125,5 +120,5 @@
+       anchor={(
+         <Tooltip label={label} delayMs={500} disabled={wide}>
+-          <button type="button" className={css.panelRow} aria-label={label} aria-haspopup="menu" aria-expanded={open}
++          <button type="button" className={css.panelRow} aria-label={label} aria-haspopup="menu" aria-expanded={open} data-sidebar-more
+             onClick={() => {
+               trackEntryClick({ menu_name: 'more', position: 'sidebar' })
+@@ -168,4 +163,23 @@
+   const activePanelId = usePanelInfo(info => info.activePanelId)
+   const hasEntryActions = useEntryActions(registered => registered)
++  const hasUnpinnedPanels = panels.some(({ id }) => id !== FIXED_PANEL_ID && unpinned.includes(id))
++  const panelList = useRef<HTMLElement>(null)
++  const pendingPanelFocus = useRef<{ id: string; pinned: boolean } | null>(null)
++
++  useLayoutEffect(() => {
++    const focus = pendingPanelFocus.current
++    const navigation = panelList.current
++    pendingPanelFocus.current = null
++    if (focus === null || navigation === null || navigation.ownerDocument.activeElement !== navigation.ownerDocument.body) return
++    const target = focus.pinned
++      ? navigation.querySelector<HTMLElement>(`[data-sidebar-panel="${CSS.escape(focus.id)}"]`)
++      : navigation.querySelector<HTMLElement>('[data-sidebar-more]')
++    if (target !== null) focusWithoutRing(target, { preventScroll: true })
++  }, [unpinned])
++
++  const changePanelPin = (id: string, pinned: boolean): void => {
++    pendingPanelFocus.current = { id, pinned }
++    setPinned(id, pinned)
++  }
+   const shortcut = useShortcuts(rows => rows.find(row => row.id === 'sidebar.left.toggle'))
+   const newShortcut = useShortcuts(rows => rows.find(row => row.id === 'session.new'))
+@@ -384,5 +398,5 @@
+         >
+           {panels.length > 0 && (
+-            <nav className={css.panelList} aria-label={t('panels.label')}>
++            <nav ref={panelList} className={css.panelList} aria-label={t('panels.label')}>
+               {panels.filter(({ id }) => id === FIXED_PANEL_ID || !hasEntryActions || !unpinned.includes(id)).map(({ id, label }) => (
+                 <PanelRow
+@@ -394,5 +408,5 @@
+                   unpinTooltip={t('panels.unpinTooltip')}
+                   canUnpin={hasEntryActions && id !== FIXED_PANEL_ID}
+-                  setPinned={setPinned}
++                  setPinned={changePanelPin}
+                   usePanelInfo={usePanelInfo}
+                   selectPanel={selectPanel}
+@@ -401,5 +415,5 @@
+                 />
+               ))}
+-              {hasEntryActions && (
++              {hasEntryActions && hasUnpinnedPanels && (
+                 <PanelMoreMenu
+                   wide={wide}
+@@ -413,5 +427,5 @@
+                     if (panel !== undefined) selectPanel(panel.id)
+                   }}
+-                  onPinnedChange={setPinned}
++                  onPinnedChange={changePanelPin}
+                   trackEntryClick={trackEntryClick}
+                   renderSlot={renderSlot}

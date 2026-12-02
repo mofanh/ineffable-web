@@ -166,7 +166,7 @@ try {
       await page.goto(origin + "/chat/" + session.id)
     } else {
       await page.goto(origin + "/channels")
-      await page.getByRole("button", { name: "Conversations", exact: true }).click()
+      await page.getByRole("button", { name: "Return to conversation", exact: true }).click()
     }
     // Modal menus may aria-hide the underlying composer without unmounting it.
     const input = page.locator('[data-slot="chat-workbench"] textarea')

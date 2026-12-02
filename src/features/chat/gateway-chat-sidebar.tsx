@@ -1,5 +1,5 @@
 import { modelChoiceLabel } from "@/features/models/api/model-services"
-import { NewSessionAction } from "@/app/dsh/frame-seats"
+import { ConversationReturnContext, NewSessionAction } from "@/app/dsh/frame-seats"
 import { ConversationView } from "@/app/dsh/frame-seats"
 import { ChildDocument } from "./components/session-panel"
 import { pendingInputErrorKey } from "@/features/chat/model/pending-queue-presentation"
@@ -501,6 +501,11 @@ export function GatewayChatSidebar({
   const capabilityCatalogRequestRef = React.useRef(0)
   const capabilityExposurePolicyRequestRef = React.useRef(0)
   const capabilityExposureDraftDirtyRef = React.useRef(false)
+  const reportConversationDraft = React.useContext(ConversationReturnContext)?.setHasDraft
+  const hasDraftContent = Boolean(composer || imageDraft.items.length || activeDraft)
+  React.useLayoutEffect(() => {
+    reportConversationDraft?.(!currentConversationId && (hasDraftContent || capabilityExposureDraftDirtyRef.current))
+  }, [reportConversationDraft, currentConversationId, hasDraftContent, capabilityExposureSelection])
   const capabilityExposureSelectionRef = React.useRef(
     capabilityExposureSelection
   )

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useSyncExternalStore } from "react"
 import { useLocation, useNavigate } from "react-router-dom"
 import { useTranslation } from "react-i18next"
-import { IconClockOutlineRegular, IconPinOutlineRegular, IconPluginPinwheelOutlineRegular, IconSearchOutlineRegular, IconSettingsOutlineRegular } from "@deepseek-ai/dsh-client-ui-primitives/src/icons/index.tsx"
+import { IconClockOutlineRegular, IconPinOutlineRegular, IconPluginPinwheelOutlineRegular, IconSearchOutlineRegular } from "@deepseek-ai/dsh-client-ui-primitives/src/icons/index.tsx"
 import { SidebarRoot } from "@deepseek-ai/dsh-client-ui-sidebar/src/client/SidebarRoot.tsx"
 import { createPanelPins } from "@deepseek-ai/dsh-client-ui-sidebar/src/client/panel-pins.ts"
 import { en, zh } from "@deepseek-ai/dsh-client-ui-sidebar/src/client/locales.ts"
@@ -14,7 +14,6 @@ import "@deepseek-ai/dsh-client-ui-theme/src/styles/gradient-shadow-text.css"
 import { IneffableLogo } from "@/components/ineffable-logo"
 import { SidebarAccountMenu } from "./sidebar-account-menu"
 import { useAuthSession } from "@/features/auth/app-session"
-import { useSettingsOverlay } from "@/app/shell/settings-overlay-context"
 import { viewLocale } from "./view-locale"
 import styles from "./sidebar.module.css"
 import { matchSidebarShortcut, sidebarShortcut } from "./sidebar-shortcuts"
@@ -39,7 +38,6 @@ function ConversationSlot({ wide, useSectionScroller, onSeat }) {
 export function DshSidebar({ onNavigationSeat, collapsed, drawer, width, startSession, toggleSidebar }) {
   const { t, i18n } = useTranslation()
   const { currentUser, currentSessionId } = useAuthSession()
-  const { openSettings } = useSettingsOverlay()
   const { pathname, search, hash } = useLocation()
   const navigate = useNavigate()
   const shortcutTimer = useRef(null)
@@ -94,13 +92,12 @@ export function DshSidebar({ onNavigationSeat, collapsed, drawer, width, startSe
         </div>}
       </>
       case "sidebar.settings": return <SidebarAccountMenu wide={props.wide} closeDrawer={() => { if (drawer && !collapsed) toggleSidebar() }} />
-      case "sidebar.panellist.actions": return <>
-        {props.entries.filter(entry => !entry.pinned).map(entry => <div key={entry.id} className="flex items-center">
+      case "sidebar.panellist.actions": return props.entries.filter(entry => !entry.pinned).map(entry => (
+        <div key={entry.id} className="flex items-center">
           <MenuItemButton icon={panelIcon("sidebar.panel.icon", { id: entry.id, size: 16 })} onSelect={() => { props.onDismiss(); props.onOpen(entry.id) }}>{entry.label}</MenuItemButton>
           <button role="menuitem" aria-label={t("workbench.pinPanel", { name: entry.label })} onClick={() => { props.onDismiss(); props.onPinnedChange(entry.id, true) }}><IconPinOutlineRegular size={14} /></button>
-        </div>)}
-        <MenuItemButton icon={<IconSettingsOutlineRegular size={16} />} onSelect={() => { props.onDismiss(); if (drawer) toggleSidebar(); openSettings() }}>{t("interaction.settings")}</MenuItemButton>
-      </>
+        </div>
+      ))
       default: return options?.children ?? options?.fallback ?? null
     }
   }

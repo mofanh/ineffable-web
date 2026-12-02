@@ -13,17 +13,18 @@ export function dshSources(projectRoot = root) {
   const archive = path.join(directory, name)
   if (createHash("sha256").update(readFileSync(archive)).digest("hex") !== digest) throw Error("DSH source archive checksum mismatch")
   const cache = path.join(projectRoot, "node_modules/.cache/ineffable-dsh")
-  const patch = readFileSync(path.join(directory, "trajectory-status.patch"), "utf8")
-  const dest = path.join(cache, createHash("sha256").update(digest).update(patch).digest("hex"))
+  const patches = ["trajectory-status.patch", "sidebar-panel-actions.patch"]
+    .map(name => readFileSync(path.join(directory, name), "utf8"))
+  const dest = path.join(cache, createHash("sha256").update(digest).update(patches.join("\n")).digest("hex"))
   if (!existsSync(dest)) {
     mkdirSync(cache, { recursive: true })
     const temp = mkdtempSync(path.join(cache, "extract-"))
     try {
       execFileSync("tar", ["-xzf", archive, "-C", temp], { env: { ...process.env, LC_ALL: "C" } })
-      for (const change of parsePatch(patch)) {
+      for (const change of patches.flatMap(patch => parsePatch(patch))) {
         const file = path.join(temp, change.oldFileName)
         const result = applyPatch(readFileSync(file, "utf8"), change)
-        if (result === false) throw Error("DSH status patch no longer applies to " + change.oldFileName)
+        if (result === false) throw Error("DSH patch no longer applies to " + change.oldFileName)
         writeFileSync(file, result)
       }
       try { renameSync(temp, dest) } catch (error) { if (!["ENOTEMPTY", "EEXIST"].includes(error.code) || !existsSync(dest)) throw error }

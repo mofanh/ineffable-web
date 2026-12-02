@@ -13,7 +13,7 @@ import {
 
 import {
   AppListToolbar,
-  AppMetricPage,
+  AppPage,
   AppSearchBar,
   DataState,
   StatusBadge,
@@ -190,10 +190,6 @@ export function ModelCenterPage() {
     errorMessage: t("modelCenter.loadFailed"),
   });
   const profiles = React.useMemo(() => resource.data?.profiles ?? [], [resource.data?.profiles]);
-  const metricValue = React.useCallback(
-    (value: number) => (resource.state === "success" ? String(value) : "—"),
-    [resource.state],
-  );
   const filteredProfiles = React.useMemo(() => {
     const normalizedQuery = query.trim().toLowerCase();
     if (!normalizedQuery) return profiles;
@@ -204,43 +200,16 @@ export function ModelCenterPage() {
     );
   }, [profiles, query]);
   return (
-    <AppMetricPage
+    <AppPage
       title={t("modelCenter.title")}
-      subtitle={t("modelCenter.subtitle")}
+      description={t("modelCenter.subtitle")}
       actions={
         <Button type="button" variant="outline" size="toolbar" onClick={event => openSettings(event.currentTarget, "personal")}>
           <Settings2Icon />{t("modelServices.configure")}
         </Button>
       }
-      metrics={[
-        {
-          label: t("modelCenter.visibleModels"),
-          value: metricValue(profiles.length),
-          detail: t("modelCenter.visibleInPlan"),
-          icon: BotIcon,
-          tone: "blue",
-        },
-        {
-          label: t("modelCenter.capabilities.tools"),
-          value: metricValue(
-            profiles.filter((profile) => profile.supports_tool_calls).length,
-          ),
-          detail: t("modelCenter.workspaceTasks"),
-          icon: WrenchIcon,
-          tone: "green",
-        },
-        {
-          label: t("modelCenter.reasoningModels"),
-          value: metricValue(
-            profiles.filter((profile) => profile.supports_reasoning).length,
-          ),
-          detail: t("modelCenter.reasoningSupported"),
-          icon: BrainCircuitIcon,
-          tone: "indigo",
-        },
-      ]}
     >
-      <section className="min-w-0 space-y-3">
+      <section className="@container/model-catalog min-w-0 space-y-3">
         <AppListToolbar
           className="border-0 bg-transparent p-0"
           search={
@@ -265,13 +234,13 @@ export function ModelCenterPage() {
           emptyDescription={t(profiles.length ? "modelCenter.noMatchesDescription" : "modelCenter.emptyDescription")}
           onRetry={resource.reload}
         >
-          <div data-slot="model-profile-grid" className="grid gap-4 @min-[48rem]/metric-page:grid-cols-2">
+          <div data-slot="model-profile-grid" className="grid gap-4 @min-[48rem]/model-catalog:grid-cols-2">
             {filteredProfiles.map((profile) => (
               <ModelProfileCard key={profile.id} profile={profile} />
             ))}
           </div>
         </DataState>
       </section>
-    </AppMetricPage>
+    </AppPage>
   );
 }

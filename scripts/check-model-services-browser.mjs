@@ -534,6 +534,12 @@ try {
   const platformName = "Fixture Chat · Platform · relay.example"
   await catalog.getByText(platformName, { exact: true }).waitFor()
   await catalog.getByText("Catalog only", { exact: true }).waitFor()
+  assert.equal(await page.locator('[data-slot="metric-page-metrics"]').count(), 0, "the model catalog starts with search and results")
+  const catalogSearch = page.getByPlaceholder("Search model name or ID")
+  await catalogSearch.fill("No such model")
+  await page.getByText("No matching models", { exact: true }).waitFor()
+  await catalogSearch.clear()
+  await catalog.getByText(platformName, { exact: true }).waitFor()
   await page.goto(origin + "/chat")
   await picker.click()
   await page.getByRole("option", { name: "Fixture Chat · Personal · relay.example" }).waitFor()

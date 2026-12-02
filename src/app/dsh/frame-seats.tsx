@@ -1,6 +1,10 @@
 import { createContext, useContext, type RefObject, type ReactNode } from "react"
 
 export const NewSessionAction = createContext<RefObject<(() => void) | null> | null>(null)
+export const ConversationReturnContext = createContext<{
+  registerSidebarConversation: (id: string) => () => void
+  setHasDraft: (hasDraft: boolean) => void
+} | null>(null)
 export type ConversationScrollRef = (element: HTMLElement | null) => void
 export type ConversationNavigationSeat = { target: HTMLDivElement; bindScrollerRef: ConversationScrollRef | null }
 // The chat owns the navigation portal. Its list uses the scroll handoff of the sidebar hosting it.

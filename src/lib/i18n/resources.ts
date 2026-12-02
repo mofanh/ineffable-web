@@ -62,7 +62,7 @@ export const resources = {
         inputUnconfirmed:"输入结果待确认，请查看终端输出", controlUnavailable:"输入权不可用，请重新接管",
         partialHistory:"部分终端输出已超出保留范围。",
       },
-      workbench: { defaultAgent: "默认 Agent", moreViews: "更多会话视图", inspectTrajectory: "在轨迹中查看", inspectToolCall: "查看", callId: "调用 ID", pinPanel: "固定{{name}}", trajectoryStep: "步骤 {{n}}", runSettings:"本次运行设置", frozenLimit:"子智能体并发上限 {{limit}} · 修订 {{revision}}", addReference: "添加到对话", composerBusy: "输入框就绪后可再次添加文件", searchTrace: "搜索已加载的轨迹", recordedDuration: "按已记录时长显示", noTraceMatch: "没有匹配的轨迹", unavailableConversation: "会话不可访问", code: "代码", wrap: "自动换行", unwrap: "取消换行", footnotes: "脚注", uncertainSave: "保存结果待核实", verifySave: "核对当前版本", dialogue: "对话", trajectory: "轨迹", arguments: "工具参数", result: "工具结果", noTrajectory: "还没有执行轨迹", approval: "等待审批", assistantTurn: "助手回复", modelObservation: "模型调用", reasoning: "思考", files: "文件", invalidResult: "机器返回了无法读取的文件结果", machineStatus: "{{status}}", resumeRead: "继续查看读取结果", addTab: "新建标签", closeTab: "关闭标签", compare: "并排对照", tooNarrow: "展开工作区后可并排查看", twoPanes: "已打开两个分栏", dock: "停靠", left: "左侧", right: "右侧", top: "顶部", bottom: "底部", conversations: "会话", resources: "资源", focus: "专注资源", split: "返回会话与资源", closeResource: "隐藏资源", resizeNavigation: "调整导航宽度", resizeResource: "调整资源宽度", empty: "还没有会话" },
+      workbench: { defaultAgent: "默认 Agent", moreViews: "更多会话视图", inspectTrajectory: "在轨迹中查看", inspectToolCall: "查看", callId: "调用 ID", pinPanel: "固定{{name}}", trajectoryStep: "步骤 {{n}}", runSettings:"本次运行设置", frozenLimit:"子智能体并发上限 {{limit}} · 修订 {{revision}}", addReference: "添加到对话", composerBusy: "输入框就绪后可再次添加文件", searchTrace: "搜索已加载的轨迹", recordedDuration: "按已记录时长显示", noTraceMatch: "没有匹配的轨迹", unavailableConversation: "会话不可访问", code: "代码", wrap: "自动换行", unwrap: "取消换行", footnotes: "脚注", uncertainSave: "保存结果待核实", verifySave: "核对当前版本", dialogue: "对话", trajectory: "轨迹", arguments: "工具参数", result: "工具结果", noTrajectory: "还没有执行轨迹", approval: "等待审批", assistantTurn: "助手回复", modelObservation: "模型调用", reasoning: "思考", files: "文件", invalidResult: "机器返回了无法读取的文件结果", machineStatus: "{{status}}", resumeRead: "继续查看读取结果", addTab: "新建标签", closeTab: "关闭标签", compare: "并排对照", tooNarrow: "展开工作区后可并排查看", twoPanes: "已打开两个分栏", dock: "停靠", left: "左侧", right: "右侧", top: "顶部", bottom: "底部", conversations: "会话", returnToConversation: "返回会话", continueDraft: "继续草稿", resources: "资源", focus: "专注资源", split: "返回会话与资源", closeResource: "隐藏资源", resizeNavigation: "调整导航宽度", resizeResource: "调整资源宽度", empty: "还没有会话" },
       resourceGuide: {
         start: "开始",
         files: "工作区文件",
@@ -1468,11 +1468,6 @@ export const resources = {
         title: "模型中心",
         subtitle:
           "管理个人模型服务，查看模型及其可用状态。",
-        visibleModels: "可见模型",
-        visibleInPlan: "个人和平台模型",
-        workspaceTasks: "可执行工作区任务",
-        reasoningModels: "推理模型",
-        reasoningSupported: "支持深度推理",
         search: "搜索模型名称或 ID",
         results: "{{count}} 个结果",
         empty: "暂无可用模型",
@@ -2290,7 +2285,7 @@ export const resources = {
         inputUnconfirmed:"Input outcome unconfirmed. Check the terminal output.", controlUnavailable:"Input control unavailable. Take control again.",
         partialHistory:"Some terminal output is outside the retention window.",
       },
-      workbench: { defaultAgent: "Default Agent", moreViews: "More conversation views", inspectTrajectory: "View in trajectory", inspectToolCall: "Inspect", callId: "Call ID", pinPanel: "Pin {{name}}", trajectoryStep: "Step {{n}}", runSettings:"Run settings", frozenLimit:"Child concurrency {{limit}} · revision {{revision}}", addReference: "Add to conversation", composerBusy: "Try adding the file again when the message box is ready", searchTrace: "Search loaded trajectory", recordedDuration: "Use recorded duration", noTraceMatch: "No matching records", unavailableConversation: "Conversation unavailable", code: "Code", wrap: "Wrap lines", unwrap: "Unwrap lines", footnotes: "Footnotes", uncertainSave: "Save confirmation pending", verifySave: "Check current version", dialogue: "Chat", trajectory: "Trajectory", arguments: "Arguments", result: "Result", noTrajectory: "No execution steps yet", approval: "Approval", assistantTurn: "Assistant response", modelObservation: "Model calls", reasoning: "Reasoning", files: "Files", invalidResult: "The environment returned an invalid file result", machineStatus: "{{status}}", resumeRead: "Continue observing", addTab: "New tab", closeTab: "Close tab", compare: "Split pane", tooNarrow: "Expand the work area to split a pane", twoPanes: "Both panes are open", dock: "Dock", left: "Left", right: "Right", top: "Top", bottom: "Bottom", conversations: "Conversations", resources: "Resources", focus: "Focus resource", split: "Show conversation and resource", closeResource: "Hide resource", resizeNavigation: "Resize navigation", resizeResource: "Resize resource", empty: "No conversations yet" },
+      workbench: { defaultAgent: "Default Agent", moreViews: "More conversation views", inspectTrajectory: "View in trajectory", inspectToolCall: "Inspect", callId: "Call ID", pinPanel: "Pin {{name}}", trajectoryStep: "Step {{n}}", runSettings:"Run settings", frozenLimit:"Child concurrency {{limit}} · revision {{revision}}", addReference: "Add to conversation", composerBusy: "Try adding the file again when the message box is ready", searchTrace: "Search loaded trajectory", recordedDuration: "Use recorded duration", noTraceMatch: "No matching records", unavailableConversation: "Conversation unavailable", code: "Code", wrap: "Wrap lines", unwrap: "Unwrap lines", footnotes: "Footnotes", uncertainSave: "Save confirmation pending", verifySave: "Check current version", dialogue: "Chat", trajectory: "Trajectory", arguments: "Arguments", result: "Result", noTrajectory: "No execution steps yet", approval: "Approval", assistantTurn: "Assistant response", modelObservation: "Model calls", reasoning: "Reasoning", files: "Files", invalidResult: "The environment returned an invalid file result", machineStatus: "{{status}}", resumeRead: "Continue observing", addTab: "New tab", closeTab: "Close tab", compare: "Split pane", tooNarrow: "Expand the work area to split a pane", twoPanes: "Both panes are open", dock: "Dock", left: "Left", right: "Right", top: "Top", bottom: "Bottom", conversations: "Conversations", returnToConversation: "Return to conversation", continueDraft: "Continue draft", resources: "Resources", focus: "Focus resource", split: "Show conversation and resource", closeResource: "Hide resource", resizeNavigation: "Resize navigation", resizeResource: "Resize resource", empty: "No conversations yet" },
       resourceGuide: {
         start: "Start",
         files: "Workspace files",
@@ -3724,11 +3719,6 @@ export const resources = {
         title: "Model center",
         subtitle:
           "Manage personal providers and see which models you can use in chat.",
-        visibleModels: "Visible models",
-        visibleInPlan: "Personal and platform models",
-        workspaceTasks: "Can run workspace tasks",
-        reasoningModels: "Reasoning models",
-        reasoningSupported: "Deep reasoning supported",
         search: "Search model name or ID",
         results: "{{count}} results",
         empty: "No models available",

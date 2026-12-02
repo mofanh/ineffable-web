@@ -114,7 +114,7 @@ try {
     assert.equal(countPath(initialApi, "/models/profiles"), 1, "central chat initializes regardless of retired sidebar preference")
     const composer = page.locator('[data-slot="chat-workbench"] textarea').first()
     assert.equal(await composer.isVisible(), false, "management deep link focuses resources")
-    await page.getByRole("button", { name: "Conversations", exact: true }).click()
+    await page.getByRole("button", { name: "New session", exact: true }).filter({ hasText: "New Session" }).click()
     await composer.waitFor()
     await composer.fill("KEEP_SIDEBAR_DRAFT")
     await page.waitForLoadState("networkidle")

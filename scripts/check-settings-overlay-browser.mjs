@@ -195,7 +195,7 @@ try {
     await pageHeader.getByRole("heading", { name: channelsTitle, exact: true, level: 1 }).waitFor()
     assert.equal(await resource.getByText(channelsTitle, { exact: true }).count(), 1)
     assert.equal(await pageHeader.getByRole("navigation").getByRole("link", { name: labels.settings, exact: true }).getAttribute("href"), "/settings")
-    await page.getByRole("button", { name: language === "zh-CN" ? "会话" : "Conversations", exact: true }).click()
+    await pageHeader.getByRole("button", { name: resources[language].translation.workbench.continueDraft, exact: true }).click()
     await page.waitForURL(path)
     await editor.waitFor()
     assert.equal(await editor.textContent(), "KEEP_SETTINGS_DIRTY_EDITOR", "opening a global page retains the file draft")

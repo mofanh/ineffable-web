@@ -44,11 +44,10 @@ try {
     }
     try {
       await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/channels`)
-      await page.getByRole("button", { name: "Conversations", exact: true }).waitFor()
+      await page.locator('[data-slot="app-page-header"]').getByRole("heading", { name: "Message channels", exact: true }).waitFor()
       await notify("Before chat")
       await toast("Before chat").waitFor()
-      // The existing toast can cover the header trigger; use the shell's normal
-      // open event, also used by in-app workspace references.
+      // Reveal the composer through the shell event used by workspace references.
       await page.evaluate(() => window.dispatchEvent(new Event("ineffable:right-sidebar:open")))
       const composer = page.locator("textarea")
       await composer.waitFor()

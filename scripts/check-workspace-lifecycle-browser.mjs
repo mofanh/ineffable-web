@@ -270,7 +270,7 @@ try {
   await modelsTab.click()
   await settings.locator('a[href="/models"]').click()
   await page.waitForURL(origin + "/models")
-  await page.getByRole("button", { name: "Conversations", exact: true }).click()
+  await page.getByRole("button", { name: "Continue draft", exact: true }).click()
   assert.ok((await page.locator(".cm-content").textContent()).includes("My unsaved draft"))
   await openAction("Archive space")
   await page.getByRole("alertdialog").getByRole("button", { name: "Archive space", exact: true }).click()
