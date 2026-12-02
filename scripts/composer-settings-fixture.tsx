@@ -2,6 +2,7 @@ import * as React from "react"
 import { createRoot } from "react-dom/client"
 import { useTranslation } from "react-i18next"
 import { ChatComposer } from "../src/features/chat/components/chat-composer"
+import type { SelectableModelProfile } from "../src/features/chat/components/model-profile-select"
 import { ImageAttachmentActions } from "../src/features/chat/components/image-attachment-actions"
 import { InputGroup, InputGroupInput } from "../src/components/ui/input-group"
 import { SidebarProvider } from "../src/components/ui/sidebar"
@@ -15,6 +16,17 @@ const width = Number(params.get("width") || "390")
 await i18n.changeLanguage(params.get("lang") || "en-US")
 document.documentElement.classList.toggle("dark", params.get("theme") === "dark")
 const longModelName = "Research model with a deliberately long display name / 带完整名称的长模型 · 128K"
+const platform = { id: "platform", name: "Example Relay", scope: "platform" } as const
+const personal = { id: "personal", name: "Example Relay", scope: "personal" } as const
+const models: SelectableModelProfile[] = [
+  { id: "long", display_name: longModelName, service: platform, supports_reasoning: true, supports_tool_calls: true, supports_vision: true },
+  { id: "short", display_name: "Short model", service: personal, supports_reasoning: false, supports_tool_calls: true, supports_vision: false },
+]
+if (params.get("catalog") === "long") {
+  for (let index = 1; index <= 16; index++) {
+    models.push({ ...models[0], id: `example-${index}`, display_name: `Example ${index}`, service: index > 8 ? personal : platform })
+  }
+}
 const noop = () => {}
 
 function Fixture() {
@@ -46,7 +58,7 @@ function Fixture() {
         isFullScreen={false} composer={composer} isSending={live} canStop={live} isSubmittingInput={false}
         canPromoteToGuided={false} canResumePreInputQueue={false} blockedPreInputRunStatus={null}
         pendingQueueAction="idle" preInputQueue={[]} fileReferenceScope={scope}
-        modelOptions={[{ id: "long", displayName: longModelName, supportsReasoning: true, supportsToolCalls: true }, { id: "short", displayName: "Short model", supportsReasoning: false, supportsToolCalls: true }]}
+        modelProfiles={models}
         isModelCatalogLoaded isModelCatalogLoading={false} modelCatalogError={null} onModelCatalogRefresh={() => record("models-refresh")}
         selectedModelProfileId={model} isSandboxCatalogLoaded sandboxCatalogError={sandboxError}
         sandboxOptions={[{ environmentId: "a", label: "Remote A", status: "ready" }, { environmentId: "b", label: "Remote B", status: "ready" }]}

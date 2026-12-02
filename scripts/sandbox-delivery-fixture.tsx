@@ -13,7 +13,7 @@ function Fixture() {
   return <SidebarProvider><TooltipProvider><ChatComposer
     isFullScreen={false} composer="" isSending={true} isSubmittingInput={false}
     canPromoteToGuided={false} canResumePreInputQueue={false} blockedPreInputRunStatus={null}
-    pendingQueueAction="idle" preInputQueue={[]} agentDescriptorOptions={[]} modelOptions={[]}
+    pendingQueueAction="idle" preInputQueue={[]} agentDescriptorOptions={[]} modelProfiles={[]}
     isModelCatalogLoaded={true} isModelCatalogLoading={false} modelCatalogError={null} onModelCatalogRefresh={noop} isSandboxCatalogLoaded={true} sandboxCatalogError={null} selectedModelProfileId="" sandboxOptions={[
       {environmentId:"a",label:"Remote A",status:"ready",resultDelivery:{pending_results:pending,oldest_pending_seconds:90,inspection_failed:false}},
       {environmentId:"b",label:"Remote B",status:"ready"}

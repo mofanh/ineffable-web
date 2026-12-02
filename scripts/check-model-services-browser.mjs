@@ -426,7 +426,7 @@ try {
       assert.equal(await composer.inputValue(), "Keep this draft through model setup")
       await picker.click()
       await page.getByRole("option", { name: "Fixture Chat · Personal · relay.example" }).click()
-      await picker.filter({ hasText: "Fixture Chat · Personal · relay.example" }).waitFor()
+      await page.getByRole("button", { name: "Choose a model: Fixture Chat · Personal · relay.example", exact: true }).waitFor()
     } else {
       const planDialog = page.getByRole("dialog", { name: "Plan access", exact: true })
       const planAccess = provider.getByRole("button", { name: "Plan access", exact: true })
@@ -563,7 +563,7 @@ try {
     await page.getByRole("option", { name: `Fixture Chat · ${label} · relay.example` }).waitFor()
   }
   await page.getByRole("option", { name: "Fixture Chat · Personal · relay.example" }).click()
-  await picker.filter({ hasText: "Fixture Chat · Personal · relay.example" }).waitFor()
+  await page.getByRole("button", { name: "Choose a model: Fixture Chat · Personal · relay.example", exact: true }).waitFor()
   await page.goto(origin + "/models")
   await configure.click()
   assert.equal(page.url(), origin + "/models")
@@ -693,7 +693,7 @@ try {
   await page.goto(origin + "/chat")
   await picker.click()
   await page.getByRole("option", { name: /^fixture-unlisted · Personal · Google Gemini/ }).click()
-  await picker.filter({ hasText: "fixture-unlisted · Personal · Google Gemini" }).waitFor()
+  await page.getByRole("button", { name: "Choose a model: fixture-unlisted · Personal · Google Gemini", exact: true }).waitFor()
   assert.deepEqual(actions, [
     ["personal", "preview"], ["personal", "preview"], ["personal", "preview"], ["personal", "preview"], ["personal", "create"],
     ["platform", "preview"], ["platform", "create"],

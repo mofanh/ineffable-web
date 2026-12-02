@@ -74,8 +74,10 @@ try {
     const sandboxPicker = page.getByRole("button", { name: /Choose a Sandbox environment:/ })
     if (scenario === "service-ownership") {
       await modelPicker.click()
-      await page.getByRole("option", {name:/Shared model · Platform · Connection/}).waitFor()
-      await page.getByRole("option", {name:/Shared model · Personal · Connection/}).click()
+      const platform = page.getByRole("group", { name: "Connection · Platform", exact: true })
+      const personal = page.getByRole("group", { name: "Connection · Personal", exact: true })
+      assert.equal(await platform.getByRole("option", { name: "Shared model · Platform · Connection" }).textContent(), "Shared model")
+      await personal.getByRole("option", { name: "Shared model · Personal · Connection" }).click()
       await send("use my own model")
       await wait(() => sends.length === 1, "personal model selected")
       assert.equal(sends[0].model_profile_id, "model-two")
@@ -98,7 +100,9 @@ try {
       assert.equal(sends[0].model_profile_id, "model-one")
       missingModels = true
       await modelPicker.click()
-      await page.getByRole("option", { name: /The selected model is unavailable/ }).waitFor()
+      const unavailable = page.getByRole("option", { name: /The selected model is unavailable/ })
+      await unavailable.waitFor()
+      assert.equal(await unavailable.isDisabled(), true)
       await page.keyboard.press("Escape")
       await send("confirmed missing model")
       assert.equal(sends.length, 1, "a successful empty directory must reject the removed selection")
@@ -148,6 +152,7 @@ try {
         {}, null, { profiles: {} }, { profiles: [null] },
         { profiles: [{ id: {}, display_name: "Broken" }] },
         { profiles: [{ id: "model-one", display_name: {} }] },
+        { profiles: [{ id: "model-one", display_name: "Model One", service: { id: {}, name: "Broken", scope: "personal" } }] },
       ] : [
         { environments: [] }, null, { providers: {}, environments: [] },
         { providers: [], environments: {} }, { providers: [null], environments: [] },

@@ -44,7 +44,6 @@ import { AgentPlanPanel } from "@/features/chat/components/agent-plan-panel"
 import type { AgentUserInputResponse } from "@/features/chat/components/agent-tool-renderers"
 import {
   ChatComposer,
-  type ModelProfileOption,
   type PreInputQueueItem,
 } from "@/features/chat/components/chat-composer"
 import { ChatMessageList } from "@/features/chat/components/chat-message-list"
@@ -1516,18 +1515,6 @@ export function GatewayChatSidebar({
     }) : null, [selectedConversation])
 
   const auxiliaryVisionAvailable = capabilityCatalogStatus === "ready" && canAnalyzeImageInput(capabilityCatalog, capabilityExposureSelection)
-  const modelOptions = React.useMemo<ModelProfileOption[]>(
-    () =>
-      modelProfiles.map((profile) => ({
-        id: profile.id,
-        displayName: modelChoiceLabel(profile),
-        supportsVision: profile.supports_vision,
-        supportsAuxiliaryVision: auxiliaryVisionAvailable,
-        supportsReasoning: profile.supports_reasoning,
-        supportsToolCalls: profile.supports_tool_calls,
-      })),
-    [modelProfiles, auxiliaryVisionAvailable]
-  )
   const modelDisplayNames = React.useMemo(
     () =>
       Object.fromEntries(
@@ -4691,7 +4678,8 @@ export function GatewayChatSidebar({
                 inputIdentity={composerDomHandoff?.conversationId === currentConversationId
                   ? composerDomHandoff.identity
                   : currentConversationId ?? `new:${newDraftGeneration}`}
-                modelOptions={modelOptions}
+                modelProfiles={modelProfiles}
+                auxiliaryVisionAvailable={auxiliaryVisionAvailable}
                 isModelCatalogLoaded={isModelCatalogLoaded}
                 isModelCatalogLoading={modelCatalog.isLoading || modelCatalog.isRefreshing}
                 modelCatalogError={modelCatalog.error ? i18n.t("chat.composer.modelCatalogFailed") : null}

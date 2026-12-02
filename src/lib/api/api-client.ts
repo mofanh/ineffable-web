@@ -1428,7 +1428,10 @@ export async function listModelProfiles(accessToken: string) {
   )
   if (!isResponseRecord(response) || !Array.isArray(response.profiles) ||
     response.profiles.some(profile => !isResponseRecord(profile) ||
-      !isResponseIdentity(profile.id) || !isOptionalResponseText(profile.display_name))) {
+      !isResponseIdentity(profile.id) || !isOptionalResponseText(profile.display_name) ||
+      (profile.service != null && (!isResponseRecord(profile.service) ||
+        !isResponseIdentity(profile.service.id) || typeof profile.service.name !== "string" ||
+        (profile.service.scope !== "personal" && profile.service.scope !== "platform"))))) {
     throw createApiError("Invalid model catalog response")
   }
   return response as { profiles: ModelProfile[] }

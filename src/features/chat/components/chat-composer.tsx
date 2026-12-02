@@ -20,6 +20,7 @@ import {
   ComposerSingleSelect,
   type ComposerSingleSelectOption,
 } from "@/features/chat/components/composer-single-select"
+import { ModelProfileSelect, type SelectableModelProfile } from "./model-profile-select"
 import {
   InputGroup,
   InputGroupAddon,
@@ -34,7 +35,6 @@ import type {
 } from "@/lib/api/api-client"
 import {
   ArrowUpIcon,
-  BotIcon,
   BoxIcon,
   FolderIcon,
   GripVerticalIcon,
@@ -53,15 +53,6 @@ export type PreInputQueueItem = {
   id: string
   content: string
   status?: "queued" | "promoting" | "deleting"
-}
-
-export type ModelProfileOption = {
-  id: string
-  displayName: string
-  supportsReasoning: boolean
-  supportsVision?: boolean
-  supportsAuxiliaryVision?: boolean
-  supportsToolCalls: boolean
 }
 
 type ChatComposerProps = {
@@ -99,7 +90,8 @@ type ChatComposerProps = {
   accessToken?: string | null
   workspaces?: { id: string; name: string }[]
   currentWorkspaceId?: string
-  modelOptions: ModelProfileOption[]
+  modelProfiles: SelectableModelProfile[]
+  auxiliaryVisionAvailable?: boolean
   isModelCatalogLoaded: boolean
   isModelCatalogLoading: boolean
   modelCatalogError: string | null
@@ -152,7 +144,8 @@ export function ChatComposer({
   pendingQueueAction,
   preInputQueue,
   conversations = [], getConversationSelectionIdentity, accessToken, workspaces = [], currentWorkspaceId, fileReferenceScope, inputIdentity,
-  modelOptions,
+  modelProfiles,
+  auxiliaryVisionAvailable = false,
   isModelCatalogLoaded,
   isModelCatalogLoading,
   modelCatalogError,
@@ -223,35 +216,8 @@ export function ChatComposer({
   const activeCommand = selectedCommandId === null
     ? commands.length === 1 ? commands[0] : undefined
     : commands.find(command => command.id === selectedCommandId)
-  const modelPickerOptions = React.useMemo<ComposerSingleSelectOption[]>(
-    () =>
-      [...modelOptions.map((option) => ({
-        value: option.id,
-        label: option.displayName,
-        searchText: [
-          option.supportsReasoning ? t("chat.composer.modelReasoning") : "",
-          option.supportsToolCalls ? t("chat.composer.modelTools") : "",
-        ].join(" "),
-        supportingContent: (
-          <>
-            {option.supportsReasoning ? (
-              <span className="text-muted-foreground">
-                {t("chat.composer.modelReasoning")}
-              </span>
-            ) : null}
-            {option.supportsToolCalls ? (
-              <span className="text-muted-foreground">
-                {t("chat.composer.modelTools")}
-              </span>
-            ) : null}
-            {!option.supportsReasoning && !option.supportsToolCalls ? (
-              <span>{t("chat.composer.modelTextOnly")}</span>
-            ) : null}
-          </>
-        ),
-      })), ...(selectedModelProfileId && !modelOptions.some(option => option.id === selectedModelProfileId) ? [{ value: selectedModelProfileId, label: t(isModelCatalogLoaded ? "interaction.unavailableModel" : "chat.composer.modelUnconfirmed") }] : [])],
-    [modelOptions, selectedModelProfileId, isModelCatalogLoaded, t]
-  )
+  const selectedModel = modelProfiles.find(model => model.id === selectedModelProfileId)
+  const supportsImageInput = Boolean(selectedModel && (selectedModel.supports_vision || auxiliaryVisionAvailable))
 
   const sandboxPickerOptions = React.useMemo<ComposerSingleSelectOption[]>(
     () => [
@@ -499,8 +465,8 @@ export function ChatComposer({
           if (!isCommand && !inputDisabledReason) onSend()
         }}
       >
-        {imageCount > 0 && modelOptions.some(model => model.id === selectedModelProfileId && !model.supportsVision && model.supportsAuxiliaryVision) ? <Notice>{t("images.auxiliaryHint")}</Notice> : null}
-        {imageCount > 0 && !modelOptions.some((model) => model.id === selectedModelProfileId && (model.supportsVision || model.supportsAuxiliaryVision)) ? <Notice tone="warning">{t("images.visionRequired")}</Notice> : null}
+        {imageCount > 0 && selectedModel && !selectedModel.supports_vision && auxiliaryVisionAvailable ? <Notice>{t("images.auxiliaryHint")}</Notice> : null}
+        {imageCount > 0 && !supportsImageInput ? <Notice tone="warning">{t("images.visionRequired")}</Notice> : null}
         {inputDisabledReason && <Notice>{inputDisabledReason}</Notice>}
 
         {showFileMenu && trigger && <div className="flex gap-2 px-2"><Button type="button" variant={referenceSource === "files" ? "secondary" : "ghost"} size="sm" onClick={() => setReferenceSource("files")}>{t("workbench.files")}</Button><Button type="button" size="sm" variant={referenceSource === "conversations" ? "secondary" : "ghost"} onClick={() => setReferenceSource("conversations")}>{t("workbench.conversations")}</Button></div>}
@@ -612,20 +578,13 @@ export function ChatComposer({
                 onAgentIterationChange={onAgentIterationChange}
               />
               <div className="ms-auto min-w-14 max-w-64 flex-initial">
-                <ComposerSingleSelect
+                <ModelProfileSelect
                   value={selectedModelProfileId}
-                  options={modelPickerOptions}
-                  icon={<BotIcon className="size-3.5 shrink-0 text-muted-foreground" />}
-                  label={t("chat.composer.modelPickerLabel")}
-                  placeholder={t(isModelCatalogLoaded ? "chat.composer.noModelSelected" : "chat.composer.model")}
-                  emptyLabel={t("chat.composer.noMatchingModels")}
-                  searchPlaceholder={t("chat.composer.modelSearch")}
+                  profiles={modelProfiles}
+                  loaded={isModelCatalogLoaded}
                   loading={isModelCatalogLoading}
-                  loadingLabel={t("chat.composer.catalogLoading")}
                   error={modelCatalogError}
-                  onRetry={onModelCatalogRefresh}
-                  retryLabel={t("common.retry")}
-                  onOpenChange={open => { if (open) onModelCatalogRefresh() }}
+                  onRefresh={onModelCatalogRefresh}
                   onValueChange={onModelProfileChange}
                   className="px-1 @[480px]/chat-composer:px-2"
                 />
@@ -651,7 +610,7 @@ export function ChatComposer({
                   className="chat-composer-send rounded-full"
                   data-queueing={isSending || undefined}
                   data-submitting={isSubmittingInput || undefined}
-                  disabled={isCommand || Boolean(inputDisabledReason) || (!composer.trim() && imageCount === 0) || !imagesReady || isSubmittingInput || (imageCount > 0 && !modelOptions.some((model) => model.id === selectedModelProfileId && (model.supportsVision || model.supportsAuxiliaryVision)))}
+                  disabled={isCommand || Boolean(inputDisabledReason) || (!composer.trim() && imageCount === 0) || !imagesReady || isSubmittingInput || (imageCount > 0 && !supportsImageInput)}
                   title={
                     isSubmittingInput
                       ? t("chat.composer.submitting")

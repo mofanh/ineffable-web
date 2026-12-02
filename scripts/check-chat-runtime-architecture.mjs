@@ -142,12 +142,17 @@ assert.doesNotMatch(
 )
 assert.match(
   composerSingleSelect,
-  /onClick=\{\(\) => \{[\s\S]{0,160}onValueChange\(option\.value\)/,
-  "the Composer picker must publish a value only from an explicit option click"
+  /function choose\(option: ComposerSingleSelectOption\) \{\s*if \(disabled \|\| option\.disabled\) return\s*onValueChange\(option\.value\)/,
+  "the Composer picker must reject disabled choices at its single selection boundary"
 )
+assert.equal([...composerSingleSelect.matchAll(/\bonValueChange\(/g)].length, 1)
+assert.match(composerSingleSelect, /onClick=\{\(\) => choose\(option\)\}/)
+assert.match(composerSingleSelect, /event\.key === "Enter"[\s\S]{0,220}choose\(activeOption\)/)
+assert.equal([...composerSingleSelect.matchAll(/\bchoose\(/g)].length, 3,
+  "only an option click or an explicit keyboard confirmation may publish a choice")
 assert.match(composerSingleSelect, /role="listbox"/)
 assert.match(composerSingleSelect, /overflow-y-auto overscroll-contain/)
-assert.match(composerSingleSelect, /tabIndex=\{option\.value === rovingOptionValue/)
+assert.match(composerSingleSelect, /tabIndex=\{option\.value === activeValue/)
 assert.match(
   inputGroup,
   /!e\.currentTarget\.contains\(target\)/,
@@ -158,8 +163,9 @@ assert.match(
   /querySelector<HTMLElement>\("\[data-slot='input-group-control'\]"\)/,
   "InputGroup addon whitespace must focus its declared control instead of a hidden descendant input"
 )
+const modelProfileSelect = source("src/features/chat/components/model-profile-select.tsx")
 assert.doesNotMatch(
-  chatComposer,
+  chatComposer + modelProfileSelect,
   /__auto__|__default__|chat\.composer\.defaultModel/,
   "an empty model selection must not be represented as a synthetic Auto option"
 )
@@ -169,7 +175,7 @@ assert.match(
   "an empty model selection must remain an actual empty controlled value"
 )
 assert.match(
-  chatComposer,
+  modelProfileSelect,
   /chat\.composer\.noModelSelected/,
   "an available catalog with no selection must render an explicit unselected placeholder"
 )
