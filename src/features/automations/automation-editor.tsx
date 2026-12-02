@@ -60,14 +60,6 @@ export function AutomationEditor({ automation, shared, inline = false, close }: 
       {createUncertain && <Notice tone="warning">{t("automation.form.verifyCreation")}</Notice>}
       <fieldset disabled={saving} className="contents">
       <FormSection className="space-y-4">
-        {!automation && <FormField label={t("automation.form.conversation")} description={t("automation.form.conversationHint")}>
-          <Select value={conversationTarget} onValueChange={setConversationTarget}>
-            <FormControl><SelectTrigger className="w-full"><SelectValue /></SelectTrigger></FormControl>
-            <SelectContent><SelectItem value="__new__">{t("automation.form.newConversation")}</SelectItem>
-              {conversations.map((conversation) => <SelectItem key={conversation.id} value={conversation.id}>{conversation.title}</SelectItem>)}
-            </SelectContent>
-          </Select>
-        </FormField>}
         <FormField
           htmlFor={fieldId("name")}
           label={t("automation.form.name")}
@@ -122,7 +114,16 @@ export function AutomationEditor({ automation, shared, inline = false, close }: 
             required
           /></FormControl>
         </FormField>
-        {runtimeConfig ? <AutomationRuntimeFields key={automation?.id ?? "new"} accessToken={accessToken} conversationId={conversationTarget === "__new__" ? "" : conversationTarget} value={runtimeConfig} onChange={setRuntimeConfig} /> : null}
+        {!automation && <FormField label={t("automation.form.conversation")} description={t("automation.form.conversationHint")}>
+          <Select value={conversationTarget} onValueChange={setConversationTarget}>
+            <FormControl><SelectTrigger className="w-full"><SelectValue /></SelectTrigger></FormControl>
+            <SelectContent><SelectItem value="__new__">{t("automation.form.newConversation")}</SelectItem>
+              {conversations.map((conversation) => <SelectItem key={conversation.id} value={conversation.id}>{conversation.title}</SelectItem>)}
+            </SelectContent>
+          </Select>
+        </FormField>}
+      </FormSection>
+      <FormSection title={t("automation.form.schedule")}>
         <FormField label={t("automation.form.triggerType")}>
           <Select
             value={form.trigger_kind}
@@ -153,7 +154,6 @@ export function AutomationEditor({ automation, shared, inline = false, close }: 
             </SelectContent>
           </Select>
         </FormField>
-      </FormSection>
       {form.trigger_kind === "once" ? (
         <FormField
           label={t("automation.form.runAt")}
@@ -310,6 +310,8 @@ export function AutomationEditor({ automation, shared, inline = false, close }: 
           ) : null}
         </FormField>
       ) : null}
+      </FormSection>
+        {runtimeConfig ? <AutomationRuntimeFields key={automation?.id ?? "new"} accessToken={accessToken} conversationId={conversationTarget === "__new__" ? "" : conversationTarget} value={runtimeConfig} onChange={setRuntimeConfig} /> : null}
       </fieldset>
     </form>
   )

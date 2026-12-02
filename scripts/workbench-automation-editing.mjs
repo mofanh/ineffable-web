@@ -251,7 +251,8 @@ export async function verifyAutomationEdits(page, base, initialRule, run, editFr
   await editingRequest
   await listPage()
   const item = page.locator('[data-slot="automation-item"]').first()
-  await item.getByRole("button", { name: "Archive", exact: true }).click()
+  await item.getByRole("button", { name: "Task actions", exact: true }).click()
+  await page.getByRole("menuitem", { name: "Archive", exact: true }).click()
   const confirmation = page.getByRole("alertdialog").or(page.getByRole("dialog")).filter({ hasText: /Archive/ })
   await confirmation.getByRole("button", { name: "Archive", exact: true }).click()
   await item.waitFor({ state: "hidden" })
