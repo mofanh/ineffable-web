@@ -77,6 +77,7 @@ try {
   const settings = page.getByRole("main").filter({ has: page.getByRole("heading", { name: "Plugins", exact: true }) })
   const subagents = settings.getByRole("link", { name: /^Subagents/ })
   await subagents.waitFor()
+  assert.equal(await page.locator('[data-slot="resource-workbench"]').getByText("Plugins", { exact: true }).count(), 1)
   await page.waitForLoadState("networkidle")
   assert.ok(countPath(fixture.requests, environmentPath) <= 1, "plugin index does not add to the shell's environment warmup")
   assert.equal(countPath(fixture.requests, catalogPath), 0, "plugin index does not query capabilities")

@@ -2,7 +2,7 @@ import { Fragment, Suspense, lazy, useCallback, useEffect, useLayoutEffect, useM
 import type { TFunction } from "i18next"
 import type { Workspace } from "@/features/workspace/api/workspace-api"
 import type { BreadcrumbEntry } from "@/routes/navigation"
-import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from "@/components/ui/breadcrumb"
+import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbSeparator } from "@/components/ui/breadcrumb"
 import { Link, Outlet, useLocation, useNavigate } from "react-router-dom"
 import { useTranslation } from "react-i18next"
 import { MaximizeIcon, MinimizeIcon, MessageSquareTextIcon, PanelRightIcon } from "lucide-react"
@@ -10,10 +10,10 @@ import "@deepseek-ai/dsh-client-ui-theme/src/styles/base.css"
 import "@deepseek-ai/dsh-client-ui-theme/src/styles/shiki.css"
 
 import { ChatWorkbench } from "@/components/chat-workbench"
+import { AppPage, AppPageNavigationContext } from "@/components/app/app-page"
 import { RouteLoading } from "@/components/app/route-loading"
 import { Button } from "@/components/ui/button"
 import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar"
-import { AppHeaderProvider, useAppHeader } from "@/app/shell/app-header-context"
 import { useConversationSession, useWorkspaceSession } from "@/features/auth/app-session"
 import { cn } from "@/lib/utils"
 import { conversationPath } from "@/routes/conversation-path"
@@ -37,9 +37,9 @@ const DshSidebar = lazy(() => import("@/app/dsh/sidebar").then(module => ({ defa
 export function AppShell() {
   const { frame, tabs } = useWorkbenchProfile()
   const dock = useResourceNavigation(tabs)
-  return <AppHeaderProvider><SettingsOverlayProvider>
+  return <SettingsOverlayProvider>
     <WorkbenchFrame frame={frame} dock={dock} />
-  </SettingsOverlayProvider></AppHeaderProvider>
+  </SettingsOverlayProvider>
 }
 
 function WorkbenchFrame({ frame, dock }: { frame: ProductFrame; dock: ResourceNavigation }) {
@@ -70,11 +70,6 @@ function WorkbenchContent({ frame, dock, geometry }: {
   const { drawer, columns, navigationExpanded } = geometry
   const { currentWorkspace, workspaces } = useWorkspaceSession()
   const { currentConversationId } = useConversationSession()
-  const { headerContent } = useAppHeader()
-  const breadcrumbs = headerContent?.breadcrumbs
-    ?? getWorkspaceBreadcrumbs(pathname, currentWorkspace, workspaces, t)
-    ?? getRouteMeta(pathname)?.breadcrumbs
-    ?? []
   const [headerTarget, setHeaderTarget] = useState<HTMLDivElement | null>(null)
   const [navigationSeat, setNavigationSeat] = useState<ConversationNavigationSeat | null>(null)
   const newSessionAction = useRef<(() => void) | null>(null)
@@ -83,6 +78,11 @@ function WorkbenchContent({ frame, dock, geometry }: {
   const pendingFocus = useRef<"resource" | "opener" | null>(null)
   const hasResource = !!dock.layout?.expanded || !!dock.layout?.floats.length
   const global = kind === "global"
+  const globalRoute = global ? getRouteMeta(pathname) : undefined
+  const breadcrumbs = global
+    ? getWorkspaceBreadcrumbs(pathname, currentWorkspace, workspaces, t) ?? globalRoute?.breadcrumbs ?? []
+    : []
+  const ancestors = breadcrumbs.slice(0, -1)
   const compact = columns.right === 0
   const resourceFocused = hasResource && (compact || dock.layout?.mode === "fullscreen")
   // Preserve the interacted surface and its portals when side-by-side space disappears.
@@ -192,33 +192,37 @@ function WorkbenchContent({ frame, dock, geometry }: {
             "h-full",
             showChat ? "shrink-0 border-l" : "flex-1",
           )}>
-            {global ? <>
-            <header data-slot="workbench-resource-header" className="flex min-h-12 shrink-0 flex-wrap items-center gap-1 border-b px-3 py-1">
-              {resourceNavigationControls}
-              <div className="min-w-0 flex-1 basis-48 truncate text-sm font-medium">
-                {headerContent?.leading ?? (
-                  <Breadcrumb className="min-w-0 overflow-hidden">
-                    <BreadcrumbList className="flex-nowrap">
-                      {breadcrumbs.map((crumb, index) => (
-                        <Fragment key={`${crumb.label}-${index}`}>
-                          <BreadcrumbItem className="min-w-0 shrink">
-                            {index < breadcrumbs.length - 1 && crumb.path ? (
-                              <BreadcrumbLink asChild><Link className="truncate" title={crumb.label} to={crumb.path}>{crumb.label}</Link></BreadcrumbLink>
-                            ) : <BreadcrumbPage className="truncate" title={crumb.label}>{crumb.label}</BreadcrumbPage>}
-                          </BreadcrumbItem>
-                          {index < breadcrumbs.length - 1 ? <BreadcrumbSeparator /> : null}
-                        </Fragment>
-                      ))}
-                    </BreadcrumbList>
-                  </Breadcrumb>
-                )}
+            {global ? (
+              <div className="min-h-0 min-w-0 flex-1 overflow-auto">
+                <AppPageNavigationContext.Provider value={{
+                  controls: resourceNavigationControls,
+                  breadcrumbs: ancestors.length > 0 && (
+                    <Breadcrumb>
+                      <BreadcrumbList>
+                        {ancestors.map((crumb, index) => (
+                          <Fragment key={`${crumb.label}-${index}`}>
+                            {index > 0 && <BreadcrumbSeparator />}
+                            <BreadcrumbItem className="min-w-0">
+                              {crumb.path ? (
+                                <BreadcrumbLink asChild><Link className="wrap-anywhere" to={crumb.path}>{crumb.label}</Link></BreadcrumbLink>
+                              ) : <span className="wrap-anywhere">{crumb.label}</span>}
+                            </BreadcrumbItem>
+                          </Fragment>
+                        ))}
+                      </BreadcrumbList>
+                    </Breadcrumb>
+                  ),
+                }}>
+                  <Suspense fallback={
+                    <AppPage title={globalRoute?.title ?? breadcrumbs.at(-1)?.label ?? t("common.loadingPage")}>
+                      <RouteLoading />
+                    </AppPage>
+                  }>
+                    <Outlet />
+                  </Suspense>
+                </AppPageNavigationContext.Provider>
               </div>
-              {headerContent?.trailing}
-            </header>
-            <div className="min-h-0 min-w-0 flex-1 overflow-auto">
-              <Suspense fallback={<RouteLoading />}><Outlet /></Suspense>
-            </div>
-            </> : <ResourceDock navigation={dock} chrome={resourceChrome} visible={showResource} />}
+            ) : <ResourceDock navigation={dock} chrome={resourceChrome} visible={showResource} />}
           </section>)
   return <DockActions.Provider value={actions}><NewSessionAction.Provider value={newSessionAction}><FrameSeats.Provider value={{ sidebar: (geometry: SidebarGeometry) =>
     <Suspense fallback={null}><DshSidebar {...geometry} onNavigationSeat={setNavigationSeat} toggleSidebar={frame.toggleSidebar} startSession={() => newSessionAction.current?.()} /></Suspense>, main: <>{chat}{global && resource}</>, rightbar: global ? null : resource, fullscreen: resourceFocused, visible: showResource && !global }}>
@@ -234,10 +238,10 @@ function getWorkspaceBreadcrumbs(
   t: TFunction,
 ): BreadcrumbEntry[] | null {
   if (pathname === "/team-spaces/archived") {
-    return [{ label: t("shell.breadcrumbs.teamSpaces") }, { label: t("workspaceLifecycle.archived") }]
+    return [{ label: t("shell.breadcrumbs.teamSpaces"), path: "/team-spaces" }, { label: t("workspaceLifecycle.archived") }]
   }
   if (pathname === "/team-spaces/new") {
-    return [{ label: t("shell.breadcrumbs.teamSpaces") }, { label: t("shell.breadcrumbs.createSpace") }]
+    return [{ label: t("shell.breadcrumbs.teamSpaces"), path: "/team-spaces" }, { label: t("shell.breadcrumbs.createSpace") }]
   }
   if (pathname === "/notifications") return [{ label: t("shell.breadcrumbs.invitations") }]
   const membersMatch = pathname.match(/^\/team-spaces\/([^/]+)\/members$/)
@@ -246,13 +250,13 @@ function getWorkspaceBreadcrumbs(
     const workspace = workspaces.find(candidate => candidate.id === workspaceId)
       ?? (currentWorkspace?.id === workspaceId ? currentWorkspace : null)
     return [
-      { label: t("shell.breadcrumbs.teamSpaces") },
-      { label: workspace?.name || t("shell.breadcrumbs.teamSpaces"), path: `/team-spaces/${workspaceId}/members` },
+      { label: t("shell.breadcrumbs.teamSpaces"), path: "/team-spaces" },
+      ...(workspace?.name ? [{ label: workspace.name }] : []),
       { label: t("shell.breadcrumbs.members") },
     ]
   }
   if (pathname.startsWith("/workspace-invitations/")) {
-    return [{ label: t("shell.breadcrumbs.teamSpaces") }, { label: t("shell.breadcrumbs.invitationConfirm") }]
+    return [{ label: t("shell.breadcrumbs.teamSpaces"), path: "/team-spaces" }, { label: t("shell.breadcrumbs.invitationConfirm") }]
   }
   return null
 }

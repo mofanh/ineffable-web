@@ -240,6 +240,9 @@ try {
     }, language)
     const longName = "WorkspaceAutomationWithLongUnbrokenName".repeat(3)
     const runs = ["completed", "failed"].map(status => ({ id: status, automation_id: "mobile", conversation_id: "conversation", status, created_at: "2026-10-30T08:00:00Z", ...(status === "failed" ? { error: "WorkspaceAccessWasRevokedByOwner".repeat(5) } : {}) }))
+    if (width === 390) {
+      runs.push(...Array.from({ length: 12 }, (_, index) => ({ ...runs[0], id: `older-${index}` })))
+    }
     await mobile.route(url => url.pathname === "/gateway/v1/automations", route => {
       assert.equal(route.request().method(), "GET", "mobile layout checks must not mutate automation data")
       return route.fulfill({ json: {
@@ -253,6 +256,13 @@ try {
     await item.getByText(longName, { exact: true }).waitFor()
     await mobile.waitForLoadState("networkidle")
     await mobile.evaluate(() => document.fonts.ready)
+    const surface = mobile.locator('[data-slot="resource-workbench"]')
+    const header = surface.locator('[data-slot="app-page-header"]')
+    const title = language === "zh-CN" ? "自动任务" : "Automation"
+    assert.equal(await header.getByRole("heading", { name: title, level: 1, exact: true }).count(), 1)
+    assert.equal(await surface.getByText(title, { exact: true }).count(), 1, "only the page heading names the current page")
+    assert.equal(await header.getByRole("button", { name: language === "zh-CN" ? "新建自动任务" : "Create automation", exact: true }).count(), 1)
+    assert.equal(await header.locator('[data-sidebar-opener]').count(), width < 768 ? 1 : 0)
     assert.equal(await mobile.locator('[data-slot="chat-workbench"]').isVisible(), false, "global automation route hides, but retains, conversation")
     assert.equal(await mobile.getByRole("button", { name: language === "zh-CN" ? "返回会话与资源" : "Show conversation and resource", exact: true }).count(), 0, "global pages do not expose contextual split controls")
     if (docked) {
@@ -268,7 +278,7 @@ try {
     assert.equal(await item.getByText(longName, { exact: true }).evaluate(el => getComputedStyle(el).textOverflow), "clip", "expanded task names wrap instead of being truncated")
     await item.getByRole("button", { name: language === "zh-CN" ? "运行记录" : "Run records", exact: true }).click()
     await item.locator('[data-slot="automation-run"]').nth(1).waitFor()
-    assert.equal(await item.locator('[data-slot="automation-run"]').count(), 2, "both run records remain available")
+    assert.equal(await item.locator('[data-slot="automation-run"]').count(), runs.length, "all run records remain available")
     assert.ok(await item.evaluate(element => {
       const box = element.getBoundingClientRect()
       return element.scrollWidth <= element.clientWidth + 1 && [...element.querySelectorAll('button, [data-slot="badge"]')].every(control => {
@@ -277,6 +287,22 @@ try {
       })
     }), "task actions, runtime configuration and run statuses fit the card")
     assert.ok(await mobile.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), "automation page fits the phone viewport")
+    if (width === 390) {
+      const opener = header.locator('[data-sidebar-opener]')
+      await item.locator('[data-slot="automation-run"]').last().scrollIntoViewIfNeeded()
+      assert.ok(await surface.evaluate(el => el.firstElementChild.scrollTop > 0), "the long history scrolls within the page")
+      assert.ok(await opener.evaluate(el => {
+        const bounds = el.getBoundingClientRect()
+        return bounds.top >= 0 && bounds.bottom <= innerHeight
+      }), "navigation remains visible while reading the history")
+      await opener.press("Enter")
+      await mobile.getByRole("dialog").waitFor()
+      await mobile.keyboard.press("Escape")
+      await mobile.getByRole("dialog").waitFor({ state: "hidden" })
+      await opener.and(mobile.locator(":focus")).waitFor()
+      await header.getByRole("button", { name: language === "zh-CN" ? "会话" : "Conversations", exact: true }).click()
+      await mobile.locator('[data-slot="chat-workbench"]').waitFor()
+    }
     assert.deepEqual(mobileFixture.errors, [])
     assert.deepEqual(mobileFixture.unexpected, [])
     console.log(`PASS automation layout: ${language} ${width}px`)
