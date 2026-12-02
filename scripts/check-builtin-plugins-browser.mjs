@@ -56,7 +56,10 @@ async function setup(page) {
     const environment = new URL(request.url()).searchParams.get("sandbox_environment_id")
     catalogScopes.push({ environment, workspace: request.headers()["x-tenant-id"] ?? null })
     return route.fulfill({ json: {
-      items: environment ? [{ key: { provider_id: "runner", capability_id: "terminal" }, name: "Shell command", provider_name: "Team server" }] : [],
+      items: [
+        ...(environment ? [{ key: { provider_id: "runner", capability_id: "terminal" }, name: "Shell command", provider_name: "Team server" }] : []),
+        ...(environment === "team-env" ? [{ key: { provider_id: "delegation-plugin/subagent-codex", capability_id: "subagent_codex" }, name: "subagent_codex", provider_name: "Codex v1.0.1" }] : []),
+      ],
     } })
   })
   return {
@@ -138,7 +141,13 @@ try {
   await environment.selectOption({ label: "Team server" })
   await preview.click()
   await page.getByText("Shell command", { exact: true }).waitFor()
+  await page.getByText("subagent_codex", { exact: true }).waitFor()
+  await page.getByText("Codex v1.0.1", { exact: true }).waitFor()
   assert.deepEqual(fixture.catalogScopes.at(-1), { environment: "team-env", workspace: team })
+  await page.getByRole("combobox", { name: "Environment source" }).selectOption("")
+  await environment.selectOption({ label: "Home machine" })
+  await page.getByText("No delegation plugins are available to this conversation in the selected environment", { exact: true }).waitFor()
+  assert.equal(await page.getByText("Codex v1.0.1", { exact: true }).count(), 0)
 
   await page.goBack()
   await subagents.waitFor()

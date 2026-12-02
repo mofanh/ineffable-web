@@ -456,16 +456,30 @@ try {
   assert.notEqual(await tool.first().getAttribute("data-error"), "true", "a settled unstarted call is not a failed tool")
   const agent = "f0000000-0000-4000-8000-000000000005"
   const command = "f0000000-0000-4000-8000-000000000006"
+  const delegation = "f0000000-0000-4000-8000-000000000008"
   let commandVisible = true
+  let delegationStatus = "running"
+  let delegationVisible = true
+  await page.route("**/gateway/v1/sandbox/execution-sessions/interrupt", route => {
+    assert.deepEqual(route.request().postDataJSON(), { execution_session_id: delegation })
+    delegationStatus = "interrupted"
+    return route.fulfill({ json: { execution_session_id: delegation, status: delegationStatus } })
+  })
   await page.route("**/gateway/v1/conversations/activity?*", route => {
     const params = new URL(route.request().url()).searchParams
     const child = params.get("group") === "children"
     const background = commandVisible && params.get("group") === "commands"
+    const delegated = delegationVisible && params.get("group") === "commands"
+    const commandRows = [
+      ...(background ? [{ id: command, run_id: run, title: "Read preview service status", status: "exited", started_at: date, updated_at: "2026-11-24T06:10:02Z",
+        result: params.get("focus") === command ? "Preview service is ready." : null, exit_code: 0 }] : []),
+      ...(delegated ? [{ id: delegation, run_id: run, title: "subagent_codex", operation: "delegation_plugin", package: { id: "subagent-codex", version: "1.0.1", digest: "fixture" },
+        status: delegationStatus, started_at: date, updated_at: date, result: delegationStatus === "interrupted" ? "Delegation cancelled." : null }] : []),
+    ].filter(row => !params.get("focus") || row.id === params.get("focus"))
     return route.fulfill({ json: {
       items: child ? [{ id: agent, run_id: run, title: "Review source notes", status: "completed", started_at: date, updated_at: date, result: "Child review is available." }] :
-        background ? [{ id: command, run_id: run, title: "Read preview service status", status: "exited", started_at: date, updated_at: "2026-11-24T06:10:02Z",
-          result: params.get("focus") === command ? "Preview service is ready." : null, exit_code: 0 }] : [],
-      total: child || background ? 1 : 0, next: null, environment: null,
+        commandRows,
+      total: child ? 1 : commandRows.length, next: null, environment: null,
     } })
   })
   if (await page.locator('[data-slot="resource-workbench"]').isVisible()) {
@@ -487,6 +501,12 @@ try {
   commandVisible = false
   await page.getByText("Preview service is ready.", { exact: true }).waitFor({ state: "hidden", timeout: 10_000 })
   await commandRow.waitFor({ state: "hidden" })
+  await page.getByRole("button", { name: /subagent_codex/ }).click()
+  await page.getByText("subagent-codex v1.0.1", { exact: true }).waitFor()
+  await page.getByRole("button", { name: "Stop delegation", exact: true }).click()
+  await page.getByText("Delegation cancelled.", { exact: true }).waitFor()
+  assert.equal(await page.getByRole("button", { name: "Stop delegation", exact: true }).count(), 0)
+  delegationVisible = false
   await sessionPanel.click()
   await page.locator("[data-session-panel-docked]").waitFor({ state: "hidden" })
   const readingWidth = page.locator("[data-chat-reading-message]")

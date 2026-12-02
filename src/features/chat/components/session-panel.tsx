@@ -20,6 +20,9 @@ type Row = {
   status: string
   run_id: string
   environment?: string
+  workspace?: string | null
+  operation?: string
+  package?: { id: string; version: string; digest: string } | null
   result?: string
   started_at: string
   updated_at: string
@@ -115,11 +118,13 @@ function Contents({
   const lifetime = useRef<AbortController | null>(null)
   const visibleLimits = useRef<Record<Group, number>>({ children: firstPageSize, commands: firstPageSize, mailboxes: firstPageSize })
   const pageRevisions = useRef<Record<Group, number>>({ children: 0, commands: 0, mailboxes: 0 })
+  const focusRevision = useRef(0)
   const refreshFocus = useEffectEvent(async (signal: AbortSignal) => {
     if (!focus || !accessToken) return
     const { group, row } = focus
+    const revision = focusRevision.current
     const response = await loadActivity(accessToken, conversation, group, 0, row.id, signal).catch(() => null)
-    if (signal.aborted) return
+    if (signal.aborted || revision !== focusRevision.current) return
     const next = response?.items[0]
     setFocus(current => current?.group === group && current.row.id === row.id
       ? next ? { group, row: next } : null
@@ -213,6 +218,27 @@ function Contents({
     }
   }
   const env = pages.commands?.environment
+  async function cancelDelegation(row: Row) {
+    const signal = lifetime.current?.signal
+    if (!accessToken || !signal || signal.aborted || busy) return
+    focusRevision.current++
+    setBusy(true)
+    try {
+      await requestApiJson("/gateway/v1/sandbox/execution-sessions/interrupt", {
+        method: "POST", accessToken, workspaceId: row.workspace, signal,
+        body: { execution_session_id: row.id },
+      })
+      const response = await loadActivity(accessToken, conversation, "commands", 0, row.id, signal)
+      if (!signal.aborted && response.items[0]) {
+        focusRevision.current++
+        setFocus({ group: "commands", row: response.items[0] })
+      }
+    } catch (cause) {
+      if (!signal.aborted) setError(normalizeAppError(cause).message)
+    } finally {
+      if (!signal.aborted) setBusy(false)
+    }
+  }
   async function start() {
     if (!env || !accessToken || busy) return
     const identity = getConversationSelectionIdentity(),
@@ -276,7 +302,8 @@ function Contents({
               </h3>
               {page.items.map((row) => {
                 const detail = focus?.group === group && focus.row.id === row.id ? focus.row : null
-                const running = ["running", "pending_init"].includes(row.status)
+                const isDelegation = row.operation === "delegation_plugin"
+                const running = ["queued", "running", "pending_init"].includes(detail?.status ?? row.status)
                 const elapsed = formatConversationDuration(
                   (running ? Date.now() : Date.parse(row.updated_at)) - Date.parse(row.started_at),
                 )
@@ -307,7 +334,7 @@ function Contents({
                     <span className="min-w-0 flex-1 truncate">{row.title}</span>
                     {elapsed && <small>{elapsed}</small>}
                   </button>
-                  {group !== "mailboxes" && (
+                  {group !== "mailboxes" && !isDelegation && (
                     <Button
                       size="icon-sm"
                       variant="ghost"
@@ -326,9 +353,12 @@ function Contents({
                 {detail && <div className="session-activity-detail">
                   {group === "commands" ? <>
                     <span>{detail.status}</span>
+                    {detail.package && <span title={detail.package.digest}>{detail.package.id} v{detail.package.version}</span>}
                     {detail.exit_code != null && <span>{t("sessionPanel.exit", { code: detail.exit_code })}</span>}
                     {detail.result && <pre>{detail.result}</pre>}
-                    {detail.environment && <Button size="sm" variant="link" className="px-0"
+                    {isDelegation && running && <Button size="sm" variant="outline" disabled={busy}
+                      onClick={() => void cancelDelegation(detail)}>{t("sessionPanel.stopDelegation")}</Button>}
+                    {!isDelegation && detail.environment && <Button size="sm" variant="link" className="px-0"
                       onClick={() => open({ kind: "terminal", environment: detail.environment!, session: detail.id })}>
                       {t("sessionPanel.follow")}
                     </Button>}

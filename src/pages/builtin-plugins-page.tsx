@@ -163,6 +163,7 @@ function SandboxEnvironmentPreview({ token, session }: { token: string; session:
   const defaultEnvironment = prefs.data?.defaults_json.sandbox?.environment_id
   const defaultProvider = defaultEnvironment && envs.data?.environments.find((item) => item.environment_id === defaultEnvironment)
   const defaultName = defaultProvider ? providerNames.get(defaultProvider.provider_id) : null
+  const delegationPlugins = capabilities.data?.items.filter(item => item.key.provider_id.startsWith("delegation-plugin/"))
 
   return (
     <FormSection title={t("builtin.environmentPreview")}>
@@ -233,6 +234,9 @@ function SandboxEnvironmentPreview({ token, session }: { token: string; session:
                 </li>
               ))}
             </ul>
+            {environment && delegationPlugins?.length === 0 && (
+              <p className="mt-2 text-sm text-muted-foreground">{t("builtin.noDelegationPlugins")}</p>
+            )}
           </DataState>
         </CollapsibleContent>
       </Collapsible>
