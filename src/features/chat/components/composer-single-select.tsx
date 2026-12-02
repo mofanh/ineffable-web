@@ -58,6 +58,7 @@ type ComposerSingleSelectProps = {
   onOpenChange?: (open: boolean) => void
   onValueChange: (value: string) => void
   secondaryChoice?: SecondaryChoice
+  summaryLabel?: string
   backLabel?: string
   ref?: React.Ref<ComposerSingleSelectHandle>
 }
@@ -98,6 +99,7 @@ export function ComposerSingleSelect({
   onOpenChange,
   onValueChange,
   secondaryChoice,
+  summaryLabel,
   backLabel,
   ref,
 }: ComposerSingleSelectProps) {
@@ -113,7 +115,8 @@ export function ComposerSingleSelect({
   const summaryFocus = React.useRef<"primary" | "secondary">("primary")
   const focusOnPaneChange = React.useRef(false)
   const listboxId = React.useId()
-  const activePane = secondaryChoice ? pane : "primary"
+  const hasSummary = Boolean(summaryLabel || secondaryChoice)
+  const activePane = !hasSummary ? "primary" : pane === "secondary" && !secondaryChoice ? "summary" : pane
   const secondary = activePane === "secondary" ? secondaryChoice : undefined
   const options = secondary?.options ?? primaryOptions
   const selectedValue = secondary?.value ?? value
@@ -159,8 +162,9 @@ export function ComposerSingleSelect({
 
   function focusPane() {
     if (activePane === "summary") {
-      const row = summaryFocus.current === "primary" ? primaryButton : secondaryButton
-      row.current?.focus()
+      const row = summaryFocus.current === "secondary" ? secondaryButton.current : null
+      const target = row ?? primaryButton.current
+      target?.focus()
       return
     }
     const option = activeValue ? optionRefs.current.get(activeValue) : undefined
@@ -206,7 +210,7 @@ export function ComposerSingleSelect({
   React.useImperativeHandle(ref, () => ({
     openOptions() {
       if (disabled) return
-      if (secondaryChoice) showPane("primary")
+      if (hasSummary) showPane("primary")
       changeOpen(true)
     },
   }))
@@ -309,20 +313,21 @@ export function ComposerSingleSelect({
           focusPane()
         }}
         onEscapeKeyDown={event => {
-          if (secondaryChoice && activePane !== "summary") {
+          if (hasSummary && activePane !== "summary") {
             event.preventDefault()
             showPane("summary")
           }
         }}
       >
-        {activePane === "summary" && secondaryChoice ? (
+        {activePane === "summary" ? (
           <div className="grid gap-0.5 p-0.5" onKeyDown={event => {
             if (event.key === "ArrowDown" || event.key === "ArrowUp" || event.key === "Home" || event.key === "End") {
               event.preventDefault()
               const towardPrimary = event.key === "Home" ||
                 (event.key !== "End" && document.activeElement === secondaryButton.current)
-              const row = towardPrimary ? primaryButton : secondaryButton
-              row.current?.focus()
+              const row = towardPrimary ? primaryButton.current : secondaryButton.current
+              const target = row ?? primaryButton.current
+              target?.focus()
             } else if (event.key === "ArrowRight") {
               event.preventDefault()
               showPane(document.activeElement === secondaryButton.current ? "secondary" : "primary")
@@ -330,19 +335,19 @@ export function ComposerSingleSelect({
           }}>
             <Button ref={primaryButton} type="button" variant="ghost"
               className="justify-start gap-2 rounded-lg px-2.5 font-normal" onClick={() => showPane("primary")}>
-              <span className="shrink-0">{primaryLabel}</span>
+              <span className="shrink-0">{summaryLabel ?? primaryLabel}</span>
               <span className="ms-auto min-w-0 truncate text-muted-foreground" title={selectedDetail}>{selectedLabel}</span>
               <ChevronRightIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
             </Button>
-            <Button ref={secondaryButton} type="button" variant="ghost"
+            {secondaryChoice && <Button ref={secondaryButton} type="button" variant="ghost"
               className="justify-start gap-2 rounded-lg px-2.5 font-normal" onClick={() => showPane("secondary")}>
               <span className="shrink-0">{secondaryChoice.label}</span>
               <span className="ms-auto min-w-0 truncate text-muted-foreground">{secondaryLabel}</span>
               <ChevronRightIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-            </Button>
+            </Button>}
           </div>
         ) : <>
-        {secondaryChoice && (
+        {hasSummary && (
           <Button type="button" variant="ghost" size="sm" onClick={() => showPane("summary")}
             aria-label={backLabel} title={backLabel} className="mb-0.5 h-7 shrink-0 justify-start gap-1 rounded-lg px-1.5 text-xs font-medium text-muted-foreground">
             <ChevronLeftIcon aria-hidden="true" className="size-3.5" />

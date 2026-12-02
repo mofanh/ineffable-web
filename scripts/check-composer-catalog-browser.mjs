@@ -109,6 +109,11 @@ try {
     await page.getByRole("button", { name: "Select first", exact: true }).click()
     await page.waitForFunction(() => document.querySelector("[data-selection]")?.textContent === "first")
     const modelPicker = page.getByRole("button", { name: /Choose a model:/ })
+    const modelRow = page.getByRole("button", { name: /^Model / })
+    const openModelList = async () => {
+      await modelPicker.click()
+      await modelRow.click()
+    }
     const sandboxPicker = page.getByRole("button", { name: /Choose a Sandbox environment:/ })
     if (reasoning) {
       const effortRow = page.getByRole("button", { name: /^Reasoning effort/ })
@@ -170,19 +175,20 @@ try {
       await send("restore high before sending")
       await wait(() => sends.length === 3, "restored conversation sends normally")
       assert.equal(sends[2].runtime_overrides.reasoning_effort, "high")
-      await modelPicker.click()
-      await page.getByRole("button", { name: /^Choose a model Model One/ }).last().click()
+      await openModelList()
       await page.getByRole("option", { name: "Model Two", exact: true }).click()
       await modelPicker.filter({ hasText: "Model Two" }).click()
+      assert.equal(await effortRow.count(), 0, "a model without levels omits the effort menu")
+      await modelRow.click()
       await page.getByRole("option", { name: "Model Two", exact: true }).waitFor()
-      assert.equal(await effortRow.count(), 0, "a model without levels opens its list directly")
+      await page.keyboard.press("Escape")
       await page.keyboard.press("Escape")
       await send("new model, provider default")
       await wait(() => sends.length === 4, "another model submits")
       assert.equal(sends[3].model_profile_id, "model-two")
       assert.equal(sends[3].runtime_overrides.reasoning_effort, undefined, "changing model cannot reuse its prior effort")
     } else if (scenario === "service-ownership") {
-      await modelPicker.click()
+      await openModelList()
       const platform = page.getByRole("group", { name: "Connection · Platform", exact: true })
       const personal = page.getByRole("group", { name: "Connection · Personal", exact: true })
       assert.equal(await platform.getByRole("option", { name: "Shared model · Platform · Connection" }).textContent(), "Shared model")
@@ -197,21 +203,23 @@ try {
       await page.getByText("Could not load models. Try again.", { exact: true }).waitFor()
       assert.equal(sends.length, 0)
       assert.equal(await page.locator("textarea").inputValue(), "keep my draft")
-      await modelPicker.click()
+      await openModelList()
       const alert = page.getByRole("alert").filter({ hasText: "Could not load models" })
       await alert.waitFor()
       failModels = false
       await alert.getByRole("button", { name: "Retry", exact: true }).click()
       await page.getByRole("option", { name: /Model One/ }).waitFor()
       await page.keyboard.press("Escape")
+      await page.keyboard.press("Escape")
       await send("recovered")
       await wait(() => sends.length === 1, "recovered model can send")
       assert.equal(sends[0].model_profile_id, "model-one")
       missingModels = true
-      await modelPicker.click()
+      await openModelList()
       const unavailable = page.getByRole("option", { name: /The selected model is unavailable/ })
       await unavailable.waitFor()
       assert.equal(await unavailable.isDisabled(), true)
+      await page.keyboard.press("Escape")
       await page.keyboard.press("Escape")
       await send("confirmed missing model")
       assert.equal(sends.length, 1, "a successful empty directory must reject the removed selection")
@@ -253,9 +261,10 @@ try {
       assert.equal(sends.length, 0, "a malformed initial catalog is unknown, not confirmed empty")
       assert.equal(await page.locator("textarea").inputValue(), "draft survives invalid initial catalog")
       // Opening the menu retries the initial malformed response using the same resource.
-      await picker.click()
+      await (model ? openModelList() : picker.click())
       await page.getByRole("option", { name: new RegExp(label) }).waitFor()
       await page.keyboard.press("Escape")
+      if (model) await page.keyboard.press("Escape")
       await page.locator("textarea").fill("draft survives malformed refresh")
       const invalidBodies = model ? [
         {}, null, { profiles: {} }, { profiles: [null] },
@@ -275,11 +284,12 @@ try {
         else nextSandbox = { body }
         await Promise.all([
           page.waitForResponse(response => response.url().includes(model ? "/models/profiles" : "/sandbox/environments")),
-          picker.click(),
+          model ? openModelList() : picker.click(),
         ])
         await page.getByRole("alert").filter({ hasText: failure }).waitFor()
         await page.getByRole("option", { name: new RegExp(label) }).waitFor()
         await page.keyboard.press("Escape")
+        if (model) await page.keyboard.press("Escape")
         assert.equal(await page.locator("textarea").inputValue(), "draft survives malformed refresh")
         await picker.filter({ hasText: label }).waitFor()
         assert.equal(await page.getByText("Unable to open this page", { exact: true }).count(), 0)
@@ -296,7 +306,7 @@ try {
         window.dispatchEvent(new StorageEvent("storage", { key: "ineffable.auth.access_token" }))
       })
       await page.waitForFunction(() => document.querySelector("[data-session]")?.textContent === "new-catalog-session")
-      await modelPicker.click()
+      await openModelList()
       await page.getByRole("option", { name: /New Session Model/ }).waitFor()
       releaseModels()
       await page.waitForTimeout(100)

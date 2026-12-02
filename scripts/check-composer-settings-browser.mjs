@@ -65,6 +65,7 @@ try {
     await model.click()
     const models = page.getByRole("listbox", { name: t.chat.composer.modelPickerLabel, exact: true })
     const picker = page.getByRole("dialog", { name: t.chat.composer.modelPickerLabel, exact: true })
+    await picker.getByText(t.chat.composer.model, { exact: true }).click()
     const modelSearch = page.getByRole("combobox", { name: t.chat.composer.modelSearch, exact: true })
     const platform = models.getByRole("group", { name: `Example Relay · ${t.modelServices.platform}`, exact: true })
     const personal = models.getByRole("group", { name: `Example Relay · ${t.modelServices.personal}`, exact: true })
@@ -227,6 +228,7 @@ try {
     await input.fill("KEEP_CENTRAL_DRAFT")
     const originalInput = await input.elementHandle()
     await model.tap()
+    await page.getByRole("dialog", { name: "Choose a model", exact: true }).getByText("Model", { exact: true }).tap()
     await page.getByRole("option", { name: /Fixture model/ }).tap()
     await sandbox.tap()
     await page.getByRole("option", { name: /Remote B/ }).tap()
@@ -240,7 +242,9 @@ try {
     const nested = variant === "capability"
     const trigger = variant === "sandbox" ? sandbox : variant === "model" ? model : variant === "session-actions" ? sessionActions : variant === "attachments" ? attachments : settings
     const deepestTrigger = variant === "sandbox" ? sandbox : variant === "capability" ? capability : trigger
-    const layer = variant === "sandbox" || variant === "model"
+    const layer = variant === "model"
+      ? page.getByRole("dialog", { name: "Choose a model", exact: true })
+      : variant === "sandbox"
       ? page.locator('[data-slot="popover-content"]').filter({ has: page.getByRole("listbox") })
       : variant === "capability" || variant === "session-actions" || variant === "attachments"
         ? page.getByRole("menu")

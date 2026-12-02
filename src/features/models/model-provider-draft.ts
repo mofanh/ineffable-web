@@ -51,6 +51,23 @@ export function providerSelection(draft: ProviderDraft): ProviderModelSelection 
   return { candidates: [...candidates.values()], models: new Set(service?.models), planId: null, confirmed: false };
 }
 
+export function editedModel(candidate: ModelCandidate, saved?: ModelCandidate): ModelCandidate {
+  const { id, name, details, reasoning, inherit_reasoning } = candidate;
+  const displayName = name?.trim();
+  const nameChanged = saved ? (displayName || id) !== (saved.name || id) : Boolean(displayName);
+  return {
+    id,
+    name: nameChanged ? displayName || id : undefined,
+    details: JSON.stringify(details) !== JSON.stringify(saved?.details) ? details : undefined,
+    reasoning: reasoning && JSON.stringify(reasoning) !== JSON.stringify(saved?.reasoning) ? reasoning : undefined,
+    inherit_reasoning: inherit_reasoning || undefined,
+  };
+}
+
+export function hasModelEdits({ name, details, reasoning, inherit_reasoning }: ModelCandidate): boolean {
+  return name !== undefined || details !== undefined || reasoning !== undefined || inherit_reasoning === true;
+}
+
 export function draftFor(service: ModelService | null): ProviderDraft {
   const defaults = providerPresets.openai;
   return {

@@ -13,7 +13,19 @@ export const protocols = {
 } as const;
 export type Protocol = keyof typeof protocols;
 export type ServiceScope = "personal" | "platform";
-export type ModelCandidate = { id: string; name?: string; reasoning?: ModelReasoningOptions | null };
+export type ModelCatalogDetails = {
+  context_window_tokens: number | null;
+  max_output_tokens: number | null;
+  supports_vision: boolean;
+};
+export type ModelCandidate = {
+  id: string;
+  name?: string;
+  reasoning?: ModelReasoningOptions | null;
+  catalog_reasoning?: ModelReasoningOptions;
+  inherit_reasoning?: boolean;
+  details?: ModelCatalogDetails;
+};
 export type ModelService = {
   id: string;
   revision: number;

@@ -1,6 +1,6 @@
 import * as React from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronDownIcon, EyeIcon, EyeOffIcon, ImagePlusIcon, PlusIcon } from "lucide-react";
+import { ChevronDownIcon, EyeIcon, EyeOffIcon, ImagePlusIcon } from "lucide-react";
 
 import { AsyncButton, FormField, ToggleField } from "@/components/app";
 import { FormControl } from "@/components/app/form";
@@ -10,7 +10,8 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import { protocols, type ConfigureService, type Protocol } from "./api/model-services";
-import { connectionChanged, providerPresets, providerSelection, type ProviderDraft, type ProviderPreset } from "./model-provider-draft";
+import { connectionChanged, editedModel, hasModelEdits, providerPresets, providerRoute, providerSelection, type ProviderDraft, type ProviderPreset } from "./model-provider-draft";
+import { MAX_ENABLED_MODELS, ProviderModelCatalog } from "./provider-model-catalog";
 
 export function ProviderEditor({
   id, draft, pending, writable, keyReferenceReady, hasReferencedKey, keyReference,
@@ -27,7 +28,7 @@ export function ProviderEditor({
   onChange: (draft: ProviderDraft) => void;
   onAddImageModel?: (trigger: HTMLButtonElement) => void;
   onFetch: (trigger: HTMLButtonElement) => void;
-  onChooseModels: (trigger: HTMLButtonElement, manual: boolean) => void;
+  onChooseModels: (trigger: HTMLButtonElement) => void;
   onSave: () => void;
   onClose: () => void;
 }) {
@@ -39,13 +40,16 @@ export function ProviderEditor({
   const [addressInvalid, setAddressInvalid] = React.useState(false);
   const { service, preset } = draft;
   const custom = !service && !preset;
-  const { candidates, models, planId, confirmed } = providerSelection(draft);
+  const selection = providerSelection(draft);
+  const { candidates, models, planId, confirmed } = selection;
+  const saved = new Map(service?.candidates.map(candidate => [candidate.id, candidate]));
   const selectedChanged = service && confirmed && (Boolean(planId) ||
-    service.models.length !== models.size || service.models.some(id => !models.has(id)));
+    service.models.length !== models.size || service.models.some(id => !models.has(id)) ||
+    candidates.some(candidate => models.has(candidate.id) && hasModelEdits(editedModel(candidate, saved.get(candidate.id)))));
   const changed = connectionChanged(draft) || selectedChanged;
   const locked = pending !== null || (!writable && Boolean(service));
   const credentialLocked = !keyReferenceReady && Boolean(draft.key || draft.clearKey);
-  const selected = candidates.filter(candidate => models.has(candidate.id));
+  const route = providerRoute(draft.protocol, draft.base);
 
   function selectPreset(next: ProviderPreset) {
     if (next === preset) return;
@@ -217,40 +221,26 @@ export function ProviderEditor({
               <CollapsibleContent className="min-w-0 pt-3">{connectionFields}</CollapsibleContent>
             </Collapsible>
           )}
-          <div className="min-w-0 space-y-2 border-t pt-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-sm font-medium">{t("modelServices.catalog")}</span>
+          <ProviderModelCatalog key={route} protocol={draft.protocol} selection={selection}
+            limit={Math.max(MAX_ENABLED_MODELS, service?.models.length ?? 0)} disabled={locked || !writable}
+            actions={<>
               <AsyncButton type="button" variant="outline" size="sm" disabled={!writable || credentialLocked}
                 isLoading={pending === "preview"} loadingLabel={t("modelServices.fetching")}
                 onClick={event => { if (validateAddress()) onFetch(event.currentTarget); }}>
                 {t("modelServices.discover")}
               </AsyncButton>
-            </div>
-            {selected.length > 0 && (
-              <ul role="list" className="max-h-28 overflow-y-auto divide-y rounded-lg border bg-background">
-                {selected.map(model => (
-                  <li key={model.id} className="px-3 py-1.5 text-sm wrap-anywhere">{model.name || model.id}</li>
-                ))}
-              </ul>
-            )}
-            <div className="flex flex-wrap items-center gap-2">
               {candidates.length > 0 && (
                 <Button type="button" variant="ghost" size="sm" aria-haspopup="dialog"
-                  onClick={event => { if (validateAddress()) onChooseModels(event.currentTarget, false); }}>
+                  onClick={event => { if (validateAddress()) onChooseModels(event.currentTarget); }}>
                   {t("modelServices.chooseModels")}
                 </Button>
               )}
-              <Button type="button" variant="ghost" size="sm" aria-haspopup="dialog"
-                onClick={event => { if (validateAddress()) onChooseModels(event.currentTarget, true); }}>
-                <PlusIcon aria-hidden="true" />
-                {t("modelServices.addManualModel")}
-              </Button>
-            </div>
-          </div>
+            </>}
+            onChange={next => onChange({ ...draft, selection: { ...next, route } })} />
           {error && <p role="alert" className="text-sm wrap-anywhere text-destructive">{error}</p>}
           <div className="flex flex-wrap justify-end gap-2">
             <Button type="button" variant="outline" onClick={onClose}>{t("common.cancel")}</Button>
-            <AsyncButton type="submit" disabled={!writable || !changed || credentialLocked || (!service && selected.length === 0)}
+            <AsyncButton type="submit" disabled={!writable || !changed || credentialLocked || (!service && models.size === 0)}
               isLoading={pending === "create" || pending === "update"} loadingLabel={t("modelServices.working")}>
               {t("modelServices.saveProvider")}
             </AsyncButton>

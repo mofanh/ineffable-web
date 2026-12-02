@@ -104,6 +104,7 @@ export function ModelProfileSelect({
     onOpenChange={open => { if (open) onRefresh?.() }}
     onValueChange={next => { if (value !== next) onValueChange(next) }}
     secondaryChoice={secondaryChoice}
+    summaryLabel={t("chat.composer.model")}
     backLabel={t("chat.composer.backToModelOptions")}
     className={className}
   />

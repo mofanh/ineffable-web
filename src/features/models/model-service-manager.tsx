@@ -15,14 +15,14 @@ import { cn } from "@/lib/utils";
 import { invalidateModelCatalog } from "./api/invalidate-model-catalog";
 import { configureModelService, listModelServices, previewModelService, type ConfigureService, type ModelService, type PreviewModelService, type ServiceScope } from "./api/model-services";
 import { ModelProfileEditor, type ModelProfileRoute } from "./model-profile-editor";
-import { draftFor, providerConnection, providerRoute, providerSelection, type ProviderDraft, type ProviderModelSelection } from "./model-provider-draft";
+import { draftFor, editedModel, providerConnection, providerRoute, providerSelection, type ProviderDraft, type ProviderModelSelection } from "./model-provider-draft";
 import { ProviderEditor } from "./model-provider-editor";
 import { PlatformModelAccessDialog } from "./platform-model-access-dialog";
+import { MAX_ENABLED_MODELS } from "./provider-model-catalog";
 import { ProviderModelPicker } from "./provider-model-picker";
 import { ModelKeyReference, ReferencedModelKeyDialog, type ModelKeyTarget } from "./referenced-model-key";
 
 type ServiceRequest = ConfigureService | { action: "preview"; connection: PreviewModelService };
-type PickerDraft = ProviderModelSelection & { startWithManualEntry: boolean };
 type Feedback = {
   area: "list" | "connection" | "picker";
   tone: "error" | "status";
@@ -63,7 +63,7 @@ function Manager({ scope, token, sessionId, requestedModelId, onBusyChange }: {
 }) {
   const { t } = useTranslation();
   const [draft, setDraft] = React.useState<ProviderDraft | null>(null);
-  const [picker, setPicker] = React.useState<PickerDraft | null>(null);
+  const [picker, setPicker] = React.useState<ProviderModelSelection | null>(null);
   const [pending, setPending] = React.useState<ServiceRequest["action"] | null>(null);
   const [feedback, setFeedback] = React.useState<Feedback | null>(null);
   const [expandedServiceId, setExpandedServiceId] = React.useState<string | null>(null);
@@ -235,17 +235,17 @@ function Manager({ scope, token, sessionId, requestedModelId, onBusyChange }: {
         const { candidates } = await previewModelService(scope, token, action.connection, sessionId ?? undefined);
         if (!mounted.current || !ownsSession()) return;
         const selection = picker ?? providerSelection(draft);
+        const previous = new Map(selection.candidates.map(model => [model.id, model]));
         // Keep selected IDs even when the provider stops advertising them.
         const catalog = new Map(selection.candidates.filter(model => selection.models.has(model.id)).map(model => [model.id, model]));
         for (const model of candidates) {
-          const existing = catalog.get(model.id);
-          catalog.set(model.id, { ...model, reasoning: existing?.reasoning ?? model.reasoning });
+          catalog.set(model.id, { ...model, ...previous.get(model.id), catalog_reasoning: model.catalog_reasoning });
         }
+        const firstImport = !picker && selection.models.size === 0 && catalog.size <= MAX_ENABLED_MODELS;
         setPicker({
           candidates: [...catalog.values()],
-          models: selection.models,
+          models: firstImport ? new Set(catalog.keys()) : selection.models,
           planId: selection.planId,
-          startWithManualEntry: picker?.startWithManualEntry ?? catalog.size === 0,
         });
         return;
       }
@@ -344,11 +344,11 @@ function Manager({ scope, token, sessionId, requestedModelId, onBusyChange }: {
     });
   }
 
-  function openPicker(trigger: HTMLButtonElement, startWithManualEntry: boolean) {
+  function openPicker(trigger: HTMLButtonElement) {
     if (!draft || inFlight.current) return;
     pickerTrigger.current = trigger;
     const { candidates, models, planId } = providerSelection(draft);
-    setPicker({ candidates, models, planId, startWithManualEntry });
+    setPicker({ candidates, models, planId });
   }
 
   function saveProvider() {
@@ -357,8 +357,13 @@ function Manager({ scope, token, sessionId, requestedModelId, onBusyChange }: {
     const connection = providerConnection(draft);
     if (connection.api_key !== undefined && !keyReferenceReady) return;
     const selection = providerSelection(draft);
+    const saved = service && providerRoute(service.protocol, service.base_url) === providerRoute(draft.protocol, draft.base)
+      ? new Map(service.candidates.map(candidate => [candidate.id, candidate]))
+      : undefined;
     const models = selection.confirmed
-      ? selection.candidates.filter(candidate => selection.models.has(candidate.id))
+      ? selection.candidates
+        .filter(candidate => selection.models.has(candidate.id))
+        .map(candidate => editedModel(candidate, saved?.get(candidate.id)))
       : null;
     if (!service && !models?.length) return;
     const config = {
@@ -564,17 +569,15 @@ function Manager({ scope, token, sessionId, requestedModelId, onBusyChange }: {
       {picker && draft && (
         <ProviderModelPicker
           name={draft.name.trim() || draft.service?.name || t("modelServices.add")}
-          protocol={draft.protocol}
           selection={picker}
-          activeCount={draft.service?.models.length ?? 0}
-          startWithManualEntry={picker.startWithManualEntry}
+          limit={Math.max(MAX_ENABLED_MODELS, draft.service?.models.length ?? 0)}
           plans={scope === "platform" ? activePlans : undefined}
           planError={plans.error?.message}
           reloadPlans={plans.reload}
           loading={pending === "preview"}
           writable={writable}
           error={feedback?.area === "picker" ? feedback.message : undefined}
-          onChange={next => setPicker({ ...next, startWithManualEntry: picker.startWithManualEntry })}
+          onChange={setPicker}
           onRefresh={() => fetchModels()}
           onApply={({ candidates, models, planId }) => {
             if (inFlight.current) return;
