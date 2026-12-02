@@ -19,6 +19,7 @@ export type ConfirmOptions = {
   cancelLabel?: string
   variant?: "default" | "destructive"
   returnFocusTo?: HTMLElement
+  returnFocusAfterConfirmTo?: HTMLElement
 }
 
 type ConfirmRequest = ConfirmOptions & {
@@ -57,6 +58,9 @@ export function AppConfirmProvider({ children }: { children: React.ReactNode }) 
 
   const close = React.useCallback(
     (confirmed: boolean) => {
+      if (confirmed && request?.returnFocusAfterConfirmTo) {
+        returnFocusTo.current = request.returnFocusAfterConfirmTo
+      }
       request?.resolve(confirmed)
       setRequest(null)
     },

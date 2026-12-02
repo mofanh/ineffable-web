@@ -148,8 +148,19 @@ export function AutomationPage() {
     pendingActions.current.add(automation.id)
     let submitted = false
     try {
-      if (action === "archive" && !await confirm({ title: t("automation.feedback.archiveTitle", { name: automation.name }), description: t("automation.feedback.archiveDescription"), confirmLabel: t("automation.feedback.archive"), variant: "destructive", returnFocusTo })) return
+      if (action === "archive") {
+        const confirmed = await confirm({
+          title: t("automation.feedback.archiveTitle", { name: automation.name }),
+          description: t("automation.feedback.archiveDescription"),
+          confirmLabel: t("automation.feedback.archive"),
+          variant: "destructive",
+          returnFocusTo,
+          returnFocusAfterConfirmTo: createTrigger.current ?? undefined,
+        })
+        if (!confirmed) return
+      }
       if (!isCurrent()) return
+      setError(null)
       setActionStates(current => ({ ...current, [automation.id]: "pending" }))
       submitted = true
       if (action === "archive") {

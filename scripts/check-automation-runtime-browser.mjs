@@ -134,6 +134,11 @@ try {
   assert.deepEqual(historyReads, ["A"])
   assert.equal(await rowA.locator('[data-slot="automation-run"]').count(), 2)
   assert.equal(await rowA.getByRole("button", { name: "View conversation", exact: true }).count(), 2)
+  await Promise.all([
+    editorPage.waitForResponse(response => response.url().endsWith("/automations/A/runs")),
+    editorPage.getByRole("button", { name: "Refresh automations", exact: true }).click(),
+  ])
+  assert.deepEqual(historyReads, ["A", "A"], "refresh revalidates only the open run history")
   await rowA.getByRole("button", { name: "Rule", exact: true }).click()
   await rowA.getByRole("button", { name: "Runtime configuration", exact: true }).click()
   await editorPage.locator("#automation-name").fill("A changed")
@@ -211,6 +216,8 @@ try {
   await editorPage.keyboard.press("Escape")
   await status.getByRole("button", { name: "All", exact: true }).click()
   await rowB.getByRole("button", { name: "Run now", exact: true }).click()
+  const actionError = editorPage.getByText("Operation failed", { exact: true })
+  await actionError.waitFor()
   await editorPage.getByRole("button", { name: "Verify result", exact: true }).click()
   await editorPage.getByRole("alertdialog").getByRole("button", { name: "Confirm", exact: true }).click()
   assert.equal(runAttempts, 1, "verifying must never replay an unknown run request")
@@ -218,6 +225,7 @@ try {
   await rowB.getByText("No runs yet", { exact: true }).waitFor()
   await rowB.getByRole("button", { name: "Run now", exact: true }).click()
   await rowB.locator('[data-slot="automation-run"]').getByText("Queued", { exact: true }).waitFor()
+  await actionError.waitFor({ state: "hidden" })
   await editorPage.getByText("Follow queue and execution progress in the linked conversation.", { exact: false }).waitFor()
   assert.equal(await editorPage.getByText("Automation started", { exact: true }).count(), 0)
   await editorPage.close()

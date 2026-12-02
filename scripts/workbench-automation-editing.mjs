@@ -253,11 +253,18 @@ export async function verifyAutomationEdits(page, base, initialRule, run, editFr
   await editingRequest
   await listPage()
   const item = page.locator('[data-slot="automation-item"]').first()
-  await item.getByRole("button", { name: "Task actions", exact: true }).click()
-  await page.getByRole("menuitem", { name: "Archive", exact: true }).click()
+  const openArchive = async () => {
+    await item.getByRole("button", { name: "Task actions", exact: true }).press("Enter")
+    await page.getByRole("menuitem", { name: "Archive", exact: true }).press("Enter")
+  }
   const confirmation = page.getByRole("alertdialog").or(page.getByRole("dialog")).filter({ hasText: /Archive/ })
-  await confirmation.getByRole("button", { name: "Archive", exact: true }).click()
+  await openArchive()
+  await confirmation.getByRole("button", { name: "Cancel", exact: true }).press("Enter")
+  await item.locator('button[aria-controls]:focus').waitFor()
+  await openArchive()
+  await confirmation.getByRole("button", { name: "Archive", exact: true }).press("Enter")
   await item.waitFor({ state: "hidden" })
+  await page.getByRole("button", { name: "Create automation", exact: true }).and(page.locator(":focus")).waitFor()
   heldDetail = new Promise(resolve => { releaseRead = resolve })
   const recheck = page.waitForRequest(req => req.url() === url && req.method() === "GET")
   await returnToRule()
