@@ -78,6 +78,7 @@ try {
   ]
   const catalogLevels = { efforts: ["low", "medium", "high"], default_effort: null }
   const catalogDetails = { context_window_tokens: 64000, max_output_tokens: 4096, supports_vision: false }
+  let partialPlatformCatalog = false
   const platformModel = {
     ...candidates[0],
     reasoning: { efforts: ["low", "high"], default_effort: "high" },
@@ -133,7 +134,9 @@ try {
         if (personal) await personalPreviewGate
         return route.fulfill({ json: {
           candidates: personal ? candidates : [
-            { ...candidates[0], catalog_reasoning: catalogLevels, details: catalogDetails },
+            { ...candidates[0], catalog_reasoning: catalogLevels, details: partialPlatformCatalog
+              ? { ...catalogDetails, max_output_tokens: null, supports_vision: null }
+              : catalogDetails },
             candidates[1],
           ],
         } })
@@ -472,14 +475,18 @@ try {
       await row.getByRole("button", { name: "Expand settings for Fixture Chat", exact: true }).click()
       await row.getByRole("textbox", { name: "Model display name", exact: true }).fill("Customized chat")
       const restore = provider.getByRole("button", { name: "Restore model defaults", exact: true })
-      for (const _ of [1, 2]) {
-        await restore.click()
-        const outputLimit = row.getByRole("spinbutton", { name: "Maximum output tokens" })
-        await page.waitForFunction(el => el.value === "4096", await outputLimit.elementHandle())
-        await restore.waitFor()
-      }
+      const contextLimit = row.getByRole("spinbutton", { name: "Context window" })
+      const outputLimit = row.getByRole("spinbutton", { name: "Maximum output tokens" })
+      partialPlatformCatalog = true
+      await restore.click()
+      await page.waitForFunction(el => el.value === "64000", await contextLimit.elementHandle())
+      assert.equal(await outputLimit.inputValue(), "8192")
+      assert.equal(await row.getByRole("checkbox", { name: "Images" }).isChecked(), true)
+      partialPlatformCatalog = false
+      await restore.click()
+      await page.waitForFunction(el => el.value === "4096", await outputLimit.elementHandle())
       assert.equal(await row.getByRole("textbox", { name: "Model display name", exact: true }).inputValue(), "Fixture Chat")
-      assert.equal(await row.getByRole("spinbutton", { name: "Context window" }).inputValue(), "64000")
+      assert.equal(await contextLimit.inputValue(), "64000")
       assert.equal(await row.getByRole("checkbox", { name: "Images" }).isChecked(), false)
       assert.equal(await row.getByRole("combobox", { name: "Default level", exact: true }).textContent(), "Provider default")
       assert.equal(scopes.platform.candidates[0].details.max_output_tokens, 8192, "restoration stays in the provider draft")

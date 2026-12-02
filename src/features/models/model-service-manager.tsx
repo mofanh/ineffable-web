@@ -240,9 +240,15 @@ function Manager({ scope, token, sessionId, requestedModelId, onBusyChange }: {
           const models = selection.candidates.map(model => {
             const original = defaults.get(model.id);
             if (!selection.models.has(model.id) || !original) return model;
+            const incoming = original.details;
             return {
               ...original,
-              details: original.details ?? model.details,
+              name: original.name ?? model.name,
+              details: incoming ? {
+                context_window_tokens: incoming.context_window_tokens ?? model.details?.context_window_tokens ?? null,
+                max_output_tokens: incoming.max_output_tokens ?? model.details?.max_output_tokens ?? null,
+                supports_vision: incoming.supports_vision ?? model.details?.supports_vision ?? null,
+              } : model.details,
               inherit_reasoning: Boolean(model.reasoning || model.inherit_reasoning),
             };
           });

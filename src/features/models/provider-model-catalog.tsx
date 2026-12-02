@@ -16,7 +16,7 @@ const MAX_TOKEN_LIMIT = 2_147_483_647;
 const emptyDetails: ModelCatalogDetails = {
   context_window_tokens: null,
   max_output_tokens: null,
-  supports_vision: false,
+  supports_vision: null,
 };
 
 export function ProviderModelCatalog({ selection, protocol, limit, disabled, actions, onChange }: {
@@ -127,7 +127,7 @@ export function ProviderModelCatalog({ selection, protocol, limit, disabled, act
                     {t("modelServices.textInput")}
                   </label>
                   <label className="flex items-center gap-2">
-                    <input type="checkbox" className="size-4 accent-primary" checked={details.supports_vision} disabled={disabled}
+                    <input type="checkbox" className="size-4 accent-primary" checked={details.supports_vision === true} disabled={disabled}
                       onChange={event => setDetails({ supports_vision: event.target.checked })} />
                     {t("modelServices.imageInput")}
                   </label>

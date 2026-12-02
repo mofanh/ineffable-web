@@ -16,7 +16,7 @@ export type ServiceScope = "personal" | "platform";
 export type ModelCatalogDetails = {
   context_window_tokens: number | null;
   max_output_tokens: number | null;
-  supports_vision: boolean;
+  supports_vision: boolean | null;
 };
 export type ModelCandidate = {
   id: string;
