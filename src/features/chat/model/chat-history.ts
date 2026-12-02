@@ -45,7 +45,9 @@ import {
 import type {
   Conversation,
   ConversationMessageRecord,
+  ConversationMessagesResponse,
 } from "@/features/chat/api/chat-api"
+import type { CanonicalComposerRuntimeSelection } from "@/features/chat/model/composer-runtime-selection"
 import type { GatewayChatStreamEvent } from "@/lib/api/chat/gateway-events"
 import { projectDeclaredWebNode } from "@/features/chat/runtime/plugin-web-node-projection"
 import { canonicalMessagesToGatewayEvents } from "@/features/chat/model/canonical-message-event"
@@ -56,15 +58,22 @@ import { canonicalMessagesToGatewayEvents } from "@/features/chat/model/canonica
 // 3. Structural records such as tool_call/tool_result must be preserved verbatim so
 //    tool blocks and their ordering survive the post-stream resync path.
 
-export type ConversationRuntimeSelection = {
-  modelProfileId: string
-  reasoningEffort?: string
-  sandboxEnvironmentId: string | null
-}
-
 export function findLatestConversationRuntimeSelection(
-  messages: ConversationMessageRecord[]
-): ConversationRuntimeSelection | null {
+  messages: ConversationMessageRecord[],
+  preference?: ConversationMessagesResponse["latest_input_runtime_preference"]
+): CanonicalComposerRuntimeSelection | null {
+  if (preference !== undefined) {
+    if (!preference || !Number.isSafeInteger(preference.canonical_seq) || preference.canonical_seq <= 0 ||
+        typeof preference.model_profile_id !== "string" || !preference.model_profile_id.trim()) return null
+    return {
+      canonicalSeq: preference.canonical_seq,
+      modelProfileId: preference.model_profile_id,
+      sandboxEnvironmentId: typeof preference.sandbox_environment_id === "string" ? preference.sandbox_environment_id : "",
+      ...(typeof preference.reasoning_effort === "string" ? { reasoningEffort: preference.reasoning_effort } : {}),
+    }
+  }
+
+  // Older transcript projections carry preferences on the input entry itself.
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     const message = messages[index]
     if (message.role !== "user") continue
@@ -91,7 +100,12 @@ export function findLatestConversationRuntimeSelection(
     const reasoning = metadata?.model_reasoning
     const effort = reasoning && typeof reasoning === "object" && "requested_effort" in reasoning
       ? reasoning.requested_effort : undefined
-    return { modelProfileId, sandboxEnvironmentId, ...(typeof effort === "string" ? { reasoningEffort: effort } : {}) }
+    return {
+      modelProfileId,
+      sandboxEnvironmentId,
+      ...(message.canonical_seq != null ? { canonicalSeq: message.canonical_seq } : {}),
+      ...(typeof effort === "string" ? { reasoningEffort: effort } : {}),
+    }
   }
 
   for (let index = messages.length - 1; index >= 0; index -= 1) {

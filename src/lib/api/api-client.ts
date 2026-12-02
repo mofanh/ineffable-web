@@ -396,6 +396,12 @@ export type ConversationEventsResponse = {
 }
 
 export type ConversationMessagesResponse = {
+  latest_input_runtime_preference?: {
+    canonical_seq: number
+    model_profile_id: string
+    reasoning_effort: string | null
+    sandbox_environment_id: string | null
+  } | null
   run_activities?: Array<{ run_id: string; execution_epoch: number; seq: number; activity_seq: number; compacting: boolean }>
   context_records?: import("@/features/chat/model/context-records").ContextRecord[]
   context_record_cursor?: import("@/features/chat/model/context-records").ContextRecordCursor
@@ -1231,6 +1237,7 @@ export type ConversationInputReceipt = {
   input_request_id?: string
   conversation_id: string
   message_id: string
+  canonical_seq?: number
   pending_id: number
   status: ConversationInputStatus
   automation_run_id?: string

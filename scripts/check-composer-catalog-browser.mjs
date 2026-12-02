@@ -26,6 +26,7 @@ try {
       if (scenario.startsWith("sandbox-")) localStorage.setItem("ineffable.chat.sandbox.first", "environment")
     }, scenario)
     let failModels = scenario === "model-failure", missingModels = false, modelReads = 0, releaseModels
+    let movedPreference = false, stalePreferenceReads = 0
     let nextModels = scenario === "model-malformed" ? { body: { profiles: {} } } : null
     let nextSandbox = scenario === "sandbox-malformed" ? { body: { environments: [] } } : null
     const scoped = (id, scope) => ({ id, display_name: "Shared model", usable: true, service: { id: scope + "-service", name: "Connection", scope } })
@@ -41,7 +42,7 @@ try {
       let body = { items: [], profiles: [], environments: [], providers: [], pending_inputs: [], events: [], next_seq: 0 }
       if (path.endsWith("/send")) {
         const payload = route.request().postDataJSON(); sends.push(payload)
-        return route.fulfill({ contentType: "text/event-stream", body: `data: ${JSON.stringify({ status: "queued", pending_id: sends.length, queue_len: sends.length, conversation_id: payload.conversation_id, message_id: `input-${Date.now()}`, input_request_id: payload.input_request_id })}\n\n` })
+        return route.fulfill({ contentType: "text/event-stream", body: `data: ${JSON.stringify({ status: "queued", pending_id: sends.length, queue_len: sends.length, conversation_id: payload.conversation_id, message_id: `input-${Date.now()}`, input_request_id: payload.input_request_id, ...(reasoning ? { canonical_seq: sends.length + 2 } : {}) })}\n\n` })
       }
       if (path.endsWith("/subscribe")) return route.fulfill({ contentType: "text/event-stream", body: ": heartbeat\n\n" })
       if (path.endsWith("auth/me")) body = { user: { id: "owner", status: "active", role: "user" }, workspaces: [{ id: "personal", name: "Personal", workspace_type: "personal" }] }
@@ -50,15 +51,23 @@ try {
       else if (path.endsWith("conversations/get")) body = conversation(new URL(route.request().url()).searchParams.get("conversation_id"))
       else if (path.endsWith("/messages")) {
         const forConversation = new URL(route.request().url()).searchParams.get("conversation_id")
-        const messages = reasoning && forConversation === "first" && sends.length > 0 ? [{
-          id: "reasoning-input", conversation_id: "first", message_seq: 1, role: "user",
-          content: "selected high", created_at: "2026-12-02T11:00:00Z",
-          metadata_json: {
-            model_profile_id: "model-one",
-            model_reasoning: { requested_effort: "high", effective_effort: "high" },
-          },
+        const reasoningConversation = reasoning && forConversation === "first"
+        const messages = reasoningConversation ? [{
+          id: "reasoning-answer", conversation_id: "first", canonical_seq: 2,
+          timeline_seq: 2, timeline_unit_id: "message:reasoning-answer", role: "assistant",
+          model_profile_id: "model-one", message_type: "text",
+          content: "Earlier answer", created_at: "2026-12-02T11:00:00Z",
         }] : []
         body = { messages, next_seq: 0, page: { has_older: false, before: null } }
+        if (reasoningConversation) {
+          if (sends.length > 0 && !movedPreference) stalePreferenceReads++
+          body.latest_input_runtime_preference = {
+            canonical_seq: movedPreference ? 4 : 1,
+            model_profile_id: "model-one",
+            reasoning_effort: movedPreference ? "high" : null,
+            sandbox_environment_id: null,
+          }
+        }
       }
       else if (path.endsWith("models/profiles")) {
         modelReads++
@@ -118,6 +127,11 @@ try {
       await wait(() => sends.length === 1, "reasoning level reaches send request")
       assert.equal(sends[0].model_profile_id, "model-one")
       assert.equal(sends[0].runtime_overrides.reasoning_effort, "high")
+      await wait(() => stalePreferenceReads > 0, "read a snapshot older than the queued receipt")
+      await send("still high while the first input is queued")
+      await wait(() => sends.length === 2, "another message can queue")
+      assert.equal(sends[1].runtime_overrides.reasoning_effort, "high", "earlier history cannot undo an accepted effort")
+      movedPreference = true
       await page.getByRole("button", { name: "Select other", exact: true }).click()
       await modelPicker.filter({ hasText: "Model Two" }).waitFor()
       await page.evaluate(() => localStorage.removeItem("ineffable.chat.model.first"))
@@ -131,9 +145,9 @@ try {
       assert.equal(await effortRow.count(), 0, "a model without levels opens its list directly")
       await page.keyboard.press("Escape")
       await send("new model, provider default")
-      await wait(() => sends.length === 2, "another model submits")
-      assert.equal(sends[1].model_profile_id, "model-two")
-      assert.equal(sends[1].runtime_overrides.reasoning_effort, undefined, "changing model cannot reuse its prior effort")
+      await wait(() => sends.length === 3, "another model submits")
+      assert.equal(sends[2].model_profile_id, "model-two")
+      assert.equal(sends[2].runtime_overrides.reasoning_effort, undefined, "changing model cannot reuse its prior effort")
     } else if (scenario === "service-ownership") {
       await modelPicker.click()
       const platform = page.getByRole("group", { name: "Connection · Platform", exact: true })

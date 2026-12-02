@@ -37,6 +37,7 @@ export type GatewayChatStreamEnvelope =
       pending_id: number
       conversation_id: string
       message_id: string
+      canonical_seq?: number | null
       queue_len?: number | null
       seq?: number | null
       input_request_id?: string | null
@@ -86,10 +87,12 @@ export function normalizeGatewayEnvelope(
         typeof candidate.conversation_id !== "string" || !candidate.conversation_id ||
         typeof candidate.message_id !== "string" || !candidate.message_id) return null
     const counter = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null
+    const canonicalSeq = counter(candidate.canonical_seq)
     return {
       queued_in_timeline: candidate.queued_in_timeline === true,
       type: "receipt", status: candidate.status as ConversationInputStatus,
       pending_id: pendingId, conversation_id: candidate.conversation_id, message_id: candidate.message_id,
+      ...(canonicalSeq ? { canonical_seq: canonicalSeq } : {}),
       input_request_id: typeof candidate.input_request_id === "string" ? candidate.input_request_id : null,
       seq: counter(candidate.seq), queue_len: counter(candidate.queue_len),
       admission: normalizeConversationAdmission(candidate.admission),

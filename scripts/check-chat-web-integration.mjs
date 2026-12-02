@@ -491,6 +491,18 @@ reconcileCanonicalComposerRuntimeSelection(selectionStorage, conversationId, {
 assert.deepEqual(readCachedComposerRuntimeSelection(selectionStorage, conversationId), {
   modelProfileId: "model-a", sandboxEnvironmentId: "",
 }, "a canonical user input with its model default clears the explicit effort")
+commitAcceptedComposerRuntimeSelection(selectionStorage, conversationId, reasoningSelection, { canonicalSeq: 3 })
+assert.equal(reconcileCanonicalComposerRuntimeSelection(selectionStorage, conversationId, {
+  modelProfileId: "model-a", sandboxEnvironmentId: "", canonicalSeq: 1,
+}), false, "a pre-ACK snapshot cannot overwrite the queued input's selection")
+assert.deepEqual(readCachedComposerRuntimeSelection(selectionStorage, conversationId), reasoningSelection)
+const newestPreference = findLatestConversationRuntimeSelection([], {
+  canonical_seq: 4, model_profile_id: "model-a", reasoning_effort: "low", sandbox_environment_id: null,
+})
+assert.equal(reconcileCanonicalComposerRuntimeSelection(selectionStorage, conversationId, newestPreference), true)
+assert.deepEqual(readCachedComposerRuntimeSelection(selectionStorage, conversationId), {
+  modelProfileId: "model-a", sandboxEnvironmentId: "", reasoningEffort: "low",
+}, "an empty history page still carries the latest admitted input preference")
 assert.equal(
   resolveConfirmedComposerModelProfileId("cached-model", false, []),
   "",

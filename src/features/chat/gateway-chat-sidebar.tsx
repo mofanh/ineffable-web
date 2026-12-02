@@ -2066,7 +2066,7 @@ export function GatewayChatSidebar({
           entry.role === "assistant" ? { ...entry, eventCoverage: response.next_seq ?? 0 } : entry
         )
         const latestRuntimeSelection =
-          findLatestConversationRuntimeSelection(response.messages)
+          findLatestConversationRuntimeSelection(response.messages, response.latest_input_runtime_preference)
         const handoffConfirmed = handoff
           ? hasCanonicalAssistantHandoff(latestEntries, handoff)
           : true
@@ -4027,7 +4027,7 @@ export function GatewayChatSidebar({
         }
       }
     }
-    const acceptSubmission = (hasStreamReceipt = true) => {
+    const acceptSubmission = (hasStreamReceipt = true, canonicalSeq?: number) => {
       if (accepted) return
       accepted = true
       input.state = "admitted"
@@ -4038,7 +4038,7 @@ export function GatewayChatSidebar({
           window.localStorage,
           targetConversationId,
           submissionRuntimeSelection,
-          { updateRecent: canUpdateRecentSelection() }
+          { updateRecent: canUpdateRecentSelection(), canonicalSeq }
         )
       }
       const clearAdmittedDraft = input.clearSubmitted
@@ -4127,7 +4127,7 @@ export function GatewayChatSidebar({
             if (ownsSession()) runtimeStoreRef.current.dispatch(targetConversationId, {
               type: "admission-snapshot", admission: envelope.admission ?? null,
             })
-            acceptSubmission()
+            acceptSubmission(true, envelope.canonical_seq ?? undefined)
             if (ownsSession()) void refreshConversations().catch(() => {})
             if (!isCurrentSubmission()) return
             pendingInputRequestRef.current += 1
