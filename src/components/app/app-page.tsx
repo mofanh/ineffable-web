@@ -75,7 +75,7 @@ export function PageHeader({
       {breadcrumbs ?? navigation?.breadcrumbs}
       <div className="flex flex-wrap items-start gap-x-3 gap-y-4 max-md:gap-2">
         <div className="min-w-0 flex-1 space-y-1 max-md:basis-32">
-          <h1 className="text-2xl font-semibold tracking-tight wrap-anywhere text-foreground max-md:flex max-md:min-h-11 max-md:items-center max-md:text-xl">{title}</h1>
+          <h1 className="text-xl leading-7 font-medium tracking-tight wrap-anywhere text-foreground max-md:flex max-md:min-h-11 max-md:items-center">{title}</h1>
           {description ? (
             <p className="max-w-2xl text-sm leading-6 text-muted-foreground">
               {description}

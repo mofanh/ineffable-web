@@ -334,7 +334,7 @@ export function BuiltinPluginsPage() {
         </Button>
       ) : undefined}
       actions={selected ? undefined : (
-        <Button type="button" variant="ghost" className="max-md:size-11 max-md:p-0" aria-label={t("common.refresh")}
+        <Button type="button" variant="ghost" size="toolbar" className="max-md:size-11 max-md:p-0" aria-label={t("common.refresh")}
           disabled={resource.isLoading || resource.isRefreshing} onClick={() => void resource.reload()}>
           <RotateCw className={resource.isRefreshing ? "motion-safe:animate-spin" : ""} />
           <span className="max-md:sr-only">{t("common.refresh")}</span>
@@ -361,7 +361,7 @@ export function BuiltinPluginsPage() {
         ) : (
           <section className="space-y-3">
             <h2 className="text-sm font-medium">{t("builtin.builtins")}</h2>
-            <ul ref={list} className="grid grid-cols-1 gap-1.5">
+            <ul ref={list} className="grid grid-cols-1 gap-1">
               {plugins.map(({ id, title, summary, icon: Icon, tone }) => (
                 <li key={id}>
                   <Contribution name="plugins.item" id={id}>
@@ -373,8 +373,8 @@ export function BuiltinPluginsPage() {
                       aria-describedby={`builtin-plugin-${id}-summary`}
                       className="-mx-2 flex min-w-0 items-center gap-3 rounded-lg px-2 py-2 outline-none transition-colors hover:bg-muted/60 active:bg-muted focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                     >
-                      <span className={cn("flex size-11 shrink-0 items-center justify-center rounded-xl border border-border/75 bg-muted/25", tone)}>
-                        <Icon aria-hidden="true" className="size-5" />
+                      <span className={cn("flex size-12 shrink-0 items-center justify-center rounded-xl border border-border/75 bg-muted/25", tone)}>
+                        <Icon aria-hidden="true" className="size-[22px]" />
                       </span>
                       <span className="flex min-w-0 flex-1 flex-col gap-1">
                         <span id={`builtin-plugin-${id}-title`} className="text-sm leading-5 font-medium wrap-anywhere">{t(title)}</span>

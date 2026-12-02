@@ -77,6 +77,22 @@ try {
   const settings = page.getByRole("main").filter({ has: page.getByRole("heading", { name: "Plugins", exact: true }) })
   const subagents = settings.getByRole("link", { name: /^Subagents/ })
   await subagents.waitFor()
+  const titleTypography = await settings.getByRole("heading", { name: "Plugins", exact: true }).evaluate((title) => {
+    const { fontSize, lineHeight, fontWeight } = getComputedStyle(title)
+    return [fontSize, lineHeight, fontWeight]
+  })
+  assert.deepEqual(titleTypography, ["20px", "28px", "500"], "the workbench title uses its shared type scale")
+  const refreshDimensions = await settings.getByRole("button", { name: "Refresh", exact: true }).evaluate((button) => ({
+    height: button.offsetHeight,
+    fontSize: getComputedStyle(button).fontSize,
+    glyph: button.querySelector("svg").getBoundingClientRect().width,
+  }))
+  assert.deepEqual(refreshDimensions, { height: 32, fontSize: "13px", glyph: 13 }, "toolbar sizing keeps the hit area")
+  const iconDimensions = await subagents.locator("svg").evaluate((svg) => ({
+    glyph: svg.getBoundingClientRect().width,
+    frame: svg.parentElement.offsetWidth,
+  }))
+  assert.deepEqual(iconDimensions, { glyph: 22, frame: 48 }, "plugin artwork has its own size")
   assert.equal(await page.locator('[data-slot="resource-workbench"]').getByText("Plugins", { exact: true }).count(), 1)
   await page.waitForLoadState("networkidle")
   assert.ok(countPath(fixture.requests, environmentPath) <= 1, "plugin index does not add to the shell's environment warmup")
@@ -147,6 +163,12 @@ try {
     await opener.and(compact.locator(":focus")).waitFor()
     const pluginRows = compact.locator("[data-builtin-plugin]")
     await pluginRows.last().waitFor()
+    const refresh = compact.getByRole("button", { name: language === "zh-CN" ? "刷新" : "Refresh", exact: true })
+    assert.deepEqual(await refresh.evaluate((button) => ({
+      width: button.offsetWidth,
+      height: button.offsetHeight,
+      glyph: button.querySelector("svg").getBoundingClientRect().width,
+    })), { width: 44, height: 44, glyph: 16 }, "icon-only refresh keeps its touch target and a visible glyph")
     const { rowHeights, rightEdge, viewportEdge } = await pluginRows.evaluateAll((rows) => ({
       rowHeights: rows.map((item) => item.offsetHeight),
       rightEdge: Math.max(...rows.map((item) => item.getBoundingClientRect().right)),

@@ -427,6 +427,14 @@ const confirmed = await confirm({
 ## 工作台布局与页面密度
 
 - 工作台与挂到 body 的菜单、悬停提示共用 DSH 的 `--dsw-font-family`。字号和行高随对应控件，平台字体按主题字体栈回退。
+- 在同一页面或弹窗内按用途比较字号、行高、字重、图标与留白。先核对文字起点和分组关系，
+  再检查组内的大小比例和视觉重心。同用途的元素复用现有组件及其尺寸变体。[DSH UI 设计原则](https://github.com/deepseek-ai/deepseek-harness/blob/4b399c39a6/docs/ui-design-review-cases.zh.md)
+- `AppPage` 功能页标题为 20px、28px 行高、500 字重。插件条目名称为 14px、20px 行高、500 字重，
+  摘要为 13px、18px 行高、400 字重。次要工具栏操作可复用 `Button size="toolbar"`，桌面使用
+  32px 高度、13px 文字与 13px 图标。插件页窄屏刷新使用 44px 点击区和 16px 图标。
+- 图标的点击区、底板、SVG 外框和可见轮廓分别核对。工具栏图标与标签共享前景色，
+  插件识别图用各自的颜色，居中放在统一的 48px 底板内，外框为 22px。
+  在实际大小下比较线条、留白和可见中心，并在明暗主题中检查相邻元素。[DSH 图标规范](https://github.com/deepseek-ai/deepseek-harness/blob/4b399c39a6/.agents/skills/dsh-client-ui-ux/references/icons.md)
 - 左栏固定品牌/折叠、新对话与底部设置/账号；中部全局入口和会话列表按 DSH 协调滚动。
   36px 浏览标题按需展开搜索（Escape 清空关闭归还焦点），会话行 32px；不把完整文件树与会话上下分区。
   默认以 Sandbox 环境和相对路径标识的工作目录分组。未关联的会话归入默认目录。视图可切换到目录树或平铺。
