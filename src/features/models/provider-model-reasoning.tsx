@@ -12,7 +12,9 @@ import type { ModelCandidate, Protocol } from "./api/model-services";
 
 const availableLevels = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 const standardLevels = ["low", "medium", "high"];
+const geminiLevels = ["minimal", ...standardLevels];
 const providerDefault = "__provider__";
+const isOff = (level: string) => level === "off" || level === "none";
 
 export function ProviderModelReasoning({ model, protocol, disabled, onChange }: {
   model: ModelCandidate;
@@ -22,11 +24,16 @@ export function ProviderModelReasoning({ model, protocol, disabled, onChange }: 
 }) {
   const { t } = useTranslation();
   const [typing, setTyping] = useState<{ level: string; value: string } | null>(null);
+  const [customLevel, setCustomLevel] = useState<string | null>(null);
   const options = model.reasoning ?? model.catalog_reasoning;
   const efforts = options?.efforts ?? [];
   const wireValues = options?.wire_values ?? {};
-  const freeLevels = availableLevels.filter(level => !efforts.includes(level) && (level !== "off" || !efforts.includes("none")));
+  const fixedValues = protocol === "gemini_api";
+  const allowedLevels = fixedValues ? geminiLevels : availableLevels;
+  const freeLevels = allowedLevels.filter(level => !efforts.includes(level) && (level !== "off" || !efforts.includes("none")));
   const nextLevel = freeLevels[0];
+  const customId = customLevel?.trim() ?? "";
+  const validCustom = /^[a-z][a-z0-9_-]{0,31}$/u.test(customId) && !efforts.includes(customId);
   const label = (id: string) => id === "none" || availableLevels.includes(id) ? t(`chat.composer.effort.${id}`) : id;
   const valueFor = (id: string) => Object.hasOwn(wireValues, id) ? wireValues[id] : undefined;
 
@@ -41,8 +48,11 @@ export function ProviderModelReasoning({ model, protocol, disabled, onChange }: 
     const wire = valueFor(current);
     const values = { ...wireValues };
     delete values[current];
-    if (replacement && (typeof wire === "string" || replacement === "off")) {
-      values[replacement] = wire ?? null;
+    if (replacement === "off") {
+      values.off = null;
+    } else if (replacement && !fixedValues && !isOff(current) && !isOff(replacement)
+      && typeof wire === "string" && wire !== current) {
+      values[replacement] = wire;
     }
     updateReasoning({
       efforts: next,
@@ -68,6 +78,7 @@ export function ProviderModelReasoning({ model, protocol, disabled, onChange }: 
   }
 
   function toggleLevels(enabled: boolean) {
+    setCustomLevel(null);
     if (!enabled) {
       updateReasoning({ efforts: [], default_effort: null });
     } else if (model.catalog_reasoning) {
@@ -84,6 +95,15 @@ export function ProviderModelReasoning({ model, protocol, disabled, onChange }: 
         wire_values: supportsOff ? { off: null } : undefined,
       });
     }
+  }
+
+  function addLevel(level: string) {
+    updateReasoning({
+      ...options,
+      efforts: [...efforts, level],
+      wire_values: level === "off" ? { ...wireValues, off: null } : options?.wire_values,
+    });
+    setCustomLevel(null);
   }
 
   return (
@@ -115,7 +135,7 @@ export function ProviderModelReasoning({ model, protocol, disabled, onChange }: 
                     </select>
                     <ChevronDownIcon aria-hidden="true" className="pointer-events-none absolute end-2 top-2 size-4 text-muted-foreground" />
                   </div>
-                  <Input type="text" className="bg-background font-mono" disabled={disabled} spellCheck={false}
+                  <Input type="text" className="bg-background font-mono" disabled={disabled || fixedValues} spellCheck={false}
                     maxLength={64} value={value}
                     placeholder={t("modelServices.reasoningOmitted")}
                     aria-label={t("modelServices.reasoningValueFor", { level: label(id) })}
@@ -130,15 +150,39 @@ export function ProviderModelReasoning({ model, protocol, disabled, onChange }: 
               );
             })}
           </div>
-          {nextLevel && efforts.length < 16 && (
-            <Button type="button" size="sm" variant="outline" className="w-fit" disabled={disabled}
-              onClick={() => updateReasoning({
-                ...options,
-                efforts: [...efforts, nextLevel],
-                wire_values: nextLevel === "off" ? { ...wireValues, off: null } : options?.wire_values,
-              })}>
-              <PlusIcon aria-hidden="true" />{t("modelServices.addReasoningLevel")}
-            </Button>
+          {efforts.length < 16 && (
+            <div className="flex flex-wrap items-end gap-2">
+              {nextLevel && (
+                <Button type="button" size="sm" variant="outline" disabled={disabled} onClick={() => addLevel(nextLevel)}>
+                  <PlusIcon aria-hidden="true" />{t("modelServices.addReasoningLevel")}
+                </Button>
+              )}
+              {!fixedValues && customLevel === null && (
+                <Button type="button" size="sm" variant="ghost" disabled={disabled} onClick={() => setCustomLevel("")}>
+                  {t("modelServices.customReasoningLevel")}
+                </Button>
+              )}
+              {customLevel !== null && (
+                <FormField label={t("modelServices.reasoningId")} className="min-w-40 flex-1">
+                  <div className="flex items-center gap-1.5">
+                    <FormControl>
+                      <Input autoFocus spellCheck={false} disabled={disabled} maxLength={32} value={customLevel}
+                        onChange={event => setCustomLevel(event.target.value)}
+                        onKeyDown={event => {
+                          if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+                            event.preventDefault();
+                            if (validCustom) addLevel(customId);
+                          }
+                        }} />
+                    </FormControl>
+                    <Button type="button" variant="outline" size="sm" disabled={disabled || !validCustom}
+                      onClick={() => addLevel(customId)}>{t("modelServices.addModelId")}</Button>
+                    <Button type="button" variant="ghost" size="sm" disabled={disabled}
+                      onClick={() => setCustomLevel(null)}>{t("common.cancel")}</Button>
+                  </div>
+                </FormField>
+              )}
+            </div>
           )}
           <FormField label={t("modelServices.reasoningDefault")} className="mt-1 max-w-64">
             <Select value={options?.default_effort ?? providerDefault} disabled={disabled}
@@ -156,9 +200,12 @@ export function ProviderModelReasoning({ model, protocol, disabled, onChange }: 
           </FormField>
         </>
       )}
-      {model.reasoning && model.catalog_reasoning && (
+      {model.reasoning && (
         <Button type="button" variant="ghost" size="sm" className="w-fit" disabled={disabled}
-          onClick={() => onChange({ ...model, reasoning: undefined, inherit_reasoning: true })}>
+          onClick={() => {
+            setCustomLevel(null);
+            onChange({ ...model, reasoning: undefined, inherit_reasoning: true });
+          }}>
           {t("modelServices.restoreReasoning")}
         </Button>
       )}

@@ -60,7 +60,7 @@ export function editedModel(candidate: ModelCandidate, saved?: ModelCandidate): 
     name: nameChanged ? displayName || id : undefined,
     details: JSON.stringify(details) !== JSON.stringify(saved?.details) ? details : undefined,
     reasoning: reasoning && JSON.stringify(reasoning) !== JSON.stringify(saved?.reasoning) ? reasoning : undefined,
-    inherit_reasoning: inherit_reasoning || undefined,
+    inherit_reasoning: inherit_reasoning && saved?.reasoning ? true : undefined,
   };
 }
 
