@@ -8,14 +8,14 @@ import "../src/index.css"
 const noop = () => {}
 function Fixture() {
   const [selected, select] = React.useState("a")
-  const [pending, update] = React.useState(2)
+  const [delivery, update] = React.useState({ pending_results: 1, oldest_pending_seconds: 2, inspection_failed: false })
   React.useEffect(() => { Object.assign(window, { deliveryFixture: { select, update } }) }, [])
   return <SidebarProvider><TooltipProvider><ChatComposer
-    isFullScreen={false} composer="" isSending={true} isSubmittingInput={false}
+    isFullScreen={false} composer="" isSending={false} isSubmittingInput={false}
     canPromoteToGuided={false} canResumePreInputQueue={false} blockedPreInputRunStatus={null}
     pendingQueueAction="idle" preInputQueue={[]} agentDescriptorOptions={[]} modelProfiles={[]}
     isModelCatalogLoaded={true} isModelCatalogLoading={false} modelCatalogError={null} onModelCatalogRefresh={noop} isSandboxCatalogLoaded={true} sandboxCatalogError={null} selectedModelProfileId="" sandboxOptions={[
-      {environmentId:"a",label:"Remote A",status:"ready",resultDelivery:{pending_results:pending,oldest_pending_seconds:90,inspection_failed:false}},
+      {environmentId:"a",label:"Remote A",status:"ready",resultDelivery:delivery},
       {environmentId:"b",label:"Remote B",status:"ready"}
     ]} isRefreshingSandboxOptions={false} selectedSandboxEnvironmentId={selected}
     capabilityExposureSelection={null} capabilityExposurePolicy={null} capabilityExposureDraftStatus="idle"

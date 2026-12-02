@@ -235,23 +235,30 @@ export function ChatComposer({
         searchText: t("chat.composer.noSandboxDescription"),
         supportingContent: t("chat.composer.noSandboxDescription"),
       },
-      ...sandboxOptions.map((option) => ({
-        value: option.environmentId,
-        label: option.label,
-        searchText: option.status,
-        supportingContent: (
-          <div className="space-y-0.5">
-          <StatusBadge
-            status={option.status}
-            label={t(`chat.composer.sandboxStatus.${option.status}`, {
-              defaultValue: option.status,
-            })}
-            className="px-1.5 py-0 text-[10px]"
-          />
-          {sandboxDeliveryPresentation(option.resultDelivery) ? <span className="block text-[11px] leading-4 text-muted-foreground">{t(sandboxDeliveryPresentation(option.resultDelivery)!.key, { count: option.resultDelivery?.pending_results ?? 0 })}</span> : null}
-          </div>
-        ),
-      })),
+      ...sandboxOptions.map((option) => {
+        const delivery = sandboxDeliveryPresentation(option.resultDelivery)
+        return {
+          value: option.environmentId,
+          label: option.label,
+          searchText: option.status,
+          supportingContent: (
+            <div className="space-y-0.5">
+              <StatusBadge
+                status={option.status}
+                label={t(`chat.composer.sandboxStatus.${option.status}`, {
+                  defaultValue: option.status,
+                })}
+                className="px-1.5 py-0 text-[10px]"
+              />
+              {delivery ? (
+                <span className="block text-[11px] leading-4 text-muted-foreground">
+                  {t(delivery.key, { count: delivery.count })}
+                </span>
+              ) : null}
+            </div>
+          ),
+        }
+      }),
     ],
     [sandboxOptions, selectedSandboxEnvironmentId, isSandboxCatalogLoaded, t]
   )
@@ -360,7 +367,7 @@ export function ChatComposer({
     <SidebarFooter
       className="@container/chat-composer w-full p-0"
     >
-      {delivery ? <Notice tone="warning" className="mb-2">{t(delivery.key, { count: delivery.count })}</Notice> : null}
+      {delivery?.showWarning ? <Notice tone="warning" className="mb-2">{t(delivery.key, { count: delivery.count })}</Notice> : null}
       {queuedItems.length > 0 ? (
         <div className="mb-1.5 space-y-1.5">
           <div className="flex min-h-6 items-center justify-between gap-2 px-1 text-[11px] font-medium text-muted-foreground">
