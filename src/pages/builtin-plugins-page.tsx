@@ -1,19 +1,23 @@
-import { useCallback, useState, type ReactNode } from "react"
+import { useCallback, useRef, useState, type ReactNode } from "react"
 import { useTranslation } from "react-i18next"
-import { Activity, Boxes, Search, TerminalSquare } from "lucide-react"
+import { Link, useSearchParams } from "react-router-dom"
+import { ArrowLeft, Boxes, ChevronDown, ChevronRight, Globe2, RotateCw, Terminal, Workflow } from "lucide-react"
 import { Contribution } from "@/app/dsh/frame-seats"
-import { useAuthSession, useConversationSession, useWorkspaceSession } from "@/features/auth/app-session"
-import {
-  listConversationCapabilityCatalog,
-  getConversationPreferences,
-  listSandboxWorkspaceEnvironments,
-} from "@/lib/api/api-client"
-import { requestApiJson } from "@/lib/api/base-client"
-import { normalizeAppError } from "@/lib/app/api-errors"
-import { useApiResource } from "@/lib/app/use-api-resource"
-import { AppPage, DataState } from "@/components/app"
+import { AppPage, DataState, ErrorState, FormField } from "@/components/app"
+import { FormControl } from "@/components/app/form"
 import { Button } from "@/components/ui/button"
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { Input } from "@/components/ui/input"
+import { useAuthSession, useConversationSession, useWorkspaceSession } from "@/features/auth/app-session"
+import { getConversationPreferences, listConversationCapabilityCatalog, listSandboxWorkspaceEnvironments } from "@/lib/api/api-client"
+import { captureAuthSession } from "@/lib/api/auth-session-runtime"
+import { requestApiJson } from "@/lib/api/base-client"
+import { normalizeAppError, type AppError } from "@/lib/app/api-errors"
+import { invalidateApiResourceCache } from "@/lib/app/api-resource-cache"
+import { notify } from "@/lib/app/notifications"
+import { useActionScope } from "@/lib/app/use-action-scope"
+import { useApiResource } from "@/lib/app/use-api-resource"
+import { cn } from "@/lib/utils"
 
 type Policy = {
   subagent_depth: number
@@ -32,248 +36,312 @@ type Policy = {
 }
 type Preference = { revision: number; max_concurrency: number | null }
 type Builtins = { deployment: Policy; subagent: Preference }
-function Field({ name, children }: { name: string; children: ReactNode }) {
+
+const plugins = [
+  { id: "subagents", title: "builtin.subagents", summary: "builtin.subagentsSummary", icon: Boxes, tone: "bg-indigo-500/10 text-indigo-600 dark:text-indigo-400" },
+  { id: "web", title: "builtin.web", summary: "builtin.webSummary", icon: Globe2, tone: "bg-teal-500/10 text-teal-700 dark:text-teal-400" },
+  { id: "loop", title: "builtin.loop", summary: "builtin.loopSummary", icon: Workflow, tone: "bg-violet-500/10 text-violet-600 dark:text-violet-400" },
+  { id: "sandbox", title: "builtin.sandbox", summary: "builtin.sandboxSummary", icon: Terminal, tone: "bg-sky-500/10 text-sky-700 dark:text-sky-400" },
+] as const
+
+type BuiltinId = (typeof plugins)[number]["id"]
+
+function DeploymentSettings({ values }: { values: [string, ReactNode][] }) {
   const { t } = useTranslation()
   return (
-    <div className="grid grid-cols-[minmax(8rem,2fr)_3fr] gap-3 border-b py-2">
-      <dt className="text-muted-foreground">{t(`builtin.${name}`)}</dt>
-      <dd className="break-words">{children}</dd>
-    </div>
+    <section className="space-y-3">
+      <h2 className="text-sm font-semibold">{t("builtin.deployment")}</h2>
+      <dl className="divide-y rounded-lg border text-sm">
+        {values.map(([label, value]) => (
+          <div key={label} className="grid gap-x-6 gap-y-1 px-4 py-3 @min-[32rem]/app-page:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)]">
+            <dt className="text-muted-foreground">{label}</dt>
+            <dd className="min-w-0 wrap-anywhere">{value}</dd>
+          </div>
+        ))}
+      </dl>
+    </section>
   )
 }
-function Card({
-  id,
-  icon,
-  children,
-}: {
-  id: "subagents" | "web" | "loop" | "sandbox"
-  icon: ReactNode
-  children: ReactNode
+
+function LimitEditor({ token, session, data, onSaved, reload }: {
+  token: string
+  session: string | null
+  data: Builtins
+  onSaved: (preference: Preference) => void
+  reload: () => Promise<unknown>
 }) {
   const { t } = useTranslation()
-  return (
-    <Contribution name="plugins.item" id={id}>
-      <details className="group py-2" data-builtin-plugin={id}>
-        <summary className="flex cursor-pointer list-none items-center gap-3 rounded-md p-2 hover:bg-muted">
-          <span className="inline-flex size-10 items-center justify-center rounded-lg border text-primary">
-            {icon}
-          </span>
-          <span className="font-medium">{t(`builtin.${id}`)}</span>
-        </summary>
-        <div className="ml-2 max-w-2xl space-y-3 p-3 text-sm sm:ml-14">{children}</div>
-      </details>
-    </Contribution>
-  )
-}
-function LimitEditor({ token, data, reload }: { token: string; data: Builtins; reload(): Promise<unknown> }) {
-  const { t } = useTranslation()
-  const [value, setValue] = useState(data.subagent.max_concurrency?.toString() || "")
-  const [saving, setSaving] = useState(false),
-    [feedback, setFeedback] = useState("")
+  const [value, setValue] = useState(data.subagent.max_concurrency?.toString() ?? "")
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<AppError | null>(null)
+  const pending = useRef(false)
+  const captureScope = useActionScope(session ?? "")
+  const max = data.deployment.subagent_concurrency
+  const limit = value === "" ? null : Number(value)
+  const valid = limit === null || (Number.isInteger(limit) && limit >= 1 && limit <= max)
+  const changed = limit !== data.subagent.max_concurrency
+
   async function save() {
-    const limit = value.trim() === "" ? null : Number(value)
-    if (
-      limit !== null &&
-      (!Number.isInteger(limit) || limit < 1 || limit > data.deployment.subagent_concurrency)
-    )
-      return
+    if (pending.current || !changed || !valid || error?.status === 409) return
+    const isCurrent = captureScope()
+    const ownsSession = captureAuthSession(token)
+    pending.current = true
     setSaving(true)
-    setFeedback("")
+    setError(null)
     try {
-      await requestApiJson("/gateway/v1/plugins/builtins/subagents", {
+      const saved = await requestApiJson<Preference>("/gateway/v1/plugins/builtins/subagents", {
         method: "PUT",
         accessToken: token,
         body: { expected_revision: data.subagent.revision, max_concurrency: limit },
       })
-      await reload()
-      setFeedback(t("builtin.saved"))
-    } catch (e) {
-      setFeedback(normalizeAppError(e).message)
+      if (!ownsSession()) return
+      if (isCurrent()) {
+        onSaved(saved)
+        notify.success({ title: t("builtin.saved") })
+      } else {
+        invalidateApiResourceCache(["builtin-config", session])
+      }
+    } catch (caught) {
+      if (ownsSession() && isCurrent()) setError(normalizeAppError(caught))
     } finally {
-      setSaving(false)
+      pending.current = false
+      if (isCurrent()) setSaving(false)
     }
   }
+
   return (
-    <form
-      onSubmit={(e) => {
-        e.preventDefault()
-        void save()
-      }}
-      className="space-y-2"
-    >
-      <label className="block">
-        {t("builtin.personalLimit")}
-        <Input
-          type="number"
-          min={1}
-          max={data.deployment.subagent_concurrency}
-          value={value}
-          placeholder={String(data.deployment.subagent_concurrency)}
-          onChange={(e) => setValue(e.target.value)}
-        />
-      </label>
-      <p className="text-xs text-muted-foreground">
-        {t("builtin.next", { revision: data.subagent.revision })}
-      </p>
-      <Button disabled={saving} size="sm" type="submit">
-        {t("common.save")}
-      </Button>
-      <Button type="button" size="sm" variant="ghost" onClick={() => void reload()}>
-        {t("common.refresh")}
-      </Button>
-      {feedback && <p role="status">{feedback}</p>}
+    <form onSubmit={(event) => { event.preventDefault(); void save() }} className="space-y-3">
+      <FormField label={t("builtin.personalLimit")} description={t("builtin.limitHelp", { max })}>
+        <FormControl>
+          <Input
+            className="max-w-48"
+            type="number"
+            min={1}
+            max={max}
+            value={value}
+            placeholder={String(max)}
+            disabled={saving}
+            onChange={(event) => setValue(event.target.value)}
+          />
+        </FormControl>
+      </FormField>
+      <ErrorState
+        error={error?.status === 409 ? t("builtin.limitConflict") : error}
+        title={t("common.operationFailed")}
+        onRetry={error?.status === 409 ? () => void reload() : undefined}
+      />
+      <Button disabled={saving || !changed || !valid || error?.status === 409} size="sm" type="submit">{t("common.save")}</Button>
     </form>
   )
 }
+
+const environmentSelectClass = "h-9 w-full min-w-0 rounded-md border border-input bg-background px-2.5 text-sm focus-visible:outline-2 focus-visible:outline-ring"
+
+function SandboxSettings({ policy, token, session }: { policy: Policy; token: string; session: string | null }) {
+  const { t } = useTranslation()
+  const { currentConversationId } = useConversationSession()
+  const { workspaces } = useWorkspaceSession()
+  const [space, setSpace] = useState("")
+  const [environment, setEnvironment] = useState("")
+  const [showCapabilities, setShowCapabilities] = useState(false)
+  const prefs = useApiResource({
+    cacheKey: ["conversation-defaults", session],
+    load: useCallback(() => getConversationPreferences(token), [token]),
+  })
+  const envs = useApiResource({
+    cacheKey: ["sandbox-environments", session, space || null],
+    load: useCallback(() => listSandboxWorkspaceEnvironments(token, space || null), [token, space]),
+  })
+  const capabilities = useApiResource({
+    enabled: showCapabilities,
+    cacheKey: ["builtin-catalog", session, currentConversationId, space, environment],
+    load: useCallback(() => listConversationCapabilityCatalog(token, currentConversationId, environment || null, space || null), [token, currentConversationId, environment, space]),
+  })
+  const providerNames = new Map(envs.data?.providers.map((provider) => [provider.provider_id, provider.display_name]))
+  const defaultEnvironment = prefs.data?.defaults_json.sandbox?.environment_id
+  const defaultProvider = defaultEnvironment && envs.data?.environments.find((item) => item.environment_id === defaultEnvironment)
+  const defaultName = defaultProvider ? providerNames.get(defaultProvider.provider_id) : null
+
+  return (
+    <div className="space-y-6">
+      <DeploymentSettings values={[
+        [t("builtin.sandbox"), t(policy.sandbox_enabled ? "builtin.enabled" : "builtin.disabled")],
+        [t("builtin.timeout"), `${policy.command_timeout_seconds} s`],
+        [t("builtin.yield"), `${policy.terminal_yield_ms} ms`],
+        [t("builtin.output"), `${policy.terminal_output_bytes.toLocaleString()} B`],
+      ]} />
+      <section className="space-y-4">
+        <h2 className="text-sm font-semibold">{t("builtin.environmentPreview")}</h2>
+        <DataState state={prefs.state} error={prefs.error} onRetry={prefs.reload}>
+          <p className="text-sm wrap-anywhere text-muted-foreground">
+            {t("builtin.defaultEnvironment")} · {defaultEnvironment ? defaultName || t("builtin.configured") : t("chat.composer.noSandbox")}
+          </p>
+        </DataState>
+        <div className="grid gap-3 @min-[32rem]/app-page:grid-cols-2">
+          <FormField label={t("builtin.location")}>
+            <FormControl>
+              <select className={environmentSelectClass} value={space} onChange={(event) => { setSpace(event.target.value); setEnvironment("") }}>
+                <option value="">{t("builtin.personalMachines")}</option>
+                {workspaces.map((workspace) => (
+                  <option key={workspace.id} value={workspace.id}>{workspace.name}</option>
+                ))}
+              </select>
+            </FormControl>
+          </FormField>
+          <DataState state={envs.state} error={envs.error} onRetry={envs.reload}>
+            <FormField label={t("builtin.environment")}>
+              <FormControl>
+                <select className={environmentSelectClass} value={environment} onChange={(event) => setEnvironment(event.target.value)}>
+                  <option value="">{t("chat.composer.noSandbox")}</option>
+                  {envs.data?.environments.map((item) => (
+                    <option key={item.environment_id} value={item.environment_id}>
+                      {providerNames.get(item.provider_id) || item.environment_id}
+                    </option>
+                  ))}
+                </select>
+              </FormControl>
+            </FormField>
+          </DataState>
+        </div>
+        <Collapsible open={showCapabilities} onOpenChange={setShowCapabilities}>
+          <CollapsibleTrigger asChild>
+            <Button type="button" size="sm" variant="outline" disabled={!envs.data}>
+              {t("builtin.authorized")}
+              <ChevronDown className={cn("motion-safe:transition-transform", showCapabilities && "rotate-180")} />
+            </Button>
+          </CollapsibleTrigger>
+          <CollapsibleContent className="pt-3">
+            <DataState
+              state={capabilities.state}
+              error={capabilities.error}
+              empty={capabilities.data?.items.length === 0}
+              emptyTitle={t("builtin.noCapabilities")}
+              onRetry={capabilities.reload}
+            >
+              <ul className="max-h-60 divide-y overflow-auto rounded-md border text-sm">
+                {capabilities.data?.items.map((item) => (
+                  <li key={JSON.stringify(item.key)} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-3 py-2 wrap-anywhere">
+                    <span className="min-w-0 font-medium">{item.name}</span>
+                    <span className="min-w-0 text-sm text-muted-foreground">{item.provider_name}</span>
+                  </li>
+                ))}
+              </ul>
+            </DataState>
+          </CollapsibleContent>
+        </Collapsible>
+      </section>
+    </div>
+  )
+}
+
+function PluginSettings({ id, data, token, session, onSaved, reload }: {
+  id: BuiltinId
+  data: Builtins
+  token: string
+  session: string | null
+  onSaved: (preference: Preference) => void
+  reload: () => Promise<unknown>
+}) {
+  const { t } = useTranslation()
+  const d = data.deployment
+  switch (id) {
+    case "subagents":
+      return (
+        <div className="space-y-6">
+          <LimitEditor key={data.subagent.revision} token={token} session={session} data={data} onSaved={onSaved} reload={reload} />
+          <DeploymentSettings values={[
+            [t("builtin.depth"), d.subagent_depth],
+            [t("builtin.effectiveLimit"), Math.min(d.subagent_concurrency, data.subagent.max_concurrency ?? d.subagent_concurrency)],
+            [t("builtin.inherit"), t("builtin.parentModel")],
+            [t("builtin.wait"), `${d.subagent_wait_ms / 1000} s`],
+          ]} />
+        </div>
+      )
+    case "web":
+      return <DeploymentSettings values={[
+        [t("builtin.search"), d.search_enabled ? d.search_providers.join(", ") || t("builtin.unavailable") : t("builtin.disabled")],
+        [t("builtin.strategy"), d.search_strategy],
+        [t("builtin.defaultProvider"), d.default_search_provider || "—"],
+        [t("builtin.fetch"), <code>web.fetch</code>],
+      ]} />
+    case "loop":
+      return <DeploymentSettings values={[
+        [t("builtin.parallel"), d.tool_parallel],
+        [t("builtin.turns"), d.max_turns],
+      ]} />
+    case "sandbox":
+      return <SandboxSettings token={token} session={session} policy={d} />
+  }
+}
+
 export function BuiltinPluginsPage() {
   const { t } = useTranslation()
-  const { accessToken, currentSessionId } = useAuthSession(),
-    { currentConversationId } = useConversationSession(),
-    { workspaces } = useWorkspaceSession()
-  const [space, setSpace] = useState(""),
-    [environment, setEnvironment] = useState("")
+  const { accessToken, currentSessionId } = useAuthSession()
+  const [params] = useSearchParams()
+  const selected = plugins.find((plugin) => plugin.id === params.get("plugin"))
   const resource = useApiResource({
-    enabled: !!accessToken,
+    enabled: Boolean(accessToken),
     cacheKey: ["builtin-config", currentSessionId],
     load: useCallback(
       () => requestApiJson<Builtins>("/gateway/v1/plugins/builtins", { accessToken }),
       [accessToken],
     ),
   })
-  const prefs = useApiResource({
-    enabled: !!accessToken,
-    cacheKey: ["conversation-defaults", currentSessionId],
-    load: useCallback(() => getConversationPreferences(accessToken!), [accessToken]),
-  })
-  const envs = useApiResource({
-    enabled: !!accessToken,
-    cacheKey: ["sandbox-environments", currentSessionId, space || null],
-    load: useCallback(
-      () => listSandboxWorkspaceEnvironments(accessToken, space || null),
-      [accessToken, space],
-    ),
-  })
-  const capabilities = useApiResource({
-    enabled: !!accessToken,
-    cacheKey: ["builtin-catalog", currentSessionId, currentConversationId, space, environment],
-    load: useCallback(
-      () =>
-        listConversationCapabilityCatalog(
-          accessToken!,
-          currentConversationId,
-          environment || null,
-          space || null,
-        ),
-      [accessToken, currentConversationId, environment, space],
-    ),
-  })
-  const d = resource.data?.deployment
+
   return (
-    <AppPage title={t("builtin.title")}>
+    <AppPage
+      title={t(selected?.title ?? "builtin.title")}
+      description={selected ? t(selected.summary) : undefined}
+      actions={selected ? (
+        <Button variant="outline" asChild>
+          <Link to="/plugins" replace><ArrowLeft />{t("builtin.back")}</Link>
+        </Button>
+      ) : (
+        <Button variant="outline" disabled={resource.isLoading || resource.isRefreshing} onClick={() => void resource.reload()}>
+          <RotateCw className={resource.isRefreshing ? "motion-safe:animate-spin" : ""} />{t("common.refresh")}
+        </Button>
+      )}
+    >
       <DataState state={resource.state} error={resource.error} onRetry={resource.reload}>
-        {d && accessToken && resource.data && (
-          <>
-            <h2 className="mb-3 text-sm font-medium">{t("builtin.builtins")}</h2>
-            <Card id="subagents" icon={<Boxes />}>
-              <dl>
-                <Field name="depth">{d.subagent_depth}</Field>
-                <Field name="effectiveLimit">
-                  {Math.min(
-                    d.subagent_concurrency,
-                    resource.data.subagent.max_concurrency ?? d.subagent_concurrency,
-                  )}
-                </Field>
-                <Field name="inherit">{t("builtin.parentModel")}</Field>
-                <Field name="wait">{d.subagent_wait_ms / 1000} s</Field>
-              </dl>
-              <LimitEditor
-                token={accessToken}
-                data={resource.data}
-                key={currentSessionId + "-" + resource.data.subagent.revision}
-                reload={resource.reload}
-              />
-            </Card>
-            <Card id="web" icon={<Search />}>
-              <dl>
-                <Field name="search">
-                  {d.search_enabled
-                    ? d.search_providers.join(", ") || t("builtin.unavailable")
-                    : t("builtin.unavailable")}
-                </Field>
-                <Field name="strategy">{d.search_strategy}</Field>
-                <Field name="default">{d.default_search_provider || "—"}</Field>
-                <Field name="fetch">web.fetch</Field>
-              </dl>
-              <small>{t("builtin.deployment")}</small>
-            </Card>
-            <Card id="loop" icon={<Activity />}>
-              <dl>
-                <Field name="parallel">{d.tool_parallel}</Field>
-                <Field name="turns">{d.max_turns}</Field>
-              </dl>
-              <small>{t("builtin.deployment")}</small>
-            </Card>
-            <Card id="sandbox" icon={<TerminalSquare />}>
-              <dl>
-                <Field name="default">
-                  {prefs.data?.defaults_json.sandbox?.environment_id || t("chat.composer.noSandbox")}
-                </Field>
-                <Field name="timeout">{d.command_timeout_seconds} s</Field>
-                <Field name="yield">{d.terminal_yield_ms} ms</Field>
-                <Field name="output">{d.terminal_output_bytes} B</Field>
-              </dl>
-              <label className="block">
-                {t("builtin.location")}{" "}
-                <select
-                  className="rounded border p-1"
-                  value={space}
-                  onChange={(e) => {
-                    setSpace(e.target.value)
-                    setEnvironment("")
-                  }}
-                >
-                  <option value="">{t("builtin.personalMachines")}</option>
-                  {workspaces.map((w) => (
-                    <option key={w.id} value={w.id}>
-                      {w.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <DataState state={envs.state} error={envs.error} onRetry={envs.reload}>
-                <select
-                  aria-label={t("sessionPanel.lastEnvironment")}
-                  className="rounded border p-1"
-                  value={environment}
-                  onChange={(e) => setEnvironment(e.target.value)}
-                >
-                  <option value="">{t("chat.composer.noSandbox")}</option>
-                  {envs.data?.environments.map((e) => (
-                    <option key={e.environment_id} value={e.environment_id}>
-                      {envs.data?.providers.find((p) => p.provider_id === e.provider_id)?.display_name ||
-                        e.environment_id}
-                    </option>
-                  ))}
-                </select>
-              </DataState>
-              <details>
-                <summary>{t("builtin.authorized")}</summary>
-                <DataState
-                  state={capabilities.state}
-                  error={capabilities.error}
-                  onRetry={capabilities.reload}
-                >
-                  <ul className="max-h-48 overflow-auto">
-                    {capabilities.data?.items.map((item) => (
-                      <li key={JSON.stringify(item.key)}>
-                        {item.name} · {item.provider_name}
-                      </li>
-                    ))}
-                  </ul>
-                </DataState>
-              </details>
-            </Card>
-          </>
+        {selected ? resource.data && accessToken && (
+          <PluginSettings
+            key={`${currentSessionId}:${selected.id}`}
+            id={selected.id}
+            token={accessToken}
+            session={currentSessionId}
+            data={resource.data}
+            reload={resource.reload}
+            onSaved={(subagent) => resource.setData((current) => {
+              const previous = current ?? resource.data!
+              return previous.subagent.revision > subagent.revision ? previous : { ...previous, subagent }
+            })}
+          />
+        ) : (
+          <section className="space-y-3">
+            <h2 className="text-sm font-semibold">{t("builtin.builtins")}</h2>
+            <ul className="divide-y rounded-xl border">
+              {plugins.map(({ id, title, summary, icon: Icon, tone }) => (
+                <li key={id}>
+                  <Contribution name="plugins.item" id={id}>
+                    <Link
+                      to={`/plugins?plugin=${id}`}
+                      className="flex items-center gap-3 rounded-lg px-3 py-3 outline-none transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring @min-[32rem]/app-page:px-4"
+                    >
+                      <span className={cn("flex size-10 shrink-0 items-center justify-center rounded-lg", tone)}>
+                        <Icon aria-hidden="true" className="size-5" />
+                      </span>
+                      <span className="min-w-0 flex-1 wrap-anywhere">
+                        <span className="block text-sm font-medium">{t(title)}</span>
+                        <span className="mt-0.5 block text-sm leading-5 text-muted-foreground">{t(summary)}</span>
+                      </span>
+                      <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+                    </Link>
+                  </Contribution>
+                </li>
+              ))}
+            </ul>
+            {resource.error ? <ErrorState error={resource.error} onRetry={resource.reload} /> : null}
+          </section>
         )}
       </DataState>
     </AppPage>

@@ -1,0 +1,138 @@
+import assert from "node:assert/strict"
+import { existsSync } from "node:fs"
+import { chromium } from "playwright-core"
+import { createServer } from "vite"
+import { countPath, installShellFixture, team } from "./shell-performance-fixture.mjs"
+
+const executablePath = [
+  process.env.CHROME_PATH,
+  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+  "/usr/bin/google-chrome",
+  "/usr/bin/chromium",
+].find((path) => path && existsSync(path))
+assert.ok(executablePath)
+const server = await createServer({ logLevel: "error", server: { host: "127.0.0.1", port: 0 } })
+const deployment = {
+  subagent_depth: 2, subagent_concurrency: 4, subagent_wait_ms: 30000,
+  search_enabled: true, search_strategy: "default", search_providers: ["Example search"],
+  default_search_provider: "Example search", tool_parallel: 4, max_turns: 30,
+  sandbox_enabled: true, command_timeout_seconds: 30, terminal_yield_ms: 1000, terminal_output_bytes: 16000,
+}
+const settingsPath = "/gateway/v1/plugins/builtins"
+const environmentPath = "/gateway/v1/sandbox/environments"
+const catalogPath = "/gateway/v1/conversations/capability-catalog"
+
+async function setup(page) {
+  const fixture = await installShellFixture(page, false, { leftOpen: false })
+  const catalogScopes = []
+  const writes = []
+  let preference = { revision: 3, max_concurrency: null }
+  await page.route(`**${settingsPath}`, (route) => route.fulfill({ json: { deployment, subagent: preference } }))
+  await page.route(`**${settingsPath}/subagents`, (route) => {
+    const request = route.request()
+    assert.equal(request.method(), "PUT")
+    const payload = request.postDataJSON()
+    writes.push(payload)
+    if (payload.expected_revision !== preference.revision) {
+      return route.fulfill({ status: 409, json: { error: "Settings revision changed" } })
+    }
+    preference = { revision: preference.revision + 1, max_concurrency: payload.max_concurrency }
+    return route.fulfill({ json: preference })
+  })
+  await page.route(`**${environmentPath}*`, (route) => {
+    const url = new URL(route.request().url())
+    const shared = url.searchParams.get("workspace_id") === team
+    const name = shared ? "Team server" : "Home machine"
+    return route.fulfill({ json: {
+      providers: [{ provider_id: "runner", display_name: name, provider_type: "local_daemon", runtime_kind: "local_daemon", status: "ready" }],
+      environments: [{ environment_id: shared ? "team-env" : "home-env", provider_id: "runner", environment_type: "local", status: "ready" }],
+    } })
+  })
+  await page.route(`**${catalogPath}*`, (route) => {
+    const request = route.request()
+    const environment = new URL(request.url()).searchParams.get("sandbox_environment_id")
+    catalogScopes.push({ environment, workspace: request.headers()["x-tenant-id"] ?? null })
+    return route.fulfill({ json: {
+      items: environment ? [{ key: { provider_id: "runner", capability_id: "terminal" }, name: "Shell command", provider_name: "Team server" }] : [],
+    } })
+  })
+  return { ...fixture, writes, catalogScopes, changePreference: (next) => { preference = next } }
+}
+
+let browser
+try {
+  await server.listen()
+  const base = "http://127.0.0.1:" + server.httpServer.address().port
+  browser = await chromium.launch({ executablePath, headless: true })
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+  const fixture = await setup(page)
+  await page.goto(base + "/plugins")
+  const settings = page.getByRole("main").filter({ has: page.getByRole("heading", { name: "Plugins", exact: true }) })
+  const subagents = settings.getByRole("link", { name: /^Subagents/ })
+  await subagents.waitFor()
+  await page.waitForLoadState("networkidle")
+  assert.ok(countPath(fixture.requests, environmentPath) <= 1, "plugin index does not add to the shell's environment warmup")
+  assert.equal(countPath(fixture.requests, catalogPath), 0, "plugin index does not query capabilities")
+  await subagents.click()
+  await page.getByRole("heading", { name: "Subagents", exact: true }).waitFor()
+  const limit = page.getByRole("spinbutton", { name: "My concurrency limit" })
+  const save = page.getByRole("button", { name: "Save", exact: true })
+  assert.equal(await save.isDisabled(), true)
+  await limit.fill("2")
+  await save.click()
+  await page.getByText("Subagent settings saved", { exact: true }).waitFor()
+  assert.deepEqual(fixture.writes, [{ expected_revision: 3, max_concurrency: 2 }])
+  assert.equal(await limit.inputValue(), "2")
+  assert.equal(await save.isDisabled(), true)
+
+  fixture.changePreference({ revision: 5, max_concurrency: 3 })
+  await limit.fill("1")
+  await save.click()
+  await page.getByText("This setting was updated. Reload it before editing again.", { exact: true }).waitFor()
+  assert.equal(await save.isDisabled(), true)
+  await page.getByRole("button", { name: "Retry", exact: true }).click()
+  await page.waitForFunction(() => document.querySelector("main input[type=number]")?.value === "3")
+  assert.deepEqual(fixture.writes.at(-1), { expected_revision: 4, max_concurrency: 1 })
+
+  await page.getByRole("link", { name: "Back to plugins", exact: true }).click()
+  await settings.getByRole("link", { name: /^Sandbox and terminal/ }).click()
+  const environment = page.getByRole("combobox", { name: "Preview environment" })
+  await environment.waitFor()
+  await page.waitForLoadState("networkidle")
+  assert.equal(fixture.catalogScopes.length, 0, "opening Sandbox detail does not query capabilities")
+  const preview = page.getByRole("button", { name: "View available capabilities" })
+  await preview.click()
+  await page.getByText("No capabilities in this scope", { exact: true }).waitFor()
+  await preview.click()
+  await page.getByRole("combobox", { name: "Environment source" }).selectOption(team)
+  await environment.getByRole("option", { name: "Team server" }).waitFor({ state: "attached" })
+  await environment.selectOption({ label: "Team server" })
+  await preview.click()
+  await page.getByText("Shell command", { exact: true }).waitFor()
+  assert.deepEqual(fixture.catalogScopes.at(-1), { environment: "team-env", workspace: team })
+
+  await page.goBack()
+  await subagents.waitFor()
+  await subagents.click()
+  assert.equal(await limit.inputValue(), "3")
+  assert.deepEqual(fixture.errors, [])
+  assert.deepEqual(fixture.unexpected, [])
+
+  for (const [width, language, theme] of [[320, "zh-CN", "dark"], [390, "en-US", "light"]]) {
+    const compact = await browser.newPage({ viewport: { width, height: 760 }, colorScheme: theme })
+    const spec = await setup(compact)
+    await compact.addInitScript((locale) => localStorage.setItem("ineffable.ui.language", locale), language)
+    await compact.goto(base + "/plugins?plugin=sandbox")
+    const title = language === "zh-CN" ? "Sandbox 与终端" : "Sandbox and terminal"
+    const pageMain = compact.getByRole("main").filter({ has: compact.getByRole("heading", { name: title, exact: true }) })
+    await pageMain.getByRole("combobox").last().waitFor()
+    assert.equal(await pageMain.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), true)
+    assert.deepEqual(spec.errors, [])
+    assert.deepEqual(spec.unexpected, [])
+    await compact.close()
+  }
+  console.log("Built-in plugin browser checks passed")
+} finally {
+  await browser?.close()
+  await server.close()
+}
