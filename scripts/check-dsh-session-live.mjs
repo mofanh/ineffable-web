@@ -38,17 +38,21 @@ try {
       },
     })
   await page.getByRole("button", { name: "Plugins", exact: true }).click()
-  await page.locator('[data-builtin-plugin="sandbox"]').waitFor()
-  assert.equal(await page.locator("[data-builtin-plugin]").count(), 4)
-  const sub = page.locator('[data-builtin-plugin="subagents"]')
-  await sub.locator("summary").click()
+  const plugins = page.getByRole("main").filter({ has: page.getByRole("heading", { name: "Plugins", exact: true }) })
+  const subagentLink = plugins.getByRole("link", { name: /^Subagents/ })
+  await subagentLink.waitFor()
+  assert.equal(await plugins.getByRole("link", { name: /^(Subagents|Web search and fetch|Agent loop|Sandbox and terminal)/ }).count(), 4)
+  await subagentLink.click()
+  const sub = page.getByRole("main").filter({ has: page.getByRole("heading", { name: "Subagents", exact: true }) })
   const prior = await (await request(a, "plugins/builtins")).json()
   const otherPrior = await (await request(other, "plugins/builtins")).json()
-  const limit = prior.deployment.subagent_concurrency === 1 ? 1 : prior.subagent.max_concurrency === 1 ? 2 : 1
+  const limit = prior.subagent.max_concurrency === 1
+    ? prior.deployment.subagent_concurrency > 1 ? 2 : null
+    : 1
   const write = page.waitForResponse(
     (r) => r.url().endsWith("/plugins/builtins/subagents") && r.request().method() === "PUT",
   )
-  await sub.getByRole("spinbutton").fill(String(limit))
+  await sub.getByRole("spinbutton", { name: "My concurrency limit" }).fill(limit?.toString() ?? "")
   await sub.getByRole("button", { name: "Save", exact: true }).click()
   const saved = await (await write).json()
   assert.equal(saved.max_concurrency, limit)

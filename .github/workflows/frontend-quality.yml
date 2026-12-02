@@ -62,6 +62,7 @@ jobs:
           npm run check:admin-mobile
           npm run check:admin-editor
           npm run check:model-services
+          npm run check:builtin-plugins
           npm run check:automation-runtime
           npm run check:toast
 

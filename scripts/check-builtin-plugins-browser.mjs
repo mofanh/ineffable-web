@@ -26,8 +26,11 @@ async function setup(page) {
   const fixture = await installShellFixture(page, false, { leftOpen: false })
   const catalogScopes = []
   const writes = []
+  let unavailable = false
   let preference = { revision: 3, max_concurrency: null }
-  await page.route(`**${settingsPath}`, (route) => route.fulfill({ json: { deployment, subagent: preference } }))
+  await page.route(`**${settingsPath}`, (route) => route.fulfill(unavailable
+    ? { status: 503, json: { error: "Deployment settings are temporarily unavailable" } }
+    : { json: { deployment, subagent: preference } }))
   await page.route(`**${settingsPath}/subagents`, (route) => {
     const request = route.request()
     assert.equal(request.method(), "PUT")
@@ -56,7 +59,11 @@ async function setup(page) {
       items: environment ? [{ key: { provider_id: "runner", capability_id: "terminal" }, name: "Shell command", provider_name: "Team server" }] : [],
     } })
   })
-  return { ...fixture, writes, catalogScopes, changePreference: (next) => { preference = next } }
+  return {
+    ...fixture, writes, catalogScopes,
+    changePreference: (next) => { preference = next },
+    setUnavailable: (next) => { unavailable = next },
+  }
 }
 
 let browser
@@ -90,11 +97,16 @@ try {
   await save.click()
   await page.getByText("This setting was updated. Reload it before editing again.", { exact: true }).waitFor()
   assert.equal(await save.isDisabled(), true)
-  await page.getByRole("button", { name: "Retry", exact: true }).click()
+  const retry = page.getByRole("button", { name: "Retry", exact: true })
+  fixture.setUnavailable(true)
+  await retry.click()
+  await page.getByText("Deployment settings are temporarily unavailable", { exact: true }).waitFor()
+  fixture.setUnavailable(false)
+  await retry.first().click()
   await page.waitForFunction(() => document.querySelector("main input[type=number]")?.value === "3")
   assert.deepEqual(fixture.writes.at(-1), { expected_revision: 4, max_concurrency: 1 })
 
-  await page.getByRole("link", { name: "Back to plugins", exact: true }).click()
+  await page.getByRole("button", { name: "Back to plugins", exact: true }).click()
   await settings.getByRole("link", { name: /^Sandbox and terminal/ }).click()
   const environment = page.getByRole("combobox", { name: "Preview environment" })
   await environment.waitFor()

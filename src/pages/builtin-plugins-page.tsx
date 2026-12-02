@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState, type ReactNode } from "react"
 import { useTranslation } from "react-i18next"
-import { Link, useSearchParams } from "react-router-dom"
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom"
 import { ArrowLeft, Boxes, ChevronDown, ChevronRight, Globe2, RotateCw, Terminal, Workflow } from "lucide-react"
 import { Contribution } from "@/app/dsh/frame-seats"
 import { AppPage, DataState, ErrorState, FormField } from "@/components/app"
@@ -173,6 +173,7 @@ function SandboxSettings({ policy, token, session }: { policy: Policy; token: st
       <section className="space-y-4">
         <h2 className="text-sm font-semibold">{t("builtin.environmentPreview")}</h2>
         <DataState state={prefs.state} error={prefs.error} onRetry={prefs.reload}>
+          <ErrorState error={prefs.error} onRetry={prefs.reload} />
           <p className="text-sm wrap-anywhere text-muted-foreground">
             {t("builtin.defaultEnvironment")} · {defaultEnvironment ? defaultName || t("builtin.configured") : t("chat.composer.noSandbox")}
           </p>
@@ -189,6 +190,7 @@ function SandboxSettings({ policy, token, session }: { policy: Policy; token: st
             </FormControl>
           </FormField>
           <DataState state={envs.state} error={envs.error} onRetry={envs.reload}>
+            <ErrorState error={envs.error} onRetry={envs.reload} />
             <FormField label={t("builtin.environment")}>
               <FormControl>
                 <select className={environmentSelectClass} value={environment} onChange={(event) => setEnvironment(event.target.value)}>
@@ -211,6 +213,7 @@ function SandboxSettings({ policy, token, session }: { policy: Policy; token: st
             </Button>
           </CollapsibleTrigger>
           <CollapsibleContent className="pt-3">
+            {capabilities.data && <ErrorState error={capabilities.error} onRetry={capabilities.reload} className="mb-3" />}
             <DataState
               state={capabilities.state}
               error={capabilities.error}
@@ -278,6 +281,8 @@ export function BuiltinPluginsPage() {
   const { t } = useTranslation()
   const { accessToken, currentSessionId } = useAuthSession()
   const [params] = useSearchParams()
+  const location = useLocation()
+  const navigate = useNavigate()
   const selected = plugins.find((plugin) => plugin.id === params.get("plugin"))
   const resource = useApiResource({
     enabled: Boolean(accessToken),
@@ -293,8 +298,11 @@ export function BuiltinPluginsPage() {
       title={t(selected?.title ?? "builtin.title")}
       description={selected ? t(selected.summary) : undefined}
       actions={selected ? (
-        <Button variant="outline" asChild>
-          <Link to="/plugins" replace><ArrowLeft />{t("builtin.back")}</Link>
+        <Button variant="outline" onClick={() => {
+          if (location.state?.fromPluginList === true) void navigate(-1)
+          else void navigate("/plugins", { replace: true })
+        }}>
+          <ArrowLeft />{t("builtin.back")}
         </Button>
       ) : (
         <Button variant="outline" disabled={resource.isLoading || resource.isRefreshing} onClick={() => void resource.reload()}>
@@ -302,6 +310,7 @@ export function BuiltinPluginsPage() {
         </Button>
       )}
     >
+      {resource.data && <ErrorState error={resource.error} onRetry={resource.reload} />}
       <DataState state={resource.state} error={resource.error} onRetry={resource.reload}>
         {selected ? resource.data && accessToken && (
           <PluginSettings
@@ -325,6 +334,7 @@ export function BuiltinPluginsPage() {
                   <Contribution name="plugins.item" id={id}>
                     <Link
                       to={`/plugins?plugin=${id}`}
+                      state={{ fromPluginList: true }}
                       className="flex items-center gap-3 rounded-lg px-3 py-3 outline-none transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring @min-[32rem]/app-page:px-4"
                     >
                       <span className={cn("flex size-10 shrink-0 items-center justify-center rounded-lg", tone)}>
@@ -340,7 +350,6 @@ export function BuiltinPluginsPage() {
                 </li>
               ))}
             </ul>
-            {resource.error ? <ErrorState error={resource.error} onRetry={resource.reload} /> : null}
           </section>
         )}
       </DataState>
