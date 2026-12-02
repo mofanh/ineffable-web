@@ -2891,7 +2891,7 @@ export const resources = {
         },
         page: {
           title: "Automation",
-          create: "New",
+          create: "Create",
           refreshLabel: "Refresh automations",
           refresh: "Refresh",
           listTitle: "Tasks",

@@ -3,7 +3,7 @@ import type { TFunction } from "i18next"
 import type { Workspace } from "@/features/workspace/api/workspace-api"
 import type { BreadcrumbEntry } from "@/routes/navigation"
 import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbSeparator } from "@/components/ui/breadcrumb"
-import { Link, Outlet, useLocation, useNavigate } from "react-router-dom"
+import { Link, Outlet, useLocation, useNavigate, useNavigationType } from "react-router-dom"
 import { useTranslation } from "react-i18next"
 import { MaximizeIcon, MinimizeIcon, MessageSquareTextIcon, PanelRightIcon } from "lucide-react"
 import "@deepseek-ai/dsh-client-ui-theme/src/styles/base.css"
@@ -64,7 +64,8 @@ function WorkbenchContent({ frame, dock, geometry }: {
   frame: ProductFrame; geometry: Geometry
 }) {
   const { t } = useTranslation()
-  const { pathname, key: navigationKey } = useLocation()
+  const { pathname, key: navigationKey, state } = useLocation()
+  const navigationType = useNavigationType()
   const navigate = useNavigate()
   const kind = getRouteKind(pathname)
   const { drawer, columns, navigationExpanded } = geometry
@@ -75,6 +76,7 @@ function WorkbenchContent({ frame, dock, geometry }: {
   const newSessionAction = useRef<(() => void) | null>(null)
   const resourceSection = useRef<HTMLElement>(null)
   const resourceOpener = useRef<HTMLButtonElement>(null)
+  const pageNavigationOpener = useRef<HTMLButtonElement>(null)
   const pendingFocus = useRef<"resource" | "opener" | null>(null)
   const hasResource = !!dock.layout?.expanded || !!dock.layout?.floats.length
   const global = kind === "global"
@@ -86,17 +88,32 @@ function WorkbenchContent({ frame, dock, geometry }: {
   const compact = columns.right === 0
   const resourceFocused = hasResource && (compact || dock.layout?.mode === "fullscreen")
   // Preserve the interacted surface and its portals when side-by-side space disappears.
-  const [compactChat, setCompactChat] = useState<string | null>(null)
+  const initialCompactChat = state?.showCompactChat === true ? navigationKey : null
+  const [compactChat, setCompactChat] = useState<string | null>(initialCompactChat)
   const [compactNavigationKey, setCompactNavigationKey] = useState(navigationKey)
   if (compactNavigationKey !== navigationKey) {
     setCompactNavigationKey(navigationKey)
-    setCompactChat(null)
+    setCompactChat(initialCompactChat)
   }
   const showResource = global || (hasResource && (!compact || compactChat !== navigationKey))
   const showChat = !global && (!showResource || !resourceFocused)
 
+  const focusPageNavigation = state?.focusPageNavigation === true
+  useEffect(() => {
+    if (!focusPageNavigation || navigationType !== "PUSH") return
+    const focusFrame = requestAnimationFrame(() => {
+      const opener = pageNavigationOpener.current
+      if (document.activeElement === document.body && !opener?.closest("[inert]")) {
+        opener?.focus({ preventScroll: true })
+      }
+    })
+    return () => cancelAnimationFrame(focusFrame)
+  }, [focusPageNavigation, navigationKey, navigationType])
+
   const revealChat = useCallback((id: string | null = currentConversationId) => {
-    if (global && window.location.pathname === pathname) void navigate(conversationPath(id))
+    if (global && window.location.pathname === pathname) {
+      void navigate(conversationPath(id), drawer ? { state: { showCompactChat: true } } : undefined)
+    }
     if (dock.layout?.mode === "fullscreen") dock.tabs.action("setMode", "push")
     setCompactChat(navigationKey)
     if (drawer && navigationExpanded) frame.toggleSidebar()
@@ -196,7 +213,7 @@ function WorkbenchContent({ frame, dock, geometry }: {
             {global ? <>
               {drawer && (
                 <div data-slot="workbench-page-navigation" className="flex h-[50px] shrink-0 items-center justify-between px-1">
-                  <SidebarTrigger data-sidebar-opener="" className="size-11" aria-expanded={navigationExpanded}
+                  <SidebarTrigger ref={pageNavigationOpener} data-sidebar-opener="" className="size-11" aria-expanded={navigationExpanded}
                     aria-label={t("shell.sidebar.toggle")} title={t("shell.sidebar.toggle")} />
                   {returnToConversation}
                 </div>

@@ -231,9 +231,10 @@ try {
   await editorPage.close()
   // Exercise actual mobile page contents, including translated actions and long
   // unbroken identifiers; an outer card clipping overflow is not sufficient.
-  for (const language of ["en-US", "zh-CN"]) for (const width of [320, 390, 600, 1440]) {
+  for (const language of ["en-US", "zh-CN"]) for (const width of [320, 390, 600, 767, 1440]) {
     const touch = width < 768
-    const mobile = await browser.newPage({ viewport: { width, height: 844 }, locale: language, isMobile: touch, hasTouch: touch })
+    const height = width === 767 ? 390 : 844
+    const mobile = await browser.newPage({ viewport: { width, height }, locale: language, isMobile: touch, hasTouch: touch })
     const docked = width >= 1024
     const mobileFixture = await installShellFixture(mobile, docked, { leftOpen: false })
     await mobile.addInitScript(language => {
@@ -301,11 +302,11 @@ try {
       const save = editor.getByRole("button", { name: language === "zh-CN" ? "保存任务" : "Save automation", exact: true })
       await close.and(mobile.locator(":focus")).waitFor()
       const bounds = await editor.boundingBox()
-      assert.ok(Math.abs(bounds.x) <= 1 && Math.abs(bounds.y) <= 1 && Math.abs(bounds.width - width) <= 1 && Math.abs(bounds.height - 844) <= 1, "the mobile editor fills the viewport")
+      assert.ok(Math.abs(bounds.x) <= 1 && Math.abs(bounds.y) <= 1 && Math.abs(bounds.width - width) <= 1 && Math.abs(bounds.height - height) <= 1, "the mobile editor fills the viewport")
       await body.evaluate(el => { el.scrollTop = el.scrollHeight })
       assert.ok(await body.evaluate(el => el.scrollTop > 0), "the form scrolls within the editor")
       const saveBounds = await save.boundingBox()
-      assert.ok(saveBounds.y + saveBounds.height <= 845 && saveBounds.height >= 44, "the save action stays in reach")
+      assert.ok(saveBounds.y + saveBounds.height <= height + 1 && saveBounds.height >= 44, "the save action stays in reach")
       await close.tap()
       await editor.waitFor({ state: "hidden" })
       await create.and(mobile.locator(":focus")).waitFor()

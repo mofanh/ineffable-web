@@ -287,14 +287,6 @@ export function BuiltinPluginsPage() {
   const back = useRef<HTMLButtonElement>(null)
   const list = useRef<HTMLUListElement>(null)
   const previousPlugin = useRef<BuiltinId | null>(null)
-  useLayoutEffect(() => {
-    if (selected) {
-      back.current?.focus()
-    } else if (previousPlugin.current) {
-      list.current?.querySelector<HTMLAnchorElement>(`[data-builtin-plugin="${previousPlugin.current}"]`)?.focus()
-    }
-    previousPlugin.current = selected?.id ?? null
-  }, [selected])
   const resource = useApiResource({
     enabled: Boolean(accessToken),
     cacheKey: ["builtin-config", currentSessionId],
@@ -303,6 +295,17 @@ export function BuiltinPluginsPage() {
       [accessToken],
     ),
   })
+  useLayoutEffect(() => {
+    if (selected) {
+      if (previousPlugin.current !== selected.id) back.current?.focus()
+      previousPlugin.current = selected.id
+      return
+    }
+    if (!previousPlugin.current || !list.current) return
+    const row = list.current.querySelector<HTMLAnchorElement>(`[data-builtin-plugin="${previousPlugin.current}"]`)
+    previousPlugin.current = null
+    if (document.activeElement === document.body) row?.focus()
+  }, [selected, resource.state])
 
   return (
     <AppPage

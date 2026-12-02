@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { chromium } from "playwright-core"
 import { createServer, preview } from "vite"
-import { installShellFixture } from "./shell-performance-fixture.mjs"
+import { installShellFixture, openWorkspaceRoot } from "./shell-performance-fixture.mjs"
 
 // Real geometry/interaction contract, not a copy of the column solver.
 const production = process.argv.includes("--production")
@@ -132,6 +132,20 @@ try {
   await drawer.waitFor({ state: "hidden" })
   await page.waitForFunction(button => document.activeElement === button, await opener.elementHandle())
   check(await page.evaluate(() => window.history.length) === history, "changing the layout leaves browser history intact")
+  await page.route(request => request.pathname === "/gateway/v1/automations", route => route.fulfill({ json: { automations: [], runs: [] } }))
+  await openWorkspaceRoot(page)
+  const file = panel.getByRole("button", { name: "File 0.md", exact: true })
+  await file.waitFor()
+  await panel.locator("[data-sidebar-opener]").click()
+  await drawer.getByRole("button", { name: "Automation", exact: true }).click()
+  await page.waitForURL(url + "/automation")
+  const mobileNavigation = page.locator('[data-slot="workbench-page-navigation"]')
+  await mobileNavigation.getByRole("button", { name: "Conversations", exact: true }).click()
+  await page.waitForURL(url + "/chat/new")
+  await composer.waitFor()
+  check(await composerHandle.evaluate(el => el.isConnected && el.value === "STRUCTURE_DRAFT"), "returning from a mobile global page reveals the original conversation draft")
+  await header.getByRole("button", { name: "Resources", exact: true }).click()
+  await file.waitFor()
   await page.setViewportSize({ width: 1440, height: 900 })
   await panel.waitFor()
   check(await header.getByRole("button", { name: "Resources", exact: true }).count() === 0, "the opener is hidden when the right column returns beside chat")

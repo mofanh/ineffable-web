@@ -72,8 +72,11 @@ export function DshSidebar({ onNavigationSeat, collapsed, drawer, width, startSe
   useEffect(() => () => clearTimeout(shortcutTimer.current), [currentSessionId])
   const selectPanel = id => {
     if (!paths[id]) return
-    if (drawer && !collapsed) toggleSidebar()
-    if (pathname !== paths[id] || search || hash) navigate(paths[id])
+    const closingDrawer = drawer && !collapsed
+    if (closingDrawer) toggleSidebar()
+    if (pathname !== paths[id] || search || hash) {
+      navigate(paths[id], closingDrawer ? { state: { focusPageNavigation: true } } : undefined)
+    }
   }
   function renderSlot(name, props, options) {
     switch (name) {

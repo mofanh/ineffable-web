@@ -144,6 +144,7 @@ try {
     await drawer.getByRole("button", { name: pluginsTitle, exact: true }).tap()
     await compact.waitForURL(base + "/plugins")
     await drawer.waitFor({ state: "hidden" })
+    await opener.and(compact.locator(":focus")).waitFor()
     const row = compact.getByRole("link", { name: language === "zh-CN" ? /^子智能体/ : /^Subagents/ })
     await row.tap()
     const header = compact.locator('[data-slot="app-page-header"]')
@@ -167,6 +168,17 @@ try {
     assert.deepEqual(spec.unexpected, [])
     await compact.close()
   }
+  const slow = await browser.newPage({ viewport: { width: 390, height: 760 }, isMobile: true, hasTouch: true })
+  await setup(slow)
+  let releaseSettings
+  const settingsRead = new Promise(resolve => { releaseSettings = resolve })
+  await slow.route(`**${settingsPath}`, async route => { await settingsRead; await route.fallback() })
+  await slow.goto(base + "/plugins?plugin=subagents")
+  await slow.getByRole("button", { name: "Back to plugins", exact: true }).tap()
+  await slow.waitForURL(base + "/plugins")
+  releaseSettings()
+  await slow.getByRole("link", { name: /^Subagents/ }).and(slow.locator(":focus")).waitFor()
+  await slow.close()
   console.log("Built-in plugin browser checks passed")
 } finally {
   await browser?.close()
