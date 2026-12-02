@@ -104,7 +104,7 @@ assert.match(source("src/pages/settings-page.tsx"), /return null/)
 assert.match(agentNodePage, /getAgentEvolutionProjection/)
 assert.match(agentNodePage, /searchParams\.get\("workspace"\) \|\| undefined/)
 assert.doesNotMatch(agentNodePage, /readCachedComposerRuntimeSelection|useWorkspaceSession/)
-assert.match(sidebar, /submissionRuntimeOverrides = \{ workspace: \{ mode: "disabled" as const \} \}/)
+assert.match(sidebar, /submissionRuntimeOverrides = \{\s*workspace: \{ mode: "disabled" as const \},\s*reasoning_effort: submissionRuntimeSelection\.reasoningEffort,\s*\}/)
 assert.doesNotMatch(sidebar, /workspaceControls|setWorkspaceDraft/)
 assert.match(agentNodePage, /<AgentNodeManagementView/)
 assert.match(agentNodePage, /matchesAgentNodeProjectionTarget/)
@@ -142,10 +142,10 @@ assert.doesNotMatch(
 )
 assert.match(
   composerSingleSelect,
-  /function choose\(option: ComposerSingleSelectOption\) \{\s*if \(disabled \|\| option\.disabled\) return\s*onValueChange\(option\.value\)/,
+  /function choose\(option: ComposerSingleSelectOption\) \{\s*if \(disabled \|\| option\.disabled\) return\s*const changeValue = secondary\?\.onValueChange \?\? onValueChange\s*changeValue\(option\.value\)/,
   "the Composer picker must reject disabled choices at its single selection boundary"
 )
-assert.equal([...composerSingleSelect.matchAll(/\bonValueChange\(/g)].length, 1)
+assert.equal([...composerSingleSelect.matchAll(/\bchangeValue\(/g)].length, 1)
 assert.match(composerSingleSelect, /onClick=\{\(\) => choose\(option\)\}/)
 assert.match(composerSingleSelect, /event\.key === "Enter"[\s\S]{0,220}choose\(activeOption\)/)
 assert.equal([...composerSingleSelect.matchAll(/\bchoose\(/g)].length, 3,

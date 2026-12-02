@@ -1,10 +1,13 @@
-export type ComposerRuntimeSelection = {
+export type ComposerModelSelection = {
   modelProfileId: string
+  reasoningEffort?: string
+}
+
+export type ComposerRuntimeSelection = ComposerModelSelection & {
   sandboxEnvironmentId: string
 }
 
-export type CanonicalComposerRuntimeSelection = {
-  modelProfileId: string
+export type CanonicalComposerRuntimeSelection = ComposerModelSelection & {
   sandboxEnvironmentId: string | null
 }
 
@@ -39,6 +42,25 @@ function draftStorageKey(conversationId: string) {
   return `ineffable.chat.runtime-selection-draft.${conversationId}`
 }
 
+function readModelSelection(storage: SelectionStorage, conversationId: string | null | undefined): ComposerModelSelection {
+  const raw = storage.getItem(modelStorageKey(conversationId)) ?? ""
+  if (raw.startsWith("{")) {
+    try {
+      const parsed = JSON.parse(raw) as Partial<ComposerModelSelection>
+      if (typeof parsed.modelProfileId === "string" && typeof parsed.reasoningEffort === "string") {
+        return { modelProfileId: parsed.modelProfileId, reasoningEffort: parsed.reasoningEffort }
+      }
+    } catch { /* Prior versions store the profile ID as plain text. */ }
+  }
+  return { modelProfileId: raw }
+}
+
+function writeModelSelection(storage: SelectionStorage, conversationId: string | null, selection: ComposerModelSelection) {
+  storage.setItem(modelStorageKey(conversationId), selection.reasoningEffort === undefined
+    ? selection.modelProfileId
+    : JSON.stringify({ modelProfileId: selection.modelProfileId, reasoningEffort: selection.reasoningEffort }))
+}
+
 export function readComposerRuntimeSelectionDraft(
   storage: SelectionStorage,
   conversationId: string
@@ -57,6 +79,7 @@ export function readComposerRuntimeSelectionDraft(
     }
     return {
       modelProfileId: value.modelProfileId,
+      ...(typeof value.reasoningEffort === "string" ? { reasoningEffort: value.reasoningEffort } : {}),
       sandboxEnvironmentId: value.sandboxEnvironmentId,
     }
   } catch {
@@ -73,7 +96,7 @@ export function readCachedComposerRuntimeSelection(
     if (draft) return draft
   }
   return {
-    modelProfileId: storage.getItem(modelStorageKey(conversationId)) ?? "",
+    ...readModelSelection(storage, conversationId),
     sandboxEnvironmentId:
       storage.getItem(sandboxStorageKey(conversationId)) ?? "",
   }
@@ -96,7 +119,7 @@ export function writeRecentComposerRuntimeSelection(
   storage: SelectionStorage,
   selection: ComposerRuntimeSelection
 ) {
-  storage.setItem(modelStorageKey(null), selection.modelProfileId)
+  writeModelSelection(storage, null, selection)
   storage.setItem(sandboxStorageKey(null), selection.sandboxEnvironmentId)
 }
 
@@ -105,7 +128,11 @@ export function writeCanonicalComposerRuntimeSelection(
   conversationId: string,
   selection: CanonicalComposerRuntimeSelection
 ) {
-  storage.setItem(modelStorageKey(conversationId), selection.modelProfileId)
+  // An assistant-only history page identifies the model without the input preferences.
+  const sameProjectedModel = selection.sandboxEnvironmentId == null &&
+    selection.reasoningEffort === undefined &&
+    readModelSelection(storage, conversationId).modelProfileId === selection.modelProfileId
+  if (!sameProjectedModel) writeModelSelection(storage, conversationId, selection)
   if (selection.sandboxEnvironmentId != null) {
     storage.setItem(
       sandboxStorageKey(conversationId),
@@ -126,6 +153,7 @@ export function commitAcceptedComposerRuntimeSelection(
   if (
     !draft ||
     (draft.modelProfileId === selection.modelProfileId &&
+      draft.reasoningEffort === selection.reasoningEffort &&
       draft.sandboxEnvironmentId === selection.sandboxEnvironmentId)
   ) {
     storage.removeItem(draftStorageKey(conversationId))
@@ -143,6 +171,7 @@ export function reconcileCanonicalComposerRuntimeSelection(
   if (
     selection.sandboxEnvironmentId != null &&
     draft.modelProfileId === selection.modelProfileId &&
+    draft.reasoningEffort === selection.reasoningEffort &&
     draft.sandboxEnvironmentId === selection.sandboxEnvironmentId
   ) {
     storage.removeItem(draftStorageKey(conversationId))

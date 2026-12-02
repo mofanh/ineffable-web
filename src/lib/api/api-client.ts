@@ -407,6 +407,11 @@ export type ConversationMessagesResponse = {
   }
 }
 
+export type ModelReasoningOptions = {
+  efforts: string[]
+  default_effort?: string | null
+}
+
 export type ModelProfile = {
   service?: { id: string; name: string; scope: "personal" | "platform" } | null
   usable?: boolean
@@ -416,6 +421,7 @@ export type ModelProfile = {
   max_output_tokens?: number | null
   supports_tool_calls: boolean
   supports_reasoning: boolean
+  reasoning?: ModelReasoningOptions | null
   supports_json_schema: boolean
   supports_vision: boolean
   usage_multiplier: number
@@ -1429,6 +1435,11 @@ export async function listModelProfiles(accessToken: string) {
   if (!isResponseRecord(response) || !Array.isArray(response.profiles) ||
     response.profiles.some(profile => !isResponseRecord(profile) ||
       !isResponseIdentity(profile.id) || !isOptionalResponseText(profile.display_name) ||
+      (profile.reasoning != null && (!isResponseRecord(profile.reasoning) ||
+        !Array.isArray(profile.reasoning.efforts) ||
+        profile.reasoning.efforts.some(effort => !isResponseIdentity(effort)) ||
+        (profile.reasoning.default_effort != null &&
+          !profile.reasoning.efforts.includes(profile.reasoning.default_effort)))) ||
       (profile.service != null && (!isResponseRecord(profile.service) ||
         !isResponseIdentity(profile.service.id) || typeof profile.service.name !== "string" ||
         (profile.service.scope !== "personal" && profile.service.scope !== "platform"))))) {
@@ -2341,7 +2352,10 @@ export async function streamConversationSend(
       environment_id?: string
     }
     agent_iteration_requested?: boolean
-    runtime_overrides?: { workspace: { mode: "selected"; value: string } | { mode: "disabled" } }
+    runtime_overrides?: {
+      workspace: { mode: "selected"; value: string } | { mode: "disabled" }
+      reasoning_effort?: string
+    }
     capability_exposure?: CapabilityExposureSelection
   },
   options: {

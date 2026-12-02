@@ -9,7 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import type { AdminPlan } from "@/lib/api/api-client";
 import { cn } from "@/lib/utils";
-import type { Protocol } from "./api/model-services";
+import type { ModelCandidate, Protocol } from "./api/model-services";
 import type { ProviderModelSelection } from "./model-provider-draft";
 
 // Mirrors the Gateway selection limit while allowing existing larger selections to be edited.
@@ -41,6 +41,7 @@ export function ProviderModelPicker({
   const [manualOpen, setManualOpen] = useState(startWithManualEntry);
   const [manualId, setManualId] = useState("");
   const [manualError, setManualError] = useState("");
+  const [reasoningDraft, setReasoningDraft] = useState<{ model: ModelCandidate; ids: string; defaultEffort: string | null } | null>(null);
   const manualInput = useRef<HTMLInputElement>(null);
   const { models, planId, candidates } = selection;
   const query = search.trim().toLowerCase();
@@ -50,6 +51,16 @@ export function ProviderModelPicker({
   const limit = Math.max(MAX_ENABLED_MODELS, activeCount);
   const bulkExceedsLimit = models.size + unselected > limit;
   const locked = loading || !writable;
+  const effortIds = reasoningDraft?.ids.split(/[,，\n]/u).map(id => id.trim()).filter(Boolean) ?? [];
+  const invalidEfforts = effortIds.length > 16 || new Set(effortIds).size !== effortIds.length ||
+    effortIds.some(id => !/^[a-z][a-z0-9_-]{0,31}$/u.test(id));
+  const defaultEffort = reasoningDraft?.defaultEffort && effortIds.includes(reasoningDraft.defaultEffort)
+    ? reasoningDraft.defaultEffort : null;
+
+  function updateModelSelection(next: Set<string>) {
+    if (reasoningDraft && !next.has(reasoningDraft.model.id)) setReasoningDraft(null);
+    onChange({ ...selection, models: next });
+  }
 
   function toggleMatches() {
     const next = new Set(models);
@@ -57,7 +68,18 @@ export function ProviderModelPicker({
       if (allSelected) next.delete(id);
       else next.add(id);
     }
-    onChange({ ...selection, models: next });
+    updateModelSelection(next);
+  }
+
+  function applyReasoning() {
+    if (!reasoningDraft || invalidEfforts || locked) return;
+    onChange({
+      ...selection,
+      candidates: candidates.map(candidate => candidate.id === reasoningDraft.model.id
+        ? { ...candidate, reasoning: { efforts: effortIds, default_effort: defaultEffort } }
+        : candidate),
+    });
+    setReasoningDraft(null);
   }
 
   function selectionWithManualModel() {
@@ -100,7 +122,7 @@ export function ProviderModelPicker({
           </span>
           <div className="flex shrink-0 items-center gap-2">
             <Button type="button" variant="outline" disabled={loading} onClick={onClose}>{t("common.cancel")}</Button>
-            <Button type="button" disabled={locked} onClick={() => {
+            <Button type="button" disabled={locked || Boolean(reasoningDraft)} onClick={() => {
               const next = selectionWithManualModel();
               if (next) onApply(next);
             }}>
@@ -128,24 +150,35 @@ export function ProviderModelPicker({
         {bulkExceedsLimit && <p className="text-xs text-muted-foreground">{t("modelServices.selectionLimit", { count: limit })}</p>}
         {matches.length > 0 ? (
           <ul role="list" className="max-h-[min(270px,36dvh)] min-w-0 divide-y overflow-y-auto overscroll-contain rounded-lg border">
-            {matches.map(({ id, name }) => {
+            {matches.map(candidate => {
+              const { id, name, reasoning } = candidate;
               const checked = models.has(id);
               return (
-                <li key={id}>
-                  <label className="flex min-h-9 items-center gap-2.5 px-3 py-1.5 has-enabled:cursor-pointer has-enabled:hover:bg-muted/50">
+                <li key={id} className="flex items-center gap-1 pr-1.5 hover:bg-muted/50">
+                  <label className="flex min-h-9 min-w-0 flex-1 items-center gap-2.5 px-3 py-1.5 has-enabled:cursor-pointer">
                     <input type="checkbox" className="size-4 shrink-0 accent-primary" checked={checked}
                       disabled={locked || (!checked && models.size >= limit)}
                       onChange={() => {
                         const next = new Set(models);
                         if (checked) next.delete(id);
                         else next.add(id);
-                        onChange({ ...selection, models: next });
+                        updateModelSelection(next);
                       }} />
                     <span className="min-w-0 text-sm wrap-anywhere">
                       {name || id}
                       {name && name !== id && <small className="block text-xs text-muted-foreground">{id}</small>}
                     </span>
                   </label>
+                  {checked && <Button type="button" variant="ghost" size="xs" disabled={locked || Boolean(reasoningDraft)}
+                    aria-label={t("modelServices.reasoningForModel", { model: name || id })}
+                    className={cn("shrink-0 font-normal", reasoning?.efforts.length ? "text-foreground" : "text-muted-foreground")}
+                    onClick={() => setReasoningDraft({
+                      model: candidate,
+                      ids: reasoning?.efforts.join(", ") ?? "",
+                      defaultEffort: reasoning?.default_effort ?? null,
+                    })}>
+                    {t("modelServices.reasoningOptions")}
+                  </Button>}
                 </li>
               );
             })}
@@ -154,6 +187,36 @@ export function ProviderModelPicker({
           <p role="status" className="py-2 text-sm text-muted-foreground">
             {t(candidates.length ? "modelServices.noMatches" : "modelServices.empty")}
           </p>
+        )}
+        {reasoningDraft && (
+          <section className="grid gap-2.5 rounded-lg border bg-muted/30 p-3">
+            <h3 className="text-sm font-medium wrap-anywhere">
+              {t("modelServices.reasoningForModel", { model: reasoningDraft.model.name || reasoningDraft.model.id })}
+            </h3>
+            <FormField label={t("modelServices.reasoningIds")}
+              description={t("modelServices.reasoningIdsHint")}
+              error={invalidEfforts ? t("modelServices.reasoningInvalid") : undefined}>
+              <FormControl>
+                <Input autoFocus value={reasoningDraft.ids} disabled={locked} maxLength={560} spellCheck={false}
+                  placeholder="low, medium, high"
+                  onChange={event => setReasoningDraft({ ...reasoningDraft, ids: event.target.value })} />
+              </FormControl>
+            </FormField>
+            {!invalidEfforts && effortIds.length > 0 && <FormField label={t("modelServices.reasoningDefault")}>
+              <Select value={defaultEffort ?? "__provider__"} disabled={locked}
+                onValueChange={next => setReasoningDraft({ ...reasoningDraft, defaultEffort: next === "__provider__" ? null : next })}>
+                <FormControl><SelectTrigger className="w-full"><SelectValue /></SelectTrigger></FormControl>
+                <SelectContent position="popper" align="start">
+                  <SelectItem value="__provider__">{t("modelServices.reasoningProviderDefault")}</SelectItem>
+                  {effortIds.map(id => <SelectItem key={id} value={id}>{id}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            </FormField>}
+            <div className="flex justify-end gap-2">
+              <Button type="button" size="sm" variant="ghost" onClick={() => setReasoningDraft(null)}>{t("common.cancel")}</Button>
+              <Button type="button" size="sm" variant="outline" disabled={locked || invalidEfforts} onClick={applyReasoning}>{t("common.save")}</Button>
+            </div>
+          </section>
         )}
         {manualOpen ? (
           <form onSubmit={event => {

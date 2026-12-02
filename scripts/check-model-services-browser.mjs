@@ -76,6 +76,7 @@ try {
     { id: "fixture-chat", name: "Fixture Chat" },
     { id: "fixture-alt", name: "Fixture Other" },
   ]
+  const platformModel = { ...candidates[0], reasoning: { efforts: ["low", "high"], default_effort: "high" } }
   const profiles = () => Object.entries(scopes).flatMap(([scope, service]) =>
     service?.models.map(model => ({
       ...emptyModel,
@@ -84,6 +85,7 @@ try {
       upstream_model_name: model,
       upstream_base_url: service.base_url,
       endpoint_kind: service.protocol,
+      reasoning: service.candidates.find(candidate => candidate.id === model)?.reasoning,
       usable: scope === "personal" || platformAccess.some(row => row.model_profile_id === `platform-${model}` && row.usable),
       service: { id: service.id, name: service.name, scope },
       enabled: true,
@@ -137,7 +139,7 @@ try {
           assert.equal(payload.api_key, "fixture-key")
           assert.equal(payload.name, "relay.example")
           assert.equal(payload.protocol, scope === "personal" ? "openai_compatible" : "anthropic_messages")
-          assert.deepEqual(payload.selection.models, [candidates[0]])
+          assert.deepEqual(payload.selection.models, [personal ? candidates[0] : platformModel])
         }
         assert.equal(payload.selection.plan_id, personal ? undefined : "free")
         assert.equal(service, null, "preview and selection must leave the saved provider untouched")
@@ -405,6 +407,24 @@ try {
     }
     await chatModel.check()
     if (scope === "platform") {
+      const reasoning = modelDialog.getByRole("button", { name: "Reasoning effort for Fixture Chat", exact: true })
+      const levelIds = modelDialog.getByLabel("Upstream level IDs", { exact: true })
+      const saveLevels = modelDialog.getByRole("button", { name: "Save", exact: true })
+      await reasoning.click()
+      await levelIds.fill("low, low")
+      assert.equal(await saveLevels.isDisabled(), true)
+      await levelIds.fill("low, high")
+      await modelDialog.getByRole("combobox", { name: "Default level", exact: true }).click()
+      await page.getByRole("option", { name: "high", exact: true }).click()
+      await saveLevels.click()
+      const refreshed = page.waitForResponse(response => response.url().endsWith("/admin/model-services/preview"))
+      await modelDialog.getByRole("button", { name: "Refresh model list", exact: true }).click()
+      await refreshed
+      await reasoning.click()
+      assert.equal(await levelIds.inputValue(), "low, high")
+      assert.equal((await modelDialog.getByRole("combobox", { name: "Default level", exact: true }).innerText()).trim(), "high")
+      await saveLevels.click()
+      assert.equal(scopes.platform, null, "editing model levels only changes the provider draft")
       await modelDialog.getByRole("combobox", { name: "Grant plan access to selected models" }).click()
       await page.getByRole("option", { name: "Free", exact: true }).click()
     }
@@ -696,7 +716,7 @@ try {
   await page.getByRole("button", { name: "Choose a model: fixture-unlisted · Personal · Google Gemini", exact: true }).waitFor()
   assert.deepEqual(actions, [
     ["personal", "preview"], ["personal", "preview"], ["personal", "preview"], ["personal", "preview"], ["personal", "create"],
-    ["platform", "preview"], ["platform", "create"],
+    ["platform", "preview"], ["platform", "preview"], ["platform", "create"],
     ["personal", "preview"], ["personal", "update"], ["personal", "update"],
     ["personal", "preview"], ["personal", "update"], ["personal", "update"], ["personal", "remove"],
     ["personal", "preview"], ["personal", "create"],

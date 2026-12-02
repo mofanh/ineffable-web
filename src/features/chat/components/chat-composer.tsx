@@ -18,6 +18,7 @@ import { Button } from "@/components/ui/button"
 import { StatusBadge } from "@/components/app"
 import {
   ComposerSingleSelect,
+  type ComposerSingleSelectHandle,
   type ComposerSingleSelectOption,
 } from "@/features/chat/components/composer-single-select"
 import { ModelProfileSelect, type SelectableModelProfile } from "./model-profile-select"
@@ -99,6 +100,7 @@ type ChatComposerProps = {
   isSandboxCatalogLoaded: boolean
   sandboxCatalogError: string | null
   selectedModelProfileId: string
+  selectedReasoningEffort?: string
   sandboxOptions: { environmentId: string; label: string; status: string; resultDelivery?: SandboxResultDeliveryHealth | null }[]
   isRefreshingSandboxOptions: boolean
   selectedSandboxEnvironmentId: string
@@ -116,7 +118,7 @@ type ChatComposerProps = {
   agentIterationUnavailableReason?: string | null
   onComposerChange: (value: string) => void
   onComposerKeyDown: (event: React.KeyboardEvent<HTMLTextAreaElement>) => void
-  onModelProfileChange: (value: string) => void
+  onModelProfileChange: (value: string, reasoningEffort?: string) => void
   onSandboxEnvironmentChange: (value: string) => void
   onSandboxOptionsRefresh: () => void
   onCapabilityExposureChange: (selection: CapabilityExposureSelection) => void
@@ -153,6 +155,7 @@ export function ChatComposer({
   isSandboxCatalogLoaded,
   sandboxCatalogError,
   selectedModelProfileId,
+  selectedReasoningEffort,
   sandboxOptions,
   isRefreshingSandboxOptions,
   selectedSandboxEnvironmentId,
@@ -191,6 +194,7 @@ export function ChatComposer({
   const [cursor, setCursor] = React.useState(0)
   const textareaRef = React.useRef<HTMLTextAreaElement>(null)
   const menuRef = React.useRef<FileMenuHandle>(null)
+  const modelPickerRef = React.useRef<ComposerSingleSelectHandle>(null)
   const composing = React.useRef(false)
   const draft = React.useMemo(() => splitFileReferences(composer), [composer])
   const visibleFileReferences = draft.references.filter(ref => !attachedImages.some(image => referenceMatchesImage(ref, image)))
@@ -204,6 +208,7 @@ export function ChatComposer({
   const slash = draft.text.match(/^\/([a-z-]*)$/iu)?.[1]?.toLowerCase()
   const canRunCommands = editable && !imageCount && !draft.references.length
   const commands: { id: string; run?: () => boolean | void }[] = slash == null ? [] : [
+    { id: "model", run: () => modelPickerRef.current?.openOptions() },
     { id: "files", run: canInsertReference ? () => openReferenceMenu("", 0, 0) : undefined },
     { id: "trace", run: onOpenTrajectory },
     { id: "compact", run: onCompact },
@@ -579,6 +584,7 @@ export function ChatComposer({
               />
               <div className="ms-auto min-w-14 max-w-64 flex-initial">
                 <ModelProfileSelect
+                  ref={modelPickerRef}
                   value={selectedModelProfileId}
                   profiles={modelProfiles}
                   loaded={isModelCatalogLoaded}
@@ -586,6 +592,8 @@ export function ChatComposer({
                   error={modelCatalogError}
                   onRefresh={onModelCatalogRefresh}
                   onValueChange={onModelProfileChange}
+                  reasoningEffort={selectedReasoningEffort}
+                  onReasoningEffortChange={effort => onModelProfileChange(selectedModelProfileId, effort)}
                   className="px-1 @[480px]/chat-composer:px-2"
                 />
               </div>

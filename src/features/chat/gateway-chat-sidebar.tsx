@@ -138,6 +138,7 @@ import {
   resolveConfirmedComposerModelProfileId,
   writeComposerRuntimeSelectionDraft,
   writeRecentComposerRuntimeSelection,
+  type ComposerModelSelection,
 } from "@/features/chat/model/composer-runtime-selection"
 import {
   projectConversationOutputEvent,
@@ -213,9 +214,11 @@ import { modelFailurePresentationFromEvent } from "@/features/chat/model/model-f
 const ConversationTrajectory = React.lazy(() => import("./components/conversation-trajectory").then(module => ({ default: module.ConversationTrajectory })))
 
 function formatSendErrorMessage(message: string) {
-  return message.trim() === "no_available_model"
-    ? i18n.t("chat.gateway.noModel")
-    : message
+  switch (message.trim()) {
+    case "no_available_model": return i18n.t("chat.gateway.noModel")
+    case "unsupported_model_reasoning_effort": return i18n.t("chat.composer.reasoningEffortUnavailable")
+    default: return message
+  }
 }
 
 function formatRunFailureMessage(event: GatewayChatStreamEvent) {
@@ -475,7 +478,8 @@ export function GatewayChatSidebar({
   const [displayedConversationId, setDisplayedConversationId] = React.useState<
     string | null
   >(null)
-  const [selectedModelProfileId, setSelectedModelProfileId] = React.useState("")
+  const [modelSelection, setModelSelection] = React.useState<ComposerModelSelection>({ modelProfileId: "" })
+  const { modelProfileId: selectedModelProfileId, reasoningEffort: selectedReasoningEffort } = modelSelection
   const [configuredSandboxEnvironmentId, setConfiguredSandboxEnvironmentId] = React.useState("")
   const selectedSandboxEnvironmentId = draftDirectory
     ? activeDraft?.sandboxOverride ?? draftDirectory.environment_id
@@ -1337,7 +1341,7 @@ export function GatewayChatSidebar({
       window.localStorage,
       currentConversationId
     )
-    setSelectedModelProfileId(cachedSelection.modelProfileId)
+    setModelSelection(cachedSelection)
     setConfiguredSandboxEnvironmentId(cachedSelection.sandboxEnvironmentId)
   }, [currentConversationId, currentSessionId])
 
@@ -1377,7 +1381,7 @@ export function GatewayChatSidebar({
   }, [sandboxCatalog.data])
 
   React.useEffect(() => {
-    if (!accessToken) setSelectedModelProfileId("")
+    if (!accessToken) setModelSelection({ modelProfileId: "" })
   }, [accessToken])
 
   // 加载 DB 中的 pending 队列并同步到本地状态
@@ -1488,7 +1492,12 @@ export function GatewayChatSidebar({
     const conversationId = currentConversationId
     void getConversationPreferences(accessToken).then(({ defaults_json: defaults }) => {
       if (cancelled || currentConversationIdRef.current !== conversationId || runtimePreferenceRevisionRef.current !== revision) return
-      if (defaults.model_profile_id) setSelectedModelProfileId(defaults.model_profile_id)
+      const defaultModel = defaults.model_profile_id
+      if (defaultModel) {
+        setModelSelection(current => current.modelProfileId === defaultModel
+          ? current
+          : { modelProfileId: defaultModel })
+      }
       if (Object.hasOwn(defaults, "sandbox")) {
         setConfiguredSandboxEnvironmentId(defaults.sandbox?.environment_id ?? "")
       }
@@ -2089,12 +2098,8 @@ export function GatewayChatSidebar({
         }
         if (latestRuntimeSelection) {
           const storage = typeof window !== "undefined" ? window.localStorage : null
-          const reconciliation = {
-            selection: latestRuntimeSelection,
-            shouldApply: !storage || reconcileCanonicalComposerRuntimeSelection(storage, conversationId, latestRuntimeSelection),
-          }
-          if (reconciliation.shouldApply) {
-            setSelectedModelProfileId(reconciliation.selection.modelProfileId)
+          if (!storage || reconcileCanonicalComposerRuntimeSelection(storage, conversationId, latestRuntimeSelection)) {
+            setModelSelection(storage ? readCachedComposerRuntimeSelection(storage, conversationId) : latestRuntimeSelection)
             if (latestRuntimeSelection.sandboxEnvironmentId != null) {
               setConfiguredSandboxEnvironmentId(
                 latestRuntimeSelection.sandboxEnvironmentId
@@ -3761,6 +3766,10 @@ export function GatewayChatSidebar({
       notify.error({ title: i18n.t("chat.gateway.sendFailedTitle"), description: i18n.t("interaction.unavailableModel") })
       return false
     }
+    if (selectedReasoningEffort && !modelProfiles.find(model => model.id === selectedModelProfileId)?.reasoning?.efforts.includes(selectedReasoningEffort)) {
+      notify.error({ title: i18n.t("chat.gateway.sendFailedTitle"), description: i18n.t("chat.composer.reasoningEffortUnavailable") })
+      return false
+    }
     if (selectedSandboxEnvironmentId && !isSandboxCatalogLoaded) {
       notify.error({ title: i18n.t("chat.gateway.sendFailedTitle"), description: i18n.t(sandboxCatalog.error ? "chat.composer.sandboxCatalogFailed" : "chat.composer.catalogLoading") })
       return false
@@ -3776,6 +3785,7 @@ export function GatewayChatSidebar({
     )
     const submissionRuntimeSelection = {
       modelProfileId: submissionModelProfileId,
+      reasoningEffort: selectedReasoningEffort,
       sandboxEnvironmentId: selectedSandboxEnvironmentId,
     }
     const sandboxPayload = selectedSandboxEnvironmentId
@@ -3796,7 +3806,10 @@ export function GatewayChatSidebar({
         : undefined
     const submissionAgentEvolutionWorkspaceId =
       undefined
-    const submissionRuntimeOverrides = { workspace: { mode: "disabled" as const } }
+    const submissionRuntimeOverrides = {
+      workspace: { mode: "disabled" as const },
+      reasoning_effort: submissionRuntimeSelection.reasoningEffort,
+    }
 
     if (mode === "guided") {
       const targetConversationId = submissionConversationId
@@ -4191,7 +4204,7 @@ export function GatewayChatSidebar({
     if (activeDraft && draftDirectory) setDraftWorkingDirectory({ ...activeDraft, sandboxOverride: value })
     if (typeof window !== "undefined") {
       const selection = {
-        modelProfileId: selectedModelProfileId,
+        ...modelSelection,
         sandboxEnvironmentId: value,
       }
       if (currentConversationId) {
@@ -4206,12 +4219,14 @@ export function GatewayChatSidebar({
     }
   }
 
-  function handleModelProfileChange(value: string) {
+  function handleModelProfileChange(value: string, reasoningEffort?: string) {
+    if (value === selectedModelProfileId && reasoningEffort === selectedReasoningEffort) return
+    const next = { modelProfileId: value, reasoningEffort }
     runtimePreferenceRevisionRef.current += 1
-    setSelectedModelProfileId(value)
+    setModelSelection(next)
     if (typeof window !== "undefined") {
       const selection = {
-        modelProfileId: value,
+        ...next,
         sandboxEnvironmentId: configuredSandboxEnvironmentId,
       }
       if (currentConversationId) {
@@ -4707,6 +4722,7 @@ export function GatewayChatSidebar({
                 onComposerChange={setComposer}
                 onComposerKeyDown={handleComposerKeyDown}
                 onModelProfileChange={handleModelProfileChange}
+                selectedReasoningEffort={selectedReasoningEffort}
                 onSandboxEnvironmentChange={handleSandboxEnvironmentChange}
                 onSandboxOptionsRefresh={() => {
                   void refreshSandboxOptions()

@@ -1,5 +1,5 @@
 import { requestApiJson } from "@/lib/api/base-client";
-import type { ModelProfile } from "@/lib/api/api-client";
+import type { ModelProfile, ModelReasoningOptions } from "@/lib/api/api-client";
 import { i18n } from "@/lib/i18n/i18n";
 
 export const protocols = {
@@ -13,7 +13,7 @@ export const protocols = {
 } as const;
 export type Protocol = keyof typeof protocols;
 export type ServiceScope = "personal" | "platform";
-export type ModelCandidate = { id: string; name?: string };
+export type ModelCandidate = { id: string; name?: string; reasoning?: ModelReasoningOptions | null };
 export type ModelService = {
   id: string;
   revision: number;

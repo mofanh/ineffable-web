@@ -237,7 +237,10 @@ function Manager({ scope, token, sessionId, requestedModelId, onBusyChange }: {
         const selection = picker ?? providerSelection(draft);
         // Keep selected IDs even when the provider stops advertising them.
         const catalog = new Map(selection.candidates.filter(model => selection.models.has(model.id)).map(model => [model.id, model]));
-        for (const model of candidates) catalog.set(model.id, model);
+        for (const model of candidates) {
+          const existing = catalog.get(model.id);
+          catalog.set(model.id, { ...model, reasoning: existing?.reasoning ?? model.reasoning });
+        }
         setPicker({
           candidates: [...catalog.values()],
           models: selection.models,

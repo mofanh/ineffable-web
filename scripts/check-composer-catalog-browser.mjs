@@ -9,8 +9,10 @@ let browser
 try {
   await server.listen()
   browser = await chromium.launch({ executablePath, headless: true })
-  for (const scenario of ["service-ownership", "model-failure", "sandbox-refresh", "selection-during-load", "session-during-load", "model-malformed", "sandbox-malformed"]) {
-    const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
+  for (const scenario of ["reasoning-desktop", "reasoning-mobile", "service-ownership", "model-failure", "sandbox-refresh", "selection-during-load", "session-during-load", "model-malformed", "sandbox-malformed"]) {
+    const reasoning = scenario.startsWith("reasoning-")
+    const mobile = scenario === "reasoning-mobile"
+    const page = await browser.newPage({ viewport: { width: scenario === "reasoning-desktop" ? 1280 : 390, height: 844 }, hasTouch: mobile })
     const errors = [], sends = []
     page.on("pageerror", error => errors.push(error.message))
     await page.addInitScript(scenario => {
@@ -28,6 +30,10 @@ try {
     let nextSandbox = scenario === "sandbox-malformed" ? { body: { environments: [] } } : null
     const scoped = (id, scope) => ({ id, display_name: "Shared model", usable: true, service: { id: scope + "-service", name: "Connection", scope } })
     const profiles = scenario === "service-ownership" ? { profiles: [scoped("model-one", "platform"), scoped("model-two", "personal")] } : { profiles: [{ id: "model-one", display_name: "Model One", enabled: true }, { id: "model-two", display_name: "Model Two", enabled: true }] }
+    if (reasoning) {
+      profiles.profiles[0].reasoning = { efforts: ["low", "high"], default_effort: "low" }
+      for (const index of [3, 4, 5]) profiles.profiles.push({ id: `model-${index}`, display_name: `Model ${index}`, enabled: true })
+    }
     const sandbox = { providers: [{ provider_id: "provider", display_name: "Device", status: "online" }], environments: [{ environment_id: "environment", provider_id: "provider", status: "ready" }] }
     const conversation = id => ({ id, title: id, current_run: null })
     await page.route("**/gateway/v1/**", async route => {
@@ -42,7 +48,18 @@ try {
       else if (path.endsWith("conversations/list")) body = { conversations: [conversation("first"), conversation("other")] }
       else if (path.endsWith("conversations/preferences")) body = { timezone: "Asia/Shanghai", version: 0, defaults_json: {} }
       else if (path.endsWith("conversations/get")) body = conversation(new URL(route.request().url()).searchParams.get("conversation_id"))
-      else if (path.endsWith("/messages")) body = { messages: [], next_seq: 0, page: { has_older: false, before: null } }
+      else if (path.endsWith("/messages")) {
+        const forConversation = new URL(route.request().url()).searchParams.get("conversation_id")
+        const messages = reasoning && forConversation === "first" && sends.length > 0 ? [{
+          id: "reasoning-input", conversation_id: "first", message_seq: 1, role: "user",
+          content: "selected high", created_at: "2026-12-02T11:00:00Z",
+          metadata_json: {
+            model_profile_id: "model-one",
+            model_reasoning: { requested_effort: "high", effective_effort: "high" },
+          },
+        }] : []
+        body = { messages, next_seq: 0, page: { has_older: false, before: null } }
+      }
       else if (path.endsWith("models/profiles")) {
         modelReads++
         if (["selection-during-load", "session-during-load"].includes(scenario) && modelReads === 1) await new Promise(resolve => { releaseModels = resolve })
@@ -72,7 +89,52 @@ try {
     await page.waitForFunction(() => document.querySelector("[data-selection]")?.textContent === "first")
     const modelPicker = page.getByRole("button", { name: /Choose a model:/ })
     const sandboxPicker = page.getByRole("button", { name: /Choose a Sandbox environment:/ })
-    if (scenario === "service-ownership") {
+    if (reasoning) {
+      const effortRow = page.getByRole("button", { name: /^Reasoning effort/ })
+      const current = modelPicker.filter({ hasText: "Model One" })
+      await current.click()
+      await effortRow.click()
+      const effortList = page.getByRole("listbox", { name: "Reasoning effort" })
+      await effortList.waitFor()
+      assert.deepEqual(await effortList.getByRole("option").allTextContents(), ["Default (Low)", "Low", "High"])
+      await page.keyboard.press("Escape")
+      assert.equal(await effortRow.evaluate(row => row === document.activeElement), true)
+      await page.keyboard.press("Escape")
+      await page.waitForFunction(button => button === document.activeElement, await current.elementHandle())
+      await page.locator("textarea").fill("/model")
+      await page.locator("textarea").press("Enter")
+      const search = page.getByRole("combobox", { name: "Search models…" })
+      await search.waitFor()
+      await page.waitForFunction(expectFocus => {
+        const active = document.activeElement
+        return (active?.getAttribute("aria-label") === "Search models…") === expectFocus
+      }, !mobile)
+      assert.equal(sends.length, 0)
+      await page.keyboard.press("Escape")
+      await effortRow.click()
+      await effortList.getByRole("option", { name: "High", exact: true }).click()
+      await current.filter({ has: page.getByText("High", { exact: true }) }).waitFor()
+      await send("selected high")
+      await wait(() => sends.length === 1, "reasoning level reaches send request")
+      assert.equal(sends[0].model_profile_id, "model-one")
+      assert.equal(sends[0].runtime_overrides.reasoning_effort, "high")
+      await page.getByRole("button", { name: "Select other", exact: true }).click()
+      await modelPicker.filter({ hasText: "Model Two" }).waitFor()
+      await page.evaluate(() => localStorage.removeItem("ineffable.chat.model.first"))
+      await page.getByRole("button", { name: "Select first", exact: true }).click()
+      await page.getByRole("button", { name: /Choose a model: Model One · Reasoning effort High/ }).waitFor()
+      await modelPicker.click()
+      await page.getByRole("button", { name: /^Choose a model Model One/ }).last().click()
+      await page.getByRole("option", { name: "Model Two", exact: true }).click()
+      await modelPicker.filter({ hasText: "Model Two" }).click()
+      await page.getByRole("option", { name: "Model Two", exact: true }).waitFor()
+      assert.equal(await effortRow.count(), 0, "a model without levels opens its list directly")
+      await page.keyboard.press("Escape")
+      await send("new model, provider default")
+      await wait(() => sends.length === 2, "another model submits")
+      assert.equal(sends[1].model_profile_id, "model-two")
+      assert.equal(sends[1].runtime_overrides.reasoning_effort, undefined, "changing model cannot reuse its prior effort")
+    } else if (scenario === "service-ownership") {
       await modelPicker.click()
       const platform = page.getByRole("group", { name: "Connection · Platform", exact: true })
       const personal = page.getByRole("group", { name: "Connection · Personal", exact: true })
@@ -153,6 +215,7 @@ try {
         { profiles: [{ id: {}, display_name: "Broken" }] },
         { profiles: [{ id: "model-one", display_name: {} }] },
         { profiles: [{ id: "model-one", display_name: "Model One", service: { id: {}, name: "Broken", scope: "personal" } }] },
+        { profiles: [{ id: "model-one", display_name: "Model One", reasoning: { efforts: {} } }] },
       ] : [
         { environments: [] }, null, { providers: {}, environments: [] },
         { providers: [], environments: {} }, { providers: [null], environments: [] },

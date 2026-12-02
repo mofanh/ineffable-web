@@ -12,6 +12,8 @@ import { cn } from "@/lib/utils"
 import {
   CheckIcon,
   ChevronDownIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
   LoaderCircleIcon,
   SearchIcon,
   XIcon,
@@ -25,6 +27,15 @@ export type ComposerSingleSelectOption = {
   disabled?: boolean
   searchText?: string
   supportingContent?: React.ReactNode
+}
+
+export type ComposerSingleSelectHandle = { openOptions: () => void }
+
+type SecondaryChoice = {
+  label: string
+  value: string
+  options: ComposerSingleSelectOption[]
+  onValueChange: (value: string) => void
 }
 
 type ComposerSingleSelectProps = {
@@ -46,6 +57,9 @@ type ComposerSingleSelectProps = {
   className?: string
   onOpenChange?: (open: boolean) => void
   onValueChange: (value: string) => void
+  secondaryChoice?: SecondaryChoice
+  backLabel?: string
+  ref?: React.Ref<ComposerSingleSelectHandle>
 }
 
 function searchRank(option: ComposerSingleSelectOption, query: string, compact: boolean) {
@@ -66,12 +80,12 @@ function searchRank(option: ComposerSingleSelectOption, query: string, compact: 
 
 export function ComposerSingleSelect({
   value,
-  options,
+  options: primaryOptions,
   icon,
-  label,
+  label: primaryLabel,
   placeholder,
   emptyLabel,
-  searchPlaceholder,
+  searchPlaceholder: primarySearchPlaceholder,
   clearSearchLabel,
   compact = false,
   loading = false,
@@ -83,17 +97,33 @@ export function ComposerSingleSelect({
   className,
   onOpenChange,
   onValueChange,
+  secondaryChoice,
+  backLabel,
+  ref,
 }: ComposerSingleSelectProps) {
   const [open, setOpen] = React.useState(false)
+  const [pane, setPane] = React.useState<"summary" | "primary" | "secondary">("summary")
   const [query, setQuery] = React.useState("")
   const [highlightedValue, setHighlightedValue] = React.useState<string | null>(null)
   const popoverRef = React.useRef<HTMLDivElement>(null)
   const searchInputRef = React.useRef<HTMLInputElement>(null)
   const optionRefs = React.useRef(new Map<string, HTMLButtonElement>())
+  const primaryButton = React.useRef<HTMLButtonElement>(null)
+  const secondaryButton = React.useRef<HTMLButtonElement>(null)
+  const summaryFocus = React.useRef<"primary" | "secondary">("primary")
+  const focusOnPaneChange = React.useRef(false)
   const listboxId = React.useId()
-  const selectedOption = options.find((option) => option.value === value)
+  const activePane = secondaryChoice ? pane : "primary"
+  const secondary = activePane === "secondary" ? secondaryChoice : undefined
+  const options = secondary?.options ?? primaryOptions
+  const selectedValue = secondary?.value ?? value
+  const label = secondary?.label ?? primaryLabel
+  const searchPlaceholder = activePane === "primary" ? primarySearchPlaceholder : undefined
+  const selectedOption = primaryOptions.find((option) => option.value === value)
   const selectedLabel = selectedOption?.label ?? placeholder
   const selectedDetail = selectedOption?.detailLabel ?? selectedLabel
+  const secondaryLabel = secondaryChoice?.options.find(option => option.value === secondaryChoice.value)?.label
+  const triggerDetail = secondaryLabel ? `${selectedDetail} · ${secondaryChoice?.label} ${secondaryLabel}` : selectedDetail
   const showSearch = Boolean(searchPlaceholder && options.filter(option => !option.disabled).length > 4)
   const normalizedQuery = showSearch ? query.trim().toLocaleLowerCase() : ""
   const compactSearch = compact && showSearch
@@ -117,7 +147,7 @@ export function ComposerSingleSelect({
   }, [options, normalizedQuery, compact])
   const enabledOptions = React.useMemo(() => groups.flatMap(group => group.options.filter(option => !option.disabled)), [groups])
   const activeOption = enabledOptions.find(option => option.value === highlightedValue) ??
-    ((!compactSearch || !normalizedQuery) ? enabledOptions.find(option => option.value === value) : undefined) ??
+    ((!compactSearch || !normalizedQuery) ? enabledOptions.find(option => option.value === selectedValue) : undefined) ??
     enabledOptions[0]
   const activeValue = activeOption?.value
 
@@ -127,10 +157,35 @@ export function ComposerSingleSelect({
     }
   }, [activeValue, compactSearch, open])
 
+  function focusPane() {
+    if (activePane === "summary") {
+      const row = summaryFocus.current === "primary" ? primaryButton : secondaryButton
+      row.current?.focus()
+      return
+    }
+    const option = activeValue ? optionRefs.current.get(activeValue) : undefined
+    if (compactSearch && searchInputRef.current && !window.matchMedia("(pointer: coarse)").matches) {
+      searchInputRef.current.focus({ preventScroll: true })
+      option?.scrollIntoView({ block: "nearest" })
+    } else {
+      (option ?? popoverRef.current)?.focus()
+    }
+  }
+
+  React.useLayoutEffect(() => {
+    if (open && focusOnPaneChange.current) {
+      focusOnPaneChange.current = false
+      focusPane()
+    }
+  })
+
   function changeOpen(next: boolean) {
     if (!next) {
       setQuery("")
       setHighlightedValue(null)
+      setPane("summary")
+      summaryFocus.current = "primary"
+      focusOnPaneChange.current = false
     }
     setOpen(next)
     onOpenChange?.(next)
@@ -141,9 +196,25 @@ export function ComposerSingleSelect({
     setHighlightedValue(null)
   }
 
+  function showPane(next: typeof pane) {
+    if (next !== "summary") summaryFocus.current = next
+    changeQuery("")
+    focusOnPaneChange.current = true
+    setPane(next)
+  }
+
+  React.useImperativeHandle(ref, () => ({
+    openOptions() {
+      if (disabled) return
+      if (secondaryChoice) showPane("primary")
+      changeOpen(true)
+    },
+  }))
+
   function choose(option: ComposerSingleSelectOption) {
     if (disabled || option.disabled) return
-    onValueChange(option.value)
+    const changeValue = secondary?.onValueChange ?? onValueChange
+    changeValue(option.value)
     changeOpen(false)
   }
 
@@ -204,16 +275,17 @@ export function ComposerSingleSelect({
             selectedOption ? "text-foreground" : "text-muted-foreground",
             className
           )}
-          aria-label={`${label}: ${selectedDetail}`}
-          title={selectedDetail}
+          aria-label={`${primaryLabel}: ${triggerDetail}`}
+          title={triggerDetail}
           aria-busy={loading}
           disabled={disabled}
         >
           {icon}
-          <span className="sr-only">{label}: </span>
+          <span className="sr-only">{primaryLabel}: </span>
           <span className="min-w-0 flex-1 truncate text-left">
             {selectedLabel}
           </span>
+          {secondaryLabel && <span className="max-w-[45%] shrink-0 truncate text-muted-foreground @max-[360px]/chat-composer:sr-only">{secondaryLabel}</span>}
           {loading ? (
             <LoaderCircleIcon className="size-3 shrink-0 animate-spin" />
           ) : (
@@ -233,16 +305,50 @@ export function ComposerSingleSelect({
             "max-h-(--radix-popover-content-available-height) w-60 max-w-[calc(100vw-2rem)]")}
         onOpenAutoFocus={(event) => {
           event.preventDefault()
-          if (compactSearch && searchInputRef.current && !window.matchMedia("(pointer: coarse)").matches) {
-            searchInputRef.current.focus({ preventScroll: true })
-            if (activeValue) optionRefs.current.get(activeValue)?.scrollIntoView({ block: "nearest" })
-          } else {
-            const option = activeValue && optionRefs.current.get(activeValue)
-            if (option) option.focus()
-            else popoverRef.current?.focus()
+          focusOnPaneChange.current = false
+          focusPane()
+        }}
+        onEscapeKeyDown={event => {
+          if (secondaryChoice && activePane !== "summary") {
+            event.preventDefault()
+            showPane("summary")
           }
         }}
       >
+        {activePane === "summary" && secondaryChoice ? (
+          <div className="grid gap-0.5 p-0.5" onKeyDown={event => {
+            if (event.key === "ArrowDown" || event.key === "ArrowUp" || event.key === "Home" || event.key === "End") {
+              event.preventDefault()
+              const towardPrimary = event.key === "Home" ||
+                (event.key !== "End" && document.activeElement === secondaryButton.current)
+              const row = towardPrimary ? primaryButton : secondaryButton
+              row.current?.focus()
+            } else if (event.key === "ArrowRight") {
+              event.preventDefault()
+              showPane(document.activeElement === secondaryButton.current ? "secondary" : "primary")
+            }
+          }}>
+            <Button ref={primaryButton} type="button" variant="ghost"
+              className="justify-start gap-2 rounded-lg px-2.5 font-normal" onClick={() => showPane("primary")}>
+              <span className="shrink-0">{primaryLabel}</span>
+              <span className="ms-auto min-w-0 truncate text-muted-foreground" title={selectedDetail}>{selectedLabel}</span>
+              <ChevronRightIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+            </Button>
+            <Button ref={secondaryButton} type="button" variant="ghost"
+              className="justify-start gap-2 rounded-lg px-2.5 font-normal" onClick={() => showPane("secondary")}>
+              <span className="shrink-0">{secondaryChoice.label}</span>
+              <span className="ms-auto min-w-0 truncate text-muted-foreground">{secondaryLabel}</span>
+              <ChevronRightIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+            </Button>
+          </div>
+        ) : <>
+        {secondaryChoice && (
+          <Button type="button" variant="ghost" size="sm" onClick={() => showPane("summary")}
+            aria-label={backLabel} title={backLabel} className="mb-0.5 h-7 shrink-0 justify-start gap-1 rounded-lg px-1.5 text-xs font-medium text-muted-foreground">
+            <ChevronLeftIcon aria-hidden="true" className="size-3.5" />
+            {label}
+          </Button>
+        )}
         {!compact && <div className="px-2.5 py-1 text-[11px] font-normal text-muted-foreground">
           {label}
         </div>}
@@ -320,7 +426,7 @@ export function ComposerSingleSelect({
                   role="option"
                   id={optionId(option.value)}
                   aria-label={option.detailLabel}
-                  aria-selected={option.value === value}
+                  aria-selected={option.value === selectedValue}
                   disabled={disabled || option.disabled}
                   tabIndex={option.value === activeValue ? 0 : -1}
                   title={compact ? option.detailLabel ?? option.label : undefined}
@@ -342,7 +448,7 @@ export function ComposerSingleSelect({
                       </span>
                     ) : null}
                   </span>
-                  {option.value === value && (
+                  {option.value === selectedValue && (
                     <CheckIcon aria-hidden="true" className={cn("absolute right-2 size-3.5", compact ? "top-1/2 -translate-y-1/2 text-primary" : "top-2.5")} />
                   )}
                 </button>
@@ -359,6 +465,7 @@ export function ComposerSingleSelect({
             {emptyLabel}
           </div>
         ) : null}
+        </>}
       </PopoverContent>
     </Popover>
   )

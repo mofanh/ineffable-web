@@ -1,14 +1,20 @@
-import { useMemo } from "react"
+import { useMemo, type Ref } from "react"
 import { useTranslation } from "react-i18next"
 import { BotIcon } from "lucide-react"
 import { modelChoiceLabel } from "@/features/models/api/model-services"
 import type { ModelProfile } from "@/lib/api/api-client"
-import { ComposerSingleSelect, type ComposerSingleSelectOption } from "./composer-single-select"
+import { ComposerSingleSelect, type ComposerSingleSelectHandle, type ComposerSingleSelectOption } from "./composer-single-select"
 
 export type SelectableModelProfile = Pick<ModelProfile,
-  "id" | "display_name" | "service" | "usable" | "supports_reasoning" | "supports_tool_calls" | "supports_vision">
+  "id" | "display_name" | "service" | "usable" | "reasoning" | "supports_reasoning" | "supports_tool_calls" | "supports_vision">
 
-export function ModelProfileSelect({ profiles, value, loaded, loading, error, onRefresh, unavailableLabel, onValueChange, className }: {
+const DEFAULT_EFFORT = "__default_effort__"
+const translatedEfforts = new Set(["off", "none", "minimal", "low", "medium", "high", "xhigh", "max"])
+
+export function ModelProfileSelect({
+  profiles, value, loaded, loading, error, onRefresh, unavailableLabel, onValueChange,
+  reasoningEffort, onReasoningEffortChange, className, ref,
+}: {
   profiles: SelectableModelProfile[]
   value: string
   loaded: boolean
@@ -17,7 +23,10 @@ export function ModelProfileSelect({ profiles, value, loaded, loading, error, on
   onRefresh?: () => void
   unavailableLabel?: string
   onValueChange: (value: string) => void
+  reasoningEffort?: string
+  onReasoningEffortChange?: (effort?: string) => void
   className?: string
+  ref?: Ref<ComposerSingleSelectHandle>
 }) {
   const { t } = useTranslation()
   const options = useMemo(() => {
@@ -50,7 +59,34 @@ export function ModelProfileSelect({ profiles, value, loaded, loading, error, on
     return rows
   }, [loaded, profiles, t, unavailableLabel, value])
 
+  const selected = profiles.find(profile => profile.id === value && profile.usable !== false)
+  const reasoning = selected?.reasoning
+  const levels = reasoning?.efforts ?? []
+  const effortLabel = (effort: string) => translatedEfforts.has(effort)
+    ? t(`chat.composer.effort.${effort}`) : effort
+  const effortOptions: ComposerSingleSelectOption[] = [
+    {
+      value: DEFAULT_EFFORT,
+      label: reasoning?.default_effort
+        ? t("chat.composer.defaultReasoningWithLevel", { level: effortLabel(reasoning.default_effort) })
+        : t("chat.composer.defaultReasoning"),
+    },
+    ...levels.map(effort => ({ value: effort, label: effortLabel(effort) })),
+  ]
+  if (reasoningEffort && !levels.includes(reasoningEffort)) {
+    effortOptions.push({ value: reasoningEffort, label: t("chat.composer.reasoningUnavailable"), disabled: true })
+  }
+  const secondaryChoice = selected && onReasoningEffortChange && (levels.length > 0 || reasoningEffort)
+    ? {
+        label: t("chat.composer.reasoningEffort"),
+        value: reasoningEffort ?? DEFAULT_EFFORT,
+        options: effortOptions,
+        onValueChange: (effort: string) => onReasoningEffortChange(effort === DEFAULT_EFFORT ? undefined : effort),
+      }
+    : undefined
+
   return <ComposerSingleSelect
+    ref={ref}
     compact
     value={value}
     options={options}
@@ -66,7 +102,9 @@ export function ModelProfileSelect({ profiles, value, loaded, loading, error, on
     onRetry={onRefresh}
     retryLabel={t("common.retry")}
     onOpenChange={open => { if (open) onRefresh?.() }}
-    onValueChange={onValueChange}
+    onValueChange={next => { if (value !== next) onValueChange(next) }}
+    secondaryChoice={secondaryChoice}
+    backLabel={t("chat.composer.backToModelOptions")}
     className={className}
   />
 }

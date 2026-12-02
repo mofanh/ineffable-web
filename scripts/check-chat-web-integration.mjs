@@ -478,6 +478,19 @@ assert.equal(reconcileCanonicalComposerRuntimeSelection(selectionStorage, conver
 assert.deepEqual(readCachedComposerRuntimeSelection(selectionStorage, conversationId), {
   modelProfileId: "removed-model", sandboxEnvironmentId: "removed-sandbox",
 }, "canonical recovery preserves unavailable runtime choices")
+const reasoningSelection = { modelProfileId: "model-a", reasoningEffort: "high", sandboxEnvironmentId: "" }
+commitAcceptedComposerRuntimeSelection(selectionStorage, conversationId, reasoningSelection)
+reconcileCanonicalComposerRuntimeSelection(selectionStorage, conversationId, {
+  modelProfileId: "model-a", sandboxEnvironmentId: null,
+})
+assert.deepEqual(readCachedComposerRuntimeSelection(selectionStorage, conversationId), reasoningSelection,
+  "an assistant-only page does not erase an accepted reasoning effort")
+reconcileCanonicalComposerRuntimeSelection(selectionStorage, conversationId, {
+  modelProfileId: "model-a", sandboxEnvironmentId: "",
+})
+assert.deepEqual(readCachedComposerRuntimeSelection(selectionStorage, conversationId), {
+  modelProfileId: "model-a", sandboxEnvironmentId: "",
+}, "a canonical user input with its model default clears the explicit effort")
 assert.equal(
   resolveConfirmedComposerModelProfileId("cached-model", false, []),
   "",

@@ -58,6 +58,7 @@ import { canonicalMessagesToGatewayEvents } from "@/features/chat/model/canonica
 
 export type ConversationRuntimeSelection = {
   modelProfileId: string
+  reasoningEffort?: string
   sandboxEnvironmentId: string | null
 }
 
@@ -87,7 +88,10 @@ export function findLatestConversationRuntimeSelection(
         ? sandbox.environment_id.trim()
         : ""
 
-    return { modelProfileId, sandboxEnvironmentId }
+    const reasoning = metadata?.model_reasoning
+    const effort = reasoning && typeof reasoning === "object" && "requested_effort" in reasoning
+      ? reasoning.requested_effort : undefined
+    return { modelProfileId, sandboxEnvironmentId, ...(typeof effort === "string" ? { reasoningEffort: effort } : {}) }
   }
 
   for (let index = messages.length - 1; index >= 0; index -= 1) {
