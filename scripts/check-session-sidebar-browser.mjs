@@ -169,6 +169,9 @@ try {
   const titleType = await typography(item(beta.title).getByText(beta.title, { exact: true }))
   assert.match(titleType.fontFamily, /^-apple-system,.*PingFang SC.*Microsoft YaHei/, "the workbench inherits DSH's platform font stack")
   assert.deepEqual([titleType.fontSize, titleType.lineHeight, titleType.fontWeight], ["14px", "20px", "400"])
+  const directoryTitle = nav.getByText("Working directories", { exact: true })
+  assert.ok(await directoryTitle.evaluate(label => label.scrollWidth <= label.clientWidth + 1),
+    "the default expanded sidebar leaves room for the full section title")
   const searchButton = nav.getByRole("button", { name: /Search conversations/i })
   const searchField = nav.locator('input[role="searchbox"]')
   const fieldBefore = await searchField.elementHandle()

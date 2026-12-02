@@ -334,7 +334,7 @@ export function BuiltinPluginsPage() {
         </Button>
       ) : undefined}
       actions={selected ? undefined : (
-        <Button type="button" variant="ghost" size="toolbar" className="max-md:size-11 max-md:p-0" aria-label={t("common.refresh")}
+        <Button type="button" variant="ghost" size="toolbar" className="max-md:w-11 max-md:p-0" aria-label={t("common.refresh")}
           disabled={resource.isLoading || resource.isRefreshing} onClick={() => void resource.reload()}>
           <RotateCw className={resource.isRefreshing ? "motion-safe:animate-spin" : ""} />
           <span className="max-md:sr-only">{t("common.refresh")}</span>

@@ -28,16 +28,18 @@
 }
 .settings-overlay-title {
   grid-area: title;
-  padding: 22px 12px 8px 24px;
+  align-self: center;
+  padding: 0 12px 0 24px;
   font-size: 16px;
-  font-weight: 600;
+  font-weight: 500;
   line-height: 24px;
 }
 .settings-overlay-header {
   grid-area: header;
   display: flex;
+  align-items: center;
   justify-content: flex-end;
-  padding: 20px 14px 8px 10px;
+  padding: 0 14px 0 10px;
 }
 .settings-overlay-nav {
   grid-area: nav;
@@ -107,11 +109,11 @@
   .settings-overlay-title { padding-left: 16px; }
   .settings-overlay-nav {
     flex-direction: row;
-    padding: 12px 16px 14px;
+    padding: 8px 16px 10px;
     overflow-x: auto;
     overflow-y: hidden;
     overscroll-behavior: contain;
   }
-  .settings-overlay-cell { min-width: 108px; justify-content: center; }
+  .settings-overlay-cell { height: 44px; }
   .settings-overlay-options { padding: 10px 16px 24px; }
 }

@@ -70,7 +70,13 @@ export async function waitForShell(page) {
 
 export async function openWorkspaceRoot(page, name = "Personal") {
   const dock = page.locator('[data-slot="resource-dock"]')
-  if (!await dock.isVisible()) await page.locator('[data-slot="workbench-conversation-header"]').getByRole("button", { name: /^(Workspace|Resources|工作区|资源)$/ }).click()
+  const opener = page.locator('[data-slot="workbench-conversation-header"]').getByRole("button", { name: /^(Workspace|Resources|工作区|资源)$/ })
+  // An already-open dock can be restored directly after a reload.
+  await dock.or(opener).filter({ visible: true }).first().waitFor()
+  if (!await dock.isVisible()) {
+    await opener.click()
+    await dock.waitFor()
+  }
   const locations = dock.getByRole("button", { name, exact: true })
   if (!await locations.isVisible()) {
     const startFiles = dock.locator('[data-sidebar-right-guide-entry="files"]').filter({ visible: true }).first()

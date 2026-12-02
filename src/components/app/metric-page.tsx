@@ -125,9 +125,11 @@ export function AppSearchBar({
 }) {
   return (
     <div className="relative">
-      <Search className="text-muted-foreground pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2" />
+      <Search aria-hidden="true" className="pointer-events-none absolute top-1/2 start-3 size-3.5 -translate-y-1/2 text-muted-foreground" />
       <Input
-        className="bg-background/70 pl-9"
+        type="search"
+        aria-label={placeholder}
+        className="bg-background/70 ps-9"
         placeholder={placeholder}
         value={value}
         onChange={(event) => onChange(event.target.value)}

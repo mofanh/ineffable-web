@@ -876,7 +876,6 @@ export const resources = {
         launch: {
           title: "正在打开 Sandbox 预览",
           description: "正在建立安全预览会话，完成后将自动打开页面。",
-          errorDescription: "预览会话暂时无法建立。",
           errorTitle: "无法打开预览",
           failed: "Sandbox 预览打开失败，请重试。",
           invalid: "Sandbox 预览地址无效。",
@@ -2172,7 +2171,6 @@ export const resources = {
           hasAccount: "已经有账号？",
           createAccount: "创建账号",
           backToLoginAction: "返回登录",
-          eyebrow: "Ineffable Identity",
           headline: "和 AI 在同一个工作区里，把对话变成真正的项目进展。",
           description:
             "浏览和编辑文件，延续可恢复的 AI 会话；代理产生的修改会直接回到工作区，让上下文与成果始终同步。",
@@ -2182,8 +2180,6 @@ export const resources = {
           aiMessage: "已结合当前文件上下文整理下一步任务。",
         },
         form: {
-          loginEyebrow: "Welcome back",
-          registerEyebrow: "Get started",
           loginTitle: "登录 Ineffable",
           registerTitle: "创建 Ineffable 账号",
           loginDescription: "继续进入你的工作区和 AI 会话。",
@@ -3123,7 +3119,6 @@ export const resources = {
           title: "Opening Sandbox preview",
           description:
             "Establishing a secure preview session. The page will open automatically.",
-          errorDescription: "The preview session could not be established.",
           errorTitle: "Unable to open preview",
           failed: "Unable to open the Sandbox preview. Please try again.",
           invalid: "The Sandbox preview address is invalid.",
@@ -4461,7 +4456,6 @@ export const resources = {
           hasAccount: "Already have an account?",
           createAccount: "Create account",
           backToLoginAction: "Back to sign in",
-          eyebrow: "Ineffable Identity",
           headline:
             "Turn AI conversations into real project progress, in one workspace.",
           description:
@@ -4477,8 +4471,6 @@ export const resources = {
             "I used the current file context to prepare the next steps.",
         },
         form: {
-          loginEyebrow: "Welcome back",
-          registerEyebrow: "Get started",
           loginTitle: "Sign in to Ineffable",
           registerTitle: "Create your Ineffable account",
           loginDescription: "Continue to your workspace and AI conversations.",

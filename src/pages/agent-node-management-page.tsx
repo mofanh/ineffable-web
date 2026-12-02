@@ -2,9 +2,11 @@ import { useTranslation } from "react-i18next"
 import { useSearchParams } from "react-router-dom"
 import { i18n } from "@/lib/i18n/i18n"
 import * as React from "react"
-import { GitBranchIcon, RefreshCcwIcon } from "lucide-react"
+import { RotateCw } from "lucide-react"
 
 import { AppPage } from "@/components/app/app-page"
+import { EmptyState } from "@/components/app/empty-state"
+import { ErrorState } from "@/components/app/error-state"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -169,45 +171,43 @@ export function AgentNodeManagementPage() {
       title={i18n.t("nodeManagement.title")}
       description={i18n.t("nodeManagement.description")}
       actions={
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <Select
-            value={targetConversationId || undefined}
-            onValueChange={value => { setSearchParams({ conversation: value }); setSelectedConversationId(value) }}
-            disabled={conversations.length === 0 || isMutationBusy}
-          >
-            <SelectTrigger className="w-full min-w-0 sm:w-64">
-              <SelectValue placeholder={i18n.t("nodeManagement.chooseConversation")} />
-            </SelectTrigger>
-            <SelectContent>
-              {conversations.map((conversation) => (
-                <SelectItem key={conversation.id} value={conversation.id}>
-                  {conversation.title || i18n.t("nodeManagement.untitled")}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <Button
-            type="button"
-            variant="outline"
-            disabled={!targetConversationId || isLoading || isMutationBusy}
-            onClick={() => void refresh()}
-          >
-            <RefreshCcwIcon className={isLoading ? "animate-spin" : undefined} />
-            {i18n.t("nodeManagement.refresh")}</Button>
-        </div>
+        <Button
+          type="button"
+          variant="ghost"
+          size="toolbar"
+          className="max-md:w-11 max-md:p-0"
+          disabled={!targetConversationId || isLoading || isMutationBusy}
+          onClick={() => void refresh()}
+        >
+          <RotateCw className={isLoading ? "motion-safe:animate-spin" : undefined} />
+          <span className="max-md:sr-only">{i18n.t("nodeManagement.refresh")}</span>
+        </Button>
       }
     >
+      <Select
+        value={targetConversationId || undefined}
+        onValueChange={value => { setSearchParams({ conversation: value }); setSelectedConversationId(value) }}
+        disabled={conversations.length === 0 || isMutationBusy}
+      >
+        <SelectTrigger
+          className="w-full min-w-0 max-w-80 max-md:data-[size=default]:h-11"
+          title={conversations.find(conversation => conversation.id === targetConversationId)?.title}
+          aria-label={i18n.t("nodeManagement.chooseConversation")}
+        >
+          <SelectValue placeholder={i18n.t("nodeManagement.chooseConversation")} />
+        </SelectTrigger>
+        <SelectContent>
+          {conversations.map((conversation) => (
+            <SelectItem key={conversation.id} value={conversation.id}>
+              {conversation.title || i18n.t("nodeManagement.untitled")}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
       {!targetConversationId ? (
-        <div className="rounded-2xl border border-dashed p-10 text-center">
-          <GitBranchIcon className="mx-auto size-8 text-muted-foreground" />
-          <h2 className="mt-4 text-base font-medium">{i18n.t("nodeManagement.empty")}</h2>
-          <p className="mt-2 text-sm text-muted-foreground">
-            {i18n.t("nodeManagement.emptyHint")}</p>
-        </div>
+        <EmptyState title={i18n.t("nodeManagement.empty")} description={i18n.t("nodeManagement.emptyHint")} />
       ) : error && errorTargetKey === targetKey ? (
-        <div className="rounded-2xl border border-destructive/30 bg-destructive/5 p-6 text-sm text-destructive">
-          {error}
-        </div>
+        <ErrorState error={error} />
       ) : (
         <div className="space-y-6">
           <div className="grid gap-4 sm:grid-cols-3">

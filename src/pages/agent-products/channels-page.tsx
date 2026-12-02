@@ -123,15 +123,19 @@ function Connections({ token, session }: { token: string; session: string }) {
     window.dispatchEvent(new Event("ineffable:right-sidebar:open"))
     setDetail(null)
   }
-  return <AppPage title={t("channels.title")} description={t("channels.description")} actions={<div className="flex gap-2">
-    <Button variant="outline" disabled={busy} onClick={() => void resource.reload()} aria-label={t("channels.refresh")}><RefreshCw className="size-4" /></Button>
-    <Button disabled={busy} onClick={() => void startCreate()}><Plus className="size-4" />{t("channels.create")}</Button>
-  </div>}>
+  return <AppPage title={t("channels.title")} description={t("channels.description")} actions={<>
+    <Button variant="ghost" size="toolbar" className="max-md:w-11 max-md:p-0"
+      disabled={busy || resource.isRefreshing} onClick={() => void resource.reload()}>
+      <RefreshCw className={resource.isRefreshing ? "motion-safe:animate-spin" : undefined} />
+      <span className="max-md:sr-only">{t("channels.refresh")}</span>
+    </Button>
+    <Button className="max-md:h-11" disabled={busy} onClick={() => void startCreate()}><Plus className="max-md:hidden" />{t("channels.create")}</Button>
+  </>}>
     {resource.error ? <ErrorState error={resource.error.message} onRetry={resource.reload} /> : null}
     {error && !draft ? <ErrorState error={error} /> : null}
-    {!resource.data ? <p className="text-sm text-muted-foreground">{t("common.loading")}</p> : resource.data.filter(c => c.protocol === "qqbot").length === 0 ? <EmptyState title={t("channels.empty")} description={t("channels.description")} /> : <div className="space-y-3">{resource.data.filter(c => c.protocol === "qqbot").map(connection => <div key={connection.id} className="rounded-xl border p-4 space-y-3">
+    {!resource.data ? <p className="text-sm text-muted-foreground">{t("common.loading")}</p> : resource.data.filter(c => c.protocol === "qqbot").length === 0 ? <EmptyState title={t("channels.empty")} /> : <div className="space-y-3">{resource.data.filter(c => c.protocol === "qqbot").map(connection => <div key={connection.id} className="rounded-xl border p-4 space-y-3">
       {uncertainRotation.has(connection.id) && <Notice tone="warning">{t("interaction.credentialUnknown")}</Notice>}
-      <div className="flex flex-wrap items-center justify-between gap-2"><div className="min-w-0"><p className="font-medium break-words">{connection.display_name}</p><p className="text-sm text-muted-foreground">AppID · {connection.account_id}</p></div>
+      <div className="flex flex-wrap items-start justify-between gap-2"><div className="min-w-0"><p className="wrap-anywhere text-sm leading-5 font-medium">{connection.display_name}</p><p className="text-[13px] leading-[18px] text-muted-foreground">AppID · {connection.account_id}</p></div>
         <StatusBadge status={connection.enabled ? "active" : "disabled"} label={t(connection.enabled ? "channels.enabled" : "channels.disabled")} />
       </div>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground"><span>{t(connection.webhook_verified_at ? "channels.verified" : "channels.unverified")}</span><span>{t("channels.lastReceived", { time: connection.last_received_at ? new Date(connection.last_received_at).toLocaleString() : t("channels.neverReceived") })}</span></div>

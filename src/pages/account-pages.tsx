@@ -10,7 +10,6 @@ import {
 } from "lucide-react";
 
 import {
-  AppFieldGrid,
   AppPage,
   AsyncButton,
   DataState,
@@ -165,8 +164,6 @@ export function AccountPage() {
   const displayName = currentUser.display_name || currentUser.email;
   const avatarFallback = buildAvatarFallback(displayName, currentUser.email);
   const accountFacts = [
-    { label: t("account.page.email"), value: currentUser.email, wide: true },
-    { label: t("account.page.role"), value: roleLabel(currentUser.role) },
     {
       label: t("account.page.phone"),
       value: currentUser.phone || t("account.page.unset"),
@@ -220,48 +217,40 @@ export function AccountPage() {
       description={t("account.page.description")}
     >
       <Card className="gap-0 overflow-hidden py-0">
-        <CardHeader className="flex flex-row flex-wrap items-center gap-4 bg-muted/25 px-5 py-5 md:grid md:grid-cols-[auto_minmax(0,1fr)_auto] md:px-6">
-          <Avatar className="size-16 rounded-2xl border border-border/80">
+        <CardHeader className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-3 bg-muted/25 px-5 py-4">
+          <Avatar className="size-11 rounded-xl border border-border/80">
             <AvatarImage src={currentUser.avatar_url || ""} alt={displayName} />
-            <AvatarFallback className="rounded-2xl text-lg">
+            <AvatarFallback className="rounded-xl text-sm">
               {avatarFallback}
             </AvatarFallback>
           </Avatar>
-          <div className="min-w-0 flex-1 md:block">
-            <CardTitle className="truncate text-xl">{displayName}</CardTitle>
-            <CardDescription className="mt-1 truncate">
+          <div className="min-w-0">
+            <CardTitle className="wrap-anywhere text-base leading-6 font-medium">{displayName}</CardTitle>
+            <CardDescription className="wrap-anywhere text-[13px] leading-[18px]">
               {currentUser.email}
             </CardDescription>
-          </div>
-          <div className="flex w-full flex-wrap gap-2 pl-20 md:w-auto md:justify-end md:pl-0">
-            <StatusBadge
-              status={currentUser.status}
-              label={statusLabel(currentUser.status)}
-            />
-            <StatusBadge
-              status={currentUser.role || "user"}
-              label={roleLabel(currentUser.role)}
-              tone="neutral"
-            />
+            <div className="mt-2 flex flex-wrap gap-2">
+              <StatusBadge
+                status={currentUser.status}
+                label={statusLabel(currentUser.status)}
+              />
+              <StatusBadge
+                status={currentUser.role || "user"}
+                label={roleLabel(currentUser.role)}
+                tone="neutral"
+              />
+            </div>
           </div>
         </CardHeader>
-        <CardContent className="p-5 md:p-6">
-          <AppFieldGrid columns={3} className="grid-cols-2">
+        <CardContent className="@container/profile border-t p-5">
+          <dl className="grid grid-cols-2 gap-x-4 gap-y-3 @min-[34rem]/profile:grid-cols-4">
             {accountFacts.map((fact) => (
-              <div
-                key={fact.label}
-                className={`rounded-lg border bg-muted/20 p-3 ${fact.wide ? "col-span-2 md:col-span-1" : ""}`}
-              >
-                <p className="text-xs text-muted-foreground">{fact.label}</p>
-                <p
-                  className="mt-1 truncate text-sm font-medium"
-                  title={fact.value}
-                >
-                  {fact.value}
-                </p>
+              <div key={fact.label} className="min-w-0">
+                <dt className="text-xs text-muted-foreground">{fact.label}</dt>
+                <dd className="mt-1 wrap-anywhere text-sm font-medium">{fact.value}</dd>
               </div>
             ))}
-          </AppFieldGrid>
+          </dl>
         </CardContent>
       </Card>
 

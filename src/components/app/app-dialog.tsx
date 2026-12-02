@@ -60,13 +60,12 @@ export function AppDialog({
               : "sm:max-h-[85dvh]",
           )}
         >
-          <div className={cn("min-w-0 wrap-anywhere border-border border-b px-4 py-4 pr-12",
-            fullscreenOnMobile ? "max-md:pr-16 md:px-5 md:pr-12" : "sm:px-5 sm:pr-12")}>
-            <DialogPrimitive.Title className="text-base font-medium">
+          <div className="min-w-0 wrap-anywhere border-b border-border px-4 py-3 sm:px-5">
+            <DialogPrimitive.Title className="flex min-h-8 items-center pe-10 text-base leading-6 font-medium max-md:min-h-11 max-md:pe-13">
               {title}
             </DialogPrimitive.Title>
             {description ? (
-              <DialogPrimitive.Description className="text-muted-foreground mt-1 text-sm">
+              <DialogPrimitive.Description className="mt-1 text-sm leading-5 text-muted-foreground">
                 {description}
               </DialogPrimitive.Description>
             ) : null}
@@ -80,10 +79,10 @@ export function AppDialog({
               ref={close}
               type="button"
               variant="ghost"
-              size="icon-sm"
-              className={cn("absolute top-4 right-4", fullscreenOnMobile && "max-md:top-2 max-md:right-2 max-md:size-11")}
+              size="icon"
+              className="absolute top-3 end-4 max-md:size-11 sm:end-5"
             >
-              <XIcon className="size-4" />
+              <XIcon aria-hidden="true" className="size-4" />
               <span className="sr-only">{t("common.close")}</span>
             </Button>
           </DialogPrimitive.Close>

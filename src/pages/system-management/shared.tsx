@@ -1,6 +1,6 @@
 import * as React from "react";
 import { useTranslation } from "react-i18next";
-import { ShieldIcon } from "lucide-react";
+import { RotateCw, ShieldIcon } from "lucide-react";
 
 import {
   AppMetricPage,
@@ -156,7 +156,9 @@ export function SystemPageShell({
       actions={
         <Button
           type="button"
-          variant="outline"
+          variant="ghost"
+          size="toolbar"
+          className="max-md:w-11 max-md:p-0"
           onClick={onRefresh}
           disabled={
             state !== "idle" ||
@@ -164,7 +166,8 @@ export function SystemPageShell({
             resourceState === "refreshing"
           }
         >
-          {t("system.common.refresh")}
+          <RotateCw className={resourceState === "refreshing" ? "motion-safe:animate-spin" : undefined} />
+          <span className="max-md:sr-only">{t("system.common.refresh")}</span>
         </Button>
       }
     >

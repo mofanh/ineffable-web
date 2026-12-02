@@ -24,6 +24,16 @@
   padding-bottom: 0;
 }
 
+.workspaceSectionLabel[aria-hidden="false"] {
+  flex: 0 1 auto;
+  max-width: 100%;
+  text-overflow: ellipsis;
+}
+
+[data-sidebar-workspace-header] > .workspaceSearchCollapsed {
+  flex: 0 0 28px;
+}
+
 .directoryGroups :global([data-icon="dsw-icon-folder-open-regular"]) {
   color: var(--dsw-alias-state-business-primary);
 }

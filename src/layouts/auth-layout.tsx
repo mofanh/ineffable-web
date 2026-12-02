@@ -62,12 +62,9 @@ export function AuthLayout() {
         <main className="grid flex-1 grid-cols-[minmax(0,1fr)] items-center gap-12 py-10 lg:grid-cols-[minmax(0,1.08fr)_minmax(380px,0.72fr)] lg:py-12">
           <section className="hidden min-w-0 lg:block">
             <div className="max-w-2xl space-y-5">
-              <p className="text-xs font-semibold tracking-[0.24em] text-muted-foreground uppercase">
-                {t("auth.layout.eyebrow")}
-              </p>
-              <h1 className="max-w-xl text-5xl leading-[1.08] font-semibold tracking-[-0.04em]">
+              <p className="max-w-xl text-5xl leading-[1.08] font-semibold tracking-[-0.04em]">
                 {t("auth.layout.headline")}
-              </h1>
+              </p>
               <p className="max-w-xl text-base leading-7 text-muted-foreground">
                 {t("auth.layout.description")}
               </p>
@@ -111,9 +108,9 @@ export function AuthLayout() {
                   </div>
                 </div>
                 <div className="min-w-0 p-5">
-                  <div className="flex items-center gap-2 text-sm font-medium">
-                    <FileTextIcon className="size-4" />
-                    product-brief.md
+                  <div className="flex min-w-0 items-center gap-2 text-sm font-medium">
+                    <FileTextIcon className="size-4 shrink-0" />
+                    <span className="truncate" title="product-brief.md">product-brief.md</span>
                   </div>
                   <div className="mt-5 space-y-3">
                     <div className="h-3 w-2/3 rounded-full bg-foreground/80" />
@@ -150,9 +147,8 @@ export function AuthLayout() {
           </section>
         </main>
 
-        <footer className="flex items-center justify-between gap-4 text-xs text-muted-foreground">
-          <span>© {new Date().getFullYear()} Ineffable</span>
-          <span className="hidden sm:inline">Identity · Workspace · AI</span>
+        <footer className="text-xs text-muted-foreground">
+          © {new Date().getFullYear()} Ineffable
         </footer>
       </div>
     </div>

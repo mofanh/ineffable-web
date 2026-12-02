@@ -7,9 +7,7 @@ import {
   BrainCircuitIcon,
   BracesIcon,
   EyeIcon,
-  GaugeIcon,
   Settings2Icon,
-  SparklesIcon,
   WrenchIcon,
 } from "lucide-react";
 
@@ -85,7 +83,7 @@ function ModelProfileCard({ profile }: { profile: ModelProfile }) {
               <BotIcon className="size-4 text-muted-foreground" />
             </div>
             <div className="min-w-0">
-              <CardTitle className="truncate" title={modelChoiceLabel(profile)}>{modelChoiceLabel(profile)}</CardTitle>
+              <CardTitle className="truncate text-sm leading-5 font-medium" title={modelChoiceLabel(profile)}>{modelChoiceLabel(profile)}</CardTitle>
               <CardDescription className="mt-1 truncate font-mono text-xs">
                 {profile.id}
               </CardDescription>
@@ -210,7 +208,7 @@ export function ModelCenterPage() {
       title={t("modelCenter.title")}
       subtitle={t("modelCenter.subtitle")}
       actions={
-        <Button type="button" variant="outline" onClick={event => openSettings(event.currentTarget, "personal")}>
+        <Button type="button" variant="outline" size="toolbar" onClick={event => openSettings(event.currentTarget, "personal")}>
           <Settings2Icon />{t("modelServices.configure")}
         </Button>
       }
@@ -242,8 +240,9 @@ export function ModelCenterPage() {
         },
       ]}
     >
-      <section className="overflow-hidden rounded-xl border border-border/80 bg-muted/15">
+      <section className="min-w-0 space-y-3">
         <AppListToolbar
+          className="border-0 bg-transparent p-0"
           search={
             <AppSearchBar
               value={query}
@@ -252,41 +251,26 @@ export function ModelCenterPage() {
             />
           }
           filters={
-            <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-              <GaugeIcon className="size-3.5" />
+            <span className="text-xs text-muted-foreground">
               {t("modelCenter.results", { count: filteredProfiles.length })}
             </span>
           }
         />
 
-        <div className="p-4">
-          <DataState
-            state={resource.state}
-            error={resource.error}
-            empty={profiles.length === 0}
-            emptyTitle={t("modelCenter.empty")}
-            emptyDescription={t("modelCenter.emptyDescription")}
-            onRetry={resource.reload}
-          >
-            {filteredProfiles.length ? (
-              <div data-slot="model-profile-grid" className="grid gap-4 @min-[48rem]/metric-page:grid-cols-2">
-                {filteredProfiles.map((profile) => (
-                  <ModelProfileCard key={profile.id} profile={profile} />
-                ))}
-              </div>
-            ) : (
-              <div className="rounded-lg border border-dashed p-8 text-center">
-                <SparklesIcon className="mx-auto size-5 text-muted-foreground" />
-                <p className="mt-3 text-sm font-medium">
-                  {t("modelCenter.noMatches")}
-                </p>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  {t("modelCenter.noMatchesDescription")}
-                </p>
-              </div>
-            )}
-          </DataState>
-        </div>
+        <DataState
+          state={resource.state}
+          error={resource.error}
+          empty={filteredProfiles.length === 0}
+          emptyTitle={t(profiles.length ? "modelCenter.noMatches" : "modelCenter.empty")}
+          emptyDescription={t(profiles.length ? "modelCenter.noMatchesDescription" : "modelCenter.emptyDescription")}
+          onRetry={resource.reload}
+        >
+          <div data-slot="model-profile-grid" className="grid gap-4 @min-[48rem]/metric-page:grid-cols-2">
+            {filteredProfiles.map((profile) => (
+              <ModelProfileCard key={profile.id} profile={profile} />
+            ))}
+          </div>
+        </DataState>
       </section>
     </AppMetricPage>
   );

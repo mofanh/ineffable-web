@@ -26,6 +26,7 @@ import {
   Notice,
   StatusBadge,
 } from "@/components/app";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -541,45 +542,45 @@ function TeamWorkspaceMembers() {
             emptyTitle={t("team.members.noMatches")}
             onRetry={() => void reloadMembers()}
           >
-            <DataTableShell>
+            <DataTableShell tableClassName="min-w-0">
               <DataTableHeader>
                 <tr>
-                  <th className="px-4 py-3">{t("team.members.member")}</th>
-                  <th className="px-4 py-3">{t("team.members.role")}</th>
+                  <th className="px-2 py-3 @[32rem]/table:px-4">{t("team.members.member")}</th>
+                  <th className="w-28 px-2 py-3 @[32rem]/table:w-36 @[32rem]/table:px-4">{t("team.members.role")}</th>
                   <th className="hidden px-4 py-3 @[36rem]/table:table-cell">
                     {t("team.members.status")}
                   </th>
                   <th className="hidden px-4 py-3 @[46rem]/table:table-cell">
                     {t("team.members.joinedAt")}
                   </th>
-                  <th className="px-4 py-3" />
+                  <th className="w-12 @[32rem]/table:w-28" />
                 </tr>
               </DataTableHeader>
               <DataTableBody>
                 {filteredMembers.map((member) => (
                   <tr key={member.id} className="hover:bg-muted/20">
-                    <td className="px-4 py-3">
+                    <td className="px-2 py-2 @[32rem]/table:px-4">
                       <div className="flex items-center gap-3">
-                        <div className="flex size-8 shrink-0 items-center justify-center rounded-full bg-muted text-xs font-bold">
+                        <div className="hidden size-8 shrink-0 items-center justify-center rounded-full bg-muted text-xs font-medium @[32rem]/table:flex">
                           {initials(member.user_id)}
                         </div>
                         <div className="min-w-0">
-                          <div className="font-medium">
+                          <div className="truncate font-medium" title={member.user_id}>
                             {member.user_id.slice(0, 8)}
                           </div>
-                          <div className="truncate text-[11px] text-muted-foreground">
+                          <div className="hidden truncate text-xs text-muted-foreground @[32rem]/table:block">
                             {member.user_id}
                           </div>
                         </div>
                       </div>
                     </td>
-                    <td className="px-4 py-3">
+                    <td className="px-2 py-2 @[32rem]/table:px-4">
                       <select
                         value={member.role}
                         onChange={(event) => {
                           void updateMemberRole(member, event.target.value);
                         }}
-                        className="h-8 w-32 rounded border border-border bg-background px-2 text-sm"
+                        className="h-8 w-full rounded-lg border border-border bg-background px-2 text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50 max-md:h-11"
                         disabled={
                           !canManage || member.role === "owner" ||
                           updatingMemberId === member.id
@@ -607,18 +608,19 @@ function TeamWorkspaceMembers() {
                     <td className="hidden px-4 py-3 text-muted-foreground @[46rem]/table:table-cell">
                       {formatDate(member.joined_at)}
                     </td>
-                    <td className="px-4 py-3 text-right">
+                    <td className="py-2 text-center @[32rem]/table:px-2 @[32rem]/table:text-right">
                       <AsyncButton
                         type="button"
                         variant="ghost"
                         size="sm"
+                        className="max-md:min-h-11 max-md:min-w-11"
                         onClick={() => void removeMember(member)}
                         isLoading={removingMemberId === member.id}
                         loadingLabel={t("team.members.removing")}
                         disabled={!canManage || member.role === "owner" || member.user_id === currentUser?.id}
                       >
-                        <Trash2Icon className="size-4" />
-                        <span className="hidden @[32rem]/table:inline">
+                        <Trash2Icon aria-hidden="true" className="size-4" />
+                        <span className="sr-only @[32rem]/table:not-sr-only">
                           {t("team.members.remove")}
                         </span>
                       </AsyncButton>
@@ -632,15 +634,15 @@ function TeamWorkspaceMembers() {
       </section>
 
       <section className="overflow-hidden rounded-lg border border-border">
-        <div className="flex items-center justify-between border-b border-border bg-muted/25 p-4">
-          <h2 className="text-base font-semibold">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/25 p-4">
+          <h2 className="text-base font-medium">
             {t("team.members.inviteHistory")}
           </h2>
-          <span className="rounded bg-muted px-2 py-0.5 text-[10px] font-bold text-muted-foreground">
+          {pendingInvitations.length > 0 && <Badge variant="secondary">
             {t("team.members.pendingCount", {
               count: pendingInvitations.length,
             })}
-          </span>
+          </Badge>}
         </div>
         <div className="p-4">
           <DataState
@@ -650,15 +652,15 @@ function TeamWorkspaceMembers() {
             emptyTitle={t("team.members.noInvites")}
             onRetry={() => void reloadMembers()}
           >
-            <div className="divide-y divide-border overflow-hidden rounded-md border border-border">
+            <div className="@container/invite-history divide-y divide-border rounded-md border border-border">
               {invitations.map((invitation) => (
                 <div
                   key={invitation.id}
-                  className="grid gap-3 px-4 py-3 text-sm sm:grid-cols-[1fr_120px_120px_130px_auto]"
+                  className="grid justify-items-start gap-2 px-4 py-3 text-sm @min-[40rem]/invite-history:grid-cols-[minmax(0,1fr)_auto_auto_auto_auto] @min-[40rem]/invite-history:items-center"
                 >
-                  <div>
-                    <div className="font-medium">{invitation.email}</div>
-                    <div className="text-[11px] text-muted-foreground">
+                  <div className="min-w-0">
+                    <div className="wrap-anywhere font-medium">{invitation.email}</div>
+                    <div className="text-xs text-muted-foreground">
                       {t("team.members.invitedBy", {
                         id: invitation.invited_by.slice(0, 8),
                       })}
@@ -867,13 +869,13 @@ export function WorkspaceNotificationsPage() {
       {actionError ? <Notice tone="error">{actionError.message}</Notice> : null}
 
       <section className="overflow-hidden rounded-lg border border-border">
-        <div className="flex items-center justify-between border-b border-border bg-muted/25 p-4">
-          <h2 className="text-base font-semibold">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/25 p-4">
+          <h2 className="text-base font-medium">
             {t("team.notifications.section")}
           </h2>
-          <span className="rounded bg-muted px-2 py-0.5 text-[10px] font-bold text-muted-foreground">
+          {items.length > 0 && <Badge variant="secondary">
             {t("team.notifications.pendingCount", { count: items.length })}
-          </span>
+          </Badge>}
         </div>
         <div className="p-4">
           <DataState
@@ -884,43 +886,44 @@ export function WorkspaceNotificationsPage() {
             emptyDescription={t("team.notifications.emptyDescription")}
             onRetry={() => void reloadInvitations()}
           >
-            <div className="divide-y divide-border overflow-hidden rounded-md border border-border">
+            <ul className="@container/workspace-invitations divide-y divide-border">
               {items.map((item) => (
-                <div
+                <li
                   key={item.invitation.id}
-                  className="grid gap-4 px-4 py-4 text-sm sm:grid-cols-[1fr_140px_140px_auto]"
+                  className="grid items-start gap-x-4 gap-y-2 py-3 text-sm first:pt-0 last:pb-0 @min-[36rem]/workspace-invitations:grid-cols-[minmax(0,1fr)_auto] @min-[36rem]/workspace-invitations:items-center"
                 >
                   <div className="min-w-0">
-                    <div className="truncate font-medium">
+                    <div className="wrap-anywhere font-medium">
                       {item.workspace.name}
                     </div>
-                    <div className="mt-1 truncate text-xs text-muted-foreground">
+                    <div className="mt-1 wrap-anywhere text-[13px] leading-[18px] text-muted-foreground">
                       {t("team.notifications.invitedRole", {
                         role: roleLabel(item.invitation.role),
                         email: item.invitation.email,
                       })}
                     </div>
                   </div>
-                  <StatusBadge
-                    status={item.invitation.status}
-                    label={invitationStatusLabel(item.invitation.status)}
-                  />
-                  <div className="text-muted-foreground">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground @min-[36rem]/workspace-invitations:row-start-2">
+                    <StatusBadge
+                      status={item.invitation.status}
+                      label={invitationStatusLabel(item.invitation.status)}
+                    />
                     {t("team.notifications.expiresAt", {
                       date: formatDate(item.invitation.expires_at),
                     })}
                   </div>
                   <AsyncButton
                     type="button"
+                    className="justify-self-start max-md:h-11 @min-[36rem]/workspace-invitations:col-start-2 @min-[36rem]/workspace-invitations:row-start-1 @min-[36rem]/workspace-invitations:row-span-2"
                     onClick={() => void acceptInvitation(item)}
                     isLoading={acceptingId === item.invitation.id}
                     loadingLabel={t("team.notifications.accepting")}
                   >
                     {t("team.notifications.accept")}
                   </AsyncButton>
-                </div>
+                </li>
               ))}
-            </div>
+            </ul>
           </DataState>
         </div>
       </section>

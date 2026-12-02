@@ -431,7 +431,10 @@ const confirmed = await confirm({
   再检查组内的大小比例和视觉重心。同用途的元素复用现有组件及其尺寸变体。[DSH UI 设计原则](https://github.com/deepseek-ai/deepseek-harness/blob/4b399c39a6/docs/ui-design-review-cases.zh.md)
 - `AppPage` 功能页标题为 20px、28px 行高、500 字重。插件条目名称为 14px、20px 行高、500 字重，
   摘要为 13px、18px 行高、400 字重。次要工具栏操作可复用 `Button size="toolbar"`，桌面使用
-  32px 高度、13px 文字与 13px 图标。插件页窄屏刷新使用 44px 点击区和 16px 图标。
+  32px 高度、13px 文字与 13px 图标。窄屏页头操作保持 44px 高点击区，图标刷新使用 44×44px
+  区域和 16px 图标，缩略显示仍保留可访问名称。
+- 窄内容区的页头说明使用页头全宽。列表搜索、筛选和操作按列表容器宽度排列。
+  弹窗关闭按钮沿标题行对齐，桌面点击区为 32×32px，窄屏为 44×44px。
 - 图标的点击区、底板、SVG 外框和可见轮廓分别核对。工具栏图标与标签共享前景色，
   插件识别图用各自的颜色，居中放在统一的 48px 底板内，外框为 22px。
   在实际大小下比较线条、留白和可见中心，并在明暗主题中检查相邻元素。[DSH 图标规范](https://github.com/deepseek-ai/deepseek-harness/blob/4b399c39a6/.agents/skills/dsh-client-ui-ux/references/icons.md)

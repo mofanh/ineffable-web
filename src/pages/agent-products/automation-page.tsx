@@ -228,8 +228,9 @@ export function AutomationPage() {
       actions={
         <>
           <Button
-            variant="outline"
-            className="max-md:size-11 max-md:p-0"
+            variant="ghost"
+            size="toolbar"
+            className="max-md:w-11 max-md:p-0"
             disabled={automationResource.isRefreshing}
             onClick={() => void verifyActions()}
             aria-label={t("automation.page.refreshLabel")}

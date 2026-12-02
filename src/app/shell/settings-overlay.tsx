@@ -69,7 +69,7 @@ export function SettingsOverlay({ open, section, onSectionChange, onClose, onClo
           <Dialog.Title className="settings-overlay-title">{t("interaction.settings")}</Dialog.Title>
           <header className="settings-overlay-header">
             <Dialog.Close asChild>
-              <Button variant="ghost" size="icon-sm" aria-label={t("common.close")} disabled={providerBusy}><XIcon /></Button>
+              <Button variant="ghost" size="icon" className="max-md:size-11" aria-label={t("common.close")} disabled={providerBusy}><XIcon /></Button>
             </Dialog.Close>
           </header>
           <nav aria-label={t("interaction.settings")} className="settings-overlay-nav">
@@ -153,14 +153,14 @@ function GeneralPreferences() {
       <div className="settings-overlay-preference">
         <label htmlFor={themeId}>{t("theme.appearance")}</label>
         <Select value={theme ?? "system"} onValueChange={setTheme}>
-          <SelectTrigger id={themeId} className="min-w-36"><SelectValue /></SelectTrigger>
+          <SelectTrigger id={themeId} className="min-w-36 max-md:data-[size=default]:h-11"><SelectValue /></SelectTrigger>
           <SelectContent>{["light", "dark", "system"].map(value => <SelectItem key={value} value={value}>{t(`theme.${value}`)}</SelectItem>)}</SelectContent>
         </Select>
       </div>
       <div className="settings-overlay-preference">
         <label htmlFor={languageId}>{t("language.label")}</label>
         <Select value={normalizeLanguage(i18n.resolvedLanguage || i18n.language)} onValueChange={value => void i18n.changeLanguage(value)}>
-          <SelectTrigger id={languageId} className="min-w-36"><SelectValue /></SelectTrigger>
+          <SelectTrigger id={languageId} className="min-w-36 max-md:data-[size=default]:h-11"><SelectValue /></SelectTrigger>
           <SelectContent><SelectItem value="zh-CN">{t("language.chinese")}</SelectItem><SelectItem value="en-US">{t("language.english")}</SelectItem></SelectContent>
         </Select>
       </div>

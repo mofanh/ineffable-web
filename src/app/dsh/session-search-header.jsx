@@ -10,6 +10,7 @@ import {
 } from "@deepseek-ai/dsh-client-ui-primitives/src/icons/index.tsx"
 import section from "@deepseek-ai/dsh-client-ui-workspace/src/client/rows/WorkspaceBrowser.module.css"
 import { sidebarShortcut } from "./sidebar-shortcuts"
+import styles from "./sidebar.module.css"
 
 export function SessionSearchHeader({ title, labels, expanded, onExpand, onClose, query, onQuery, onFirst, onOpenFirst,
   archiveView, onViewChange, onRefresh, view, onGroupModeChange, sort, onSortChange, onAddDirectory, focusRequest }) {
@@ -35,8 +36,9 @@ export function SessionSearchHeader({ title, labels, expanded, onExpand, onClose
     search.current?.querySelector("button[aria-expanded]")?.focus({ preventScroll: true })
   }
   return <div className={clsx(section.sectionHeader, section.searchSpacingMotion)} data-sidebar-workspace-header="">
-    <span className={clsx(section.sectionLabel, section.wide, expanded && section.sectionLabelHidden)} aria-hidden={expanded}>{title}</span>
-    <div className={clsx(section.searchSlot, expanded && section.searchSlotExpanded)}>
+    <span className={clsx(section.sectionLabel, section.wide, styles.workspaceSectionLabel, expanded && section.sectionLabelHidden)}
+      aria-hidden={expanded} title={title}>{title}</span>
+    <div className={clsx(section.searchSlot, expanded ? section.searchSlotExpanded : styles.workspaceSearchCollapsed)}>
       <div ref={search} className={clsx(section.search, expanded && section.searchExpanded)} onKeyDown={event => {
         if (expanded && event.key === "Escape" && !event.nativeEvent.isComposing && event.keyCode !== 229) {
           event.stopPropagation()

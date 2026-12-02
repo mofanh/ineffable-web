@@ -74,10 +74,10 @@ export function PageHeader({
     )}>
       {breadcrumbs ?? navigation?.breadcrumbs}
       <div className="flex flex-wrap items-start gap-x-3 gap-y-4 max-md:gap-2">
-        <div className="min-w-0 flex-1 space-y-1 max-md:basis-32">
-          <h1 className="text-xl leading-7 font-medium tracking-tight wrap-anywhere text-foreground max-md:flex max-md:min-h-11 max-md:items-center">{title}</h1>
+        <div className="min-w-0 flex-1 space-y-1 @max-[40rem]/app-page:contents @max-[40rem]/app-page:space-y-0">
+          <h1 className="flex min-h-8 min-w-0 items-center text-xl leading-7 font-medium tracking-tight wrap-anywhere text-foreground max-md:min-h-11 @max-[40rem]/app-page:flex-[1_1_8rem]">{title}</h1>
           {description ? (
-            <p className="max-w-2xl text-sm leading-6 text-muted-foreground">
+            <p className="max-w-2xl wrap-anywhere text-sm leading-6 text-muted-foreground @max-[40rem]/app-page:order-last @max-[40rem]/app-page:basis-full">
               {description}
             </p>
           ) : null}
