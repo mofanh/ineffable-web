@@ -9,10 +9,12 @@ export async function verifyAutomationEdits(page, base, initialRule, run, editFr
   let archived = false
   const writes = []
   const list = base + "/gateway/v1/automations"
+  const overview = list + "?recent_run_limit=1"
   const url = list + "/" + rule.id
   const ok = json => ({ json })
   const failure = status => ({ status, json: { error: "Fixture HTTP " + status } })
-  await page.route(list, route => route.fulfill(readStatus === 200 ? ok({ automations: archived ? [] : [rule], runs: archived ? [] : [run] }) : failure(readStatus)))
+  await page.route(overview, route => route.fulfill(readStatus === 200 ? ok({ automations: archived ? [] : [rule], runs: archived ? [] : [run] }) : failure(readStatus)))
+  await page.route(url + "/runs", route => route.fulfill(archived ? failure(404) : ok({ runs: [run] })))
   await page.route(url, async route => {
     if (route.request().method() === "GET") {
       const response = archived ? failure(404) : readStatus === 200 ? ok({ automation: rule }) : failure(readStatus)
@@ -233,7 +235,7 @@ export async function verifyAutomationEdits(page, base, initialRule, run, editFr
   await unavailable
   await retry.waitFor()
   assert.equal(await display.isVisible(), false)
-  const failedList = page.waitForResponse(r => r.url() === list && r.status() === 503)
+  const failedList = page.waitForResponse(r => r.url() === overview && r.status() === 503)
   await listPage()
   await failedList
   assert.equal(await page.locator('[data-slot="automation-item"]').count(), 0)
@@ -271,7 +273,7 @@ export async function verifyAutomationEdits(page, base, initialRule, run, editFr
   await dock.getByRole("button", { name: "Retry", exact: true }).waitFor()
   assert.equal(await display.isVisible(), false)
   readStatus = 503
-  const listUnavailable = page.waitForResponse(r => r.url() === list && r.status() === 503)
+  const listUnavailable = page.waitForResponse(r => r.url() === overview && r.status() === 503)
   await listPage()
   await listUnavailable
   assert.equal(await page.locator('[data-slot="automation-item"]').count(), 0)

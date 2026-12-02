@@ -18,7 +18,6 @@ import { AutomationTaskRow, type AutomationAction } from "./automation-task-row"
 
 const EMPTY_AUTOMATION_RUNS: Record<string, AutomationRun[]> = {}
 
-const EMPTY_RUNS: AutomationRun[] = []
 const statusFilters = ["active", "inactive", "all"] as const
 type StatusFilter = (typeof statusFilters)[number]
 
@@ -42,7 +41,12 @@ export function AutomationPage() {
   const { currentSessionId } = useAuthSession()
   const { conversations, refreshConversations, selectConversation } =
     useConversationSession()
-  const [editor, setEditor] = React.useState<{ session: typeof currentSessionId; automation: Automation | null } | null>(null)
+  const createTrigger = React.useRef<HTMLButtonElement>(null)
+  const [editor, setEditor] = React.useState<{
+    session: typeof currentSessionId
+    automation: Automation | null
+    trigger: HTMLElement | null
+  } | null>(null)
   const [query, setQuery] = React.useState("")
   const [filter, setFilter] = React.useState<StatusFilter>("all")
   const [openTask, setOpenTask] = React.useState<string | null>(null)
@@ -99,13 +103,13 @@ export function AutomationPage() {
 
   function startCreateAutomation() {
     setError(null)
-    setEditor({ session: currentSessionId, automation: null })
+    setEditor({ session: currentSessionId, automation: null, trigger: createTrigger.current })
   }
 
-  function startEditAutomation(automation: Automation) {
+  function startEditAutomation(automation: Automation, trigger: HTMLElement | null) {
     if (pendingActions.current.has(automation.id) || actionStates[automation.id]) return
     setError(null)
-    setEditor({ session: currentSessionId, automation })
+    setEditor({ session: currentSessionId, automation, trigger })
   }
 
   const captureActionScope = useActionScope(`${currentSessionId}:automations`)
@@ -114,8 +118,9 @@ export function AutomationPage() {
   const [actionStates, setActionStates] = React.useState<Record<string, "pending" | "uncertain">>({})
   React.useEffect(() => { pendingActions.current.clear(); uncertainActions.current.clear(); setActionStates({}) }, [currentSessionId])
 
-  async function verifyActions(acknowledgeId?: string) {
+  async function verifyActions(acknowledgeId?: string, returnFocusTo?: HTMLElement) {
     const isCurrent = captureActionScope()
+    if (openTask) invalidateApiResourceCache(["automation-runs", currentSessionId, openTask])
     const response = await reload()
     if (!response || !isCurrent()) return
     const resolved = new Set<string>()
@@ -124,7 +129,7 @@ export function AutomationPage() {
       if ((expected === "archive" && !actual) || actual?.status === expected) resolved.add(id)
     }
     if (acknowledgeId && !resolved.has(acknowledgeId)) {
-      const accepted = await confirm({ title: t("interaction.verifyResult"), description: t("interaction.verifyResultHint"), confirmLabel: t("common.confirm") })
+      const accepted = await confirm({ title: t("interaction.verifyResult"), description: t("interaction.verifyResultHint"), confirmLabel: t("common.confirm"), returnFocusTo })
       if (!isCurrent() || !accepted) return
       resolved.add(acknowledgeId)
     }
@@ -136,14 +141,14 @@ export function AutomationPage() {
     })
   }
 
-  async function runAction(automation: Automation, action: AutomationAction) {
+  async function runAction(automation: Automation, action: AutomationAction, returnFocusTo?: HTMLElement) {
     if (pendingActions.current.has(automation.id) || actionStates[automation.id] === "uncertain") return
     const isCurrent = captureActionScope()
     const ownsSession = captureAuthSession(accessToken)
     pendingActions.current.add(automation.id)
     let submitted = false
     try {
-      if (action === "archive" && !await confirm({ title: t("automation.feedback.archiveTitle", { name: automation.name }), description: t("automation.feedback.archiveDescription"), confirmLabel: t("automation.feedback.archive"), variant: "destructive" })) return
+      if (action === "archive" && !await confirm({ title: t("automation.feedback.archiveTitle", { name: automation.name }), description: t("automation.feedback.archiveDescription"), confirmLabel: t("automation.feedback.archive"), variant: "destructive", returnFocusTo })) return
       if (!isCurrent()) return
       setActionStates(current => ({ ...current, [automation.id]: "pending" }))
       submitted = true
@@ -152,13 +157,17 @@ export function AutomationPage() {
         if (ownsSession()) removeRule(currentSessionId, automation.id, new ApiRequestError(t("error.notFound"), { status: 404 }))
       } else if (action === "toggle") {
         const baseline = automationEntry(currentSessionId, automation.id).revision
-        const { automation: saved } = await updateAutomation(accessToken, automation.id, { status: automation.status === "active" ? "inactive" : "active" })
+        const { automation: saved } = await updateAutomation(accessToken, automation.id, {
+          expected_revision: automation.revision,
+          status: automation.status === "active" ? "inactive" : "active",
+        })
         if (ownsSession()) applyRule(currentSessionId, saved, baseline)
       } else {
         const response = await runAutomation(accessToken, automation.id)
         if (!ownsSession()) return
         invalidateApiResourceCache(["automations", currentSessionId])
         invalidateApiResourceCache(["automation", currentSessionId, automation.id])
+        invalidateApiResourceCache(["automation-runs", currentSessionId, automation.id])
         if (isCurrent()) setLastRunConversationId(response.conversation_id)
       }
       if (!isCurrent()) return
@@ -170,6 +179,7 @@ export function AutomationPage() {
       if (!isCurrent()) return
       const failure = normalizeAppError(caught)
       reportActionError(caught, t("automation.feedback.statusFailed"), t("automation.feedback.statusFailedTitle"))
+      if (action === "toggle" && failure.status === 409) void reload()
       if (submitted && (!failure.status || failure.status >= 500)) {
         uncertainActions.current.set(automation.id, action === "toggle" ? automation.status === "active" ? "inactive" : "active" : action)
         setActionStates(current => ({ ...current, [automation.id]: "uncertain" }))
@@ -215,7 +225,7 @@ export function AutomationPage() {
             <RotateCw className={automationResource.isRefreshing ? "motion-safe:animate-spin" : ""} />
             {t("automation.page.refresh")}
           </Button>
-          <Button onClick={startCreateAutomation}>
+          <Button ref={createTrigger} onClick={startCreateAutomation}>
             <Plus />{t("automation.form.createTitle")}
           </Button>
         </>
@@ -269,15 +279,15 @@ export function AutomationPage() {
                 <li key={automation.id}>
                   <AutomationTaskRow
                     automation={automation}
-                    runs={automationRuns[automation.id] ?? EMPTY_RUNS}
+                    latestRun={automationRuns[automation.id]?.[0]}
                     conversationTitle={conversationsById.get(automation.conversation_id)?.title}
                     open={openTask === automation.id}
                     onOpenChange={(open) => setOpenTask(open ? automation.id : null)}
                     actionState={actionStates[automation.id]}
                     verifying={automationResource.isRefreshing}
-                    edit={() => startEditAutomation(automation)}
-                    runAction={(action) => void runAction(automation, action)}
-                    verify={() => void verifyActions(automation.id)}
+                    edit={(trigger) => startEditAutomation(automation, trigger)}
+                    runAction={(action, trigger) => void runAction(automation, action, trigger)}
+                    verify={(trigger) => void verifyActions(automation.id, trigger)}
                     openConversation={openConversation}
                   />
                 </li>
@@ -293,8 +303,22 @@ export function AutomationPage() {
         </DataState>
       </section>
 
-      {editor && editor.session === currentSessionId && <AutomationEditor key={editor.automation?.id ?? "new"}
-        automation={editor.automation} close={() => setEditor(null)} />}
+      {editor && editor.session === currentSessionId && (
+        <AutomationEditor
+          key={editor.automation?.id ?? "new"}
+          automation={editor.automation}
+          close={() => setEditor(null)}
+          onCloseAutoFocus={(event) => {
+            const trigger = editor.trigger
+            const target = trigger?.isConnected && trigger.checkVisibility() && !trigger.matches(":disabled")
+              ? trigger
+              : createTrigger.current
+            if (!target?.isConnected || !target.checkVisibility()) return
+            event.preventDefault()
+            target.focus({ preventScroll: true })
+          }}
+        />
+      )}
     </AppPage>
   )
 }

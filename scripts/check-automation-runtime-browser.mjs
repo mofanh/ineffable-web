@@ -67,6 +67,9 @@ try {
   let releaseSave
   let saveStarted = false
   let uncertainToggle = false, runAttempts = 0
+  const historyReads = []
+  const failedRun = { id: "failed-run", automation_id: "A", user_id: "actor", conversation_id: "conversation-a", status: "failed", error: "Workspace access was revoked", created_at: "2026-10-03T00:00:00Z" }
+  const earlierRun = { ...failedRun, id: "earlier-run", error: null, status: "completed", created_at: "2026-10-02T00:00:00Z" }
   await editorPage.route("**/gateway/v1/**", async (route) => {
     const url = route.request().url()
     let body = {}
@@ -83,12 +86,23 @@ try {
       if (runAttempts === 1) return route.abort("failed")
       body = { conversation_id: "conversation-a", input_receipt: { status: "queued" } }
     } else if (route.request().method() === "PATCH") {
-      if (uncertainToggle) { automations[0].status = "inactive"; return route.abort("failed") }
+      if (uncertainToggle) {
+        assert.equal(route.request().postDataJSON().expected_revision, automations[0].revision)
+        automations[0].status = "inactive"
+        return route.abort("failed")
+      }
       saveStarted = true
       await new Promise((resolve) => { releaseSave = resolve })
       body = { automation: automations[0] }
     } else if (url.includes("auth/me")) body = { user: { id: "actor", display_name: "Actor" }, workspaces: [] }
-    else if (url.includes("/automations")) body = { automations, runs: [{id:"failed-run",automation_id:"A",user_id:"actor",conversation_id:"conversation-a",status:"failed",error:"Workspace access was revoked",created_at:"2026-10-03T00:00:00Z"}] }
+    else if (url.endsWith("/runs")) {
+      const id = new URL(url).pathname.split("/").at(-2)
+      historyReads.push(id)
+      body = { runs: id === "A" ? [failedRun, earlierRun] : runAttempts > 1 ? [{ ...earlierRun, id: "manual-b", automation_id: "B", status: "queued" }] : [] }
+    } else if (new URL(url).pathname.endsWith("/automations")) {
+      assert.equal(new URL(url).searchParams.get("recent_run_limit"), "1", "overview requests only one recent run per task")
+      body = { automations, runs: [failedRun] }
+    }
     else if (url.includes("conversations/list")) body = { conversations: [{id:"conversation-a",title:"Existing conversation"}] }
     else if (url.includes("models/profiles")) body = { profiles: [{ id: "model-a", display_name: "Model A" }] }
     else if (url.includes("workspaces/list")) body = { workspaces: [] }
@@ -103,6 +117,7 @@ try {
   const rowB = list.locator('[data-slot="automation-item"]').filter({ has: editorPage.getByRole("button", { name: "B", exact: true }) })
   await rowA.getByText("Last run failed", { exact: true }).waitFor()
   assert.equal(await list.locator('[data-slot="automation-run"]').count(), 0, "closed tasks do not render run histories")
+  assert.deepEqual(historyReads, [], "the overview never fetches per-task history")
   const status = editorPage.getByRole("group", { name: "Task status" })
   await status.getByRole("button", { name: "Paused", exact: true }).click()
   await editorPage.getByText("No paused tasks", { exact: true }).waitFor()
@@ -116,7 +131,9 @@ try {
   await rowA.getByRole("button", { name: "A", exact: true }).click()
   await rowA.getByRole("button", { name: "Run records", exact: true }).click()
   await rowA.getByText("Workspace access was revoked", { exact: true }).waitFor()
-  await rowA.getByRole("button", { name: "View conversation", exact: true }).waitFor()
+  assert.deepEqual(historyReads, ["A"])
+  assert.equal(await rowA.locator('[data-slot="automation-run"]').count(), 2)
+  assert.equal(await rowA.getByRole("button", { name: "View conversation", exact: true }).count(), 2)
   await rowA.getByRole("button", { name: "Rule", exact: true }).click()
   await rowA.getByRole("button", { name: "Runtime configuration", exact: true }).click()
   await editorPage.locator("#automation-name").fill("A changed")
@@ -132,7 +149,15 @@ try {
   await rowB.getByRole("button", { name: "Runtime configuration", exact: true }).click()
   await editorPage.locator("#automation-name").fill("B draft")
   assert.equal(await editorPage.locator("#automation-name").inputValue(),"B draft")
-  await editorPage.getByRole("button",{name:"Cancel",exact:true}).click()
+  await editorPage.keyboard.press("Escape")
+  await editorPage.waitForFunction(() => document.activeElement?.textContent === "Runtime configuration")
+  const rowBMenu = rowB.getByRole("button", { name: "Task actions", exact: true })
+  await rowBMenu.press("Enter")
+  await editorPage.getByRole("menuitem", { name: "Edit", exact: true }).press("Enter")
+  await editorPage.getByRole("dialog", { name: "Edit automation" }).waitFor()
+  await editorPage.keyboard.press("Escape")
+  await editorPage.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Task actions")
+  assert.equal(await rowBMenu.evaluate(el => document.activeElement === el), true)
   for (const existing of [false,true]) {
     await editorPage.getByRole("button",{name:"Create automation",exact:true}).click()
     await editorPage.locator("#automation-name").fill(existing?"Existing target":"New target")
@@ -189,7 +214,10 @@ try {
   await editorPage.getByRole("button", { name: "Verify result", exact: true }).click()
   await editorPage.getByRole("alertdialog").getByRole("button", { name: "Confirm", exact: true }).click()
   assert.equal(runAttempts, 1, "verifying must never replay an unknown run request")
+  await rowB.getByRole("button", { name: "Run records", exact: true }).click()
+  await rowB.getByText("No runs yet", { exact: true }).waitFor()
   await rowB.getByRole("button", { name: "Run now", exact: true }).click()
+  await rowB.locator('[data-slot="automation-run"]').getByText("Queued", { exact: true }).waitFor()
   await editorPage.getByText("Follow queue and execution progress in the linked conversation.", { exact: false }).waitFor()
   assert.equal(await editorPage.getByText("Automation started", { exact: true }).count(), 0)
   await editorPage.close()
@@ -203,13 +231,15 @@ try {
       localStorage.setItem("ineffable.ui.language", language)
     }, language)
     const longName = "WorkspaceAutomationWithLongUnbrokenName".repeat(3)
-    await mobile.route("**/gateway/v1/automations", route => {
+    const runs = ["completed", "failed"].map(status => ({ id: status, automation_id: "mobile", conversation_id: "conversation", status, created_at: "2026-10-30T08:00:00Z", ...(status === "failed" ? { error: "WorkspaceAccessWasRevokedByOwner".repeat(5) } : {}) }))
+    await mobile.route(url => url.pathname === "/gateway/v1/automations", route => {
       assert.equal(route.request().method(), "GET", "mobile layout checks must not mutate automation data")
       return route.fulfill({ json: {
         automations: [{ id: "mobile", name: longName, message: "LongTaskInstructions".repeat(20), conversation_id: "LongConversationIdentifier".repeat(3), status: "active", trigger_kind: "interval", trigger_spec: { interval_minutes: 60 }, next_run_at: "2026-10-30T08:00:00Z", runtime_config: { model_profile_id: "LongModelIdentifier".repeat(4), workspace_id: null, sandbox: null, capability_exposure: { mode: "smart" } } }],
-        runs: ["completed", "failed"].map(status => ({ id: status, automation_id: "mobile", conversation_id: "conversation", status, created_at: "2026-10-30T08:00:00Z", ...(status === "failed" ? { error: "WorkspaceAccessWasRevokedByOwner".repeat(5) } : {}) })),
+        runs: runs.slice(0, 1),
       } })
     })
+    await mobile.route("**/gateway/v1/automations/mobile/runs", route => route.fulfill({ json: { runs } }))
     await mobile.goto(`http://127.0.0.1:${server.httpServer.address().port}/automation`)
     const item = mobile.locator('[data-slot="automation-item"]')
     await item.getByText(longName, { exact: true }).waitFor()
@@ -227,7 +257,9 @@ try {
     assert.equal(await checkRow(), true, "collapsed task fits the content width")
     await item.getByRole("button", { name: longName, exact: true }).click()
     assert.equal(await checkRow(), true, "expanded rule fits the content width")
+    assert.equal(await item.getByText(longName, { exact: true }).evaluate(el => getComputedStyle(el).textOverflow), "clip", "expanded task names wrap instead of being truncated")
     await item.getByRole("button", { name: language === "zh-CN" ? "运行记录" : "Run records", exact: true }).click()
+    await item.locator('[data-slot="automation-run"]').nth(1).waitFor()
     assert.equal(await item.locator('[data-slot="automation-run"]').count(), 2, "both run records remain available")
     assert.ok(await item.evaluate(element => {
       const box = element.getBoundingClientRect()

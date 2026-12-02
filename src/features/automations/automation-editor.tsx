@@ -16,11 +16,12 @@ import { INTERVAL_OPTIONS, WEEKDAY_OPTIONS } from "./automation-form"
 import { AutomationDraft } from "./automation-draft"
 import { DateTimePicker, defaultOnceDateTime } from "./automation-date-time"
 
-export function AutomationEditor({ automation, shared, inline = false, close }: {
+export function AutomationEditor({ automation, shared, inline = false, close, onCloseAutoFocus }: {
   automation: Automation | null
   shared?: AutomationDraft
   inline?: boolean
   close(): void
+  onCloseAutoFocus?: React.ComponentProps<typeof AppDialog>["onCloseAutoFocus"]
 }) {
   const { t } = useTranslation()
   const { accessToken, currentSessionId } = useAuthSession()
@@ -319,5 +320,6 @@ export function AutomationEditor({ automation, shared, inline = false, close }: 
     <h2 className="font-semibold">{title}</h2>{fields}{footer}
   </section>
   return <AppDialog open title={title} description={t("automation.form.dialogDescription")} footer={footer}
+    onCloseAutoFocus={onCloseAutoFocus}
     onOpenChange={open => { if (!open && !draft.snapshot.saving) close() }}>{fields}</AppDialog>
 }

@@ -1162,7 +1162,7 @@ export function listAutomations(accessToken: string) {
   return requestApiJson<{
     automations: Automation[]
     runs: AutomationRun[]
-  }>("/gateway/v1/automations", { accessToken })
+  }>("/gateway/v1/automations?recent_run_limit=1", { accessToken })
 }
 
 export function createAutomation(
