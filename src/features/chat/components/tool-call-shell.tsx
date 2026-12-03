@@ -15,8 +15,10 @@ import { ChatProcessRowIcon } from "./chat-process-row-icon"
 
 function toolStatusLabel(status: ToolCallStatus) {
   switch (status) {
+    case "preparing":
+      return i18n.t("chat.agent.preparingArguments")
     case "pending":
-      return i18n.t("chat.agent.waiting")
+      return i18n.t("chat.agent.waitingToDispatch")
     case "running":
       return i18n.t("chat.agent.running")
     case "waiting":
@@ -51,6 +53,7 @@ function statusTone(status: ToolCallStatus) {
 
 export function ToolCallShell({
   tool,
+  activityEnded = false,
   title,
   summary,
   summaryTone,
@@ -65,6 +68,7 @@ export function ToolCallShell({
   className,
 }: {
   tool: ToolCallView
+  activityEnded?: boolean
   title?: React.ReactNode
   summary?: React.ReactNode
   summaryTone?: "error"
@@ -79,6 +83,9 @@ export function ToolCallShell({
   className?: string
 }) {
   const isActive = tool.status === "running" || tool.status === "waiting"
+  const preparing = tool.status === "preparing"
+  const executing = tool.status === "running" && !activityEnded
+  const unconfirmed = activityEnded && (tool.status === "pending" || tool.status === "running")
   const isTerminal =
     tool.status === "succeeded" ||
     tool.status === "failed" ||
@@ -89,14 +96,19 @@ export function ToolCallShell({
   const previousStatusRef = React.useRef<ToolCallStatus>(tool.status)
   const notStarted = tool.settlementStatus === "not_started"
   const showError = !notStarted && (tool.status === "failed" || summaryTone === "error")
-  const attention = tool.settlementStatus === "outcome_unknown" || tool.operation?.status === "save_pending"
-  const quietSuccess = tool.status === "succeeded" && statusLabel == null && !summaryTone &&
-    tool.settlementStatus !== "outcome_unknown" && tool.operation?.status !== "save_pending"
+  const outcomeUnknown = unconfirmed || tool.settlementStatus === "outcome_unknown"
+  const savePending = tool.operation?.status === "save_pending"
+  const attention = outcomeUnknown || savePending
+  const quietSuccess = tool.status === "succeeded" && statusLabel == null && !summaryTone && !attention
+  const progressLabel = activityEnded && preparing ? i18n.t("chat.agent.incompleteArguments") : toolStatusLabel(tool.status)
+  const settlementLabel = outcomeUnknown ? i18n.t("trajectory.statuses.outcome_unknown")
+    : savePending ? i18n.t("chat.agent.storagePending") : progressLabel
+  const visibleStatus = notStarted ? i18n.t("trajectory.statuses.not_started") : statusLabel ?? settlementLabel
   const describedFailure = showError && Boolean(summary) && tool.output.trim().length > 0 && statusLabel == null && !attention
   const showStatus = !quietSuccess && !describedFailure
   const StatusIcon = showError ? CircleXIcon
     : notStarted || tool.status === "cancelled" ? CircleMinusIcon
-    : tool.status === "running" ? LoaderCircleIcon
+    : executing ? LoaderCircleIcon
     : tool.status === "waiting" || attention ? CircleHelpIcon : DotIcon
 
   React.useEffect(() => {
@@ -107,7 +119,8 @@ export function ToolCallShell({
     ) {
       setOpen(true)
     } else if (
-      (previousStatus === "running" || previousStatus === "waiting") &&
+      ((autoOpenActive && previousStatus === "running") ||
+        ((autoOpenActive || autoOpenWaiting) && previousStatus === "waiting")) &&
       isTerminal
     ) {
       setOpen(false)
@@ -118,6 +131,7 @@ export function ToolCallShell({
   return (
     <Collapsible
       open={open}
+      disabled={preparing}
       onOpenChange={(nextOpen) => {
         if (lockOpen && !nextOpen) return
         setOpen(nextOpen)
@@ -151,11 +165,10 @@ export function ToolCallShell({
               aria-hidden="true"
               className={cn(
                 "size-3 shrink-0",
-                tool.status === "running" && "motion-safe:animate-spin"
+                executing && "motion-safe:animate-spin"
               )}
             />}
-            <span data-tool-status-label className={showStatus ? undefined : "sr-only"}>{notStarted ? i18n.t("trajectory.statuses.not_started") : statusLabel ?? (tool.settlementStatus === "outcome_unknown" ? i18n.t("trajectory.statuses.outcome_unknown")
-              : tool.operation?.status === "save_pending" ? i18n.t("chat.agent.storagePending") : toolStatusLabel(tool.status))}</span>
+            <span data-tool-status-label className={showStatus ? undefined : "sr-only"}>{visibleStatus}</span>
           </span>
         </button>
       </CollapsibleTrigger>

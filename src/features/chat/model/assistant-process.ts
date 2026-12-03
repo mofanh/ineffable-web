@@ -50,13 +50,14 @@ export function canAutoCollapseAssistantProcess(entry: AssistantEntry) {
 export type AssistantProcessGroup = {
   id: string
   nodeIds: ReadonlySet<string>
-  autoCollapse: boolean
+  summary?: "processContext" | "processAnalysis" | "processTools"
 }
 
 export type AssistantProcessLayout = {
   groups: AssistantProcessGroup[]
   membership: ReadonlyMap<string, AssistantProcessGroup>
   consolidated: boolean
+  completedGroup?: AssistantProcessGroup
 }
 
 type ProcessInjection = { nodeId: string; contextRecord: ContextRecord }
@@ -154,21 +155,15 @@ function textPayload(node: WebNodeView) {
   return typeof payload?.content === "string" ? payload as TextWebNodePayload : null
 }
 
-function canFoldProcessNode(node: WebNodeView, finalAnswerIds: ReadonlySet<string>, activeNeedId?: string | null) {
+function canFoldProcessNode(node: WebNodeView, activeNeedId?: string | null) {
   if (node.pluginId !== DEFAULT_WEB_PLUGIN_ID || node.status === "waiting") return false
   if (node.renderer === "tool") {
     const tool = (node.payload as Partial<ToolWebNodePayload> | null)?.tool
     if (!tool || tool.images?.length || tool.operation?.status === "save_pending" || tool.settlementStatus === "outcome_unknown") return false
     if (activeNeedId && (tool.needId ?? tool.protocolId) === activeNeedId) return false
-    // A failed attempt stays visible during execution and joins the process once the answer is confirmed.
-    return tool.status === "succeeded" ||
-      (finalAnswerIds.size > 0 && (tool.status === "failed" || tool.status === "cancelled"))
+    return ["succeeded", "failed", "cancelled"].includes(tool.status)
   }
   if (node.status === "failed" || node.status === "cancelled") return false
-  if (node.renderer === "text") {
-    const text = textPayload(node)
-    return finalAnswerIds.size > 0 && text !== null && !text.images?.length && !finalAnswerIds.has(node.nodeId)
-  }
   const payload = payloadObject(node.payload)
   if (node.renderer === "reasoning") {
     const block = payloadObject(payload?.block)
@@ -188,45 +183,47 @@ export function projectAssistantProcessLayout(
   activeNeedId?: string | null,
   allowConsolidation = true
 ): AssistantProcessLayout {
-  let answerIndex = (entry.reportTurn?.length ?? 1) - 1
-  while (answerIndex > 0 && entry.reportTurn?.[answerIndex].role !== "assistant") answerIndex--
-  const answer = entry.reportTurn?.[answerIndex]
-  const finalBlockIds = allowConsolidation ? finalAssistantBlockIds(entry) : new Set<string>()
-  const finalIds = answerIndex > 0 && answer?.role === "assistant"
-    ? new Set([...finalBlockIds].map(id => reportSectionNodeId(answer, answerIndex, id))) : finalBlockIds
-  const consolidated = finalIds.size > 0
-  const scope = entry.timelineUnitId ?? `${entry.runId ?? "local"}:${entry.humanInputBoundarySeq ?? entry.id}`
+  const consolidated = allowConsolidation && canAutoCollapseAssistantProcess(entry)
   const groups: AssistantProcessGroup[] = []
   const membership = new Map<string, AssistantProcessGroup>()
-  // Keep the disclosure anchored to the input or preceding reply as tools settle.
+  if (!consolidated) return { groups, membership, consolidated }
+
+  const scope = entry.timelineUnitId ?? `${entry.runId ?? "local"}:${entry.humanInputBoundarySeq ?? entry.id}`
   let stageId = `${scope}:process`
-  let pending: string[] = []
-  const flush = (followedByReply: boolean) => {
+  let pending: AssistantProcessItem[] = []
+  const flush = () => {
     if (pending.length === 0) return
+    const summary = pending.some(node => !("contextRecord" in node) && node.renderer === "tool")
+      ? "processTools"
+      : pending.some(node => !("contextRecord" in node) && node.renderer === "reasoning")
+        ? "processAnalysis"
+        : pending.every(node => "contextRecord" in node) ? "processContext" : undefined
     const group: AssistantProcessGroup = {
-      id: consolidated ? `${scope}:completed-process` : stageId,
-      nodeIds: new Set(pending),
-      autoCollapse: consolidated || followedByReply,
+      id: stageId,
+      nodeIds: new Set(pending.map(node => node.nodeId)),
+      summary,
     }
     groups.push(group)
-    for (const id of pending) membership.set(id, group)
+    for (const id of group.nodeIds) membership.set(id, group)
     pending = []
   }
   for (const node of nodes) {
     if ("contextRecord" in node) {
-      pending.push(node.nodeId)
+      pending.push(node)
       continue
     }
     if (!eligible(node)) continue
-    // A tool can stay visible inside the stage without ending the process group.
-    const text = consolidated ? null : textPayload(node)
+    const text = textPayload(node)
     if (text && (text.content.trim() || text.images?.length)) {
-      flush(true)
+      flush()
       stageId = `${scope}:process:after:${node.nodeId}`
-    } else if (canFoldProcessNode(node, finalIds, activeNeedId)) {
-      pending.push(node.nodeId)
+    } else if (canFoldProcessNode(node, activeNeedId)) {
+      pending.push(node)
     }
   }
-  flush(false)
-  return { groups, membership, consolidated }
+  flush()
+  const completedGroup = groups.length
+    ? { id: `${scope}:completed-process`, nodeIds: new Set(membership.keys()) }
+    : undefined
+  return { groups, membership, consolidated, completedGroup }
 }

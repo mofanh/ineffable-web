@@ -73,6 +73,7 @@ function projectToolEvent(
     getToolCallId,
     getToolName
   )
+  if (event.event === "tool.call.dispatched" && pane.tools[toolId]?.status !== "pending") return pane
   return projectDeclaredWebNode(upsertToolInPane(pane, toolId, tool), event)
 }
 
@@ -184,7 +185,7 @@ export function projectConversationOutputEvent(
   // projection is not an output segment requiring canonical handoff. Compare
   // projected state rather than event names or visible text: phase frames,
   // split tags, images, declared views and child panes can carry no body text.
-  if (!identity && !previous && fragment.pane === seed.pane &&
+  if ((!identity || event.event === "tool.call.dispatched") && !previous && fragment.pane === seed.pane &&
       fragment.subagents === seed.subagents && fragment.subagentOrder === seed.subagentOrder) {
     return { ...base, eventCoverage: Math.max(base.eventCoverage ?? 0, event.seq ?? 0) }
   }

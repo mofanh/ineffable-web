@@ -330,6 +330,9 @@ export const resources = {
         "process": "查看过程",
         "processDuration": "已完成，用时 {{duration}}",
         "processCompleted": "已完成",
+        "processContext": "已注入上下文",
+        "processAnalysis": "已完成分析",
+        "processTools": "已调用工具",
         "copyMessage": "复制消息",
         "keepAgent": "保留生成这条回答的 Agent 版本",
         "keepAgentHint": "效果满意，保留此 Agent 版本",
@@ -374,6 +377,9 @@ export const resources = {
     "streaming": "进行中",
     "resuming": "恢复中",
     "queued": "排队中",
+    "preparing": "正在生成参数",
+    "pending": "等待执行",
+    "running": "执行中",
     "succeeded": "已返回", "timed_out": "超时", "denied": "未获授权", "not_started": "未开始", "outcome_unknown": "结果未知"
   },
   "sources": {
@@ -1197,11 +1203,11 @@ export const resources = {
         },
         messages: {
           resizeConversation: "调整会话宽度，双击恢复默认",
-          generating: "正在生成",
           compacting: "正在自动压缩上下文…",
-          generatingFor: "正在深入处理 · {{seconds}} 秒",
+          compactingFor: "正在自动压缩上下文，用时 {{duration}}",
           thinking: "正在思考…",
           processing: "正在处理…",
+          processingFor: "正在处理，用时 {{duration}}",
           startTitle: "从一个任务开始",
           startDescription:
             "描述你要完成的任务，或输入 @ 引用工作区文件。",
@@ -1220,6 +1226,9 @@ export const resources = {
         },
         agent: {
           waiting: "等待中",
+          preparingArguments: "正在生成参数",
+          incompleteArguments: "参数生成未完成",
+          waitingToDispatch: "等待执行",
           running: "执行中",
           awaitingInput: "等待选择",
           success: "成功",
@@ -2619,6 +2628,9 @@ export const resources = {
         "process": "View process",
         "processDuration": "Completed in {{duration}}",
         "processCompleted": "Completed",
+        "processContext": "Context added",
+        "processAnalysis": "Analysis completed",
+        "processTools": "Tools called",
         "copyMessage": "Copy message",
         "keepAgent": "Keep the Agent version that produced this answer",
         "keepAgentHint": "Keep this Agent version",
@@ -2663,6 +2675,9 @@ export const resources = {
     "streaming": "Running",
     "resuming": "Resuming",
     "queued": "Queued",
+    "preparing": "Preparing arguments",
+    "pending": "Waiting to run",
+    "running": "Running",
     "succeeded": "Returned", "timed_out": "Timed out", "denied": "Denied", "not_started": "Not started", "outcome_unknown": "Outcome unknown"
   },
   "sources": {
@@ -3509,11 +3524,11 @@ export const resources = {
         },
         messages: {
           resizeConversation: "Resize conversation, double-click to reset",
-          generating: "Generating",
           compacting: "Automatically compacting context…",
-          generatingFor: "Deep diving · {{seconds}}s",
+          compactingFor: "Automatically compacting context · {{duration}}",
           thinking: "Thinking…",
           processing: "Working…",
+          processingFor: "Working · {{duration}}",
           startTitle: "Start with a task",
           startDescription:
             "Describe what you want to do, or type @ to reference workspace files.",
@@ -3532,6 +3547,9 @@ export const resources = {
         },
         agent: {
           waiting: "Waiting",
+          preparingArguments: "Preparing arguments",
+          incompleteArguments: "Argument generation incomplete",
+          waitingToDispatch: "Waiting to run",
           running: "Running",
           awaitingInput: "Waiting for input",
           success: "Succeeded",

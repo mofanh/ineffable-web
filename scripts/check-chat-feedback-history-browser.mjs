@@ -94,7 +94,7 @@ try {
           }], next_seq: 0, page: { has_older: false, before: null } } })
           await page.waitForTimeout(150)
           assert.equal(await page.getByText("RECEIVED_INPUT", { exact: true }).count(), 1, "canonical history takes over the same entity")
-          assert.equal(await page.locator('[data-chat-thinking-placeholder]').count(), 0, "a receipt cannot assert a running model")
+          assert.equal(await page.locator('[data-chat-run-activity]').count(), 0, "a receipt cannot assert a running model")
         }
       }
       if (isQueue || scenario === "history-focus") {

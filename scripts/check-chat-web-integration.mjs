@@ -1523,7 +1523,7 @@ const liveTerminalCall = event(101, "tool.call.completed", null, {
   full_arguments: JSON.stringify({ command: "read", session_id: "session-history" }),
 })
 const liveTerminalResult = event(
-  102,
+  103,
   "tool.result",
   duplicateTerminalPayload.repeat(2),
   {
@@ -1533,9 +1533,9 @@ const liveTerminalResult = event(
   }
 )
 const runningTerminalEntry = projectConversationOutputEvent(
-  undefined,
-  liveTerminalCall,
-  runId
+  projectConversationOutputEvent(undefined, liveTerminalCall, runId),
+  event(102, "tool.call.dispatched", null, { tool_call_id: "tool-terminal-replay", tool_name: "terminal" }),
+  runId,
 )
 const liveTerminalBlockId = runningTerminalEntry.pane.blockOrder[0]
 const liveTerminalEntry = projectConversationOutputEvent(
@@ -1673,7 +1673,6 @@ const answerListProps = {
   hasOlderEntries: false,
   isLoadingOlderEntries: false,
   olderEntriesError: null,
-  isAwaitingResponse: false,
   isLoadingInitial: false,
   showScrollToBottom: false,
   scrollViewportRef: { current: null },
@@ -2586,6 +2585,7 @@ assert.equal(disconnected.lifecycle, "completed")
 assert.equal(disconnected.lastSeq, 18)
 
 let cancelled = createConversationRunRuntime("conversation-cancelled")
+const startedAt = "2026-11-29T01:02:03Z"
 cancelled = reduceConversationRunRuntime(cancelled, {
   type: "event",
   event: {
@@ -2595,9 +2595,15 @@ cancelled = reduceConversationRunRuntime(cancelled, {
       schema_version: 1,
       conversation_id: "conversation-cancelled",
       conversation_run_id: "run-cancelled",
+      started_at: startedAt,
     },
   },
 })
+assert.equal(cancelled.currentRun.started_at, startedAt)
+const withoutClock = { ...cancelled.currentRun }
+delete withoutClock.started_at
+cancelled = reduceConversationRunRuntime(cancelled, { type: "run-snapshot", run: withoutClock })
+assert.equal(cancelled.currentRun.started_at, startedAt, "a same-run snapshot without timing keeps the confirmed start")
 cancelled = reduceConversationRunRuntime(cancelled, {
   type: "event",
   event: {

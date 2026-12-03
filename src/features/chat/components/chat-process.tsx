@@ -7,14 +7,12 @@ import { projectAgentReportTurns } from "../model/agent-report-turns"
 import type { ChatEntry } from "../gateway-chat-types"
 
 // A bounded UI preference store per mounted panel. No message bodies or business state.
-type DisclosureChoice = { expanded: boolean; autoCollapse: boolean }
-type DisclosureChoices = Map<string, DisclosureChoice>
+type DisclosureChoices = Map<string, boolean>
 const DisclosureContext = React.createContext<DisclosureChoices | null>(null)
 
-function rememberChoice(choices: DisclosureChoices | null, identity: string, choice: DisclosureChoice) {
-  if (!choices) return
+function rememberChoice(choices: DisclosureChoices, identity: string, expanded: boolean) {
   choices.delete(identity)
-  choices.set(identity, choice)
+  choices.set(identity, expanded)
   if (choices.size > 512) choices.delete(choices.keys().next().value!)
 }
 
@@ -61,10 +59,9 @@ export function useAgentReportTurns(entries: ChatEntry[], viewport: React.RefObj
   return React.useMemo(() => projectAgentReportTurns(entries, interacting), [entries, interacting])
 }
 
-function hasProcessInteraction(root: HTMLElement | null, protectToggle = false) {
-  const active = document.activeElement
+function hasProcessInteraction(root: HTMLElement | null) {
   const selection = window.getSelection()
-  return Boolean(root && ((root.contains(active) && (protectToggle || !(active instanceof Element && active.closest("[data-chat-process-toggle]")))) ||
+  return Boolean(root && (root.contains(document.activeElement) ||
     (selection && !selection.isCollapsed && selection.containsNode(root, true))))
 }
 
@@ -77,7 +74,7 @@ export function useProcessConsolidation(complete: boolean, rootRef: React.RefObj
     const root = rootRef.current
     let disposed = false
     const apply = () => {
-      if (!disposed) setAccepted(current => complete && (current || !hasProcessInteraction(root, true)))
+      if (!disposed) setAccepted(current => complete && (current || !hasProcessInteraction(root)))
     }
     const interactionEnded = () => queueMicrotask(apply)
     root?.addEventListener("focusout", interactionEnded)
@@ -92,58 +89,21 @@ export function useProcessConsolidation(complete: boolean, rootRef: React.RefObj
   return complete && accepted
 }
 
-/** One controller for all groups in an assistant entry; tokens do not create
- * timers or per-group virtualizers. Automatic transitions settle before paint. */
-export function useChatProcessDisclosures(groups: readonly AssistantProcessGroup[], forceOpen: boolean, rootRef: React.RefObject<HTMLDivElement | null>) {
+export function useChatProcessDisclosures(forceOpen: boolean) {
   const sharedChoices = React.useContext(DisclosureContext)
   const [localChoices] = React.useState<DisclosureChoices>(() => new Map())
   const choices = sharedChoices ?? localChoices
-  const previous = React.useRef(new Map(groups.map(group => [group.id, group.autoCollapse])))
-  const [deferred, setDeferred] = React.useState<ReadonlySet<string>>(() => new Set())
   const [, rerender] = React.useReducer(value => value + 1, 0)
 
-  React.useLayoutEffect(() => {
-    if (typeof document === "undefined") return
-    const root = rootRef.current
-    let disposed = false
-    function applyPolicies() {
-      if (disposed) return
-      const interacting = hasProcessInteraction(root)
-      const nextDeferred = new Set<string>()
-      let changed = previous.current.size !== groups.length
-      for (const group of groups) {
-        const old = previous.current.get(group.id)
-        changed ||= old !== group.autoCollapse
-        if (group.autoCollapse && (old !== true || deferred.has(group.id)) && interacting) nextDeferred.add(group.id)
-      }
-      previous.current = new Map(groups.map(group => [group.id, group.autoCollapse]))
-      const deferredChanged = nextDeferred.size !== deferred.size || [...nextDeferred].some(id => !deferred.has(id))
-      if (deferredChanged) setDeferred(nextDeferred)
-      else if (changed) rerender()
-    }
-    const interactionEnded = () => queueMicrotask(applyPolicies)
-    root?.addEventListener("focusout", interactionEnded)
-    document.addEventListener("selectionchange", interactionEnded)
-    applyPolicies()
-    return () => {
-      disposed = true
-      root?.removeEventListener("focusout", interactionEnded)
-      document.removeEventListener("selectionchange", interactionEnded)
-    }
-  }, [groups, deferred, rootRef])
-
-  const isExpanded = (group: AssistantProcessGroup) => {
-    if (forceOpen) return true
-    const manual = choices.get(group.id)
-    if (manual?.autoCollapse === group.autoCollapse) return manual.expanded
-    // Preserve the previous DOM until the layout effect checks focus/selection.
-    return !group.autoCollapse || previous.current.get(group.id) !== true || deferred.has(group.id)
-  }
-  const toggle = (group: AssistantProcessGroup, button: HTMLButtonElement) => {
+  const isExpanded = (group: AssistantProcessGroup) => forceOpen || choices.get(group.id) === true
+  const toggle = (group: AssistantProcessGroup, button: HTMLButtonElement, nested: readonly AssistantProcessGroup[] = []) => {
     if (forceOpen) return
     const expanded = !isExpanded(group)
-    if (!expanded) button.focus({ preventScroll: true })
-    rememberChoice(choices, group.id, { expanded, autoCollapse: group.autoCollapse })
+    if (!expanded) {
+      button.focus({ preventScroll: true })
+      for (const child of nested) choices.delete(child.id)
+    }
+    rememberChoice(choices, group.id, expanded)
     rerender()
   }
   return { isExpanded, toggle }
@@ -156,12 +116,13 @@ export function ChatTurnSummary({ duration }: { duration: string | null }) {
   </div>
 }
 
-export function ChatProcessButton({ expanded, disabled, completed, duration, controls, onToggle }: {
+export function ChatProcessButton({ expanded, disabled, completed, duration, summary, controls, onToggle }: {
   expanded: boolean
   disabled: boolean
   completed: boolean
   duration?: string | null
-  controls: string
+  summary?: AssistantProcessGroup["summary"]
+  controls?: string
   onToggle: (event: React.MouseEvent<HTMLButtonElement>) => void
 }) {
   const { t } = useTranslation()
@@ -169,7 +130,7 @@ export function ChatProcessButton({ expanded, disabled, completed, duration, con
     disabled={disabled} onClick={onToggle} data-chat-process-toggle data-chat-turn-summary={completed || undefined}
     className={cn("focus-visible:outline-2 focus-visible:outline-ring",
       completed ? "chat-turn-summary" : "flex max-w-full items-center py-1 text-left text-xs text-muted-foreground hover:text-foreground disabled:cursor-default")}>
-    <span className="chat-process-ellipsis">{duration ? t("presentation.processDuration", { duration }) : t(completed ? "presentation.processCompleted" : "presentation.process")}</span>
+    <span className="chat-process-ellipsis">{duration ? t("presentation.processDuration", { duration }) : t(completed ? "presentation.processCompleted" : `presentation.${summary ?? "process"}`)}</span>
     <ChevronDownIcon aria-hidden="true" className={cn("ms-1 size-3.5 shrink-0 motion-safe:transition-transform", expanded && "rotate-180")} />
   </button>
 }

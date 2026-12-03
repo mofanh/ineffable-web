@@ -38,7 +38,7 @@ try {
   else if(path.endsWith('/observations/access'))body={allowed:false}
   else if(path.endsWith('/pending-inputs'))body={pending_inputs:[],input_progress:[],admission:admission(),can_resume:false}
   else if(path.endsWith('/send')){
-   const payload=route.request().postDataJSON();sent=true;run={id:'real-run',status:'streaming',version:1,execution_epoch:1,lifecycle_seq:1,is_live:true,is_streaming:true}
+   const payload=route.request().postDataJSON();sent=true;run={id:'real-run',status:'streaming',started_at:new Date(Date.now()-6000).toISOString(),version:1,execution_epoch:1,lifecycle_seq:1,is_live:true,is_streaming:true}
    body={status:receiptStatus,queued_in_timeline:receiptStatus==='queued',pending_id:1,message_id:'input',conversation_id:'first',input_request_id:payload.input_request_id,admission:admission()}
   }
   if(path.endsWith('/messages') && u.searchParams.get('conversation_id')==='other') body={messages:[],next_seq:0,page:{has_older:false,before:null}}
@@ -57,14 +57,14 @@ try {
  await page.waitForTimeout(150);await page.locator('textarea').fill('FIRST_ATTACH_INPUT');await page.locator('textarea').press('Enter')
  const deadline=Date.now()+10000;while(!streams.size&&Date.now()<deadline)await page.waitForTimeout(25)
  assert.equal(streams.size,1,'normal first send should attach to actual run')
- await page.locator('[data-chat-thinking-placeholder]').waitFor()
+ await page.locator('[data-chat-run-activity]').waitFor()
  await page.locator('[data-chat-row-key="message:input"]').waitFor()
  assert.equal(await page.getByText('FIRST_ATTACH_INPUT',{exact:true}).count(),1,'receipt displays input before the held history read')
  assert.equal(await page.locator('[data-slot="toast-description"]').count(),0,'ordinary first attach must stay silent')
  assert.equal(await page.getByText('页面已恢复，正在重新连接会话流…',{exact:true}).count(),0)
  assert.equal(await page.locator('form .text-destructive').count(),0,'composer has no generic error banner')
  const capture=async name=>{
-  snapshots.push({name,streamCount:streams.size,...await page.evaluate(()=>({thinking:[...document.querySelectorAll('[data-chat-thinking-placeholder]')].map(x=>x.textContent),recovery:[...document.querySelectorAll('.text-destructive')].map(x=>x.textContent).filter(x=>x.includes('恢复')||x.includes('连接')),activity:window.__activity,busy:document.querySelector('textarea')?.getAttribute('aria-busy'),users:document.querySelectorAll('[data-chat-row-key="message:input"]').length}))})
+  snapshots.push({name,streamCount:streams.size,...await page.evaluate(()=>({thinking:[...document.querySelectorAll('[data-chat-run-activity]')].map(x=>x.textContent),recovery:[...document.querySelectorAll('.text-destructive')].map(x=>x.textContent).filter(x=>x.includes('恢复')||x.includes('连接')),activity:window.__activity,busy:document.querySelector('textarea')?.getAttribute('aria-busy'),users:document.querySelectorAll('[data-chat-row-key="message:input"]').length}))})
 
  }
  await capture('04-first-attach-comment')
@@ -74,6 +74,8 @@ try {
  emit('run.started',null);await page.waitForTimeout(200);await capture('05-after-run-started')
  emit('model.text.delta','RESPONSE_TEXT');await page.getByText('RESPONSE_TEXT',{exact:true}).waitFor();await capture('06-after-model-text')
  assert.equal(snapshots.at(-1).recovery.length,0,'model events need no recovery banner')
+ const timeReading = page.locator('[data-chat-run-activity] span[aria-hidden="true"]')
+ await timeReading.waitFor()
  failRecovery=true
  for(const stream of streams)stream.end()
  await page.locator('[data-slot="toast-title"]').filter({hasText:'恢复会话失败'}).waitFor()
@@ -83,6 +85,9 @@ try {
  assert.equal(await page.locator('[data-slot="toast-title"]').filter({hasText:'恢复会话失败'}).count(),1,'one notification for continuous recovery failure')
  assert.equal(await page.locator('form .text-destructive').count(),0)
  assert.equal(await page.getByText('RESPONSE_TEXT',{exact:true}).count(),1,'a broken connection keeps received content')
+ const disconnectedReading = await timeReading.innerText()
+ await page.waitForTimeout(1100)
+ assert.equal(await timeReading.innerText(),disconnectedReading,'a disconnected timer keeps the last observed reading')
  // Same run/epoch, but a successful new SSE ends the previous failure episode.
  if(receiptStatus==='queued') {
   holdHistory=false;heldHistory.splice(0).forEach(resolve=>resolve())
@@ -106,7 +111,7 @@ try {
  }
  failRecovery=false
  run={...run,status:'completed',version:2,lifecycle_seq:++seq,is_live:false,is_streaming:false}
- await page.locator('[data-chat-thinking-placeholder]').waitFor({state:'hidden'})
+ await page.locator('[data-chat-run-activity]').waitFor({state:'hidden'})
  await page.getByRole('button',{name:'停止',exact:true}).waitFor({state:'hidden'})
  assert.deepEqual(errors,[])
  console.log('first stream attach, silent readiness, bounded recovery notifications and canonical completion checks passed')

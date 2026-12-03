@@ -33,7 +33,7 @@ function Fixture(){
         showScrollToBottom={false} onViewportScroll={() => {}} onViewportScrollIntent={() => {}}
         onLoadOlderConversationMessagesPage={() => {}} onScrollToBottomClick={() => {}}
         onStreamingContentProgress={() => {}}>
-        <ChatMessageList onImageReference={image=>setReference(image.version_id)} entries={nativeMode ? [{...(history?nativeHistory:nativeLive),id:"native"}] : entries} accessToken="fixture-token" hasOlderEntries={false} isLoadingOlderEntries={false} olderEntriesError={null} isAwaitingResponse={false} isLoadingInitial={false} onStreamingContentProgress={()=>{}} onApproveApproval={()=>{}} onRejectApproval={()=>{}} activeHumanRunId={null} onSubmitUserInput={async()=>{}} />
+        <ChatMessageList onImageReference={image=>setReference(image.version_id)} entries={nativeMode ? [{...(history?nativeHistory:nativeLive),id:"native"}] : entries} accessToken="fixture-token" hasOlderEntries={false} isLoadingOlderEntries={false} olderEntriesError={null} isLoadingInitial={false} onStreamingContentProgress={()=>{}} onApproveApproval={()=>{}} onRejectApproval={()=>{}} activeHumanRunId={null} onSubmitUserInput={async()=>{}} />
       </ChatScrollBody>
     </div></div></DockActions.Provider>
 }

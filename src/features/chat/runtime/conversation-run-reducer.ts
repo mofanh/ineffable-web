@@ -158,7 +158,9 @@ export function reduceConversationRunRuntime(
     const lifecycle = lifecycleFromRun(run)
     if (sameRun && state.terminalEventSeen && lifecycle !== state.lifecycle) return state
     const epochChanged = !sameRun || (epoch != null && epoch > (state.executionEpoch ?? 0))
-    return { ...state, currentRun: run, runId: run.id, executionEpoch: epoch ?? (sameRun ? state.executionEpoch : null),
+    const startedAt = run.started_at ?? (sameRun ? state.currentRun?.started_at : undefined)
+    return { ...state, currentRun: startedAt === run.started_at ? run : { ...run, started_at: startedAt },
+      runId: run.id, executionEpoch: epoch ?? (sameRun ? state.executionEpoch : null),
       runVersion: version ?? (sameRun ? state.runVersion : null), lifecycleSeq: seq, lifecycle,
       terminalEventSeen: isTerminal(lifecycle),
       compacting: epochChanged || lifecycle !== "running" ? false : state.compacting,
@@ -263,9 +265,12 @@ export function reduceConversationRunRuntime(
   }
 
   const metadata = action.event.metadata
+  const startedAt = nextLifecycle === "running" && typeof metadata?.started_at === "string" && Number.isFinite(Date.parse(metadata.started_at))
+    ? metadata.started_at : undefined
   const currentRun = lifecycle ? {
     ...(state.currentRun ?? { id: identity.runId, is_live: false, is_streaming: false, accepts_guided_input: false }),
     status: nextLifecycle === "running" ? "streaming" : nextLifecycle,
+    ...(!state.currentRun?.started_at && startedAt ? { started_at: startedAt } : {}),
     execution_epoch: epoch ?? state.executionEpoch ?? undefined,
     version: validCounter(metadata?.run_version) ?? state.runVersion ?? undefined,
     lifecycle_seq: seq,

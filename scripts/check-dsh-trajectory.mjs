@@ -362,6 +362,9 @@ try {
   const toggle = assistant.locator("[data-chat-process-toggle]").first()
   await toggle.waitFor()
   if (await toggle.getAttribute("aria-expanded") === "false") await toggle.click()
+  for(const group of await assistant.locator("[data-process-group] [data-chat-process-toggle]").all()) {
+    if (await group.getAttribute("aria-expanded") === "false") await group.click()
+  }
   const secondTool = assistant.locator("[data-tool-call-id]").filter({ hasText: "comparison.md" })
   await secondTool.waitFor()
   const toolDetails = secondTool.locator("..").locator('[data-slot="collapsible-content"]')

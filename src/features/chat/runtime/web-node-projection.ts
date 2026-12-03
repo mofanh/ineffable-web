@@ -258,7 +258,7 @@ export function projectPaneBlockToWebNode(
   return createDefaultWebNode<ToolWebNodePayload | null>({
     renderer: "tool",
     nodeId: block.id,
-    status: tool?.status ?? "failed",
+    status: tool?.status === "preparing" ? "pending" : tool?.status ?? "failed",
     payload: tool
       ? { tool, canRespondToUserInput: options.canRespondToUserInput }
       : null,

@@ -4784,7 +4784,8 @@ export function GatewayChatSidebar({
             hasOlderEntries={hasOlderEntries}
             isLoadingOlderEntries={isLoadingOlderEntries}
             olderEntriesError={olderMessagesError}
-            isAwaitingResponse={isAwaitingVisibleResponse}
+            runningRun={isAwaitingVisibleResponse ? selectedRuntime.currentRun : null}
+            runClockPaused={selectedRuntime?.connection !== "open"}
             isLoadingInitial={
               isLoadingMessages && displayedConversationId === currentConversationId
             }

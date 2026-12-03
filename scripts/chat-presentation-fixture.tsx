@@ -58,7 +58,7 @@ function Fixture() {
         <ChatMessageList entries={approvalMode ? [approval] : entries}
       modelDisplayNames={withoutUsage ? undefined : {"fixture-model":"Model with a very long display name for mobile"}}
       runUsage={withoutUsage ? undefined : runUsage} onInspectRun={() => {}}
-      hasOlderEntries={false} isLoadingOlderEntries={false} olderEntriesError={null} isAwaitingResponse={false}
+      hasOlderEntries={false} isLoadingOlderEntries={false} olderEntriesError={null}
       isLoadingInitial={false}
       onStreamingContentProgress={() => {}} onApproveApproval={id => recordApproval("approve", id)} onRejectApproval={id => recordApproval("reject", id)}
       activeHumanRunId={approvalMode && params.get("scope") !== "run" ? "approval-run" : null}

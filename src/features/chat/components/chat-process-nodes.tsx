@@ -38,13 +38,16 @@ export function ChatProcessNodes({ entry, nodes, injections, accessToken, eligib
   const layout = React.useMemo(() => requested.consolidated && !consolidate
     ? projectAssistantProcessLayout(entry, items, eligible, activeNeedId, false) : requested,
   [entry, items, eligible, activeNeedId, requested, consolidate])
-  const { isExpanded, toggle } = useChatProcessDisclosures(layout.groups, forceOpen, rootRef)
+  const { completedGroup } = layout
+  const { isExpanded, toggle } = useChatProcessDisclosures(forceOpen)
+  const showGroups = !completedGroup || isExpanded(completedGroup)
   const [focusedRow, setFocusedRow] = React.useState<string | null>(null)
   const controls = React.useId()
   const inserted = new Set<string>()
   const rows: Row[] = []
   for (const node of items) {
     const group = layout.membership.get(node.nodeId)
+    if (group && !showGroups) continue
     if (group && !inserted.has(group.id)) {
       inserted.add(group.id)
       rows.push({ key: group.id, group })
@@ -60,14 +63,16 @@ export function ChatProcessNodes({ entry, nodes, injections, accessToken, eligib
   const explicitStatus = lastInRun && terminal && ["failed", "cancelled", "awaiting_human", "suspended"].includes(terminal)
   return <div ref={rootRef} className="text-sm"
     data-chat-process-mode={layout.consolidated ? "completed" : "stages"}
-    data-chat-process-expanded={layout.groups.length ? layout.groups.some(isExpanded) : undefined}
+    data-chat-process-expanded={completedGroup ? showGroups : undefined}
     onFocusCapture={event => {
       const row = event.target.closest<HTMLElement>("[data-chat-row-key]")
       setFocusedRow(row?.getAttribute("data-chat-row-key") ?? null)
     }}
     onBlurCapture={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocusedRow(null) }}>
-    {(!layout.consolidated || layout.groups.length === 0) &&
-      canAutoCollapseAssistantProcess(entry) && <ChatTurnSummary duration={duration} />}
+    {completedGroup ? (
+      <ChatProcessButton expanded={showGroups} disabled={forceOpen} completed controls={controls}
+        duration={duration} onToggle={event => toggle(completedGroup, event.currentTarget, layout.groups)} />
+    ) : canAutoCollapseAssistantProcess(entry) && <ChatTurnSummary duration={duration} />}
     {explicitStatus && <div className="chat-turn-summary" data-chat-turn-state={terminal}>
       {t(`chat.turnState.${terminal}`)}
     </div>}
@@ -89,8 +94,8 @@ export function ChatProcessNodes({ entry, nodes, injections, accessToken, eligib
                 <ContextRecordRow record={row.node.contextRecord} accessToken={accessToken} />
               </div> : children(row.node) : (
                 <div data-chat-row-key={row.key} data-process-group={row.key}>
-                  <ChatProcessButton expanded={isExpanded(row.group)} disabled={forceOpen} completed={layout.consolidated} controls={controls}
-                    duration={layout.consolidated ? duration : null} onToggle={event => toggle(row.group, event.currentTarget)} />
+                  <ChatProcessButton expanded={isExpanded(row.group)} disabled={forceOpen} completed={false}
+                    summary={row.group.summary} onToggle={event => toggle(row.group, event.currentTarget)} />
                 </div>
               )}
             </div>

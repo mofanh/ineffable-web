@@ -43,7 +43,7 @@ import { AgentReportStep } from "./agent-report-step"
 import { isAgentReportInput, needsReportSource } from "../model/agent-report-turns"
 import type { AgentUserInputResponse } from "@/features/chat/components/agent-tool-renderers"
 import { cn } from "@/lib/utils"
-import type { ConversationTokenReading } from "@/lib/api/api-client"
+import type { ConversationRunSummary, ConversationTokenReading } from "@/lib/api/api-client"
 import { AnswerDetails } from "./conversation-statistics"
 import { CopyAnswerButton, MessageTime, formatCompletionTime, useMessageDay } from "./chat-message-chrome"
 import { formatConversationDuration } from "../model/conversation-duration"
@@ -114,7 +114,8 @@ type ChatMessageListProps = {
   hasOlderEntries: boolean
   isLoadingOlderEntries: boolean
   olderEntriesError: string | null
-  isAwaitingResponse: boolean
+  runningRun?: Pick<ConversationRunSummary, "id" | "started_at"> | null
+  runClockPaused?: boolean
   isLoadingInitial: boolean
   onLoadOlderConversationMessagesPage: () => void
   onLoadOlderContextRecords?: (entry: import("../gateway-chat-types").SystemEntry) => Promise<void>
@@ -135,42 +136,39 @@ type ChatMessageListProps = {
   } | null
 }
 
-const RunActivity = React.memo(function RunActivity({ compacting = false }: { compacting?: boolean }) {
+const RunActivity = React.memo(function RunActivity({ runId, startedAt, compacting, paused }: {
+  runId: string
+  startedAt?: string | null
+  compacting: boolean
+  paused: boolean
+}) {
   const { t } = useTranslation()
-  const [startedAt] = React.useState(() => Date.now())
-  const [elapsedSeconds, setElapsedSeconds] = React.useState(0)
-
+  const start = startedAt ? Date.parse(startedAt) : NaN
+  const [now, setNow] = React.useState(Date.now)
   React.useEffect(() => {
-    const timer = window.setInterval(() => {
-      setElapsedSeconds(Math.floor((Date.now() - startedAt) / 1000))
-    }, 1000)
-    return () => window.clearInterval(timer)
-  }, [startedAt])
+    if (paused || !Number.isFinite(start)) return
+    const tick = () => setNow(Date.now())
+    const firstTick = window.setTimeout(tick, 0)
+    const timer = window.setInterval(tick, 1000)
+    return () => {
+      window.clearTimeout(firstTick)
+      window.clearInterval(timer)
+    }
+  }, [paused, start])
+
+  const seconds = Math.floor((now - start) / 1000)
+  const duration = seconds > 0 ? formatConversationDuration(seconds * 1000) : null
+  const label = t(compacting ? "chat.messages.compacting" : "chat.messages.processing")
 
   return (
-    <span data-chat-run-activity className="inline-flex items-center gap-2 text-[11px] text-foreground/48" role="status">
-      {compacting ? <ListCollapseIcon aria-hidden="true" className="size-3.5 motion-safe:animate-pulse" /> : <Loader2Icon className="size-3 animate-spin motion-reduce:animate-none" />}
-      <span>
-        {compacting ? t("chat.messages.compacting") : elapsedSeconds >= 15
-          ? t("chat.messages.generatingFor", { seconds: elapsedSeconds })
-          : t("chat.messages.generating")}
-      </span>
-    </span>
-  )
-})
-
-const ThinkingPlaceholder = React.memo(function ThinkingPlaceholder({ compacting = false }: { compacting?: boolean }) {
-  const { t } = useTranslation()
-
-  return (
-    <div
-      data-chat-thinking-placeholder
-      className="flex items-center gap-2 text-[14px] text-foreground/60"
-      role="status"
-      aria-live="polite"
-    >
-      {compacting ? <ListCollapseIcon aria-hidden="true" className="size-3.5 motion-safe:animate-pulse" /> : <Loader2Icon className="size-3.5 animate-spin" />}
-      <span>{t(compacting ? "chat.messages.compacting" : "chat.messages.processing")}</span>
+    <div data-chat-run-activity data-run-id={runId} className="flex items-center gap-2 pb-1 text-sm text-muted-foreground tabular-nums">
+      {compacting
+        ? <ListCollapseIcon aria-hidden="true" className={cn("size-3.5 shrink-0", !paused && "motion-safe:animate-pulse")} />
+        : <Loader2Icon aria-hidden="true" className={cn("size-3.5 shrink-0", !paused && "motion-safe:animate-spin")} />}
+      <span className={duration ? "sr-only" : undefined} role="status">{label}</span>
+      {duration && <span aria-hidden="true">
+        {t(compacting ? "chat.messages.compactingFor" : "chat.messages.processingFor", { duration })}
+      </span>}
     </div>
   )
 })
@@ -208,7 +206,8 @@ export const ChatMessageList = React.memo(function ChatMessageList({
   hasOlderEntries,
   isLoadingOlderEntries,
   olderEntriesError,
-  isAwaitingResponse,
+  runningRun,
+  runClockPaused = false,
   isLoadingInitial,
   onLoadOlderConversationMessagesPage,
   onLoadOlderContextRecords,
@@ -238,7 +237,6 @@ export const ChatMessageList = React.memo(function ChatMessageList({
     },
   }), [owners])
   const hasEntries = rows.length > 0
-  const lastEntry = rows.at(-1)
   const pinnedRows = React.useMemo(() => {
     const pinned = activeHumanRunId ? rows.filter(entry => entry.role === "assistant" && entry.runId === activeHumanRunId &&
       Object.values(entry.pane.tools).some(tool => (tool.needId ?? tool.protocolId) === activeHumanNeedId)).map(entryKey) : []
@@ -256,13 +254,7 @@ export const ChatMessageList = React.memo(function ChatMessageList({
     }
     return { runRows: rows, latestAnswer: answer }
   }, [entries])
-  const showThinkingPlaceholder =
-    isAwaitingResponse &&
-    !(lastEntry?.role === "user" && isWaitingGuidedInput(lastEntry)) &&
-    !(
-      lastEntry?.role === "assistant" &&
-      lastEntry.status === "streaming"
-    )
+  const hasRunningRun = Boolean(runningRun)
 
   React.useLayoutEffect(() => {
     const content = messageContentRef.current
@@ -286,7 +278,7 @@ export const ChatMessageList = React.memo(function ChatMessageList({
     return () => {
       observer.disconnect()
     }
-  }, [hasEntries, onStreamingContentProgress, showThinkingPlaceholder])
+  }, [hasEntries, hasRunningRun, isLoadingInitial, onStreamingContentProgress])
 
   if (!hasEntries && isLoadingInitial) {
     return (
@@ -302,7 +294,7 @@ export const ChatMessageList = React.memo(function ChatMessageList({
     )
   }
 
-  if (!hasEntries && !showThinkingPlaceholder) {
+  if (!hasEntries && !runningRun) {
     return (
       <div className="flex flex-col items-center justify-center py-4 text-center">
         <p className="text-[26px] leading-8 font-medium tracking-tight text-foreground/85">Ineffable</p>
@@ -348,7 +340,7 @@ export const ChatMessageList = React.memo(function ChatMessageList({
               canAutoCollapseAssistantProcess(entry) ? runUsage?.[entry.runId] : undefined}
             modelAttempts={modelAttempts}
             missingAttempts={unrepresentedAttempts?.get(entryKey(entry))}
-            trialVerdict={trialVerdict} compactingRunId={compactingRunId} accessToken={accessToken}
+            trialVerdict={trialVerdict} accessToken={accessToken}
             onImageReference={onImageReference} modelDisplayNames={modelDisplayNames} sandboxDisplayNames={sandboxDisplayNames}
             onOpenConversation={onOpenConversation} onInspectRun={onInspectRun} onApproveApproval={onApproveApproval}
             onLoadOlderContextRecords={onLoadOlderContextRecords}
@@ -357,20 +349,22 @@ export const ChatMessageList = React.memo(function ChatMessageList({
             onSubmitUserInput={onSubmitUserInput} prefersReducedMotion={prefersReducedMotion} />}
         </ChatRowWindow>
         </ChatProcessDisclosureProvider>
-        {showThinkingPlaceholder ? <ThinkingPlaceholder compacting={Boolean(compactingRunId)} /> : null}
+        {runningRun ? <RunActivity key={runningRun.id} runId={runningRun.id}
+          startedAt={runningRun.started_at} compacting={runningRun.id === compactingRunId}
+          paused={runClockPaused} /> : null}
     </div>
   )
 })
 
 const estimateEntry = (entry: ChatEntry) => entry.role === "assistant" ? 320 : 88
 const ChatMessageRow = React.memo(function ChatMessageRow({
-  entry, isLast, lastInRun, latestAnswer, today, usage, modelAttempts, missingAttempts, trialVerdict, compactingRunId, accessToken, onImageReference,
+  entry, isLast, lastInRun, latestAnswer, today, usage, modelAttempts, missingAttempts, trialVerdict, accessToken, onImageReference,
   injections, onInjectionFocus,
   modelDisplayNames = EMPTY_DISPLAY_NAMES, sandboxDisplayNames = EMPTY_DISPLAY_NAMES, onOpenConversation, onInspectRun,
   onForkReply, forkingReplySeq, onLoadOlderContextRecords,
   onApproveApproval, onRejectApproval, activeHumanRunId, activeHumanNeedId, activeHumanNeedKind,
   onSubmitUserInput, prefersReducedMotion,
-}: Pick<ChatMessageListProps, "trialVerdict" | "compactingRunId" | "accessToken" | "onImageReference" |
+}: Pick<ChatMessageListProps, "trialVerdict" | "accessToken" | "onImageReference" |
   "modelDisplayNames" | "sandboxDisplayNames" | "onOpenConversation" | "onInspectRun" |
   "onForkReply" | "forkingReplySeq" | "onLoadOlderContextRecords" |
   "onApproveApproval" | "onRejectApproval" | "activeHumanRunId" | "activeHumanNeedId" | "activeHumanNeedKind" | "onSubmitUserInput"> & {
@@ -605,12 +599,6 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
                   subagentOrder={entry.subagentOrder}
                   subagents={entry.subagents}
                 /></ToolTrajectoryLink.Provider>
-
-                {showStreamingTail ? (
-                  <div className="flex items-center pt-1 text-foreground/70">
-                    <RunActivity compacting={Boolean(compactingRunId && compactingRunId === entry.runId)} />
-                  </div>
-                ) : null}
 
                 {showAnswerFooter ? (
                   <div

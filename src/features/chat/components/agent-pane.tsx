@@ -858,6 +858,20 @@ function SandboxPreviewResultCard({ result, inspect }: { result: SandboxPreviewR
   )
 }
 
+function reasoningPreview(content: string, streaming: boolean) {
+  const firstLine = (paragraph: string) => paragraph.slice(0, 240).split("\n", 1)[0].trim().replaceAll("**", "")
+  if (!streaming) return firstLine(content)
+  const paragraphs = content.slice(-4096).split(/\r?\n(?:[\t ]*\r?\n)+/)
+  const firstCompleteStart = content.length > 4096 ? 1 : 0
+  for (let index = paragraphs.length - 1; index >= firstCompleteStart; index--) {
+    const paragraph = paragraphs[index]
+    if (index === paragraphs.length - 1 && !paragraph.includes("\n")) continue
+    const line = firstLine(paragraph)
+    if (line) return line
+  }
+  return content.slice(0, 4096).includes("\n") ? firstLine(content) : ""
+}
+
 const ThinkBlockView = React.memo(function ThinkBlockView({
   block,
   streaming,
@@ -868,14 +882,7 @@ const ThinkBlockView = React.memo(function ThinkBlockView({
   const { t } = useTranslation()
   const [open, setOpen] = React.useState(false)
   const preview = React.useMemo(
-    () => {
-      if (!streaming) return block.content.slice(0, 240).split("\n", 1)[0].trim().replaceAll("**", "")
-      const tail = block.content.slice(-240).trimEnd()
-      if (!tail) return ""
-      const newline = tail.lastIndexOf("\n")
-      if (newline >= 0) return tail.slice(newline + 1).trimStart()
-      return block.content.length > 240 ? `…${tail.slice(1).trimStart()}` : tail.trimStart()
-    },
+    () => reasoningPreview(block.content, streaming),
     [block.content, streaming]
   )
 
@@ -908,11 +915,13 @@ const ThinkBlockView = React.memo(function ThinkBlockView({
 export const ToolCallCard = React.memo(function ToolCallCard({
   tool,
   nodeId,
+  activityEnded,
   canRespondToUserInput,
   onSubmitUserInput,
 }: {
   tool: ToolCallView
   nodeId?: string
+  activityEnded?: boolean
   canRespondToUserInput: boolean
   onSubmitUserInput?: (response: AgentUserInputResponse) => Promise<void>
 }) {
@@ -945,6 +954,7 @@ export const ToolCallCard = React.memo(function ToolCallCard({
   return (
     <ToolCallShell
       tool={tool}
+      activityEnded={activityEnded}
       inspect={inspect}
       title={presentation.action ? <ToolActionLabel action={presentation.action} /> : presentation.title}
       icon={presentation.action ? <ToolActionIcon kind={presentation.action.kind} /> : undefined}
@@ -1018,6 +1028,7 @@ const ToolNodeRenderer: WebNodeRenderer<ToolWebNodePayload | null> = ({
     <ToolCallCard
       tool={node.payload.tool}
       nodeId={node.nodeId}
+      activityEnded={context.toolActivityEnded}
       canRespondToUserInput={node.payload.canRespondToUserInput && Boolean(context.activeHumanNeedId) &&
         (node.payload.tool.needId ?? node.payload.tool.protocolId) === context.activeHumanNeedId}
       onSubmitUserInput={context.onSubmitUserInput}
@@ -1190,9 +1201,11 @@ export const WebNodeList = React.memo(function WebNodeList({
       ),
     [canRespondToUserInput, isStreaming, pane, projectionCache, subagentOrder, subagents, process?.entry.reportTurn]
   )
+  const toolActivityEnded = process?.entry.status === "error" ||
+    ["completed", "failed", "cancelled", "suspended"].includes(process?.entry.runStatus ?? "")
   const context = React.useMemo(
-    () => ({ prefersReducedMotion, onSubmitUserInput, activeHumanNeedId, accessToken, onImageReference }),
-    [onSubmitUserInput, prefersReducedMotion, activeHumanNeedId, accessToken, onImageReference]
+    () => ({ prefersReducedMotion, onSubmitUserInput, activeHumanNeedId, accessToken, onImageReference, toolActivityEnded }),
+    [onSubmitUserInput, prefersReducedMotion, activeHumanNeedId, accessToken, onImageReference, toolActivityEnded]
   )
   const pinnedKeys = React.useMemo(() => activeHumanNeedId ? nodes.filter((node) => {
     // Declared plugin envelopes pass the common gate without promising the

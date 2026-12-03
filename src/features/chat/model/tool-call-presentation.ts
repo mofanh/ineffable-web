@@ -1,6 +1,6 @@
 import type { ToolCallView } from "@/features/chat/chat-pane-state"
 import { objectValue, parseJsonObject, stringValue } from "./chat-parsing"
-import { parseLeadingJsonObject } from "./leading-json-object"
+import { parseLeadingJsonObject, parsePartialJsonObject } from "./leading-json-object"
 import { i18n } from "@/lib/i18n/i18n"
 
 type JsonObject = Record<string, unknown>
@@ -75,7 +75,7 @@ function fileWindow(output: unknown): JsonObject | null {
 // Current qualified operations work in direct and tools.call records alike.
 function invocation(tool: ToolCallView) {
   let name = tool.name
-  let input = parseJsonObject(tool.input)
+  let input = tool.status === "preparing" ? parsePartialJsonObject(tool.input) : parseJsonObject(tool.input)
   let payload: unknown = tool.output
   if (name === "tools" && input?.command === "call" && stringValue(input.name)) {
     name = stringValue(input.name)
@@ -229,30 +229,32 @@ export function getToolCallPresentation(tool: ToolCallView) {
   const { name, key, input, result: rawResult, text } = invocation(tool)
   const result = objectValue(rawResult)
   const action = actionFor(key, input)
+  const description = inlineSummary(stringValue(input?.description))
   // Polls have only a handle in args. The returned command enriches the target;
   // captured stdout never replaces either the target or the original action.
   const target = inlineSummary(
     action?.resultKind === "terminal" && key !== "exec_command"
       ? stringValue(result?.command) || action.target || "" : action?.target || ""
   )
-  const title = action
-    ? target ? i18n.t("chat.agent.toolTitles.actionTarget", { action: action.title, target }) : action.title
-    : name
+  const displayTarget = target ?? description
+  const label = action?.title ?? name
+  const title = displayTarget ? i18n.t("chat.agent.toolTitles.actionTarget", { action: label, target: displayTarget }) : label
   const settled = ["succeeded", "failed", "cancelled"].includes(tool.status)
   const failed = tool.status === "failed" || tool.status === "cancelled"
   const errorResult = failed ? parseJsonObject(text) ?? result : result
   const error = failed
     ? inlineSummary(firstString(errorResult, ["error", "failure_reason", "failure", "reason", "message"]) || text) : null
   const outcome = settled ? resultSummary(action?.resultKind, result, rawResult) : null
-  const fallback = action ? null : genericInputSummary(tool, input)
-  const summary = inlineSummary([fallback, error || outcome].filter(Boolean).join(" · "))
+  const fallback = action || description ? null : genericInputSummary(tool, input)
+  const extraDescription = description === displayTarget ? null : description
+  const summary = inlineSummary([extraDescription ?? fallback, error || outcome].filter(Boolean).join(" · "))
   const commandFailed = action?.resultKind === "terminal" && settled && (
     ["failed", "timed_out", "interrupted"].includes(stringValue(result?.status)) ||
     (integer(result?.exit_code) !== null && result?.exit_code !== 0)
   )
   return {
     title,
-    action: action ? { label: action.title, target, kind: action.resultKind ?? "tool" } satisfies ToolCallAction : null,
+    action: action || description ? { label, target: displayTarget, kind: action?.resultKind ?? "tool" } satisfies ToolCallAction : null,
     summary,
     summaryTone: failed || commandFailed ? "error" as const : undefined,
     // A successful observation is not a successful process exit.

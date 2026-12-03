@@ -35,12 +35,9 @@ const server = await createServer({
       if (!id.split("?")[0].endsWith("/src/features/chat/components/chat-message-list.tsx")) return
       // Count actual component renders, including memo bailouts, without adding
       // production debug state or replacing the component under test.
-      for (const name of ["RunActivity", "ThinkingPlaceholder"]) {
-        const signature = code.match(new RegExp(`function ${name}\\([\\s\\S]*?\\) \\{`))?.[0]
-        assert.ok(signature, `instrument ${name}`)
-        code = code.replace(signature, `${signature}\nwindow.layoutRenders.${name}++;`)
-      }
-      return code
+      const signature = code.match(/function RunActivity\([\s\S]*?\) \{/)?.[0]
+      assert.ok(signature, "instrument RunActivity")
+      return code.replace(signature, signature + "\nwindow.layoutRenders.RunActivity++;")
     },
     configureServer(server) {
       server.middlewares.use((req, res, next) => {
@@ -128,7 +125,7 @@ try {
       if (/ResizeObserver loop|Maximum update depth|passive event listener/i.test(message.text())) errors.push(message.text())
     })
     await page.addInitScript(() => {
-      window.layoutRenders = { RunActivity: 0, ThinkingPlaceholder: 0 }
+      window.layoutRenders = { RunActivity: 0 }
       window.layoutWrites = 0
       const scrollTo = Element.prototype.scrollTo
       Element.prototype.scrollTo = function (...args) {
@@ -136,13 +133,14 @@ try {
         return scrollTo.apply(this, args)
       }
     })
+    const startedAt = new Date(Date.now() - 25000).toISOString()
     await page.route("**/gateway/**", async route => {
       const url = new URL(route.request().url())
       if (url.pathname.endsWith("/subscribe")) return route.continue()
       let body = { items: [], profiles: [], environments: [], pending_inputs: [], events: [], next_seq: seq }
       if (url.pathname.endsWith("/get")) body = {
         id: "refresh-conversation", title: "Stream layout", current_run_id: "refresh-run",
-        current_run: { id: "refresh-run", status, is_streaming: status === "streaming", is_live: status === "streaming", execution_epoch: 1 },
+        current_run: { id: "refresh-run", status, started_at: startedAt, is_streaming: status === "streaming", is_live: status === "streaming", execution_epoch: 1 },
       }
       if (url.pathname.endsWith("/messages")) body = { messages: history, next_seq: seq, page: { has_older: false, before: null } }
       if (url.pathname.endsWith("/observations/access")) body = { allowed: false }
@@ -157,7 +155,7 @@ try {
     const assertTail = async () => {
       await page.waitForFunction(() => {
         const viewport = document.querySelector("[data-chat-scroll-region]")
-        const status = document.querySelector("[data-chat-run-activity], [data-chat-thinking-placeholder]")
+        const status = document.querySelector("[data-chat-run-activity]")
         if (!viewport || !status) return false
         const rect = viewport.getBoundingClientRect(), position = status.getBoundingClientRect()
         return viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= 2 && position.top >= rect.top && position.bottom <= rect.bottom
@@ -183,23 +181,23 @@ try {
       }
       assert.equal(result.after.writes - result.before.writes, 0, "idle content must not repeatedly scroll")
       assert.ok(result.after.renders.RunActivity - result.before.renders.RunActivity <= 2, "only elapsed-time ticks render the activity")
-      assert.equal(result.after.renders.ThinkingPlaceholder - result.before.renders.ThinkingPlaceholder, 0)
     }
     const subscribed = page.waitForResponse(response => new URL(response.url()).pathname.endsWith("/subscribe"))
     await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/scripts/live-refresh-fixture.html`)
-    await page.locator("[data-chat-thinking-placeholder]").waitFor()
+    await activity.waitFor()
+    const originalActivity = await activity.elementHandle()
     await assertTail()
     const initialCount = Number(await page.locator("[data-chat-entry-count]").getAttribute("data-chat-entry-count"))
-    await assertIdle("[data-chat-thinking-placeholder]")
+    await assertIdle("[data-chat-run-activity]")
     assert.equal((await subscribed).status(), 200)
-    await page.waitForFunction(() => window.layoutRenders.ThinkingPlaceholder > 0)
+    await page.waitForFunction(() => window.layoutRenders.RunActivity > 0)
     // The first reasoning delta used to misclassify a virtual row correction as
     // an upward user gesture, leaving the activity below the viewport.
     emit("model.reasoning.delta", "Reasoning begins.\n")
     let reasoning = "Reasoning begins.\n"
     await activity.waitFor()
     await assertTail()
-    const originalActivity = await activity.elementHandle()
+    assert.ok(await originalActivity.evaluate(node => node.isConnected), "first output retains the original running clock")
     const beforeTokens = await page.evaluate(() => window.layoutRenders.RunActivity)
     const tokensStarted = Date.now()
     for (let index = 0; index < 70; index++) {
@@ -349,7 +347,6 @@ try {
     status = "cancelled"
     emit("run.cancelled")
     await activity.waitFor({ state: "hidden" })
-    assert.equal(await page.locator("[data-chat-thinking-placeholder]").count(), 0, "terminal state removes the placeholder")
     assert.deepEqual(errors, [])
     console.log(`${width}px: actual Sidebar HTTP SSE, bounded reasoning, nested window, idle layout, wheel/keyboard/touch follow passed`)
     await originalActivity.dispose()

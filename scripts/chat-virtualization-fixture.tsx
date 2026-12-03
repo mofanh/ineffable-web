@@ -322,7 +322,6 @@ function Fixture() {
           hasOlderEntries={false}
           isLoadingOlderEntries={false}
           olderEntriesError={null}
-          isAwaitingResponse={false}
           isLoadingInitial={false}
           onStreamingContentProgress={() => {}}
           onApproveApproval={() => {}}

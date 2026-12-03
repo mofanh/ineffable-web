@@ -81,7 +81,7 @@ assert.deepEqual(nodes.map(n=>n.payload.content),["answer 4","report 2","answer 
 assert.deepEqual(Object.keys(turn.pane.tools),[],"report receipt must not fabricate a tool call or settlement")
 const layout = projectAssistantProcessLayout(turn,nodes,()=>true)
 assert.equal(layout.consolidated,true)
-assert.deepEqual([...layout.groups[0].nodeIds],nodes.slice(0,-1).map(n=>n.nodeId))
+assert.deepEqual([...layout.completedGroup.nodeIds],nodes.filter(node=>node.renderer==="agent-report").map(n=>n.nodeId))
 
 const late = page([question,prefix,input(2,true,"pre_input","later"),output(6,2,"final_answer","later")])
 assert.deepEqual(projectAgentReportTurns(late).map(e=>e.runId ?? e.role),["user","r","later"])

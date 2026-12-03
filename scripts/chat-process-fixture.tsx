@@ -113,7 +113,7 @@ function Fixture() {
         onLoadOlderConversationMessagesPage={() => {}} onScrollToBottomClick={() => {}}
         onStreamingContentProgress={() => {}}>
         <ChatMessageList entries={[entry]} hasOlderEntries={false} isLoadingOlderEntries={false} olderEntriesError={null}
-        isAwaitingResponse={status==="streaming"} isLoadingInitial={false} onStreamingContentProgress={()=>{}}
+        runningRun={status==="streaming" ? {id:"process-run"} : null} isLoadingInitial={false} onStreamingContentProgress={()=>{}}
         onApproveApproval={()=>{}} onRejectApproval={()=>{}} activeHumanRunId={status==="awaiting_human"?"process-run":null}
         activeHumanNeedId={status==="awaiting_human"?"fixture-need":null} activeHumanNeedKind={status==="awaiting_human"?"user_input":null}
         onSubmitUserInput={async()=>{}} />

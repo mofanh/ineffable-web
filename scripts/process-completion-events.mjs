@@ -45,7 +45,7 @@ export function processCompletionEvents() {
   }
   events.push(event(3, "assistant.snapshot", "# FINAL ANSWER\n\nFull final paragraph.\n\n| Key | Value |\n| --- | --- |\n| A | B |", {
     canonical_reconciliation: true, canonical_message_seq: 6,
-    transcript_segment_complete: true, assistant_phase: "final_answer",
+    transcript_segment_complete: true, assistant_phase: "final_answer", reasoning_content: "FINAL THINKING",
   }))
   return events
 }
