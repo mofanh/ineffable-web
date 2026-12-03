@@ -21,11 +21,24 @@ const deployment = {
 const settingsPath = "/gateway/v1/plugins/builtins"
 const environmentPath = "/gateway/v1/sandbox/environments"
 const catalogPath = "/gateway/v1/conversations/capability-catalog"
+const delegationPath = "/gateway/v1/plugins/delegation"
+const source = "https://github.com/ineffable-test/subagent-codex"
+const release = {
+  release_url: `${source}/releases/tag/v1.0.0`,
+  manifest_digest: "sha256:" + "b".repeat(64),
+  manifest: {
+    package: { id: "subagent-codex", version: "1.0.0", protocol_version: 1, digest: "sha256:" + "a".repeat(64) },
+    display_name: "Codex", tool_name: "subagent_codex", description: "Delegate a task to Codex in the selected Sandbox.",
+  },
+}
 
 async function setup(page) {
   const fixture = await installShellFixture(page, false, { leftOpen: false })
   const catalogScopes = []
   const writes = []
+  const pluginActions = []
+  let installation
+  let installPolls = 0
   let unavailable = false
   let preference = { revision: 3, max_concurrency: null }
   await page.route(`**${settingsPath}`, (route) => route.fulfill(unavailable
@@ -41,6 +54,47 @@ async function setup(page) {
     }
     preference = { revision: preference.revision + 1, max_concurrency: payload.max_concurrency }
     return route.fulfill({ json: preference })
+  })
+  await page.route(`**${delegationPath}/inspect`, (route) => {
+    assert.equal(route.request().method(), "POST")
+    assert.deepEqual(route.request().postDataJSON(), { source })
+    return route.fulfill({ json: release })
+  })
+  await page.route(`**${delegationPath}`, (route) => {
+    const request = route.request()
+    if (request.method() === "GET") {
+      if (installation?.state === "installing" && ++installPolls >= 2) {
+        installation = { ...installation, revision: "installed", state: "installed" }
+      } else if (installation?.state === "removing") {
+        installation = undefined
+      }
+      return route.fulfill({ json: {
+        plugins: installation ? [installation] : [],
+        targets: [
+          { provider_id: "home", display_name: "Home machine", supported: true, online: true },
+          { provider_id: "offline", display_name: "Offline machine", supported: true, online: false },
+        ],
+      } })
+    }
+    const body = request.postDataJSON()
+    if (request.method() === "POST") {
+      assert.deepEqual(body, { provider_id: "home", release_url: release.release_url, manifest_digest: release.manifest_digest })
+      installation = {
+        provider_id: "home", plugin_id: release.manifest.package.id, manifest_json: release.manifest,
+        release_url: release.release_url, revision: "pending", enabled: true, state: "installing",
+      }
+    } else {
+      assert.equal(request.method(), "PUT")
+      assert.equal(body.revision, installation.revision)
+      assert.equal(body.provider_id, installation.provider_id)
+      assert.equal(body.plugin_id, installation.plugin_id)
+      pluginActions.push(body.action)
+      installation = {
+        ...installation, revision: body.action, enabled: body.action === "enable",
+        state: body.action === "remove" ? "removing" : "installed",
+      }
+    }
+    return route.fulfill({ json: installation })
   })
   await page.route(`**${environmentPath}*`, (route) => {
     const url = new URL(route.request().url())
@@ -63,7 +117,7 @@ async function setup(page) {
     } })
   })
   return {
-    ...fixture, writes, catalogScopes,
+    ...fixture, writes, catalogScopes, pluginActions,
     changePreference: (next) => { preference = next },
     setUnavailable: (next) => { unavailable = next },
   }
@@ -100,6 +154,25 @@ try {
   await page.waitForLoadState("networkidle")
   assert.ok(countPath(fixture.requests, environmentPath) <= 1, "plugin index does not add to the shell's environment warmup")
   assert.equal(countPath(fixture.requests, catalogPath), 0, "plugin index does not query capabilities")
+  const add = settings.getByRole("button", { name: "Add plugin", exact: true })
+  await add.click()
+  const installer = page.getByRole("dialog", { name: "Add plugin", exact: true })
+  await installer.getByRole("textbox", { name: "Plugin link" }).fill(source)
+  await installer.getByRole("button", { name: "Check link" }).click()
+  await installer.getByText("Codex · v1.0.0", { exact: true }).waitFor()
+  const target = installer.getByRole("combobox", { name: "Personal Sandbox" })
+  assert.equal(await target.inputValue(), "home")
+  assert.equal(await target.getByRole("option", { name: "Offline machine" }).count(), 0)
+  await installer.getByRole("button", { name: "Install and enable" }).click()
+  await installer.waitFor({ state: "hidden" })
+  await settings.getByRole("status").getByText("Installing", { exact: true }).waitFor()
+  await settings.getByRole("button", { name: "Disable", exact: true }).click()
+  await settings.getByRole("button", { name: "Enable", exact: true }).click()
+  await settings.getByRole("button", { name: "Remove", exact: true }).click()
+  const removal = page.getByRole("alertdialog", { name: "Remove Codex?" })
+  await removal.getByRole("button", { name: "Remove", exact: true }).click()
+  await settings.getByRole("heading", { name: "Installed plugins" }).waitFor({ state: "hidden" })
+  assert.deepEqual(fixture.pluginActions, ["disable", "enable", "remove"])
   await subagents.click()
   await page.getByRole("heading", { name: "Subagents", exact: true }).waitFor()
   const limit = page.getByRole("spinbutton", { name: "My concurrency limit" })
@@ -172,6 +245,13 @@ try {
     await opener.and(compact.locator(":focus")).waitFor()
     const pluginRows = compact.locator("[data-builtin-plugin]")
     await pluginRows.last().waitFor()
+    const addTitle = language === "zh-CN" ? "添加插件" : "Add plugin"
+    const addPlugin = compact.getByRole("button", { name: addTitle, exact: true })
+    await addPlugin.tap()
+    const addDialog = compact.getByRole("dialog", { name: addTitle })
+    assert.ok((await addDialog.boundingBox()).width <= width, "installer fits the mobile viewport")
+    await addDialog.getByRole("button", { name: language === "zh-CN" ? "取消" : "Cancel", exact: true }).tap()
+    await addDialog.waitFor({ state: "hidden" })
     const refresh = compact.getByRole("button", { name: language === "zh-CN" ? "刷新" : "Refresh", exact: true })
     assert.deepEqual(await refresh.evaluate((button) => ({
       width: button.offsetWidth,

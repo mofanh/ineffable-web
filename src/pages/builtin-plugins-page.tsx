@@ -1,7 +1,7 @@
 import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { useTranslation } from "react-i18next"
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom"
-import { ArrowLeft, Boxes, ChevronDown, Globe2, RotateCw, Terminal, Workflow } from "lucide-react"
+import { ArrowLeft, Boxes, ChevronDown, Globe2, Plus, RotateCw, Terminal, Workflow } from "lucide-react"
 import { Contribution } from "@/app/dsh/frame-seats"
 import { AppPage, DataState, ErrorState, FormField, FormSection } from "@/components/app"
 import { FormControl } from "@/components/app/form"
@@ -10,6 +10,8 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useAuthSession, useConversationSession, useWorkspaceSession } from "@/features/auth/app-session"
+import { DelegationPluginManager } from "@/features/plugins/delegation-plugin-manager"
+import { readDelegationPlugins } from "@/features/plugins/delegation-plugin-api"
 import { getConversationPreferences, listConversationCapabilityCatalog, listSandboxWorkspaceEnvironments } from "@/lib/api/api-client"
 import { captureAuthSession } from "@/lib/api/auth-session-runtime"
 import { requestApiJson } from "@/lib/api/base-client"
@@ -304,6 +306,8 @@ export function BuiltinPluginsPage() {
   const back = useRef<HTMLButtonElement>(null)
   const list = useRef<HTMLUListElement>(null)
   const previousPlugin = useRef<BuiltinId | null>(null)
+  const addPluginButton = useRef<HTMLButtonElement>(null)
+  const [installerSession, setInstallerSession] = useState<string | null>(null)
   const resource = useApiResource({
     enabled: Boolean(accessToken),
     cacheKey: ["builtin-config", currentSessionId],
@@ -311,6 +315,11 @@ export function BuiltinPluginsPage() {
       () => requestApiJson<Builtins>("/gateway/v1/plugins/builtins", { accessToken }),
       [accessToken],
     ),
+  })
+  const managed = useApiResource({
+    enabled: Boolean(accessToken && !selected),
+    cacheKey: ["delegation-plugins", currentSessionId],
+    load: useCallback(() => readDelegationPlugins(accessToken), [accessToken]),
   })
   useLayoutEffect(() => {
     if (selected) {
@@ -338,11 +347,19 @@ export function BuiltinPluginsPage() {
         </Button>
       ) : undefined}
       actions={selected ? undefined : (
-        <Button type="button" variant="ghost" size="toolbar" className="max-md:w-11 max-md:p-0" aria-label={t("common.refresh")}
-          disabled={resource.isLoading || resource.isRefreshing} onClick={() => void resource.reload()}>
-          <RotateCw className={resource.isRefreshing ? "motion-safe:animate-spin" : ""} />
-          <span className="max-md:sr-only">{t("common.refresh")}</span>
-        </Button>
+        <>
+          <Button type="button" variant="ghost" size="toolbar" className="max-md:w-11 max-md:p-0" aria-label={t("common.refresh")}
+            disabled={resource.isLoading || resource.isRefreshing || managed.isRefreshing}
+            onClick={() => void Promise.all([resource.reload(), managed.reload()])}>
+            <RotateCw className={resource.isRefreshing || managed.isRefreshing ? "motion-safe:animate-spin" : ""} />
+            <span className="max-md:sr-only">{t("common.refresh")}</span>
+          </Button>
+          <Button ref={addPluginButton} type="button" size="toolbar" className="max-md:min-h-11"
+            disabled={!accessToken || !currentSessionId} onClick={() => setInstallerSession(currentSessionId)}>
+            <Plus aria-hidden="true" />
+            {t("delegationPlugins.add")}
+          </Button>
+        </>
       )}
     >
       {resource.data && <ErrorState error={resource.error} onRetry={resource.reload} />}
@@ -392,6 +409,31 @@ export function BuiltinPluginsPage() {
           </section>
         )}
       </DataState>
+      {!selected && accessToken && currentSessionId && (
+        <DelegationPluginManager
+          key={currentSessionId}
+          token={accessToken}
+          session={currentSessionId}
+          data={managed.data}
+          error={managed.error}
+          loading={managed.isLoading}
+          installerOpen={installerSession === currentSessionId}
+          addButton={addPluginButton}
+          closeInstaller={() => setInstallerSession(null)}
+          reload={managed.reload}
+          onChanged={(plugin) => {
+            managed.setData((current) => ({
+              targets: current?.targets ?? [],
+              plugins: [
+                ...(current?.plugins ?? []).filter((item) =>
+                  item.provider_id !== plugin.provider_id || item.plugin_id !== plugin.plugin_id),
+                plugin,
+              ],
+            }))
+            void managed.reload()
+          }}
+        />
+      )}
     </AppPage>
   )
 }
