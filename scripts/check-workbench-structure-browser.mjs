@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { existsSync, mkdirSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { chromium } from "playwright-core"
@@ -12,7 +12,10 @@ const executablePath = [process.env.CHROME_PATH, "/Applications/Google Chrome.ap
 assert.ok(executablePath, "Chrome is required")
 const output = join(tmpdir(), `ineffable-workbench-structure-${production ? "production" : "development"}`)
 mkdirSync(output, { recursive: true })
-const server = production ? await preview({ preview: { host: "127.0.0.1", port: 0 } }) : await createServer({ logLevel: "error", server: { host: "127.0.0.1", port: 0, watch: null, hmr: false } })
+const cacheDir = production ? null : mkdtempSync("node_modules/.vite-workbench-structure-")
+const server = production ? await preview({ preview: { host: "127.0.0.1", port: 0 } }) : await createServer({
+  cacheDir, logLevel: "error", server: { host: "127.0.0.1", port: 0, watch: null, hmr: false, ws: false },
+})
 let browser
 const failures = [], samples = []
 function check(condition, description) { if (!condition) failures.push(description) }
@@ -52,6 +55,10 @@ try {
   const url = `http://127.0.0.1:${server.httpServer.address().port}`
   browser = await chromium.launch({ executablePath, headless: true })
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" })
+  const inertWarnings = []
+  page.on("console", message => {
+    if (message.text().includes("boolean attribute `inert`")) inertWarnings.push(message.text())
+  })
   const fixture = await installShellFixture(page, false, { leftOpen: null })
   await page.addInitScript(() => localStorage.setItem("theme", "light"))
   await page.goto(`${url}/chat`)
@@ -128,9 +135,11 @@ try {
   await opener.click()
   const drawer = page.getByRole("dialog")
   await drawer.waitFor()
+  assert.ok(await composerHandle.evaluate(el => el.closest("[inert]")?.inert), "mobile drawer disables its background")
   await page.keyboard.press("Escape")
   await drawer.waitFor({ state: "hidden" })
   await page.waitForFunction(button => document.activeElement === button, await opener.elementHandle())
+  assert.ok(await composerHandle.evaluate(el => !el.closest("[inert]")), "closing the drawer restores the composer")
   check(await page.evaluate(() => window.history.length) === history, "changing the layout leaves browser history intact")
   await page.route(request => request.pathname === "/gateway/v1/automations", route => route.fulfill({ json: { automations: [], runs: [] } }))
   await openWorkspaceRoot(page)
@@ -220,6 +229,7 @@ try {
   await automation.and(page.locator(":focus")).waitFor()
   assert.equal(await more.count(), 0, "pinning the last hidden panel removes More")
   check(fixture.errors.length === 0, `browser errors: ${fixture.errors.join("; ")}`)
+  assert.deepEqual(inertWarnings, [], "drawer uses the React boolean attribute")
   check(fixture.unexpected.length === 0, `unexpected APIs: ${fixture.unexpected.join("; ")}`)
 } finally {
   console.log(JSON.stringify({ output, samples, failures }, null, 2))
@@ -227,5 +237,6 @@ try {
   await browser?.close()
   if (production) await new Promise(resolve => server.httpServer.close(resolve))
   else await server.close()
+  if (cacheDir) rmSync(cacheDir, { recursive: true, force: true })
 }
 assert.deepEqual(failures, [], "workbench structure contracts")
