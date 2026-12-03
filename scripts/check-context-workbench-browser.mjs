@@ -341,6 +341,10 @@ try {
   await completedFold.click()
   await injectionGroup.click()
   await assistant.locator(injected).waitFor()
+  const [groupBounds, injectionBounds] = await Promise.all([injectionGroup.boundingBox(), openInjection.boundingBox()])
+  assert.ok(groupBounds && injectionBounds)
+  assert.equal(Math.round(injectionBounds.y - groupBounds.y - groupBounds.height), 8,
+    "context injection starts one detail gap below the expanded process title")
   assert.equal(await injected.count(), 1, "history and live records keep one stable identity")
   assert.equal(await injected.getByText("Tool catalog", { exact: true }).isVisible(), false)
   await openInjection.press("Enter")

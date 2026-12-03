@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next"
 import type { ConversationModelAttempt } from "@/lib/api/api-client"
 import type { AssistantEntry } from "../gateway-chat-types"
 import type { WebNodeView } from "../web-node"
-import { canAutoCollapseAssistantProcess, projectAssistantProcessItems, projectAssistantProcessLayout, type AssistantProcessGroup, type AssistantProcessItem } from "../model/assistant-process"
+import { projectAssistantProcessItems, projectAssistantProcessLayout, type AssistantProcessGroup, type AssistantProcessItem } from "../model/assistant-process"
 import type { ContextRecord } from "../model/context-records"
 import { ChatProcessButton, ChatTurnSummary, useChatProcessDisclosures, useProcessConsolidation } from "./chat-process"
 import { ChatRowWindow } from "./chat-row-window"
@@ -13,6 +13,20 @@ import { ContextRecordRow } from "./context-record-row"
 type Row = { key: string; node: AssistantProcessItem; detail: boolean } | { key: string; group: AssistantProcessGroup }
 const rowKey = (row: Row) => row.key
 const estimateRow = (row: Row) => "group" in row || "contextRecord" in row.node ? 32 : 120
+const PROCESS_ROW_GAP = 4
+const GROUP_MEMBER_GAP = 8
+const RESPONSE_GAP = 12
+const TURN_SUMMARY_GAP = 16
+
+function isContent(row: Row) {
+  return "node" in row && !row.detail
+}
+
+function processRowGap(row: Row, previous?: Row) {
+  if (previous && "group" in previous && previous.group.nodeIds.has(row.key)) return GROUP_MEMBER_GAP
+  if (isContent(row) || (previous && isContent(previous))) return RESPONSE_GAP
+  return PROCESS_ROW_GAP
+}
 
 /** One ordered window for nodes and their disclosure controls. Expanding keeps
  * original node identity/order and never remounts a second renderer hierarchy. */
@@ -61,6 +75,12 @@ export function ChatProcessNodes({ entry, nodes, injections, accessToken, eligib
   const pinned = focusedRow ? [...pinnedKeys, focusedRow] : pinnedKeys
   const terminal = entry.runStatus ?? (entry.status === "error" ? "failed" : undefined)
   const explicitStatus = lastInRun && terminal && ["failed", "cancelled", "awaiting_human", "suspended"].includes(terminal)
+  const hasTurnHeading = requested.consolidated || Boolean(explicitStatus)
+  const retryGroups = retries?.filter(attempts => attempts.length > 0) ?? []
+  const hasRetries = retryGroups.length > 0
+  const foldedPrefix = !showGroups && rows[0]?.key !== items[0]?.nodeId
+  const followsTurnHeading = hasTurnHeading && !hasRetries && !foldedPrefix
+  const hasLeadingContent = hasTurnHeading || hasRetries
   return <div ref={rootRef} className="text-sm"
     data-chat-process-mode={layout.consolidated ? "completed" : "stages"}
     data-chat-process-expanded={completedGroup ? showGroups : undefined}
@@ -72,23 +92,22 @@ export function ChatProcessNodes({ entry, nodes, injections, accessToken, eligib
     {completedGroup ? (
       <ChatProcessButton expanded={showGroups} disabled={forceOpen} completed controls={controls}
         duration={duration} onToggle={event => toggle(completedGroup, event.currentTarget, layout.groups)} />
-    ) : canAutoCollapseAssistantProcess(entry) && <ChatTurnSummary duration={duration} />}
+    ) : requested.consolidated && <ChatTurnSummary duration={duration} />}
     {explicitStatus && <div className="chat-turn-summary" data-chat-turn-state={terminal}>
       {t(`chat.turnState.${terminal}`)}
     </div>}
-    {retries?.map(attempts => <ModelAttempts key={attempts[0]?.request_id} attempts={attempts} />)}
+    {hasRetries && <div style={{ paddingBlockStart: hasTurnHeading ? TURN_SUMMARY_GAP : undefined }}>
+      {retryGroups.map(attempts => <ModelAttempts key={attempts[0].request_id} attempts={attempts} />)}
+    </div>}
     <div id={controls}>
-      <ChatRowWindow nested items={rows} getKey={rowKey} estimateSize={estimateRow} gap={4} pinnedKeys={pinned}>
+      <ChatRowWindow nested items={rows} getKey={rowKey} estimateSize={estimateRow} gap={PROCESS_ROW_GAP} pinnedKeys={pinned}>
         {(row, index) => {
-          const previous = rows[index - 1]
-          // DSH ChatView density: process 4px, response 12px, disclosure 16px.
-          // Keep extra clearance inside the measured row, not in unmeasured
-          // margins or a second layout/window owner.
-          const clearance = !previous ? 4 : "group" in row || "group" in previous ? 16
-            : row.detail && previous.detail ? 4 : 12
+          // Extra spacing stays in the measured row so its reading anchor
+          // stays accurate when unfolding a virtualized group.
+          const padding = index > 0 ? processRowGap(row, rows[index - 1]) - PROCESS_ROW_GAP
+            : followsTurnHeading ? TURN_SUMMARY_GAP : hasLeadingContent ? processRowGap(row) : 0
           return (
-            <div className="chat-process-flow-row"
-              style={{ "--chat-flow-leading": `${clearance - 4}px` } as React.CSSProperties}
+            <div className="min-w-0" style={{ paddingBlockStart: padding }}
               data-chat-process-row={"group" in row ? "disclosure" : row.detail ? "detail" : "content"}>
               {"node" in row ? "contextRecord" in row.node ? <div data-chat-row-key={row.key}>
                 <ContextRecordRow record={row.node.contextRecord} accessToken={accessToken} />

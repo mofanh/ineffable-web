@@ -135,11 +135,6 @@
 button.chat-turn-summary:not(:disabled) { cursor: pointer; }
 .chat-turn-summary[data-chat-turn-state="failed"] { color: var(--destructive); }
 
-.chat-process-flow-row {
-  min-width: 0;
-  padding-block-start: var(--chat-flow-leading, 0px);
-}
-
 .chat-process-disclosure {
   --chat-process-icon-size: calc(16px + var(--dsh-content-font-delta, 0px));
   display: flex;
@@ -162,6 +157,7 @@ button.chat-turn-summary:not(:disabled) { cursor: pointer; }
 .chat-process-group-trigger {
   width: fit-content;
   max-width: 100%;
+  font-size: var(--dsh-content-font-size, 14px);
 }
 
 .chat-process-group-trigger:disabled { cursor: default; }

@@ -19,6 +19,14 @@ try {
   const pane=page.locator("[data-chat-process-mode]")
   const scroller=page.locator("[data-chat-scroll-region]")
   const expanded=async expected=>page.waitForFunction(expected=>document.querySelector('[data-chat-process-toggle][data-chat-turn-summary]')?.getAttribute('aria-expanded')===String(expected),expected)
+  const processGaps = () => pane.evaluate(root => {
+    const summary = root.querySelector("button[data-chat-turn-summary]")
+    const rows = [...root.querySelectorAll("[data-chat-process-row]")]
+    return rows.map((row, index) => {
+      const previous = rows[index - 1] ?? summary
+      return Math.round(row.firstElementChild.getBoundingClientRect().top - previous.getBoundingClientRect().bottom)
+    })
+  })
   await page.goto(url);await toggles.waitFor()
   assert.equal(await toggles.count(),1);await expanded(false)
   assert.equal(await pane.getAttribute("data-chat-process-mode"),"completed")
@@ -59,6 +67,10 @@ try {
   await activityHeader.press("Enter")
   assert.equal(await activityHeader.getAttribute("aria-expanded"), "true")
   assert.ok(await pane.locator('[data-chat-process-row="detail"]').count()>0)
+  const firstDetail = pane.locator('[data-index="1"] [data-chat-process-row="detail"] > *')
+  const [groupBounds, detailBounds] = await Promise.all([activityHeader.boundingBox(), firstDetail.boundingBox()])
+  assert.ok(groupBounds && detailBounds)
+  assert.equal(Math.round(detailBounds.y - groupBounds.y - groupBounds.height), 8, "virtualized first detail uses the same gap")
   // Short tool rows fill more of this viewport than the old fixture. Enforce
   // the existing small-list ceiling rather than an arbitrary twenty rows.
   await page.waitForFunction(()=>document.querySelectorAll("[data-tool-call-id]").length<=40)
@@ -138,9 +150,12 @@ try {
   assert.equal(await page.getByText("Actual prose",{exact:true}).isVisible(),true)
   assert.equal(await page.getByText("DECLARED PLUGIN",{exact:true}).isVisible(),true)
   await button("tree-demo").click();await button("completed").click();await expanded(false)
+  assert.deepEqual(await processGaps(), [12, 12], "the summary leads directly into prose while the process is folded")
   await outer.click();await expanded(true)
   assert.deepEqual(await groups.allTextContents(), ["已完成分析", "已读取文件并使用了终端"])
+  assert.deepEqual(await processGaps(), [16, 12, 12, 12], "folded groups leave normal spacing around prose")
   for(const group of await groups.all()) await group.click()
+  const expandedGaps = [16, 8, 12, 12, 8, 4, 4, 4, 12]
   for(const width of [320,390,768,1280]) {
     await page.setViewportSize({width,height:900});await button("language").click();await button("theme").click()
     const mixedTitle = button(width === 320 || width === 768 ? "Read files and used the terminal" : "已读取文件并使用了终端")
@@ -155,7 +170,14 @@ try {
     assert.ok(detail.scroll<=detail.width+1,`expanded process overflow at ${width}`)
     const thinking = pane.locator(".chat-reasoning-label").first()
     assert.ok(await thinking.evaluate(node=>node.scrollWidth <= node.clientWidth + 1),`reasoning label clipped at ${width}`)
+    assert.deepEqual(await processGaps(), expandedGaps, `process row spacing at ${width}`)
+    assert.deepEqual(await mixedTitle.evaluate(node => [getComputedStyle(node).fontSize, node.offsetHeight]), ["14px", 24])
+    const footerGap = await page.locator("[data-assistant-answer-footer]").evaluate(footer =>
+      Math.round(footer.getBoundingClientRect().top - footer.previousElementSibling.getBoundingClientRect().bottom))
+    assert.equal(footerGap, 12, `answer footer spacing at ${width}`)
   }
+  await groups.first().click()
+  assert.deepEqual(await processGaps(), [16, 12, 12, 8, 4, 4, 4, 12], "collapsing one group removes only its detail spacing")
   await page.reload()
   await button("tree-demo").click()
   const failedTool=page.locator('[data-tool-call-id$=":tool:listener"]')
@@ -191,17 +213,6 @@ try {
   const starts = await pane.locator('[data-chat-process-row]').evaluateAll(rows =>
     rows.map(row => row.firstElementChild.getBoundingClientRect().left))
   assert.ok(starts.every(start => Math.abs(start - starts[0]) < 0.5), "process and answer rows align on one axis")
-  const density = await pane.evaluate(root => {
-    const rows = [...root.querySelectorAll('[data-chat-process-row]')]
-    return rows.slice(1).map((row, index) => {
-      const previous = rows[index]
-      const roles = [previous.dataset.chatProcessRow, row.dataset.chatProcessRow]
-      const expected = roles.includes('disclosure') ? 16 : roles.includes('content') ? 12 : 4
-      return { expected, actual: row.firstElementChild.getBoundingClientRect().top - previous.getBoundingClientRect().bottom }
-    })
-  })
-  assert.deepEqual([...new Set(density.map(gap => gap.expected))].sort((a,b)=>a-b), [4,12,16])
-  assert.ok(density.every(gap => Math.abs(gap.actual - gap.expected) < 0.5), JSON.stringify(density))
   await page.evaluate(()=>document.documentElement.dir='rtl')
   assert.ok(await failedTool.evaluate(row => {
     const icon = row.querySelector('.chat-process-row-icon').getBoundingClientRect()
@@ -211,6 +222,7 @@ try {
   await outer.click();await expanded(false)
   assert.equal(await failedTool.count(),0,"collapsing again hides the tool along with its siblings")
   assert.equal(await page.getByRole("heading",{name:"检查结果",exact:true}).isVisible(),true)
+  assert.deepEqual(await processGaps(), [12, 12])
   assert.deepEqual(errors,[])
   console.log("segmented process browser lifecycle, final handoff, focus/selection, preferences, virtualization and viewport checks passed")
 } finally {await browser?.close();await server.close()}
