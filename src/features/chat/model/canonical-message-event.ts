@@ -218,6 +218,12 @@ export function canonicalMessagesToGatewayEvents(
       reasoningIdentities.forEach((identity) => seenReasoningIdentities.add(identity))
     }
 
+    if (messageType === "tool_call_draft") {
+      // Projected process data carries the accumulated prefix and no formal call.
+      pushEvent("tool.call.delta", "tool_call", null, baseMetadata)
+      return
+    }
+
     if (messageType === "tool_call") {
       const calls = canonicalToolCalls(baseMetadata)
       const directCallId = metadataString(baseMetadata, "tool_call_id")

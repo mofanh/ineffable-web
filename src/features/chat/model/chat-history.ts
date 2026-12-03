@@ -292,6 +292,7 @@ function hasRenderableConversationMessageContent(
 ) {
   if (
     message.message_type === "tool_call" ||
+    message.message_type === "tool_call_draft" ||
     message.message_type === "tool_result"
   ) {
     return true

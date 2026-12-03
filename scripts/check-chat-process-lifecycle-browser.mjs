@@ -26,6 +26,7 @@ try {
   const inputSources = new Map(), requestedSources = new Set()
   let lateSource
   let usageSnapshot
+  let draftSnapshot
   let staleUsageOnNextRead = false
   let dropNextUsageRead = false
   let staleRunOnNextUsageRead = false
@@ -68,10 +69,19 @@ try {
       body.input_progress = ids.flatMap(id => inputSources.has(id) ? [inputSources.get(id)] : [])
     }
     if (path.endsWith("/messages")) {
-      if (status !== "streaming") { terminalMessages++;return route.fulfill({status:500,json:{error:{message:"TERMINAL_HISTORY_UNAVAILABLE"}}}) }
+      if (status !== "streaming" && !draftSnapshot) {
+        terminalMessages++
+        return route.fulfill({status:500,json:{error:{message:"TERMINAL_HISTORY_UNAVAILABLE"}}})
+      }
       const common={conversation_id:"refresh-conversation",created_at:"2026-10-21T00:00:00Z",updated_at:"2026-10-21T00:00:00Z"}
       body={messages:[{...common,id:"user",role:"user",message_type:"input",message_seq:1,timeline_seq:1,timeline_unit_id:"message:user",content:"Lifecycle task",metadata_json:{}},
-        ...completionScenario?[]:[{...common,id:"process",run_id:"refresh-run",role:"assistant",message_type:"output",message_seq:2,canonical_seq:2,timeline_seq:2,timeline_unit_id:"run:refresh-run:anchor:2",content:"LIVE PROCESS CONTENT",run_status:"streaming",metadata_json:{reasoning_content:"LIVE THINKING",assistant_phase:"commentary",transcript_segment:{id:"refresh-run:1:1",turn:1,execution_epoch:1}}}]],next_seq:usageSnapshot?.as_of_seq ?? 0,page:{has_older:false,before:null}}
+        ...completionScenario?[]:[{...common,id:"process",run_id:"refresh-run",role:"assistant",message_type:"output",message_seq:2,canonical_seq:2,timeline_seq:2,timeline_unit_id:"run:refresh-run:anchor:2",content:"LIVE PROCESS CONTENT",run_status:"streaming",metadata_json:{reasoning_content:"LIVE THINKING",assistant_phase:"commentary",transcript_segment:{id:"refresh-run:1:1",turn:1,execution_epoch:1}}}]],
+        next_seq:draftSnapshot?.through ?? usageSnapshot?.as_of_seq ?? 0,page:{has_older:false,before:null}}
+      if (draftSnapshot) body.messages.push({
+        ...common,id:"restored-tool-draft",run_id:"refresh-run",role:"assistant",message_type:"tool_call_draft",
+        timeline_unit_id:"run:refresh-run:anchor:2",timeline_seq:2,canonical_seq:null,content:"",
+        run_status:status,run_started_at:startedAt,metadata_json:draftSnapshot.metadata,
+      })
     }
     await route.fulfill({json:body})
   })
@@ -365,8 +375,47 @@ try {
   staleRunOnNextUsageRead = true
   await page.reload()
   await resumedUsage.waitFor({ timeout: 5000 })
+
+  // The snapshot already covers the start and part of the arguments.
+  // The reconnected stream only delivers the remaining argument bytes.
+  status = "streaming"
+  usageSnapshot = undefined
+  const draftCall = { ...section(1, 1, "commentary"), tool_call_id: "restored", tool_name: "subagent_codex" }
+  const draftPrefix = '{"description":"Inspect '
+  draftSnapshot = {
+    through: ++seq,
+    metadata: { ...draftCall, arguments_delta: draftPrefix, transcript_occurrence_id: "restored#1" },
+  }
+  const draftStream = page.waitForResponse(response => {
+    const url = new URL(response.url())
+    return url.pathname.endsWith("/subscribe") && url.searchParams.get("after_seq") === String(draftSnapshot.through)
+  })
+  await page.reload()
+  await draftStream
+  const restoredTool = page.locator('[data-tool-call-id="refresh-run:1:1:tool:restored"]')
+  await restoredTool.filter({ has: page.getByText(/Generating arguments|正在生成参数/) }).waitFor()
+  await activity.waitFor()
+  const restoredNode = await restoredTool.elementHandle()
+  frame("tool.call.delta", 'build output","prompt":"Read', draftCall)
+  await restoredTool.getByText(/Inspect build output/).waitFor()
+  const frozenCall = { ...draftCall, full_arguments: JSON.stringify({ description: "Inspect build output", prompt: "Read the README" }) }
+  frame("tool.call.completed", "", frozenCall)
+  await page.locator('[data-tool-call-id$=":tool:restored"][data-tool-status="pending"]').waitFor()
+  frame("tool.call.dispatched", "", draftCall)
+  await restoredTool.getByText(/Dispatched|已派发/).waitFor()
+  frame("tool.result", "Ready", { ...draftCall, settlement_status: "succeeded" })
+  await page.locator('[data-tool-call-id$=":tool:restored"][data-tool-status="succeeded"]').waitFor()
+  assert.ok(await restoredNode.evaluate(node => node.isConnected), "all restored updates use one tool row")
+  assert.equal(await restoredTool.count(), 1)
+
+  status = "cancelled"
+  draftSnapshot = { ...draftSnapshot, through: ++seq }
+  await page.reload()
+  await restoredTool.getByText(/Argument generation incomplete|参数生成未完成/).waitFor()
+  assert.equal(await restoredTool.getAttribute("data-tool-status"), "preparing")
+  assert.equal(await page.locator('[data-tool-status="failed"]').count(), 0)
   assert.deepEqual(errors,[])
-  console.log("real Sidebar covers retries, canonical handoff, and live statistics before run completion and after reload")
+  console.log("real Sidebar covers retries, canonical handoff, live statistics, and interrupted tool argument recovery")
 } finally {
   await browser?.close()
   for (const stream of streams) stream.end()

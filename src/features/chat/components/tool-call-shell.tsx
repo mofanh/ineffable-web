@@ -20,7 +20,7 @@ function toolStatusLabel(status: ToolCallStatus) {
     case "pending":
       return i18n.t("chat.agent.waitingToDispatch")
     case "running":
-      return i18n.t("chat.agent.running")
+      return i18n.t("chat.agent.dispatched")
     case "waiting":
       return i18n.t("chat.agent.awaitingInput")
     case "succeeded":
