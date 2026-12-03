@@ -23,6 +23,7 @@ export type DelegationPluginInstallation = {
   revision: string
   enabled: boolean
   state: "installing" | "installed" | "install_failed" | "removing" | "remove_failed"
+  installed_on_sandbox?: boolean
 }
 
 export type DelegationPluginTarget = {

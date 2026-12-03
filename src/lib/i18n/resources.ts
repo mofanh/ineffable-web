@@ -38,6 +38,7 @@ export const resources = {
         gatewayUnavailable: "插件管理暂不可用，请确认 Gateway 已更新。",
         state: {
           enabled: "已启用", disabled: "已停用", installing: "安装中",
+          missing: "Sandbox 未确认安装",
           install_failed: "安装失败", removing: "正在移除", remove_failed: "移除失败",
         },
       },
@@ -2326,6 +2327,7 @@ export const resources = {
         gatewayUnavailable: "Plugin management is unavailable. Check that the Gateway is up to date.",
         state: {
           enabled: "Enabled", disabled: "Disabled", installing: "Installing",
+          missing: "Installation not detected",
           install_failed: "Install failed", removing: "Removing", remove_failed: "Removal failed",
         },
       },

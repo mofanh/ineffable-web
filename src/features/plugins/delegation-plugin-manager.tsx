@@ -115,7 +115,8 @@ export function DelegationPluginManager(props: ManagerProps) {
               const target = targets.find((item) => item.provider_id === plugin.provider_id)
               const key = installationKey(plugin)
               const status = plugin.state === "installed" ? (plugin.enabled ? "enabled" : "disabled") : plugin.state
-              const failure = status === "install_failed" || status === "remove_failed"
+              const missing = status === "enabled" && target?.online && plugin.installed_on_sandbox === false
+              const failure = missing || status === "install_failed" || status === "remove_failed"
               return (
                 <li key={key} className="flex min-w-0 flex-wrap items-center gap-3 rounded-xl border border-border px-3 py-3 md:flex-nowrap">
                   <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground">
@@ -133,7 +134,7 @@ export function DelegationPluginManager(props: ManagerProps) {
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
                     <span role="status" className={failure ? "text-xs text-destructive" : "text-xs text-muted-foreground"}>
-                      {t(`delegationPlugins.state.${status}`)}
+                      {t(missing ? "delegationPlugins.state.missing" : `delegationPlugins.state.${status}`)}
                     </span>
                     {plugin.state === "installed" && (
                       <Button variant="outline" size="sm" disabled={working === key} className="max-md:min-h-11"

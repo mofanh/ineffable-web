@@ -64,7 +64,7 @@ async function setup(page) {
     const request = route.request()
     if (request.method() === "GET") {
       if (installation?.state === "installing" && ++installPolls >= 2) {
-        installation = { ...installation, revision: "installed", state: "installed" }
+        installation = { ...installation, revision: "installed", state: "installed", installed_on_sandbox: true }
       } else if (installation?.state === "removing") {
         installation = undefined
       }
@@ -120,6 +120,7 @@ async function setup(page) {
     ...fixture, writes, catalogScopes, pluginActions,
     changePreference: (next) => { preference = next },
     setUnavailable: (next) => { unavailable = next },
+    markPluginMissing: () => { installation = { ...installation, installed_on_sandbox: false } },
   }
 }
 
@@ -168,6 +169,10 @@ try {
   await settings.getByRole("status").getByText("Installing", { exact: true }).waitFor()
   await settings.getByRole("button", { name: "Disable", exact: true }).click()
   await settings.getByRole("button", { name: "Enable", exact: true }).click()
+  await settings.getByRole("status").getByText("Enabled", { exact: true }).waitFor()
+  fixture.markPluginMissing()
+  await settings.getByRole("button", { name: "Refresh", exact: true }).click()
+  await settings.getByRole("status").getByText("Installation not detected", { exact: true }).waitFor()
   await settings.getByRole("button", { name: "Remove", exact: true }).click()
   const removal = page.getByRole("alertdialog", { name: "Remove Codex?" })
   await removal.getByRole("button", { name: "Remove", exact: true }).click()
