@@ -5,6 +5,7 @@ import { DEFAULT_WEB_PLUGIN_ID } from "../web-node"
 import type { TextWebNodePayload, ToolWebNodePayload } from "../runtime/web-node-projection"
 import { contextInjectionOwner, type ContextRecord } from "./context-records"
 import { assistantStepKey, modelStepKey } from "./conversation-model-measurements"
+import { getToolProcessActivity, type ToolProcessActivity } from "./tool-call-presentation"
 
 export function assistantAnswerText(entry: AssistantEntry) {
   const finalIds = finalAssistantBlockIds(entry)
@@ -50,7 +51,7 @@ export function canAutoCollapseAssistantProcess(entry: AssistantEntry) {
 export type AssistantProcessGroup = {
   id: string
   nodeIds: ReadonlySet<string>
-  summary?: "processContext" | "processAnalysis" | "processTools"
+  activities?: readonly (ToolProcessActivity | "context" | "analysis")[]
 }
 
 export type AssistantProcessLayout = {
@@ -174,6 +175,29 @@ function canFoldProcessNode(node: WebNodeView, activeNeedId?: string | null) {
   return false
 }
 
+function processActivities(items: readonly AssistantProcessItem[]): AssistantProcessGroup["activities"] {
+  const counts = new Map<ToolProcessActivity, number>()
+  const seen = new Set<string>()
+  let hasReasoning = false
+  let onlyContext = true
+  for (const item of items) {
+    if ("contextRecord" in item) continue
+    onlyContext = false
+    if (item.renderer === "reasoning") hasReasoning = true
+    if (item.renderer === "tool" && !seen.has(item.nodeId)) {
+      seen.add(item.nodeId)
+      const activity = getToolProcessActivity((item.payload as ToolWebNodePayload).tool)
+      counts.set(activity, (counts.get(activity) ?? 0) + 1)
+    }
+  }
+  if (counts.size > 0) {
+    // Stable sorting retains first appearance when call counts tie.
+    return [...counts].sort((left, right) => right[1] - left[1]).map(([activity]) => activity)
+  }
+  if (onlyContext) return ["context"]
+  return hasReasoning ? ["analysis"] : undefined
+}
+
 /** Pure presentation over the existing ordered nodes. Payloads, lifecycle and
  * canonical transcript are untouched; membership retains references only. */
 export function projectAssistantProcessLayout(
@@ -193,15 +217,10 @@ export function projectAssistantProcessLayout(
   let pending: AssistantProcessItem[] = []
   const flush = () => {
     if (pending.length === 0) return
-    const summary = pending.some(node => !("contextRecord" in node) && node.renderer === "tool")
-      ? "processTools"
-      : pending.some(node => !("contextRecord" in node) && node.renderer === "reasoning")
-        ? "processAnalysis"
-        : pending.every(node => "contextRecord" in node) ? "processContext" : undefined
     const group: AssistantProcessGroup = {
       id: stageId,
       nodeIds: new Set(pending.map(node => node.nodeId)),
-      summary,
+      activities: processActivities(pending),
     }
     groups.push(group)
     for (const id of group.nodeIds) membership.set(id, group)

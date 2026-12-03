@@ -126,6 +126,23 @@ const otherScope={...history,timelineUnitId:"run:run:anchor:99"}
 assert.notEqual(layout(otherScope).groups[0].id,layout(history).groups[0].id,"human response/input boundaries remain separate")
 
 const toolNode = (id,status,extra={}) => ({schemaVersion:1,pluginId:"ineffable.web.default",renderer:"tool",nodeId:id,status,payload:{tool:{status,...extra}},fallback:{title:"tool"}})
+const command = toolNode("command", "failed", {name: "exec_command", input: '{"command":"pwd"}'})
+const activities = [
+  command,
+  toolNode("wrapped-read", "succeeded", {
+    name: "tools",
+    input: JSON.stringify({command: "call", name: "sandbox::read_file", arguments: {path: "notes.md"}}),
+    output: JSON.stringify({name: "read_file", result: "content"}),
+  }),
+  toolNode("delegated", "succeeded", {name: "subagent_codex"}),
+  toolNode("directory", "succeeded", {name: "workspace.list"}),
+  toolNode("direct-read", "succeeded", {name: "workspace.read"}),
+  command,
+  toolNode("generic", "succeeded", {name: "unrecognized_tool", output: '{"name":"workspace.read","result":{}}'}),
+]
+const mixed = projectAssistantProcessLayout(history, [...activities, ...nodes(history)], () => true)
+assert.deepEqual(mixed.groups[0].activities, ["read", "terminal", "subagent", "list", "tool"],
+  "the summary counts each call once, normalizes navigation and preserves first appearance for ties")
 const settled = [toolNode("first-command","failed"),toolNode("second-command","cancelled")]
 for (const entry of [live,uncovered,{...history,runStatus:"failed"},{...history,runStatus:"cancelled"}]) {
   const projected = projectAssistantProcessLayout(entry,[...settled,...nodes(entry)],()=>true)

@@ -1,17 +1,24 @@
-import { FilePenLineIcon, FileSearchIcon, FileTextIcon, ListTreeIcon, SearchIcon, TerminalSquareIcon, WrenchIcon } from "lucide-react"
-import type { ToolCallAction } from "../model/tool-call-presentation"
+import { CircleHelpIcon, ExternalLinkIcon, FilePenLineIcon, FileSearchIcon, FileTextIcon, GlobeIcon,
+  ImageIcon, ListTreeIcon, PencilIcon, SearchIcon, TerminalSquareIcon, UsersIcon, WrenchIcon } from "lucide-react"
+import type { ToolCallAction, ToolProcessActivity } from "../model/tool-call-presentation"
 
 const icons = {
   read: FileTextIcon,
+  image: ImageIcon,
   write: FilePenLineIcon,
+  edit: PencilIcon,
   list: ListTreeIcon,
   search: SearchIcon,
   stat: FileSearchIcon,
   terminal: TerminalSquareIcon,
+  webSearch: GlobeIcon,
+  webFetch: ExternalLinkIcon,
+  subagent: UsersIcon,
+  question: CircleHelpIcon,
   tool: WrenchIcon,
 }
 
-export function ToolActionIcon({ kind }: { kind: ToolCallAction["kind"] }) {
+export function ToolActionIcon({ kind }: { kind: ToolProcessActivity }) {
   const Icon = icons[kind]
   return <Icon aria-hidden="true" className="size-3.5 shrink-0" />
 }

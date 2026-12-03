@@ -159,6 +159,13 @@ button.chat-turn-summary:not(:disabled) { cursor: pointer; }
   outline-offset: 1px;
 }
 
+.chat-process-group-trigger {
+  width: fit-content;
+  max-width: 100%;
+}
+
+.chat-process-group-trigger:disabled { cursor: default; }
+
 .chat-context-source {
   display: flex;
   min-width: 0;

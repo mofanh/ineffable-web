@@ -28,6 +28,11 @@ for (let i=0;i<60;i++) {
   emit(1,"tool.call.completed","",{tool_call_id:`read-${i}`,tool_name:"workspace.read",full_arguments:JSON.stringify({path:`/file-${i}.md`})})
   emit(1,"tool.result","tool result",{tool_call_id:`read-${i}`,tool_name:"workspace.read",settlement_status:"succeeded"})
 }
+for (const tool_name of ["workspace.list", "workspace.search", "subagent_codex"]) {
+  const call = {tool_call_id:`activity-${tool_name}`,tool_name}
+  emit(1,"tool.call.completed","",{...call,full_arguments:"{}"})
+  emit(1,"tool.result","tool result",{...call,settlement_status:"succeeded"})
+}
 emit(2,"model.text.delta","PROCESS ONLY\n\n"+"Checking implementation details.\n\n".repeat(12),{assistant_phase:"commentary"})
 save("body-1")
 emit(2,"model.text.delta","More details.")

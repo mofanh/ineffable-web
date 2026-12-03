@@ -95,7 +95,7 @@ export function ChatProcessNodes({ entry, nodes, injections, accessToken, eligib
               </div> : children(row.node) : (
                 <div data-chat-row-key={row.key} data-process-group={row.key}>
                   <ChatProcessButton expanded={isExpanded(row.group)} disabled={forceOpen} completed={false}
-                    summary={row.group.summary} onToggle={event => toggle(row.group, event.currentTarget)} />
+                    activities={row.group.activities} onToggle={event => toggle(row.group, event.currentTarget)} />
                 </div>
               )}
             </div>

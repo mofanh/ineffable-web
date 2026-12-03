@@ -2,10 +2,13 @@ import type { ToolCallView } from "@/features/chat/chat-pane-state"
 import { objectValue, parseJsonObject, stringValue } from "./chat-parsing"
 import { parseLeadingJsonObject, parsePartialJsonObject } from "./leading-json-object"
 import { i18n } from "@/lib/i18n/i18n"
+import type { resources } from "@/lib/i18n/resources"
 
 type JsonObject = Record<string, unknown>
 type ResultKind = "terminal" | "read" | "write" | "list" | "search" | "stat"
-type Action = { title: string; target?: string; resultKind?: ResultKind }
+type ToolTitle = keyof typeof resources["zh-CN"]["translation"]["chat"]["agent"]["toolTitles"]
+export type ToolProcessActivity = ResultKind | "image" | "edit" | "webSearch" | "webFetch" | "subagent" | "question" | "tool"
+type ToolOperation = { activity: ToolProcessActivity; title?: ToolTitle; target?: string; resultKind?: ResultKind }
 export type ToolCallAction = { label: string; target: string | null; kind: ResultKind | "tool" }
 
 const TOOL_SUMMARY_MAX_LENGTH = 140
@@ -73,9 +76,15 @@ function fileWindow(output: unknown): JsonObject | null {
 
 // Display projection only: this never resolves aliases or executes a tool.
 // Current qualified operations work in direct and tools.call records alike.
-function invocation(tool: ToolCallView) {
+function usesCommand(name: string) {
+  return name === "workspace" || name === "terminal" || name === "tools"
+}
+
+function invocation(tool: ToolCallView, readArguments: boolean) {
   let name = tool.name
-  let input = tool.status === "preparing" ? parsePartialJsonObject(tool.input) : parseJsonObject(tool.input)
+  let input = readArguments || usesCommand(name)
+    ? (tool.status === "preparing" ? parsePartialJsonObject(tool.input) : parseJsonObject(tool.input))
+    : null
   let payload: unknown = tool.output
   if (name === "tools" && input?.command === "call" && stringValue(input.name)) {
     name = stringValue(input.name)
@@ -89,85 +98,114 @@ function invocation(tool: ToolCallView) {
     }
   }
   const command = stringValue(input?.command).trim()
-  const key = ["workspace", "terminal", "tools"].includes(name) && command
-    ? `${name}.${command}` : name
+  const key = usesCommand(name) && command ? `${name}.${command}` : name
+  return { name, key, input, payload }
+}
+
+function invocationResult(key: string, payload: unknown, knownAction: boolean) {
   const text = typeof payload === "string" ? payload : ""
   if (key === "read_file") {
     const window = fileWindow(payload)
-    return { name, key, input, result: window ? { window } : null, text }
+    return { result: window ? { window } : null, text }
   }
-  if (key === "write_file" || key === "apply_patch") {
-    return { name, key, input, result: null, text }
-  }
-  // Unknown tools have opaque outputs. They cannot contribute execution facts.
-  if (!actionFor(key, input)) return { name, key, input, result: null, text }
-  return { name, key, input, ...(typeof payload === "string" ? unwrapResult(payload) : { result: payload, text: "" }) }
+  if (!knownAction || key === "write_file" || key === "apply_patch") return { result: null, text }
+  return typeof payload === "string" ? unwrapResult(payload) : { result: payload, text: "" }
 }
 
-function actionFor(key: string, input: JsonObject | null): Action | null {
+function operationFor(key: string, input: JsonObject | null): ToolOperation | null {
   const target = firstString(input, ["path", "reference"])
-  const session = stringValue(input?.session_id)
-  const searchTarget = [firstString(input, ["query", "pattern"]), target].filter(Boolean).join(" · ")
   switch (key) {
     case "read_file":
     case "workspace.read":
-      return { title: i18n.t("chat.agent.toolTitles.readFile"), target, resultKind: "read" }
+      return { activity: "read", title: "readFile", target, resultKind: "read" }
+    case "read_image":
+      return { activity: "image" }
     case "write_file":
     case "workspace.write":
-      return { title: i18n.t("chat.agent.toolTitles.writeFile"), target, resultKind: "write" }
+      return { activity: "write", title: "writeFile", target, resultKind: "write" }
     case "workspace.edit":
-      return { title: i18n.t("chat.agent.toolTitles.editFiles"), target, resultKind: "write" }
+      return { activity: "edit", title: "editFiles", target, resultKind: "write" }
     case "workspace.mkdir":
-      return { title: i18n.t("chat.agent.toolTitles.createFolder"), target }
+      return { activity: "edit", title: "createFolder", target }
     case "workspace.remove":
-      return { title: i18n.t("chat.agent.toolTitles.deleteObject"), target }
+      return { activity: "edit", title: "deleteObject", target }
     case "workspace.move":
       return {
-        title: i18n.t("chat.agent.toolTitles.moveObject"),
+        activity: "edit",
+        title: "moveObject",
         target: [stringValue(input?.source_path), stringValue(input?.destination_path)].filter(Boolean).join(" → "),
       }
     case "workspace.spaces":
-      return { title: i18n.t("chat.agent.toolTitles.listSpaces"), resultKind: "list" }
+      return { activity: "tool", title: "listSpaces", resultKind: "list" }
     case "workspace.list":
     case "list_dir":
-      return { title: i18n.t("chat.agent.toolTitles.listDirectory"), target: target || (key === "list_dir" ? "." : "/"), resultKind: "list" }
+      return { activity: "list", title: "listDirectory", target: target || (key === "list_dir" ? "." : "/"), resultKind: "list" }
     case "workspace.stat":
     case "file_exists":
-      return { title: i18n.t("chat.agent.toolTitles.checkFile"), target, resultKind: "stat" }
+      return { activity: "stat", title: "checkFile", target, resultKind: "stat" }
     case "workspace.search":
     case "grep":
-      return { title: i18n.t("chat.agent.toolTitles.searchFiles"), target: searchTarget, resultKind: "search" }
+      return {
+        activity: "search", title: "searchFiles", resultKind: "search",
+        target: [firstString(input, ["query", "pattern"]), target].filter(Boolean).join(" · "),
+      }
     case "apply_patch":
       return {
-        title: i18n.t("chat.agent.toolTitles.editFiles"),
+        activity: "edit",
+        title: "editFiles",
         target: Array.from(stringValue(input?.input).matchAll(/^\*\*\* (?:Add|Update|Delete) File: (.+)$/gm), match => match[1]).join(", "),
       }
     case "exec_command":
-      return { title: i18n.t("chat.agent.toolTitles.executeCommand"), target: stringValue(input?.command), resultKind: "terminal" }
+      return { activity: "terminal", title: "executeCommand", target: stringValue(input?.command), resultKind: "terminal" }
     case "terminal.read":
-      return { title: i18n.t("chat.agent.toolTitles.readTerminal"), target: session, resultKind: "terminal" }
+      return { activity: "terminal", title: "readTerminal", target: stringValue(input?.session_id), resultKind: "terminal" }
     case "terminal.input":
       return {
-        title: typeof input?.chars === "string" && input.chars.length === 0
-          ? i18n.t("chat.agent.toolTitles.waitTerminal") : i18n.t("chat.agent.toolTitles.inputTerminal"),
-        target: session, resultKind: "terminal",
+        activity: "terminal",
+        title: input?.chars === "" ? "waitTerminal" : "inputTerminal",
+        target: stringValue(input?.session_id), resultKind: "terminal",
       }
     case "terminal.stop":
-      return { title: i18n.t("chat.agent.toolTitles.stopTerminal"), target: session, resultKind: "terminal" }
+      return { activity: "terminal", title: "stopTerminal", target: stringValue(input?.session_id), resultKind: "terminal" }
     case "terminal.list":
-      return { title: i18n.t("chat.agent.toolTitles.listTerminals"), resultKind: "list" }
+      return { activity: "terminal", title: "listTerminals", resultKind: "list" }
+    case "web.search":
+      return { activity: "webSearch" }
+    case "web.fetch":
+      return { activity: "webFetch" }
+    case "spawn_agent":
+    case "wait_agent":
+    case "send_input":
+    case "close_agent":
+    case "resume_agent":
+    case "agent_stats":
+    case "fanout_wait":
+    case "conversation.delegate":
+    case "conversation.agents":
+    case "conversation.read_agent":
+    case "conversation.send_agent":
+    case "conversation.close_agent":
+    case "subagent_codex":
+      return { activity: "subagent" }
+    case "request_user_input":
+      return { activity: "question" }
     case "tools.list":
     case "tools.providers":
-      return { title: i18n.t("chat.agent.toolTitles.listTools"), target: firstString(input, ["group", "provider_id"]), resultKind: "list" }
+      return { activity: "tool", title: "listTools", target: firstString(input, ["group", "provider_id"]), resultKind: "list" }
     case "tools.search":
-      return { title: i18n.t("chat.agent.toolTitles.searchTools"), target: stringValue(input?.query), resultKind: "search" }
+      return { activity: "tool", title: "searchTools", target: stringValue(input?.query), resultKind: "search" }
     case "tools.help":
-      return { title: i18n.t("chat.agent.toolTitles.toolHelp"), target: stringValue(input?.name) }
+      return { activity: "tool", title: "toolHelp", target: stringValue(input?.name) }
     case "tools.remove":
-      return { title: i18n.t("chat.agent.toolTitles.removeTools"), target: Array.isArray(input?.names) ? input.names.filter(name => typeof name === "string").join(", ") : "" }
+      return { activity: "tool", title: "removeTools", target: Array.isArray(input?.names) ? input.names.filter(name => typeof name === "string").join(", ") : "" }
     default:
       return null
   }
+}
+
+export function getToolProcessActivity(tool: ToolCallView): ToolProcessActivity {
+  const { key } = invocation(tool, false)
+  return operationFor(key, null)?.activity ?? "tool"
 }
 
 function genericInputSummary(tool: ToolCallView, input: JsonObject | null) {
@@ -226,9 +264,11 @@ function resultSummary(kind: ResultKind | undefined, result: JsonObject | null, 
 }
 
 export function getToolCallPresentation(tool: ToolCallView) {
-  const { name, key, input, result: rawResult, text } = invocation(tool)
+  const { name, key, input, payload } = invocation(tool, true)
+  const operation = operationFor(key, input)
+  const action = operation?.title ? operation : null
+  const { result: rawResult, text } = invocationResult(key, payload, Boolean(action))
   const result = objectValue(rawResult)
-  const action = actionFor(key, input)
   const description = inlineSummary(stringValue(input?.description))
   // Polls have only a handle in args. The returned command enriches the target;
   // captured stdout never replaces either the target or the original action.
@@ -237,7 +277,7 @@ export function getToolCallPresentation(tool: ToolCallView) {
       ? stringValue(result?.command) || action.target || "" : action?.target || ""
   )
   const displayTarget = target ?? description
-  const label = action?.title ?? name
+  const label = action?.title ? i18n.t(`chat.agent.toolTitles.${action.title}`) : name
   const title = displayTarget ? i18n.t("chat.agent.toolTitles.actionTarget", { action: label, target: displayTarget }) : label
   const settled = ["succeeded", "failed", "cancelled"].includes(tool.status)
   const failed = tool.status === "failed" || tool.status === "cancelled"
