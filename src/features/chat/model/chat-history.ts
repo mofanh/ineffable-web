@@ -227,7 +227,7 @@ export function findAssistantEntryIdForRun(
   return null
 }
 
-export function getLiveConversationRun(conversation: Conversation | null) {
+export function getLiveConversationRun(conversation: Pick<Conversation, "current_run"> | null) {
   if (!conversation?.current_run) {
     return null
   }

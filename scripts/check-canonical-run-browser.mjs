@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { existsSync } from "node:fs"
+import { existsSync, mkdtempSync, rmSync } from "node:fs"
 import { resolve } from "node:path"
 import { createServer } from "vite"
 import { chromium } from "playwright-core"
@@ -17,14 +17,15 @@ const conversation = id => ({id, title:"Refresh test",current_run_id:"refresh-ru
   is_live:false,is_streaming:status === "streaming",accepts_guided_input:false,resume_mode:mode === "automatic" ? "automatic" : "none",
   pending_segments:mode === "automatic" ? [{segment_seq:2,attempt:0,status:"pending"}] : [],pending_need:status === "awaiting_human" ? need() : null}})
 const message = id => ({id:"user",conversation_id:id,run_id:"refresh-run",role:"user",message_type:"input",message_seq:1,content:"STATE_FIXTURE",created_at:"2026-10-06T00:00:00Z",updated_at:"2026-10-06T00:00:00Z",metadata_json:{}})
-const server = await createServer({root:process.cwd(),logLevel:"error",optimizeDeps:{entries:["scripts/live-refresh-fixture.html"]},plugins:[{
+const cacheDir = mkdtempSync("node_modules/.vite-canonical-run-")
+const server = await createServer({root:process.cwd(),cacheDir,logLevel:"error",optimizeDeps:{entries:["scripts/live-refresh-fixture.html"]},plugins:[{
   name:"canonical-run-fixture",enforce:"pre",resolveId(id){if(id === "@/features/auth/app-session" || id.endsWith("/src/features/auth/app-session")) return resolve("scripts/live-refresh-session-fixture.ts")},
   configureServer(server){server.middlewares.use((req,res,next)=>{
     if(!new URL(req.url,"http://localhost").pathname.endsWith("/subscribe")) return next()
     res.writeHead(200,{"Content-Type":"text/event-stream"});res.write(": ready\n\n");streams.add(res)
     res.on("close",()=>streams.delete(res))
   })}
-}],server:{host:"127.0.0.1",port:0,watch:null,hmr:false}})
+}],server:{host:"127.0.0.1",port:0,watch:null,hmr:false,ws:false}})
 let browser, diagnosticPage
 const diagnostics = { navigations: [], viteMessages: [] }
 const observeRefresh = () => diagnosticPage.evaluate(() => ({
@@ -207,4 +208,4 @@ try {
   })).catch(()=>null)
   console.error("canonical observation failure diagnostics",JSON.stringify({mode,status,version,epoch,seq,...diagnostics,fixture}))
   throw error
-} finally {releaseReceiptPage?.();heldStop?.();heldOlder?.();for(const stream of streams) stream.end();await browser?.close();await server.close()}
+} finally {releaseReceiptPage?.();heldStop?.();heldOlder?.();for(const stream of streams) stream.end();await browser?.close();await server.close();rmSync(cacheDir,{recursive:true,force:true})}

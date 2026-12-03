@@ -21,6 +21,8 @@
 2. 通过 `GET /gateway/v1/conversations/subscribe` 订阅该会话的 SSE 事件。
 3. 通过 `GET /gateway/v1/conversations/messages` 分页读取会话历史，通过 `GET /gateway/v1/conversations/events` 按游标补拉过程事件。
 
+对话流按顺序展示本轮的上下文注入、工具调用、正文与完成状态。SSE 断开时保留已显示的内容，按会话游标补拉，并从最后接收的位置续接仍在运行的会话。
+
 与 `FRONTEND_DEVELOPMENT_GUIDE.md` 一致，浏览器前端不直接使用 channel 插件进程协议。
 
 ## 环境变量

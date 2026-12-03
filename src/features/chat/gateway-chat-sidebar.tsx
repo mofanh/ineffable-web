@@ -273,6 +273,7 @@ const INITIAL_RENDERED_ENTRY_COUNT = 40
 const RENDERED_ENTRY_INCREMENT = 30
 const CONVERSATION_MESSAGES_PAGE_LIMIT = 40
 const TERMINAL_HANDOFF_RETRY_DELAYS_MS = [0, 120, 350, 900] as const
+const STREAM_RECOVERY_DELAY_MS = 1200
 
 function terminalCanonicalMessageSeqEnd(event: GatewayChatStreamEvent) {
   const raw = event.metadata?.canonical_message_seq_end
@@ -3007,7 +3008,7 @@ export function GatewayChatSidebar({
   }
 
   const recoverConversationEvents = React.useEffectEvent(
-    async (conversationId: string, keepPolling = true) => {
+    async (conversationId: string) => {
       if (!accessToken || !conversationId || currentConversationIdRef.current !== conversationId ||
           recoveryInFlightRef.current) return
       if (terminalEventSeenRef.current || streamStatusRef.current === "error") {
@@ -3027,7 +3028,14 @@ export function GatewayChatSidebar({
       const requestId = ++recoveryRequestIdRef.current
       const ownsRequest = () => requestId === recoveryRequestIdRef.current
       const isCurrent = () => ownsRequest() && matchesConversationOperation(expected, readIdentity())
+      const canScheduleRecovery = () => ownsRequest() &&
+        currentConversationIdRef.current === conversationId &&
+        humanInputSubmissionGenerationRef.current === expected.generation &&
+        !terminalEventSeenRef.current && activeStreamConversationIdRef.current === conversationId &&
+        !runtimeControllerRef.current.hasConnection(conversationId) &&
+        (streamStatusRef.current === "streaming" || streamStatusRef.current === "recovering")
       recoveryInFlightRef.current = true
+      let replaySucceeded = false
       try {
         const afterSeq = conversationSeqRef.current.get(conversationId)
         const response = await getConversationEvents(accessToken, conversationId, { afterSeq, max: 200 })
@@ -3070,7 +3078,10 @@ export function GatewayChatSidebar({
           expected.executionEpoch = runtime.executionEpoch
           settleConversationRecovery({ ...conversation, current_run: runtime.currentRun ?? conversation.current_run })
         }
-        if (isCurrent()) recoveryFailureNotifiedRef.current = null
+        if (isCurrent()) {
+          replaySucceeded = true
+          recoveryFailureNotifiedRef.current = null
+        }
       } catch (recoveryError) {
         if (isCurrent() && !terminalEventSeenRef.current) {
           updateStreamStatus("recovering")
@@ -3085,12 +3096,19 @@ export function GatewayChatSidebar({
       } finally {
         if (ownsRequest()) {
           recoveryInFlightRef.current = false
-          if (isCurrent() && keepPolling && !terminalEventSeenRef.current &&
-              (streamStatusRef.current === "streaming" || streamStatusRef.current === "recovering")) {
+          if (canScheduleRecovery()) {
             clearRecoveryTimer()
             recoveryTimerRef.current = window.setTimeout(() => {
-              if (isCurrent()) void recoverConversationEvents(conversationId, true)
-            }, 1200)
+              if (!canScheduleRecovery()) return
+              const { currentRun } = runtimeStoreRef.current.get(conversationId)
+              const liveRun = getLiveConversationRun({ current_run: currentRun })
+              if (replaySucceeded && isCurrent() && liveRun && liveRun.id === expected.runId) {
+                // Use the last reduced event, including any HTTP replay, as the SSE cursor.
+                void resumeConversationStream(conversationId, liveRun.id, undefined, "reconnect")
+              } else {
+                void recoverConversationEvents(conversationId)
+              }
+            }, STREAM_RECOVERY_DELAY_MS)
           }
         }
       }
@@ -3102,7 +3120,7 @@ export function GatewayChatSidebar({
       conversationId: string,
       runId?: string | null,
       afterSeq?: number | null,
-      reason: "observe" | "human-resume" = "observe"
+      reason: "observe" | "human-resume" | "reconnect" = "observe"
     ) => {
       if (!accessToken || !conversationId) {
         return
@@ -3111,17 +3129,19 @@ export function GatewayChatSidebar({
       clearRecoveryTimer()
       recoveryRequestIdRef.current += 1
       recoveryInFlightRef.current = false
-      resetTurnState()
+      if (reason !== "reconnect") {
+        resetTurnState()
+        // Human input is a canonical user boundary, even when the run id is unchanged.
+        assistantEntryIdRef.current = reason === "human-resume"
+          ? null
+          : findAssistantEntryIdForRun(entriesRef.current, runId)
+      }
       const generation = humanInputSubmissionGenerationRef.current
       const isCurrentConnection = () => currentConversationIdRef.current === conversationId &&
         humanInputSubmissionGenerationRef.current === generation
 
       activeStreamConversationIdRef.current = conversationId
       activeRunIdRef.current = runId ?? null
-      // Human input is a canonical user boundary, even when the run id is unchanged.
-      assistantEntryIdRef.current = reason === "human-resume"
-        ? null
-        : findAssistantEntryIdForRun(entriesRef.current, runId)
       const cursor = afterSeq ?? conversationSeqRef.current.get(conversationId) ?? null
       updateStreamStatus("streaming")
       persistResumeState({
@@ -3162,14 +3182,14 @@ export function GatewayChatSidebar({
         }
         if (!terminalEventSeenRef.current) {
           updateStreamStatus("recovering")
-          await recoverConversationEvents(conversationId, true)
+          await recoverConversationEvents(conversationId)
         }
       } catch {
         if (!isCurrentConnection()) return
         // The controller retains the transport error; notify only if catch-up
         // also fails, once for this recovery episode.
         updateStreamStatus("recovering")
-        await recoverConversationEvents(conversationId, true)
+        await recoverConversationEvents(conversationId)
       }
     }
   )
@@ -3214,16 +3234,13 @@ export function GatewayChatSidebar({
 
     if (envelope.type === "error") {
       const errorMessage = formatSendErrorMessage(envelope.error)
-      recoveryRequestIdRef.current += 1
-      recoveryInFlightRef.current = false
-      clearRecoveryTimer()
       updateStreamStatus("recovering")
       const conversationId =
         activeStreamConversationIdRef.current ?? currentConversationIdRef.current
       if (conversationId) {
         runtimeStoreRef.current.dispatch(conversationId, { type: "recovering", error: errorMessage })
-        void recoverConversationEvents(conversationId, true)
       }
+      // The error is the stream's last frame. Its close owns the catch-up.
       return
     }
 
@@ -3249,7 +3266,7 @@ export function GatewayChatSidebar({
         conversationId === activeConversationId &&
         (status === "streaming" || status === "recovering")
       ) {
-        void recoverConversationEvents(conversationId, false)
+        void recoverConversationEvents(conversationId)
         return
       }
 
