@@ -60,6 +60,11 @@ try {
     await page.getByRole("button",{name:"New conversation",exact:true}).click()
     await page.waitForFunction(()=>[...document.querySelectorAll("button")].find(b=>b.getAttribute("aria-label")==="Add attachments")?.disabled===false)
     const composer=page.locator("textarea")
+    const chooseModel = async (current, next) => {
+      await page.getByTitle(current, { exact: true }).click()
+      await page.getByRole("button", { name: /^Model / }).click()
+      await page.getByRole("option", { name: next, exact: true }).click()
+    }
     if (scenario === "human-none") {
       await page.getByRole("button", {name:"Select first",exact:true}).click()
       await page.getByText("Confirm the existing task", {exact:true}).waitFor()
@@ -92,8 +97,7 @@ try {
     }
     if(scenario==="session-helper") await page.getByRole("button",{name:"Create through session",exact:true}).click()
     else {
-      await page.getByTitle("No model selected",{exact:true}).click()
-      await page.getByRole("option",{name:/Vision/}).first().click()
+      await chooseModel("No model selected", "Vision")
       if(scenario==="normal") {
         const add=page.getByRole("button",{name:"Add attachments",exact:true})
         for(const width of [1200,390,320]) {
@@ -176,8 +180,7 @@ try {
       await page.waitForFunction(()=>document.querySelector('img')?.getAttribute('src')?.startsWith('blob:'))
     }
     if(["new-draft","late-ack","session-ack"].includes(scenario)) {
-      await page.getByTitle("Vision",{exact:true}).click()
-      await page.getByRole("option",{name:/Vision B/}).click()
+      await chooseModel("Vision", "Vision B")
       const sandboxButton=page.getByRole("button",{name:/No Sandbox/})
       await sandboxButton.click()
       await page.getByRole("option",{name:/Sandbox B/}).click()

@@ -70,9 +70,10 @@ try {
     await page.locator('[data-slot="workbench-conversation-header"]').waitFor()
     const pickerLabels = await page.evaluate(async () => {
       const { i18n } = await import("/src/lib/i18n/i18n.ts")
-      return { model: i18n.t("chat.composer.modelPickerLabel"), sandbox: i18n.t("chat.composer.sandboxPickerLabel") }
+      return { model: i18n.t("chat.composer.modelPickerLabel"), modelRow: i18n.t("chat.composer.model"), sandbox: i18n.t("chat.composer.sandboxPickerLabel") }
     })
     await page.getByRole("button", { name: new RegExp(pickerLabels.model) }).click()
+    await page.getByRole("button", { name: new RegExp(`^${pickerLabels.modelRow} `) }).click()
     await page.getByRole("option", { name: /Very long model profile/ }).click()
     await page.getByRole("button", { name: new RegExp(pickerLabels.sandbox) }).click()
     await page.getByRole("option", { name: /Very long device name/ }).click()
