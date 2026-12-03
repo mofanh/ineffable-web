@@ -169,6 +169,16 @@ export function projectConversationOutputEvent(
       canonicalReplyTo: canonicalReplyTo(metadata) ?? draft.canonicalReplyTo }
     if (event.metadata.transcript_segment_complete === true) {
       draft.pane = finalizePane(draft.pane)
+      if (event.event === "assistant.snapshot" && previous && !previous.canonicalDraft) {
+        for (const blockId of previous.pane.blockOrder) {
+          const block = previous.pane.blocks[blockId]
+          if (block?.type !== "tool") continue
+          const tool = previous.pane.tools[block.toolId]
+          if (tool?.status === "preparing") {
+            draft.pane = upsertToolInPane(draft.pane, tool.id, tool)
+          }
+        }
+      }
       return updateAssistantSegment(base, key, draft)
     }
     return { ...base, eventCoverage: Math.max(base.eventCoverage ?? 0, event.seq ?? 0),

@@ -77,11 +77,16 @@ try {
       body={messages:[{...common,id:"user",role:"user",message_type:"input",message_seq:1,timeline_seq:1,timeline_unit_id:"message:user",content:"Lifecycle task",metadata_json:{}},
         ...completionScenario?[]:[{...common,id:"process",run_id:"refresh-run",role:"assistant",message_type:"output",message_seq:2,canonical_seq:2,timeline_seq:2,timeline_unit_id:"run:refresh-run:anchor:2",content:"LIVE PROCESS CONTENT",run_status:"streaming",metadata_json:{reasoning_content:"LIVE THINKING",assistant_phase:"commentary",transcript_segment:{id:"refresh-run:1:1",turn:1,execution_epoch:1}}}]],
         next_seq:draftSnapshot?.through ?? usageSnapshot?.as_of_seq ?? 0,page:{has_older:false,before:null}}
-      if (draftSnapshot) body.messages.push({
-        ...common,id:"restored-tool-draft",run_id:"refresh-run",role:"assistant",message_type:"tool_call_draft",
-        timeline_unit_id:"run:refresh-run:anchor:2",timeline_seq:2,canonical_seq:null,content:"",
-        run_status:status,run_started_at:startedAt,metadata_json:draftSnapshot.metadata,
-      })
+      if (draftSnapshot) {
+        const projected = {...common,run_id:"refresh-run",role:"assistant",
+          timeline_unit_id:"run:refresh-run:anchor:2",timeline_seq:2,run_status:status,run_started_at:startedAt}
+        if (draftSnapshot.answer) body.messages.push({
+          ...projected,id:"partial-answer",message_type:"output",canonical_seq:2,
+          content:"Partial reply",metadata_json:draftSnapshot.answer,
+        })
+        body.messages.push({...projected,id:"restored-tool-draft",message_type:"tool_call_draft",
+          canonical_seq:null,content:"",metadata_json:draftSnapshot.metadata})
+      }
     }
     await route.fulfill({json:body})
   })
@@ -408,11 +413,40 @@ try {
   assert.ok(await restoredNode.evaluate(node => node.isConnected), "all restored updates use one tool row")
   assert.equal(await restoredTool.count(), 1)
 
+  // Finalizer commits partial prose in the same segment as unfinished arguments.
+  // First exercise the live handoff while terminal history is unavailable.
+  const partial = section(2, 1, "commentary")
+  const interrupted = { ...partial, tool_call_id: "interrupted", tool_name: "subagent_codex" }
+  const interruptedArgs = '{"description":"Inspect pending files","prompt":"Read'
+  const interruptedTool = page.locator('[data-tool-call-id="refresh-run:1:2:tool:interrupted"]')
+  frame("model.text.delta", "Partial reply", partial)
+  frame("tool.call.started", "", interrupted)
+  frame("tool.call.delta", interruptedArgs, interrupted)
+  await interruptedTool.getByText(/Inspect pending files/).waitFor()
+  const interruptedNode = await interruptedTool.elementHandle()
+  draftSnapshot = undefined
   status = "cancelled"
-  draftSnapshot = { ...draftSnapshot, through: ++seq }
+  terminalMessages = 0
+  const answer = { ...partial, canonical_message_seq: 2, event_provenance: "canonical_transcript_finalizer" }
+  publish({run_id:"refresh-run",seq:++seq,ts_ms:1,stream:"chat",scope:"main",role:"assistant",
+    event:"assistant.snapshot",content:"Partial reply",metadata:{...answer,canonical_reconciliation:true,transcript_segment_complete:true}})
+  publish({run_id:"refresh-run",seq:++seq,ts_ms:1,stream:"run",scope:"run",event:"run.cancelled",content:null,
+    metadata:{conversation_id:"refresh-conversation",execution_epoch:1,run_version:2,canonical_message_seq_end:2,canonical_reconcile_message_seq_end:2}})
+  await interruptedTool.getByText(/Argument generation incomplete|参数生成未完成/).waitFor()
+  assert.ok(await interruptedNode.evaluate(node => node.isConnected), "saving partial prose retains the original tool row")
+  assert.ok(terminalMessages > 0, "the stopped state is visible while history is unavailable")
+  const partialReply = page.getByText("Partial reply", { exact: true })
+  assert.equal(await partialReply.count(), 1)
+
+  draftSnapshot = {
+    through: seq,
+    answer,
+    metadata: { ...interrupted, arguments_delta: interruptedArgs, transcript_occurrence_id: "interrupted#1" },
+  }
   await page.reload()
-  await restoredTool.getByText(/Argument generation incomplete|参数生成未完成/).waitFor()
-  assert.equal(await restoredTool.getAttribute("data-tool-status"), "preparing")
+  await interruptedTool.getByText(/Argument generation incomplete|参数生成未完成/).waitFor()
+  assert.equal(await interruptedTool.getAttribute("data-tool-status"), "preparing")
+  assert.equal(await partialReply.count(), 1)
   assert.equal(await page.locator('[data-tool-status="failed"]').count(), 0)
   assert.deepEqual(errors,[])
   console.log("real Sidebar covers retries, canonical handoff, live statistics, and interrupted tool argument recovery")
