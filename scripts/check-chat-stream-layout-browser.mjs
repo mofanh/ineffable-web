@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { existsSync } from "node:fs"
+import { existsSync, mkdtempSync, rmSync } from "node:fs"
 import { resolve } from "node:path"
 import { execFileSync } from "node:child_process"
 import { inflateSync } from "node:zlib"
@@ -14,8 +14,9 @@ let status = "streaming"
 const baselineRef = process.env.INEFFABLE_CHAT_STREAM_BASELINE_REF
 const baselinePath = "src/features/chat/components/chat-message-list.tsx"
 const baselineSource = baselineRef ? execFileSync("git", ["show", `${baselineRef}:${baselinePath}`], { encoding: "utf8" }) : null
+const cacheDir = mkdtempSync("node_modules/.vite-chat-stream-layout-")
 const server = await createServer({
-  root: process.cwd(), logLevel: "error",
+  root: process.cwd(), cacheDir, logLevel: "error",
   optimizeDeps: { entries: ["scripts/live-refresh-fixture.html"] },
   plugins: [{
     name: "stream-layout-fixture", enforce: "pre",
@@ -54,7 +55,7 @@ const server = await createServer({
       })
     },
   }],
-  server: { host: "127.0.0.1", port: 0, watch: null, hmr: false },
+  server: { host: "127.0.0.1", port: 0, watch: null, hmr: false, ws: false },
 })
 function emit(event, content, metadata = {}) {
   assert.ok(streams.size, "wait for the current page's SSE handshake before emitting")
@@ -127,6 +128,12 @@ try {
     await page.addInitScript(() => {
       window.layoutRenders = { RunActivity: 0 }
       window.layoutWrites = 0
+      window.resumeWrites = 0
+      const setItem = Storage.prototype.setItem
+      Storage.prototype.setItem = function(key, value) {
+        if (this === sessionStorage && key === "ineffable:conversation-stream-resume") window.resumeWrites++
+        return setItem.call(this, key, value)
+      }
       const scrollTo = Element.prototype.scrollTo
       Element.prototype.scrollTo = function (...args) {
         if (this.hasAttribute("data-chat-scroll-region")) window.layoutWrites++
@@ -199,6 +206,7 @@ try {
     await assertTail()
     assert.ok(await originalActivity.evaluate(node => node.isConnected), "first output retains the original running clock")
     const beforeTokens = await page.evaluate(() => window.layoutRenders.RunActivity)
+    const beforeResumeWrites = await page.evaluate(() => window.resumeWrites)
     const tokensStarted = Date.now()
     for (let index = 0; index < 70; index++) {
       const delta = ` ${"streaming evidence ".repeat(20)}${index}`
@@ -207,6 +215,7 @@ try {
       await frames(1)
     }
     await assertTail()
+    assert.equal(await page.evaluate(() => window.resumeWrites), beforeResumeWrites, "high-frequency deltas use the in-memory cursor")
     assert.ok(await page.locator("[data-chat-reasoning-preview]").evaluate(node => node.textContent.length <= 240), "collapsed preview has bounded text")
     assert.ok(await page.evaluate(() => window.layoutRenders.RunActivity) - beforeTokens <= Math.ceil((Date.now() - tokensStarted) / 1000) + 2, "only clock ticks, not tokens, repaint the activity")
     assert.ok(await originalActivity.evaluate(node => node === document.querySelector("[data-chat-run-activity]")), "reasoning deltas preserve activity identity")
@@ -356,4 +365,5 @@ try {
   for (const response of streams) response.end()
   await browser?.close()
   await server.close()
+  rmSync(cacheDir, { recursive: true, force: true })
 }

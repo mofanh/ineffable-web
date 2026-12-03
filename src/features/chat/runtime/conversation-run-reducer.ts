@@ -50,6 +50,12 @@ export type RuntimeAction =
   | { type: "reset-coverage" }
   | { type: "reset" }
 
+export function selectConversationRunPresentation(state: ConversationRunRuntime | null) {
+  if (!state) return null
+  const { admission, runId, currentRun, lifecycle, connection, compacting, measurementSeq } = state
+  return { admission, runId, currentRun, lifecycle, connection, compacting, measurementSeq }
+}
+
 export function createConversationRunRuntime(
   conversationId: string
 ): ConversationRunRuntime {

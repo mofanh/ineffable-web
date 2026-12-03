@@ -3,6 +3,7 @@ import assert from "node:assert/strict"
 const {
   createConversationRunRuntime,
   reduceConversationRunRuntime,
+  selectConversationRunPresentation,
 } = await import(
   "../src/features/chat/runtime/conversation-run-reducer.ts"
 )
@@ -297,7 +298,12 @@ const projectionStore = new ChatRuntimeStore()
 projectionStore.dispatch("background",{type:"run-snapshot",run:snapshot("streaming",1,1,10)})
 const initialProjection = projectionStore.getRunProjection()
 projectionStore.dispatch("background",{type:"transport_closed"})
+const beforeDelta = projectionStore.get("background")
 projectionStore.applyEvent({...event("background","run-state",11,"model.text.delta","tail"),metadata:{conversation_id:"background",execution_epoch:1}})
+const afterDelta = projectionStore.get("background")
+assert.equal(afterDelta.lastSeq, 11)
+assert.deepEqual(selectConversationRunPresentation(afterDelta), selectConversationRunPresentation(beforeDelta),
+  "advancing the event cursor leaves the conversation render subscription unchanged")
 assert.equal(projectionStore.getRunProjection(),initialProjection,"transport and text updates do not rebuild run-list projection")
 projectionStore.dispatch("background",{type:"run-snapshot",run:snapshot("completed",3,1,30)})
 assert.notEqual(projectionStore.getRunProjection(),initialProjection,"background controls notify the shared list projection")

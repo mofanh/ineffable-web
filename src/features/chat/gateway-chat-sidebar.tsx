@@ -3,7 +3,7 @@ import { ConversationReturnContext, NewSessionAction } from "@/app/dsh/frame-sea
 import { ConversationView } from "@/app/dsh/frame-seats"
 import { ChildDocument } from "./components/session-panel"
 import { pendingInputErrorKey } from "@/features/chat/model/pending-queue-presentation"
-import { acceptsRunLifecycleEvent } from "./runtime/conversation-run-reducer"
+import { acceptsRunLifecycleEvent, selectConversationRunPresentation } from "./runtime/conversation-run-reducer"
 import { removeImageFileReference } from "@/lib/workspace-file-reference"
 import type { ChatRowWindowHandle } from "@/features/chat/components/chat-row-window"
 import { IMAGE_REFERENCE_REQUEST, IMAGE_REFERENCE_TARGET_PROBE, IMAGE_REFERENCE_TARGET_READY, type ImageReferenceRequest } from "@/lib/image-reference-events"
@@ -30,6 +30,8 @@ import { bindAssistantToHumanBoundary } from "@/features/chat/model/human-input-
 import * as React from "react"
 import { createPortal } from "react-dom"
 import { useTranslation } from "react-i18next"
+import { useSyncExternalStoreWithSelector } from "use-sync-external-store/shim/with-selector"
+import { shallow } from "zustand/shallow"
 
 import {
   SidebarContent,
@@ -636,10 +638,12 @@ export function GatewayChatSidebar({
   const runtimeControllerRef = React.useRef(
     new ConversationRuntimeController(runtimeStoreRef.current)
   )
-  const selectedRuntime = React.useSyncExternalStore(
+  const selectedRuntime = useSyncExternalStoreWithSelector(
     React.useCallback((listener: () => void) => runtimeStoreRef.current.subscribe(listener), []),
     () => currentConversationId ? runtimeStoreRef.current.get(currentConversationId) : null,
-    () => null
+    () => null,
+    selectConversationRunPresentation,
+    shallow,
   )
   const runProjection = React.useSyncExternalStore(
     React.useCallback((listener: () => void) => runtimeStoreRef.current.subscribe(listener), []),
@@ -1776,56 +1780,8 @@ export function GatewayChatSidebar({
     }
   }, [])
 
-  const persistResumeState = React.useCallback(
-    (overrides?: {
-      conversationId?: string | null
-      runId?: string | null
-      afterSeq?: number | null
-      clear?: boolean
-      force?: boolean
-    }) => {
-      if (overrides?.clear) {
-        const conversationId =
-          overrides.conversationId ??
-          activeStreamConversationIdRef.current ??
-          currentConversationIdRef.current
-        if (conversationId) {
-          clearConversationResumeState(conversationId)
-        }
-        return
-      }
-
-      const conversationId =
-        overrides?.conversationId ?? activeStreamConversationIdRef.current
-      const status = streamStatusRef.current
-      if (!conversationId) {
-        return
-      }
-
-      if (
-        !overrides?.force &&
-        status !== "streaming" &&
-        status !== "recovering"
-      ) {
-        return
-      }
-
-      const afterSeq =
-        overrides?.afterSeq ??
-        conversationSeqRef.current.get(conversationId) ??
-        null
-
-      writeConversationResumeState({
-        conversationId,
-        runId: overrides?.runId ?? activeRunIdRef.current,
-        afterSeq,
-      })
-    },
-    []
-  )
-
   const setConversationLastSeq = React.useCallback(
-    (conversationId: string, seq: number | null | undefined, persist = true) => {
+    (conversationId: string, seq: number | null | undefined) => {
       if (!conversationId || typeof seq !== "number" || !Number.isFinite(seq)) {
         return
       }
@@ -1837,15 +1793,8 @@ export function GatewayChatSidebar({
       } else if (!conversationSeqRef.current.has(conversationId)) {
         conversationSeqRef.current.set(conversationId, current)
       }
-
-      if (persist && conversationId === activeStreamConversationIdRef.current) {
-        persistResumeState({
-          conversationId,
-          afterSeq: conversationSeqRef.current.get(conversationId) ?? normalized,
-        })
-      }
     },
-    [persistResumeState]
+    []
   )
 
   const loadOlderContextRecords = React.useCallback(async (entry: SystemEntry) => {
@@ -3144,11 +3093,12 @@ export function GatewayChatSidebar({
       activeRunIdRef.current = runId ?? null
       const cursor = afterSeq ?? conversationSeqRef.current.get(conversationId) ?? null
       updateStreamStatus("streaming")
-      persistResumeState({
+      // A reload first hydrates its own durable event coverage. The live cursor
+      // belongs to the in-memory timeline and is not written on every event.
+      writeConversationResumeState({
         conversationId,
         runId: runId ?? null,
         afterSeq: cursor,
-        force: true,
       })
 
       try {
@@ -3214,12 +3164,7 @@ export function GatewayChatSidebar({
       if (!nextRuntime || nextRuntime === previousRuntime) {
         return
       }
-      setConversationLastSeq(identity.conversationId, envelope.event.seq, false)
-      persistResumeState({
-        conversationId: identity.conversationId,
-        runId: isConversationScopedEvent(envelope.event) ? nextRuntime.runId : identity.runId,
-        afterSeq: envelope.event.seq,
-      })
+      setConversationLastSeq(identity.conversationId, envelope.event.seq)
       if (!acceptsLifecycle) return
       notifyWorkspaceOutputEvent(envelope.event, observedWorkspaceChanges)
       if (currentConversationIdRef.current !== identity.conversationId) {
