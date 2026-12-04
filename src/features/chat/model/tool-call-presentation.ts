@@ -241,6 +241,11 @@ function invocationResult(key: string, payload: unknown, knownAction: boolean) {
   return typeof payload === "string" ? unwrapResult(payload) : { result: payload, text: "" }
 }
 
+function webSearchQueries(input: JsonObject | null) {
+  const values = Array.isArray(input?.queries) ? input.queries.slice(0, 4) : [input?.query]
+  return [...new Set(values.map(value => stringValue(value).trim()).filter(Boolean))]
+}
+
 function operationFor(key: string, input: JsonObject | null): ToolOperation | null {
   const target = firstString(input, ["path", "reference"])
   switch (key) {
@@ -299,8 +304,10 @@ function operationFor(key: string, input: JsonObject | null): ToolOperation | nu
     case "terminal.list":
       return { activity: "terminal", title: "listTerminals", resultKind: "list" }
     case "web.search":
-      return { activity: "webSearch", title: "webSearch", target: stringValue(input?.query) }
+    case "web_search":
+      return { activity: "webSearch", title: "webSearch", target: webSearchQueries(input).join(" · ") }
     case "web.fetch":
+    case "web_fetch":
       return { activity: "webFetch", title: "webFetch", target: stringValue(input?.url) }
     case "skills.read":
       return { activity: "skill", title: "loadSkill", target: firstString(input, ["name", "skill_id"]) }
@@ -458,7 +465,7 @@ export function getToolCallPresentation(tool: ToolCallView) {
     : webResult ? {
       title: recordedWebTitle,
       activity: recordedWebTitle,
-      target: stringValue(input?.[recordedWebTitle === "webSearch" ? "query" : "url"]),
+      target: recordedWebTitle === "webSearch" ? webSearchQueries(input).join(" · ") : stringValue(input?.url),
     } : null
   const workspaceFile = confirmed ? workspaceToolFileReference(key, tool, result) : null
   const isDelegation = action?.title === "delegateAgent"
@@ -475,7 +482,8 @@ export function getToolCallPresentation(tool: ToolCallView) {
     : ""
   const loadedSkill = isSkill && confirmed ? stringValue(result?.name) : ""
   const target = inlineSummary(isTerminalCommand ? command : isDelegation ? firstLine(tasks.find(Boolean) ?? "") : loadedSkill || action?.target || "")
-  const displayTarget = isTerminalCommand || isDelegation ? description ?? target : target ?? description
+  const preferPurpose = isTerminalCommand || isDelegation || Boolean(webKind)
+  const displayTarget = preferPurpose ? description ?? target : target ?? description
   const label = action?.title ? i18n.t(`chat.agent.toolTitles.${action.title}`) : name
   const title = displayTarget ? i18n.t("chat.agent.toolTitles.actionTarget", { action: label, target: displayTarget }) : label
   const errorResult = failed ? parseJsonObject(text) ?? result : result
@@ -501,6 +509,13 @@ export function getToolCallPresentation(tool: ToolCallView) {
     (integer(result?.exit_code) !== null && result?.exit_code !== 0)
   )
   let details = confirmed ? fileToolDetails(key, input, result, text) : []
+  if (action?.activity === "webSearch") {
+    const queries = webSearchQueries(input)
+    if (queries.length) details = [{ label: i18n.t("chat.agent.web.queries"), content: queries.join("\n") }]
+  }
+  if (action?.activity === "webFetch" && description && target) {
+    details = [{ label: i18n.t("chat.agent.web.requestedUrl"), content: stringValue(input?.url) }]
+  }
   if (isDelegation) details = delegationDetails(key, tasks, confirmed ? result : null, confirmed ? text : "", error)
   if (isSkill && confirmed && typeof result?.content === "string") {
     details = [{ label: i18n.t("chat.agent.toolResults.skillInstructions"), content: result.content }]

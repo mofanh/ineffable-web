@@ -596,16 +596,18 @@ assert.equal(
   }),
   "plain streaming input"
 )
-assert.equal(
-  getToolCallSummary({
+{
+  const search = getToolCallPresentation({
     id: "tool-search",
     name: "web_search",
     input: JSON.stringify({ query: "latest agent runtime" }),
     output: "",
     status: "running",
-  }),
-  "latest agent runtime"
-)
+  })
+  assert.equal(search.action?.kind, "webSearch")
+  assert.equal(search.action?.target, "latest agent runtime")
+  assert.equal(search.summary, null)
+}
 assert.equal(
   getToolCallSummary({
     id: "tool-terminal-history",

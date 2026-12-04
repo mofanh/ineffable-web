@@ -949,7 +949,10 @@ export const ToolCallCard = React.memo(function ToolCallCard({
     >
       {presentation.terminalCommand ? <TerminalCommandResult
         view={presentation.terminalCommand} failed={presentation.summaryTone === "error"}
-      /> : presentation.webResult ? <WebToolResultDetails result={presentation.webResult} />
+      /> : presentation.webResult ? <>
+        {presentation.details.length ? <ToolDetailSections details={presentation.details} /> : null}
+        <WebToolResultDetails result={presentation.webResult} />
+      </>
         : presentation.details.length ? <ToolDetailSections details={presentation.details} /> : <>
         {tool.input.trim() ? (
           <div className="space-y-1">

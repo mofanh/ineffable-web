@@ -14,7 +14,7 @@ assert.ok(executablePath)
 const server = await createServer({ logLevel: "error", server: { host: "127.0.0.1", port: 0 } })
 const deployment = {
   subagent_depth: 2, subagent_concurrency: 4, subagent_wait_ms: 30000,
-  search_enabled: true, search_strategy: "default", search_providers: ["Example search"],
+  search_enabled: false, fetch_enabled: true, search_strategy: "default", search_providers: [],
   default_search_provider: "Example search", tool_parallel: 4, max_turns: 30,
   sandbox_enabled: true, command_timeout_seconds: 30, terminal_yield_ms: 1000, terminal_output_bytes: 16000,
 }
@@ -134,6 +134,12 @@ try {
   await page.goto(base + "/plugins")
   const settings = page.getByRole("main").filter({ has: page.getByRole("heading", { name: "Plugins", exact: true }) })
   const subagents = settings.getByRole("link", { name: /^Subagents/ })
+  await subagents.waitFor()
+  await settings.getByRole("link", { name: /^Web search and fetch/ }).click()
+  await page.getByRole("heading", { name: "Web search and fetch", exact: true }).waitFor()
+  await page.locator("dd").getByText("Read public webpages directly", { exact: true }).waitFor()
+  await page.locator("dd").getByText("Disabled", { exact: true }).waitFor()
+  await page.goBack()
   await subagents.waitFor()
   const titleTypography = await settings.getByRole("heading", { name: "Plugins", exact: true }).evaluate((title) => {
     const { fontSize, lineHeight, fontWeight } = getComputedStyle(title)

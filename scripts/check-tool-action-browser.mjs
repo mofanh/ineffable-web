@@ -49,11 +49,13 @@ try {
   assert.match(await shell("codex").innerText(), /Read the README/)
   assert.doesNotMatch(await shell("codex").innerText(), /已启动|The project contains/)
   const runningWebTitle = await title("web-search").innerText()
-  assert.match(runningWebTitle, /网络搜索\s+Resource version guide/)
+  assert.match(runningWebTitle, /网络搜索\s+核对文件版本记录方式/)
   const wrappedWebTitle = await title("web-search-via-tools").innerText()
   assert.match(wrappedWebTitle, /网络搜索\s+Release guide/)
   assert.match(await title("web-fetch").innerText(), /读取网页\s+https:\/\/example.com\/guide/)
   await row("web-search").click()
+  assert.match(await shell("web-search").innerText(), /搜索词.*Resource version guide.*Version history API/s)
+  assert.equal(await shell("web-search").getByRole("link").count(), 0)
   await row("web-search").evaluate(node => { window.originalWebToolNode = node })
   assert.equal(await shell("read").getByRole("button", { name: "打开引用的版本" }).count(), 0)
   assert.equal(await shell("stat").getByRole("button", { name: "打开引用的版本" }).count(), 0)
@@ -90,6 +92,8 @@ try {
   assert.equal(await title("web-search").innerText(), runningWebTitle)
   assert.equal(await row("web-search").evaluate(node => node === window.originalWebToolNode), true, "web settlement preserves the open row")
   await shell("web-search").getByRole("link", { name: "Version guide" }).waitFor()
+  assert.match(await shell("web-search").innerText(), /Version history API.*example\.com.*deepseek-search-api/s)
+  assert.equal(await shell("web-search").locator("time").getAttribute("datetime"), "2026-12-01")
   assert.match(await row("web-search").innerText(), /1 个来源/)
   assert.equal(await title("web-search-via-tools").innerText(), wrappedWebTitle)
   await row("web-search-via-tools").click()
@@ -127,7 +131,7 @@ try {
     ["grep", /src\/cache.rs:42: fn cache\(\)/, /\{"matches"/],
     ["edit", /替换前.*old.*替换后.*new/s, /old_text|new_text/],
     ["patch", /补丁.*-old.*\+new.*Updated src\/app.ts/s, /\{"input"/],
-    ["web-fetch", /Each edit records a separate version/, /content_origin/],
+    ["web-fetch", /HTTP 200.*Each edit records a separate version/s, /content_origin/],
   ]) {
     await row(id).click()
     assert.match(await shell(id).innerText(), expected)

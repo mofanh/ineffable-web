@@ -27,6 +27,7 @@ type Policy = {
   subagent_concurrency: number
   subagent_wait_ms: number
   search_enabled: boolean
+  fetch_enabled?: boolean
   search_strategy: string
   search_providers: string[]
   default_search_provider: string | null
@@ -274,7 +275,7 @@ function PluginSettings({ id, data, token, session, onSaved, reload }: {
         [t("builtin.search"), d.search_enabled ? d.search_providers.join(", ") || t("builtin.unavailable") : t("builtin.disabled")],
         [t("builtin.strategy"), d.search_strategy],
         [t("builtin.defaultProvider"), d.default_search_provider || "—"],
-        [t("builtin.fetch"), <code>web.fetch</code>],
+        [t("builtin.fetch"), t((d.fetch_enabled ?? d.search_enabled) ? "builtin.directHttp" : "builtin.disabled")],
       ]} />
     case "loop":
       return <DeploymentSettings values={[

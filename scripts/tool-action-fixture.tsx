@@ -42,9 +42,24 @@ const samples = [
   { id: "delegation-batch", name: "spawn_agent", args: { message: "Only summarize and preserve references.", items: ["Use existing examples"], requests: [{ items: [{ text: "Review the docs" }] }, { message: "Review the examples" }] }, result: { spawned: [{ agent_id: "docs-agent", status: "running", timed_out: true }], rejected: [{ index: 1, reason: "Concurrency limit" }], queued: 0 } },
   { id: "delegation-filtered", name: "spawn_agent", args: { requests: [{ message: "Conflicting request", task: "Duplicate input" }, { message: "Review the docs" }, { message: "Review the examples", priority: 1 }] }, result: { spawned: [{ agent_id: "examples-agent", status: "accepted" }], rejected: [{ index: 0, reason: "Concurrency limit" }], queued: 0 } },
   { id: "codex", name: "subagent_codex", args: { description: "只读概览项目", prompt: "Read the README and summarize the structure.", cwd: "/project" }, result: { execution_session_id: "codex-session", status: "succeeded", outcome: { status: "completed", answer: "The project contains a frontend and a backend." } } },
-  { id: "web-search", name: "web", args: { command: "search", query: "Resource version guide" }, result: { schema_version: 1, kind: "web_search", content_origin: "untrusted_external", results: [{ url: "https://example.com/guide", title: "Version guide", snippet: "Learn how versions are recorded." }] } },
+  {
+    id: "web-search", name: "web",
+    args: { command: "search", queries: ["Resource version guide", "Version history API"], description: "核对文件版本记录方式" },
+    result: {
+      schema_version: 1, kind: "web_search", content_origin: "untrusted_external",
+      providers: ["deepseek-search-api"],
+      results: [{ url: "https://example.com/guide", title: "Version guide", snippet: "Learn how versions are recorded.", published_at: "2026-12-01" }],
+    },
+  },
   { id: "web-search-via-tools", name: "tools", args: { command: "call", name: "web__93a78d52796e915c.search", arguments: { query: "Release guide" } }, result: { name: "web__93a78d52796e915c.search", result: { schema_version: 1, kind: "web_search", content_origin: "untrusted_external", results: [{ url: "https://example.com/releases", title: "Release guide", snippet: "Check the latest release." }] } } },
-  { id: "web-fetch", name: "web", args: { command: "fetch", url: "https://example.com/guide" }, result: { schema_version: 1, kind: "web_fetch", content_origin: "untrusted_external", final_url: "https://example.com/guide", title: "Version guide", content: "Each edit records a separate version." } },
+  {
+    id: "web-fetch", name: "web",
+    args: { command: "fetch", url: "https://example.com/guide" },
+    result: {
+      schema_version: 1, kind: "web_fetch", content_origin: "untrusted_external", status_code: 200,
+      final_url: "https://example.com/guide", title: "Version guide", content: "Each edit records a separate version.",
+    },
+  },
 ]
 
 function settlement(sample: typeof samples[number]) {
