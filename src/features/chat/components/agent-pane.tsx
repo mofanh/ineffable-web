@@ -40,6 +40,7 @@ import {
 import { ToolCallShell } from "@/features/chat/components/tool-call-shell"
 import { ToolActionIcon, ToolActionLabel } from "./tool-action-label"
 import { ToolDetailSections } from "./tool-detail-sections"
+import { WebToolResultDetails } from "./web-tool-result-details"
 import { ChatProcessRowIcon } from "./chat-process-row-icon"
 import {
   registerDefaultWebNodeRenderer,
@@ -52,7 +53,6 @@ import { parseLeadingJsonObject } from "@/features/chat/model/leading-json-objec
 import { IncrementalMarkdownProjector } from "@/features/chat/runtime/incremental-markdown"
 import {
   WORKSPACE_WEB_PLUGIN_ID,
-  workspaceResultReference,
   type WorkspaceArtifactReference,
 } from "@/features/chat/runtime/workspace-artifacts"
 import {
@@ -899,7 +899,8 @@ export const ToolCallCard = React.memo(function ToolCallCard({
   canRespondToUserInput: boolean
   onSubmitUserInput?: (response: AgentUserInputResponse) => Promise<void>
 }) {
-  useTranslation()
+  const { t } = useTranslation()
+  const dock = React.useContext(DockActions)
   if (tool.name === "update_plan") {
     return null
   }
@@ -917,7 +918,9 @@ export const ToolCallCard = React.memo(function ToolCallCard({
 
   const previewResult = sandboxPreviewResult(tool)
   const presentation = getToolCallPresentation(tool)
-  const fileReference = workspaceResultReference(tool)
+  const fileReference = presentation.workspaceFile
+  const publishedFile = presentation.publishedFile
+  const openFileLabel = fileReference && t(fileReference.pinned ? "chat.agent.openReferencedVersion" : "chat.agent.openCurrentVersion")
   if (previewResult) {
     return <SandboxPreviewResultCard result={previewResult} inspect={inspect} />
   }
@@ -931,13 +934,23 @@ export const ToolCallCard = React.memo(function ToolCallCard({
       icon={presentation.action ? <ToolActionIcon kind={presentation.action.kind} /> : undefined}
       summary={presentation.summary}
       summaryTone={presentation.summaryTone}
+      statusLabel={presentation.statusLabel}
       successLabel={presentation.successLabel}
+      resourceAction={dock && fileReference ? <OpenResource
+        target={documentTarget(fileReference)}
+        aria-label={openFileLabel ?? undefined}
+        title={openFileLabel ?? undefined}
+        className="grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-1 focus-visible:outline-ring"
+      >
+        <ExternalLinkIcon className="size-3.5" aria-hidden="true" />
+      </OpenResource> : undefined}
       autoOpenActive={false}
       className={presentation.terminalCommand ? "chat-tool-shell-command" : undefined}
     >
       {presentation.terminalCommand ? <TerminalCommandResult
         view={presentation.terminalCommand} failed={presentation.summaryTone === "error"}
-      /> : presentation.details.length ? <ToolDetailSections details={presentation.details} /> : <>
+      /> : presentation.webResult ? <WebToolResultDetails result={presentation.webResult} />
+        : presentation.details.length ? <ToolDetailSections details={presentation.details} /> : <>
         {tool.input.trim() ? (
           <div className="space-y-1">
             <p className="text-[10px] font-medium tracking-wide opacity-55">
@@ -970,8 +983,8 @@ export const ToolCallCard = React.memo(function ToolCallCard({
           </div>
         ) : null}
       </>}
-      {fileReference && <OpenResource className="text-xs underline" target={documentTarget(fileReference)}>
-        {i18n.t(fileReference.pinned ? "chat.agent.openReferencedVersion" : "chat.agent.openCurrentVersion")}
+      {publishedFile && <OpenResource className="text-xs underline" target={documentTarget(publishedFile)}>
+        {i18n.t(publishedFile.pinned ? "chat.agent.openReferencedVersion" : "chat.agent.openCurrentVersion")}
       </OpenResource>}
     </ToolCallShell>
   )

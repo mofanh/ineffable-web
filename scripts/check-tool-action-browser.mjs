@@ -47,6 +47,12 @@ try {
   await row("codex").click()
   assert.match(await shell("codex").innerText(), /Read the README/)
   assert.doesNotMatch(await shell("codex").innerText(), /已启动|The project contains/)
+  const runningWebTitle = await title("web-search").innerText()
+  assert.match(runningWebTitle, /网络搜索\s+Resource version guide/)
+  assert.match(await title("web-fetch").innerText(), /读取网页\s+https:\/\/example.com\/guide/)
+  await row("web-search").click()
+  await row("web-search").evaluate(node => { window.originalWebToolNode = node })
+  assert.equal(await shell("read").getByRole("button", { name: "打开引用的版本" }).count(), 0)
   const identity = await row("command").evaluate(node => { window.originalToolNode = node; return node.dataset.toolCallId })
   await page.getByRole("button", { name: "settled", exact: true }).click()
   await page.waitForFunction(() => document.querySelector('[data-tool-call-id="command"]').dataset.toolStatus === "succeeded")
@@ -76,7 +82,13 @@ try {
   assert.match(await row("unconfirmed").innerText(), /命令状态待确认.*同一句柄/s)
   assert.doesNotMatch(await row("unconfirmed").innerText(), /成功/)
   assert.match(await row("list-unconfirmed").innerText(), /命令状态待确认/)
-  assert.equal(await page.locator("[data-tool-call-id]").count(), 19)
+  assert.equal(await page.locator("[data-tool-call-id]").count(), 22)
+  assert.equal(await title("web-search").innerText(), runningWebTitle)
+  assert.equal(await row("web-search").evaluate(node => node === window.originalWebToolNode), true, "web settlement preserves the open row")
+  await shell("web-search").getByRole("link", { name: "Version guide" }).waitFor()
+  assert.match(await row("web-search").innerText(), /1 个来源/)
+  await row("web-search").click()
+  assert.equal(await shell("web-search").getByRole("link").count(), 0)
   assert.match(await shell("codex").innerText(), /The project contains a frontend and a backend/)
   assert.doesNotMatch(await shell("codex").innerText(), /codex-session|execution_session_id/)
   await row("codex").click()
@@ -91,6 +103,31 @@ try {
   const settledRows = await page.locator("[data-tool-call-id]").allTextContents()
   await page.getByRole("button", { name: "history", exact: true }).click()
   assert.deepEqual(await page.locator("[data-tool-call-id]").allTextContents(), settledRows, "canonical history and live settlement must produce identical rows")
+  const openVersion = { kind: "document", workspace: "10000000-0000-4000-8000-000000000001", object: "20000000-0000-4000-8000-000000000002", version: "30000000-0000-4000-8000-000000000003" }
+  for (const id of ["read", "edit"]) {
+    const opener = shell(id).getByRole("button", { name: "打开引用的版本", exact: true })
+    assert.equal(await row(id).locator("button").count(), 0, "the resource and disclosure actions are siblings")
+    await opener.press("Enter")
+    assert.deepEqual(JSON.parse(await page.locator("[data-opened-resource]").textContent()), openVersion)
+    assert.equal(await row(id).getAttribute("aria-expanded"), "false")
+  }
+  for (const [id, expected, unexpected] of [
+    ["read", /读取内容.*PRIVATE_FILE_BODY/s, /current_version_id|next_offset/],
+    ["json-file", /"start_line":500/, /\[read_file metadata\]/],
+    ["search", /src\/app.ts.*export function transform\(\).*src\/lib.ts/s, /next_cursor|page-two/],
+    ["grep", /src\/cache.rs:42: fn cache\(\)/, /\{"matches"/],
+    ["edit", /替换前.*old.*替换后.*new/s, /old_text|new_text/],
+    ["patch", /补丁.*-old.*\+new.*Updated src\/app.ts/s, /\{"input"/],
+    ["web-fetch", /Each edit records a separate version/, /content_origin/],
+  ]) {
+    await row(id).click()
+    assert.match(await shell(id).innerText(), expected)
+    assert.doesNotMatch(await shell(id).innerText(), unexpected)
+    await row(id).click()
+  }
+  await row("json-file").click()
+  assert.equal(await shell("json-file").getByRole("button", { name: /打开.*版/ }).count(), 0, "file content cannot supply a resource reference")
+  await row("json-file").click()
   for (const [id, expected, unexpected] of [
     ["skill", /技能说明.*Summarize the changes/s, /skill_id/],
     ["delegation", /Report the three main modules.*Lane · 已接收/s, /已完成|agent_id/],
@@ -137,6 +174,8 @@ try {
   await page.getByText("UNKNOWN_RAW_OUTPUT", { exact: true }).waitFor()
   await row("unknown").click()
   await row("command").click()
+  await row("read").click()
+  await row("web-search").click()
   for (const language of ["English", "中文"]) {
     await page.getByRole("button", { name: language, exact: true }).click()
     await page.waitForFunction(lang => document.documentElement.lang.startsWith(lang), language === "English" ? "en" : "zh")
@@ -149,6 +188,7 @@ try {
         .evaluateAll(nodes => nodes.map(node => ({ width: node.clientWidth, scroll: node.scrollWidth })))
       assert.ok(actions.every(value => value.scroll <= value.width + 1), `action label clipped at ${language}/${width}`)
       assert.ok(await card("command").evaluate(node => node.scrollWidth <= node.clientWidth + 1), `command card overflow at ${language}/${width}`)
+      assert.ok(await shell("read").locator("[data-tool-detail]").evaluate(node => node.scrollWidth <= node.clientWidth + 1), `file details overflow at ${language}/${width}`)
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1))
     }
   }

@@ -62,6 +62,7 @@ export function ToolCallShell({
   icon,
   children,
   inspect,
+  resourceAction,
   defaultOpen,
   autoOpenActive = false,
   autoOpenWaiting = false,
@@ -78,6 +79,7 @@ export function ToolCallShell({
   icon?: React.ReactNode
   children: React.ReactNode
   inspect?: React.ReactNode
+  resourceAction?: React.ReactNode
   defaultOpen?: boolean
   autoOpenActive?: boolean
   autoOpenWaiting?: boolean
@@ -139,7 +141,11 @@ export function ToolCallShell({
         if (lockOpen && !nextOpen) return
         setOpen(nextOpen)
       }}
-      className={cn("chat-tool-shell @container/tool flex flex-col", className)}
+      className={cn(
+        "chat-tool-shell @container/tool",
+        resourceAction ? "grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-1" : "flex flex-col",
+        className
+      )}
     >
       <CollapsibleTrigger asChild>
         <button
@@ -175,7 +181,8 @@ export function ToolCallShell({
           </span>
         </button>
       </CollapsibleTrigger>
-      <CollapsibleContent className="animated-collapsible-content chat-process-detail">
+      {resourceAction}
+      <CollapsibleContent className={cn("animated-collapsible-content chat-process-detail", resourceAction && "col-span-full")}>
         {children}
         {open && inspect}
       </CollapsibleContent>

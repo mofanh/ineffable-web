@@ -51,7 +51,7 @@ import { i18n } from "../src/lib/i18n/i18n.ts"
 import { parseLeadingJsonObject } from "../src/features/chat/model/leading-json-object.ts"
 import { buildToolView, createEmptyAgentPane } from "../src/features/chat/chat-pane-state.ts"
 import { extractWorkspaceArtifacts, workspaceResultReference } from "../src/features/chat/runtime/workspace-artifacts.ts"
-import { WebNodeList } from "../src/features/chat/components/agent-pane.tsx"
+import { ToolCallCard, WebNodeList } from "../src/features/chat/components/agent-pane.tsx"
 import {
   canonicalMessagesToGatewayEvents,
   hasCanonicalAssistantOutput,
@@ -2745,10 +2745,11 @@ const webResult = parseWebToolResult(webOutput)
 assert.equal(webResult.results.length, 1)
 assert.equal(webResult.partial, true)
 let webTree
+const webCard = tool => React.createElement(ToolCallCard, { tool, canRespondToUserInput: false })
 await act(async () => {
-  webTree = TestRenderer.create(renderSpecializedTool({ tool: {
+  webTree = TestRenderer.create(webCard({
     id: "web-result", name: "provider_alias", input: "{}", output: webOutput, status: "succeeded",
-  }, canRespondToUserInput: false }))
+  }))
 })
 assert.match(JSON.stringify(webTree.toJSON()), /部分结果|Partial results/)
 assert.equal(webTree.root.findAllByType("a").length, 0, "collapsed web results defer source content")
@@ -2760,14 +2761,14 @@ assert.equal(sourceLinks[0].props.href, "https://example.com/")
 assert.equal(sourceLinks[0].props.rel, "noopener noreferrer")
 assert.equal(webTree.root.findAllByType("script").length, 0)
 await act(async () => { webTree.unmount() })
-assert.equal(renderSpecializedTool({tool:{id:"unknown",name:"web_search",output:"unknown payload",status:"succeeded"},canRespondToUserInput:false}),null)
+assert.equal(getToolCallPresentation({ id: "unknown", name: "web_search", input: "", output: "unknown payload", status: "succeeded" }).webResult, null)
 console.log("web search and page result rendering checks passed")
 
 for (const [code, pattern] of [["rate_limited", /限流|rate limited/], ["captcha", /验证码|CAPTCHA/]]) {
   const output = JSON.stringify({kind:"web_search",schema_version:1,error:"generic upstream",code,retry_after_seconds:30,warnings:[{source:"google cse",code}]})
   assert.equal(parseWebToolResult(output).retryAfter, 30)
   let tree
-  await act(async () => { tree = TestRenderer.create(renderSpecializedTool({tool:{id:code,name:"alias",input:"{}",output,status:"failed"},canRespondToUserInput:false})) })
+  await act(async () => { tree = TestRenderer.create(webCard({ id: code, name: "alias", input: "{}", output, status: "failed" })) })
   assert.match(JSON.stringify(tree.toJSON()), pattern)
   await act(async () => { tree.root.findByType(ToolCallShell).findByType("button").props.onClick({defaultPrevented:false}) })
   assert.match(JSON.stringify(tree.toJSON()), /30/)
@@ -2781,7 +2782,7 @@ console.log("web search failure and cooldown rendering checks passed")
 {
   let tree
   const output = JSON.stringify({kind:"web_fetch",schema_version:1,error:"Web request deadline exceeded",code:"timeout"})
-  await act(async () => { tree = TestRenderer.create(renderSpecializedTool({tool:{id:"fetch-timeout",name:"alias",input:"{}",output,status:"failed"},canRespondToUserInput:false})) })
+  await act(async () => { tree = TestRenderer.create(webCard({ id: "fetch-timeout", name: "alias", input: "{}", output, status: "failed" })) })
   const rendered = JSON.stringify(tree.toJSON())
   assert.match(rendered, /网络请求响应超时|web request timed out/)
   assert.doesNotMatch(rendered, /搜索来源|search source/)

@@ -1,4 +1,6 @@
 import { parseLeadingJsonObject } from "./leading-json-object"
+import { objectValue } from "./chat-parsing"
+import { i18n } from "@/lib/i18n/i18n"
 
 export function safeWebSourceUrl(value: unknown): string | null {
   if (typeof value !== "string") return null
@@ -9,8 +11,8 @@ export function safeWebSourceUrl(value: unknown): string | null {
   } catch { return null }
 }
 
-export function parseWebToolResult(output: string) {
-  const value = parseLeadingJsonObject(output)
+export function parseWebToolResult(output: unknown) {
+  const value = typeof output === "string" ? parseLeadingJsonObject(output) : objectValue(output)
   if (value?.schema_version !== 1 || (value.kind !== "web_search" && value.kind !== "web_fetch")) return null
   const warnings = Array.isArray(value.warnings) ? value.warnings.slice(0, 20).flatMap((item: unknown) => {
     if (!item || typeof item !== "object") return []
@@ -54,3 +56,13 @@ export function parseWebToolResult(output: string) {
   return null
 }
 export type WebToolResult = NonNullable<ReturnType<typeof parseWebToolResult>>
+
+export function webToolErrorHint(code: string | undefined, fallback = "") {
+  switch (code) {
+    case "rate_limited": return i18n.t("chat.agent.web.rateLimited")
+    case "captcha": return i18n.t("chat.agent.web.captcha")
+    case "timeout": return i18n.t("chat.agent.web.timeout")
+    case "busy": return i18n.t("chat.agent.web.busy")
+    default: return fallback
+  }
+}

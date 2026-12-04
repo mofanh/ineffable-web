@@ -1,6 +1,8 @@
 import type { ToolCallView } from "@/features/chat/chat-pane-state"
 import { objectValue, parseJsonObject, stringValue } from "./chat-parsing"
 import { parseLeadingJsonObject, parsePartialJsonObject } from "./leading-json-object"
+import { parseWebToolResult, webToolErrorHint } from "./web-tool-result"
+import { workspaceResultReference, workspaceToolFileReference } from "../runtime/workspace-artifacts"
 import { i18n } from "@/lib/i18n/i18n"
 import type { resources } from "@/lib/i18n/resources"
 
@@ -21,7 +23,7 @@ export type TerminalCommandView = {
 }
 
 const TOOL_SUMMARY_MAX_LENGTH = 140
-const SANDBOX_CAPABILITY_PREFIX = "remote-sandbox::"
+const BUILTIN_PROVIDER_PREFIX = /^(?:remote-sandbox|gateway-workspace|web-tools|agent-control-tools|delegation-plugin\/[^:]+)::/
 const ANSI_ESCAPE_SEQUENCE = new RegExp(
   `${String.fromCharCode(27)}\\[[0-?]*[ -/]*[@-~]`, "g"
 )
@@ -146,7 +148,7 @@ function unwrapResult(output: string): { result: unknown; text: string } {
 
 // read_file is a text protocol, not a JSON result. Only its final, tool-owned
 // metadata footer can supply range/continuation facts; JSON in the file cannot.
-function fileWindow(output: unknown): JsonObject | null {
+function fileRead(output: unknown) {
   if (typeof output !== "string") return null
   const marker = "[read_file metadata] "
   const offset = output.lastIndexOf(marker)
@@ -162,7 +164,8 @@ function fileWindow(output: unknown): JsonObject | null {
     if (metadata.start_line !== null || metadata.end_line !== null) return null
   } else if (start === null || end === null || start < 1 || end < start || end > total || end - start + 1 !== count) return null
   if (metadata.next_offset !== null && (integer(metadata.next_offset) === null || Number(metadata.next_offset) < 1)) return null
-  return metadata
+  const separatorLength = output.slice(offset - 2, offset) === "\n\n" ? 2 : 1
+  return { window: metadata, content: output.slice(0, Math.max(0, offset - separatorLength)) }
 }
 
 // Display projection only: this never resolves aliases or executes a tool.
@@ -187,11 +190,9 @@ function invocation(tool: ToolCallView, readArguments: boolean) {
       name = stringValue(envelope.name)
       payload = envelope.result
     } else {
-      // Built-in Sandbox capability IDs use the operation name. This labels
-      // the request before settlement, with status still driven by tool events.
-      const operation = name.startsWith(SANDBOX_CAPABILITY_PREFIX)
-        ? name.slice(SANDBOX_CAPABILITY_PREFIX.length)
-        : name.toLowerCase()
+      // Built-in qualified IDs carry their canonical operation. This only
+      // labels pending calls, with status still driven by the tool lifecycle.
+      const operation = name.replace(BUILTIN_PROVIDER_PREFIX, "").toLowerCase()
       if (operationFor(operation, null)?.title) name = operation
     }
   }
@@ -203,8 +204,7 @@ function invocation(tool: ToolCallView, readArguments: boolean) {
 function invocationResult(key: string, payload: unknown, knownAction: boolean) {
   const text = typeof payload === "string" ? payload : ""
   if (key === "read_file") {
-    const window = fileWindow(payload)
-    return { result: window ? { window } : null, text }
+    return { result: fileRead(payload), text }
   }
   if (!knownAction || key === "write_file" || key === "apply_patch") return { result: null, text }
   return typeof payload === "string" ? unwrapResult(payload) : { result: payload, text: "" }
@@ -268,9 +268,9 @@ function operationFor(key: string, input: JsonObject | null): ToolOperation | nu
     case "terminal.list":
       return { activity: "terminal", title: "listTerminals", resultKind: "list" }
     case "web.search":
-      return { activity: "webSearch" }
+      return { activity: "webSearch", title: "webSearch", target: stringValue(input?.query) }
     case "web.fetch":
-      return { activity: "webFetch" }
+      return { activity: "webFetch", title: "webFetch", target: stringValue(input?.url) }
     case "skills.read":
       return { activity: "skill", title: "loadSkill", target: firstString(input, ["name", "skill_id"]) }
     case "spawn_agent":
@@ -364,12 +364,73 @@ function resultSummary(kind: ResultKind | undefined, result: JsonObject | null, 
   return inlineSummary(parts.join(" · "))
 }
 
+function fileToolDetails(key: string, input: JsonObject | null, result: JsonObject | null, text: string): ToolDetail[] {
+  switch (key) {
+    case "read_file":
+    case "workspace.read":
+      return typeof result?.content === "string" ? [{
+        label: i18n.t("chat.agent.toolResults.fileExcerpt"),
+        content: result.content || i18n.t("chat.agent.toolResults.emptyExcerpt"),
+      }] : []
+    case "write_file":
+    case "workspace.write":
+      return typeof input?.content === "string" ? [{
+        label: i18n.t("chat.agent.toolResults.writtenContent"),
+        content: input.content || i18n.t("chat.agent.toolResults.emptyExcerpt"),
+      }] : []
+    case "workspace.edit":
+      return typeof input?.old_text === "string" && typeof input.new_text === "string" ? [
+        { label: i18n.t("chat.agent.toolResults.beforeEdit"), content: input.old_text },
+        { label: i18n.t("chat.agent.toolResults.afterEdit"), content: input.new_text || i18n.t("chat.agent.toolResults.removedText") },
+      ] : []
+    case "apply_patch": {
+      const patch = stringValue(input?.input)
+      return patch ? [
+        { label: i18n.t("chat.agent.toolResults.patch"), content: patch },
+        ...(text.trim() ? [{ label: i18n.t("chat.agent.output"), content: text }] : []),
+      ] : []
+    }
+    case "grep":
+    case "workspace.search": {
+      if (!Array.isArray(result?.matches)) return []
+      const matches = result.matches.flatMap(match => {
+        if (typeof match === "string") return [match]
+        const row = objectValue(match)
+        const path = stringValue(objectValue(row?.object)?.path)
+        if (!path) return []
+        return [[path, stringValue(row?.snippet)].filter(Boolean).join("\n")]
+      })
+      if (matches.length === 0 && result.matches.length > 0) return []
+      return [{
+        label: i18n.t("chat.agent.toolResults.matches"),
+        content: matches.join(key === "grep" ? "\n" : "\n\n") || i18n.t("chat.agent.toolResults.noMatches"),
+      }]
+    }
+    default:
+      return []
+  }
+}
+
 export function getToolCallPresentation(tool: ToolCallView) {
   const { name, key, input, payload } = invocation(tool, true)
   const operation = operationFor(key, input)
-  const action = operation?.title ? operation : null
-  const { result: rawResult, text } = invocationResult(key, payload, Boolean(action))
+  const { result: rawResult, text } = invocationResult(key, payload, Boolean(operation?.title))
   const result = objectValue(rawResult)
+  const settled = ["succeeded", "failed", "cancelled"].includes(tool.status)
+  const failed = tool.status === "failed" || tool.status === "cancelled"
+  const confirmed = tool.status === "succeeded" && tool.settlementStatus !== "outcome_unknown" && tool.operation?.status !== "save_pending"
+  const webKind = operation?.activity === "webSearch" ? "web_search" : operation?.activity === "webFetch" ? "web_fetch" : null
+  const recordedWeb = settled && (webKind || !operation) ? parseWebToolResult(webKind ? rawResult ?? text : payload) : null
+  const webResult = !webKind || webKind === recordedWeb?.kind ? recordedWeb : null
+  const recordedWebTitle = webResult?.kind === "web_search" ? "webSearch" : "webFetch"
+  const action: ToolOperation | null = operation?.title ? operation
+    : webResult ? {
+      title: recordedWebTitle,
+      activity: recordedWebTitle,
+      target: stringValue(input?.[recordedWebTitle === "webSearch" ? "query" : "url"]),
+    } : null
+  const isWorkspaceFile = key === "workspace.read" || key === "workspace.write" || key === "workspace.edit"
+  const workspaceFile = confirmed && isWorkspaceFile ? workspaceToolFileReference(tool, result) : null
   const isDelegation = action?.title === "delegateAgent"
   const isSkill = key === "skills.read"
   const tasks = isDelegation ? delegationTasks(key, input) : []
@@ -382,23 +443,26 @@ export function getToolCallPresentation(tool: ToolCallView) {
   const command = isTerminalCommand
     ? firstString(key === "exec_command" ? input : null, ["command"]) || stringValue(result?.command)
     : ""
-  const loadedSkill = isSkill && tool.status === "succeeded" ? stringValue(result?.name) : ""
+  const loadedSkill = isSkill && confirmed ? stringValue(result?.name) : ""
   const target = inlineSummary(isTerminalCommand ? command : isDelegation ? firstLine(tasks[0] ?? "") : loadedSkill || action?.target || "")
   const displayTarget = isTerminalCommand || isDelegation ? description ?? target : target ?? description
   const label = action?.title ? i18n.t(`chat.agent.toolTitles.${action.title}`) : name
   const title = displayTarget ? i18n.t("chat.agent.toolTitles.actionTarget", { action: label, target: displayTarget }) : label
-  const settled = ["succeeded", "failed", "cancelled"].includes(tool.status)
-  const failed = tool.status === "failed" || tool.status === "cancelled"
   const errorResult = failed ? parseJsonObject(text) ?? result : result
-  const error = failed
+  const webError = webResult && "error" in webResult ? webToolErrorHint(webResult.code, webResult.error) : ""
+  const error = webError || (failed
     ? firstString(errorResult, ["error", "failure_reason", "failure", "reason", "message"]) || text : ""
-  const outcome = settled ? (
+  )
+  const webSummary = webResult && !("error" in webResult) && (
+    webResult.kind === "web_search" ? i18n.t("chat.agent.web.sources", { count: webResult.results.length }) : webResult.title
+  )
+  const outcome = webSummary || (settled ? (
     terminalListPending
       ? i18n.t("chat.agent.toolResults.observationPending")
-      : isDelegation && result?.agent_id
+      : isDelegation && confirmed && result?.agent_id
         ? delegationStatus(result.status)
         : resultSummary(action?.resultKind, result, rawResult)
-  ) : null
+  ) : null)
   const fallback = action || description ? null : genericInputSummary(tool, input)
   const extraDescription = description === displayTarget ? null : description
   const summary = inlineSummary([extraDescription ?? fallback, inlineSummary(error) || outcome].filter(Boolean).join(" · "))
@@ -406,9 +470,9 @@ export function getToolCallPresentation(tool: ToolCallView) {
     ["failed", "timed_out", "interrupted"].includes(stringValue(result?.status)) ||
     (integer(result?.exit_code) !== null && result?.exit_code !== 0)
   )
-  let details: ToolDetail[] = []
-  if (isDelegation) details = delegationDetails(key, tasks, result, text, error)
-  if (isSkill && tool.status === "succeeded" && typeof result?.content === "string") {
+  let details = confirmed ? fileToolDetails(key, input, result, text) : []
+  if (isDelegation) details = delegationDetails(key, tasks, confirmed ? result : null, confirmed ? text : "", error)
+  if (isSkill && confirmed && typeof result?.content === "string") {
     details = [{ label: i18n.t("chat.agent.toolResults.skillInstructions"), content: result.content }]
   }
   return {
@@ -419,7 +483,12 @@ export function getToolCallPresentation(tool: ToolCallView) {
     } satisfies ToolCallAction : null,
     summary,
     details,
-    summaryTone: failed || commandFailed ? "error" as const : undefined,
+    workspaceFile,
+    publishedFile: confirmed && key === "publish_sandbox_file" ? workspaceResultReference(tool) : null,
+    webResult,
+    statusLabel: webResult?.kind === "web_search" && "partial" in webResult && webResult.partial && confirmed
+      ? i18n.t("chat.agent.web.partial") : undefined,
+    summaryTone: failed || commandFailed || webError ? "error" as const : undefined,
     // A successful observation is not a successful process exit.
     successLabel: showTerminalDetails ? i18n.t("chat.agent.toolResults.returned") : undefined,
     terminalCommand: showTerminalDetails ? {

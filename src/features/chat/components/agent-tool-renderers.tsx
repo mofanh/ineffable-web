@@ -1,5 +1,3 @@
-import { WebToolCard } from "./web-tool-card"
-import { parseWebToolResult, type WebToolResult } from "@/features/chat/model/web-tool-result"
 import * as React from "react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -312,18 +310,9 @@ export type ToolRendererProps = {
   onSubmitUserInput?: (response: AgentUserInputResponse) => Promise<void>
 }
 
-type ToolRenderer = (props: ToolRendererProps, webResult?: WebToolResult) => React.ReactNode
-
-const TOOL_RENDERERS: Record<string, ToolRenderer> = {
-  web_result: ({ tool, inspect }, result) => {
-    return result ? <WebToolCard tool={tool} result={result} inspect={inspect} /> : null
-  },
-  request_user_input: ({
-    tool,
-    inspect,
-    canRespondToUserInput,
-    onSubmitUserInput,
-  }) => (
+export function renderSpecializedTool({ tool, inspect, canRespondToUserInput, onSubmitUserInput }: ToolRendererProps) {
+  if (tool.name !== "request_user_input") return null
+  return (
     <RequestUserInputCard
       key={JSON.stringify([tool.runId, tool.needId ?? tool.protocolId ?? tool.id])}
       tool={tool}
@@ -331,11 +320,5 @@ const TOOL_RENDERERS: Record<string, ToolRenderer> = {
       canRespond={canRespondToUserInput}
       onSubmit={onSubmitUserInput}
     />
-  ),
-}
-
-export function renderSpecializedTool(props: ToolRendererProps) {
-  const webResult = parseWebToolResult(props.tool.output)
-  const key = webResult ? "web_result" : props.tool.name === "request_user_input" ? "request_user_input" : ""
-  return TOOL_RENDERERS[key]?.(props, webResult ?? undefined) ?? null
+  )
 }

@@ -34,6 +34,25 @@ function numberValue(value: unknown) {
     : null
 }
 
+function workspaceReference(workspaceId: unknown, objectId: unknown, versionId: unknown) {
+  if (!isWorkspaceResourceId(workspaceId) || !isWorkspaceResourceId(objectId)) return null
+  if (versionId != null && !isWorkspaceResourceId(versionId)) return null
+  return { workspaceId, objectId, versionId, pinned: Boolean(versionId) }
+}
+
+/** For a known Workspace file operation, use the recorded object or a committed write. */
+export function workspaceToolFileReference(tool: ToolCallView, result: JsonObject | null) {
+  const changes = tool.workspaceChanges
+  if (changes?.length) {
+    const [change] = changes
+    if (changes.length !== 1 || change.action !== "write_file" || !change.path) return null
+    return workspaceReference(change.workspaceId, change.objectId, change.versionId)
+  }
+  const object = objectValue(result?.object)
+  if (object?.kind !== "file" || !stringValue(object.path) || !isWorkspaceResourceId(result?.version_id)) return null
+  return workspaceReference(object.workspace_id, object.id, result?.version_id)
+}
+
 function inferredMimeType(path: string) {
   const extension = path.split(".").at(-1)?.toLowerCase()
   if (extension === "md" || extension === "markdown") return "text/markdown"
@@ -74,10 +93,10 @@ export function workspaceResultReference(tool: ToolCallView) {
   const parsed = parseLeadingJsonObject(tool.output)
   const result = objectValue(parsed?.result) ?? parsed
   const object = objectValue(result?.object) ?? result
-  const workspaceId = object?.workspace_id ?? result?.workspace_id
-  const objectId = result?.object_id ?? object?.id
-  if (!isWorkspaceResourceId(workspaceId) || !isWorkspaceResourceId(objectId) || !stringValue(object?.path ?? result?.path)) return null
-  const versionId = result?.version_id ?? object?.current_version_id
-  if (versionId != null && !isWorkspaceResourceId(versionId)) return null
-  return { workspaceId, objectId, versionId, pinned: Boolean(versionId) }
+  if (!stringValue(object?.path ?? result?.path)) return null
+  return workspaceReference(
+    object?.workspace_id ?? result?.workspace_id,
+    result?.object_id ?? object?.id,
+    result?.version_id ?? object?.current_version_id,
+  )
 }
