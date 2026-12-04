@@ -1,4 +1,4 @@
-import { InspectToolCall } from "./tool-trajectory-link"
+import { InspectToolCall, ToolTrajectoryLink } from "./tool-trajectory-link"
 import { documentTarget } from "@/app/dsh/resource-address"
 import { OpenResource, DockActions } from "@/app/dsh/resource-actions"
 import { ChatProcessNodes } from "./chat-process-nodes"
@@ -32,7 +32,7 @@ import {
   type ThinkBlock,
   type ToolCallView,
 } from "@/features/chat/chat-pane-state"
-import type { AssistantEntry, SubagentView } from "@/features/chat/gateway-chat-types"
+import { subagentToolNodeId, type AssistantEntry, type SubagentView } from "@/features/chat/gateway-chat-types"
 import {
   renderSpecializedTool,
   type AgentUserInputResponse,
@@ -97,6 +97,10 @@ const SubagentNodeRenderer: WebNodeRenderer<SubagentWebNodePayload> = ({
 }) => {
   const { subagent } = node.payload
   const [open, setOpen] = React.useState(false)
+  const inspect = React.useContext(ToolTrajectoryLink)
+  const inspectTool = React.useMemo(() => inspect
+    ? (id: string) => inspect(subagentToolNodeId(node.nodeId, id))
+    : null, [inspect, node.nodeId])
   const summary = subagentSummary(subagent)
   return (
     <Collapsible open={open} onOpenChange={setOpen}>
@@ -120,11 +124,13 @@ const SubagentNodeRenderer: WebNodeRenderer<SubagentWebNodePayload> = ({
         </button>
       </CollapsibleTrigger>
       <CollapsibleContent className="animated-collapsible-content mt-2 border-l border-sidebar-border/70 pl-3">
-        <WebNodeList
-          pane={subagent}
-          isStreaming={subagent.status === "streaming"}
-          prefersReducedMotion={context.prefersReducedMotion}
-        />
+        <ToolTrajectoryLink.Provider value={inspectTool}>
+          <WebNodeList
+            pane={subagent}
+            isStreaming={subagent.status === "streaming"}
+            prefersReducedMotion={context.prefersReducedMotion}
+          />
+        </ToolTrajectoryLink.Provider>
       </CollapsibleContent>
     </Collapsible>
   )

@@ -113,3 +113,11 @@ export type ChatEntry = UserEntry | SystemEntry | ApprovalEntry | AssistantEntry
 export function chatEntryIdentity(entry: ChatEntry) {
   return entry.role === "approval" ? entry.id : entry.timelineUnitId?.trim() || entry.id
 }
+
+export function subagentNodeId(id: string) {
+  return `subagent-${id}`
+}
+
+export function subagentToolNodeId(subagent: string, tool: string) {
+  return JSON.stringify([subagent, tool])
+}

@@ -5,7 +5,7 @@ import type {
   ToolCallView,
 } from "../chat-pane-state.ts"
 import { hasAgentPaneContent, isRenderablePaneBlock } from "../chat-pane-state.ts"
-import type { AssistantEntry, SubagentView } from "../gateway-chat-types.ts"
+import { subagentNodeId, type AssistantEntry, type SubagentView } from "../gateway-chat-types.ts"
 import type { CommittedWorkspaceChange } from "../model/workspace-mutations.ts"
 import { reportSectionNodeId } from "../model/agent-report-turns"
 import {
@@ -168,7 +168,7 @@ export class WebNodeProjectionCache {
       if (cached?.subagent === subagent) return [cached.node]
       const node = createDefaultWebNode<SubagentWebNodePayload>({
         renderer: "subagent",
-        nodeId: `subagent-${subagentId}`,
+        nodeId: subagentNodeId(subagentId),
         status: subagent.status === "streaming" ? "running" : "settled",
         payload: { subagent },
         fallback: { title: subagent.name },

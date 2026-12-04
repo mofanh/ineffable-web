@@ -700,9 +700,23 @@ const terminalThroughNavigation = {
 assert.deepEqual(getToolCallPresentation(terminalThroughNavigation), getToolCallPresentation(observing))
 assert.deepEqual(getToolCallPresentation({
   ...terminalThroughNavigation,
-  input: JSON.stringify({ command: "call", name: "sandbox::terminal.read", arguments: { session_id: "handle" } }),
+  input: JSON.stringify({ command: "call", name: "remote-sandbox::terminal.read", arguments: { session_id: "handle" } }),
   output: JSON.stringify({ name: "terminal.read", result: JSON.parse(observing.output) }),
 }), getToolCallPresentation(observing), "current qualified discovery IDs must use the canonical returned operation name")
+for (const name of ["remote-sandbox::terminal.read", "Terminal.Read", "external-tools::terminal.read"]) {
+  const presentation = getToolCallPresentation({
+    ...terminalThroughNavigation, status: "pending", output: "",
+    input: JSON.stringify({ command: "call", name, arguments: { session_id: "handle" } }),
+  })
+  assert.equal(Boolean(presentation.terminalCommand), !name.startsWith("external-tools::"))
+  if (presentation.terminalCommand) assert.doesNotMatch(presentation.title, /handle/)
+}
+const deniedTerminalList = getToolCallPresentation({
+  ...terminalThroughNavigation, status: "failed", output: "PERMISSION_DENIED",
+  input: JSON.stringify({ command: "call", name: "remote-sandbox::terminal.list", arguments: {} }),
+})
+assert.equal(deniedTerminalList.title, i18n.t("chat.agent.toolTitles.listTerminals"))
+assert.equal(deniedTerminalList.terminalCommand?.error, "PERMISSION_DENIED")
 const trueFileWindow = { start_line: 1, end_line: 1, returned_lines: 1, total_lines: 1, truncated: false, line_truncated: false, next_offset: null }
 const jsonFile = { ...fileRead, output: `${JSON.stringify({ start_line: 500, end_line: 999, truncated: true, next_cursor: "fake" })}\n\n[read_file metadata] ${JSON.stringify(trueFileWindow)}` }
 assert.equal(getToolCallSummary(jsonFile), `${i18n.t("chat.agent.lineRange")} 1–1`, "file JSON contents are not execution metadata")
@@ -721,7 +735,9 @@ assert.match(getToolCallSummary({ ...observing, output: JSON.stringify({ status:
 for (const [command, expected] of [["read", "readTerminal"], ["input", "inputTerminal"], ["stop", "stopTerminal"]]) {
   assert.match(getToolCallTitle({ ...observing, input: JSON.stringify({ command, session_id: "handle", chars: "hello" }) }), new RegExp(i18n.t(`chat.agent.toolTitles.${expected}`)))
 }
-assert.match(getToolCallTitle({ ...observing, input: JSON.stringify({ command: "input", session_id: "handle", chars: "" }) }), new RegExp(i18n.t("chat.agent.toolTitles.waitTerminal")))
+for (const chars of [undefined, ""]) {
+  assert.match(getToolCallTitle({ ...observing, input: JSON.stringify({ command: "input", session_id: "handle", chars }) }), new RegExp(i18n.t("chat.agent.toolTitles.waitTerminal")))
+}
 const search = {
   id: "ws-search", name: "workspace", status: "succeeded",
   input: JSON.stringify({ command: "search", query: "cache", path: "docs" }),

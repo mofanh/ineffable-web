@@ -670,13 +670,21 @@ try {
   const commandInput = { command: "pwd", description: "Check the report directory", cwd: "/reports", profile: "fixture-profile" }
   const commandResult = { command: "pwd", cwd: "/reports", status: "exited", exit_code: 0,
     stdout: "/reports\n", session_id: "fixture-terminal-handle", cursor_generation: 17 }
+  const childCall = commandCall
+  const childMetadata = { ...segment(2), scope: "sub", subagent_id: "child-fixture", subagent_name: "Fixture helper" }
+  const childInput = { command: "pwd", description: "Check the reference directory", cwd: "/references", profile: "child-fixture-profile" }
+  const childResult = { ...commandResult, cwd: "/references", stdout: "/references\n", session_id: "child-terminal-handle" }
   messages.splice(0, messages.length,
     row(1, "user", "input", "Where is the report?"),
     row(2, "assistant", "tool_call", "", { ...segment(1),
       tool_calls: [{ id: commandCall, name: "exec_command", input: commandInput }] }),
     row(3, "tool", "tool_result", JSON.stringify(commandResult), { ...segment(1),
       tool_call_id: commandCall, tool_name: "exec_command", settlement_status: "succeeded" }),
-    row(4, "assistant", "output", "The report directory is ready.", segment(2)),
+    row(4, "assistant", "tool_call", "", { ...childMetadata,
+      tool_calls: [{ id: childCall, name: "exec_command", input: childInput }] }),
+    row(5, "tool", "tool_result", JSON.stringify(childResult), { ...childMetadata,
+      tool_call_id: childCall, tool_name: "exec_command", settlement_status: "succeeded" }),
+    row(6, "assistant", "output", "The report directory is ready.", segment(3)),
   )
   statistics.recent_model_attempts = []
   await page.reload()
@@ -705,6 +713,24 @@ try {
   const terminalResult = ledger.getByRole("tabpanel")
   await terminalResult.getByText("fixture-terminal-handle", { exact: false }).waitFor()
   assert.match(await terminalResult.innerText(), /"?cursor_generation"?\s*:\s*17/)
+  await chatTab.click()
+  if (await commandProcess.getAttribute("aria-expanded") === "false") await commandProcess.click()
+  for (const group of await commandEntry.locator("[data-process-group] [data-chat-process-toggle]").all()) {
+    if (await group.getAttribute("aria-expanded") === "false") await group.click()
+  }
+  const childToggle = commandEntry.getByRole("button", { name: /Fixture helper/ })
+  await childToggle.click()
+  const childCallRow = childToggle.locator("..").locator(`[data-tool-call-id$=":tool:${childCall}"]`)
+  await childCallRow.click()
+  const childDetail = childCallRow.locator("..")
+  await childDetail.locator("[data-terminal-command]").getByText("/references", { exact: true }).first().waitFor()
+  assert.doesNotMatch(await childDetail.innerText(), /child-fixture-profile|child-terminal-handle/)
+  await childDetail.getByRole("button", { name: "Inspect", exact: true }).click()
+  await ledger.locator('tr[data-kind="tool"][data-selected="true"]').filter({ hasText: "exec_command" }).waitFor()
+  await ledger.getByRole("tab", { name: "Payload", exact: true }).click()
+  await ledger.getByRole("tabpanel").getByText("child-fixture-profile", { exact: false }).waitFor()
+  await ledger.getByRole("tab", { name: "Result", exact: true }).click()
+  await ledger.getByRole("tabpanel").getByText("child-terminal-handle", { exact: false }).waitFor()
   assert.deepEqual(observedWrites, [])
 
   messages.splice(0, messages.length,

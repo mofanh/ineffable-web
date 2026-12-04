@@ -1,8 +1,8 @@
 import { orderedAssistantSegments } from "./assistant-segments"
 import { isAgentReportInput, needsReportSource, reportSectionNodeId } from "./agent-report-turns"
 import type { ImageReference } from "@/lib/image-reference"
-import { chatEntryIdentity, type AssistantEntry, type ChatEntry } from "../gateway-chat-types"
-import type { ToolCallView } from "../chat-pane-state"
+import { chatEntryIdentity, subagentNodeId, subagentToolNodeId, type AssistantEntry, type ChatEntry } from "../gateway-chat-types"
+import { getPaneBlocks, type ToolCallView } from "../chat-pane-state"
 import { opensConversationTurn } from "./conversation-turns"
 import { assistantStepKey, modelAttemptsDuration, modelStepKey, type ModelAttemptsByAnchor, type ModelAttemptsByStep } from "./conversation-model-measurements"
 import type { ContextRecord } from "./context-records"
@@ -69,6 +69,17 @@ export function trajectoryTurns(entries: ChatEntry[], stepLabel: (step: number) 
     index: ++index, recordId: id, row, kind, text: "", previewMarkdown: content, inputDetail: content,
     sourceBlocks: [{ type: "text", content }, ...images(refs)], timeSeconds: null,
   })
+  const toolCell = (row: string, callId: string, nodeId: string, tool: ToolCallView): TraceRecord => {
+    const settled = !!tool.settlementStatus || ["succeeded", "failed", "cancelled"].includes(tool.status)
+    const result = tool.settlementStatus ?? tool.status
+    const notStarted = result === "not_started"
+    return { index: ++index, recordId: callId, row, kind: "tool", toolName: tool.name, text: tool.name,
+      callId, protocolId: tool.protocolId || tool.id, nodeId, inputDetail: tool.input, result, resultPreviewMarkdown: tool.output || undefined,
+      outputDetail: settled ? tool.output : undefined, outputBlocks: [{ type: "text", content: tool.output }, ...images(tool.images)],
+      status: notStarted ? { state: "not_started", label: statusLabel(result) } : undefined,
+      isError: settled && !notStarted && result !== "succeeded",
+      timeSeconds: !notStarted && tool.durationMs != null ? tool.durationMs / 1000 : null }
+  }
   const appendUnrepresented = (target: TraceTurn, row: string) => {
     for (const group of unrepresented?.get(row) ?? []) {
       const last = group[group.length - 1]
@@ -114,8 +125,8 @@ export function trajectoryTurns(entries: ChatEntry[], stepLabel: (step: number) 
       }
       const ordered = section.segments ? orderedAssistantSegments(section.segments) : []
       const segments = ordered.length ? ordered : [section]
+      const sourceRow = chatEntryIdentity(section)
       for (const segment of segments) {
-        const sourceRow = chatEntryIdentity(section)
         const recordId = segment.segmentIdentity ? JSON.stringify([sourceRow, segment.segmentIdentity.id]) : sourceRow
         const { blocks, calls } = assistantBlocks(segment, recordId, section, partIndex)
         const message = blocks.filter(b => b.type === "text").map(b => b.content).join("\n")
@@ -144,17 +155,23 @@ export function trajectoryTurns(entries: ChatEntry[], stepLabel: (step: number) 
             completedTime: end ?? null, usageProvided: output !== null, outputTokens: output,
           } } : {}) }]
         for (const [callId, { tool, nodeId }] of calls) {
-          const settled = !!tool.settlementStatus || ["succeeded", "failed", "cancelled"].includes(tool.status)
-          const result = tool.settlementStatus ?? tool.status
-          const notStarted = result === "not_started"
-          cells.push({ index: ++index, recordId: callId, row, kind: "tool", toolName: tool.name, text: tool.name,
-            callId, protocolId: tool.protocolId || tool.id, nodeId, inputDetail: tool.input, result, resultPreviewMarkdown: tool.output || undefined,
-            outputDetail: settled ? tool.output : undefined, outputBlocks: [{ type: "text", content: tool.output }, ...images(tool.images)],
-            status: notStarted ? { state: "not_started", label: statusLabel(result) } : undefined,
-            isError: settled && !notStarted && result !== "succeeded",
-            timeSeconds: !notStarted && tool.durationMs != null ? tool.durationMs / 1000 : null })
+          cells.push(toolCell(row, callId, nodeId, tool))
         }
         exchange.groups.push({ title: segment.segmentIdentity ? stepLabel(segment.segmentIdentity.turn) : "", cells })
+      }
+      for (const id of section.subagentOrder) {
+        const subagent = section.subagents[id]
+        if (!subagent) continue
+        const parentId = reportSectionNodeId(section, partIndex, subagentNodeId(id))
+        const cells: TraceRecord[] = []
+        for (const block of getPaneBlocks(subagent)) {
+          if (block.type !== "tool") continue
+          const tool = subagent.tools[block.toolId]
+          if (!tool) continue
+          const nodeId = subagentToolNodeId(parentId, block.id)
+          cells.push(toolCell(row, JSON.stringify([sourceRow, "subagent-tool", nodeId]), nodeId, tool))
+        }
+        if (cells.length) exchange.groups.push({ title: subagent.name, cells })
       }
     }
     appendUnrepresented(exchange, row)

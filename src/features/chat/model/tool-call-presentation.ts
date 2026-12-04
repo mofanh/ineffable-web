@@ -20,6 +20,7 @@ export type TerminalCommandView = {
 }
 
 const TOOL_SUMMARY_MAX_LENGTH = 140
+const SANDBOX_CAPABILITY_PREFIX = "remote-sandbox::"
 const ANSI_ESCAPE_SEQUENCE = new RegExp(
   `${String.fromCharCode(27)}\\[[0-?]*[ -/]*[@-~]`, "g"
 )
@@ -95,7 +96,7 @@ function invocation(tool: ToolCallView, readArguments: boolean) {
     : null
   let payload: unknown = tool.output
   if (name === "tools" && input?.command === "call" && stringValue(input.name)) {
-    name = stringValue(input.name)
+    name = stringValue(input.name).trim()
     input = objectValue(input.arguments)
     const envelope = parseLeadingJsonObject(tool.output)
     if (envelope && Object.hasOwn(envelope, "result") && stringValue(envelope.name).trim()) {
@@ -103,6 +104,13 @@ function invocation(tool: ToolCallView, readArguments: boolean) {
       // result carries the actual current operation name; no alias table is used.
       name = stringValue(envelope.name)
       payload = envelope.result
+    } else {
+      // Built-in Sandbox capability IDs use the operation name. This labels
+      // the request before settlement, with status still driven by tool events.
+      const operation = name.startsWith(SANDBOX_CAPABILITY_PREFIX)
+        ? name.slice(SANDBOX_CAPABILITY_PREFIX.length)
+        : name.toLowerCase()
+      if (operationFor(operation, input)?.activity === "terminal") name = operation
     }
   }
   const command = stringValue(input?.command).trim()
@@ -170,7 +178,7 @@ function operationFor(key: string, input: JsonObject | null): ToolOperation | nu
     case "terminal.input":
       return {
         activity: "terminal",
-        title: input?.chars === "" ? "waitTerminal" : "inputTerminal",
+        title: input && (input.chars === undefined || input.chars === "") ? "waitTerminal" : "inputTerminal",
         resultKind: "terminal",
       }
     case "terminal.stop":
@@ -279,6 +287,10 @@ export function getToolCallPresentation(tool: ToolCallView) {
   const result = objectValue(rawResult)
   const description = inlineSummary(stringValue(input?.description))
   const isTerminalCommand = action?.resultKind === "terminal"
+  const isTerminalList = key === "terminal.list"
+  const terminalList = isTerminalList && Array.isArray(result?.sessions) ? result : null
+  const showTerminalDetails = isTerminalCommand || (isTerminalList && !terminalList)
+  const terminalListPending = isTerminalList && !terminalList && result?.status === "unknown"
   const command = isTerminalCommand
     ? firstString(key === "exec_command" ? input : null, ["command"]) || stringValue(result?.command)
     : ""
@@ -291,7 +303,11 @@ export function getToolCallPresentation(tool: ToolCallView) {
   const errorResult = failed ? parseJsonObject(text) ?? result : result
   const error = failed
     ? firstString(errorResult, ["error", "failure_reason", "failure", "reason", "message"]) || text : ""
-  const outcome = settled ? resultSummary(action?.resultKind, result, rawResult) : null
+  const outcome = settled ? (
+    terminalListPending
+      ? i18n.t("chat.agent.toolResults.observationPending")
+      : resultSummary(action?.resultKind, result, rawResult)
+  ) : null
   const fallback = action || description ? null : genericInputSummary(tool, input)
   const extraDescription = description === displayTarget ? null : description
   const summary = inlineSummary([extraDescription ?? fallback, inlineSummary(error) || outcome].filter(Boolean).join(" · "))
@@ -308,15 +324,15 @@ export function getToolCallPresentation(tool: ToolCallView) {
     summary,
     summaryTone: failed || commandFailed ? "error" as const : undefined,
     // A successful observation is not a successful process exit.
-    successLabel: isTerminalCommand ? i18n.t("chat.agent.toolResults.returned") : undefined,
-    terminalCommand: isTerminalCommand ? {
+    successLabel: showTerminalDetails ? i18n.t("chat.agent.toolResults.returned") : undefined,
+    terminalCommand: showTerminalDetails ? {
       command,
       cwd: stringValue(result?.cwd) || (key === "exec_command" ? stringValue(input?.cwd) : ""),
-      result,
+      result: terminalListPending ? { status: "unknown" } : result,
       legacyOutput: !failed && !result ? text : "",
       error,
     } satisfies TerminalCommandView : null,
-    terminalList: key === "terminal.list" && Array.isArray(result?.sessions) ? result : null,
+    terminalList,
   }
 }
 
