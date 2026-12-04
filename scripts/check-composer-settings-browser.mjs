@@ -188,9 +188,17 @@ try {
   for (const width of [320, 900]) for (const variant of ["settings", "sandbox", "capability", "model", "session-actions", "attachments"]) {
     const page = await browser.newPage({ viewport: { width, height: 900 }, locale: "en-US", hasTouch: true })
     const fixture = await installShellFixture(page, false, { leftOpen: false })
+    if (variant === "attachments" && width === 320) await page.addInitScript(() => localStorage.setItem("theme", "dark"))
     const policy = { allowed_modes: ["smart", "full"], exposure_budget: { max_count: 12 } }
     await page.route("**/gateway/v1/conversations/capability-exposure/policy*", route => route.fulfill({ json: { selection: { mode: "smart" }, capability_exposure_policy: { policy } } }))
     await page.route("**/gateway/v1/sandbox/environments*", route => route.fulfill({ json: { providers: [{ provider_id: "remote-b", display_name: "Remote B", status: "online" }], environments: [{ environment_id: "b", provider_id: "remote-b", status: "ready" }] } }))
+    let skillsGate
+    if (variant === "attachments") await page.route("**/gateway/v1/conversations/capability-catalog*", async route => {
+      await skillsGate
+      return route.fulfill({ json: {
+        items: [], skills: [{ key: { provider_id: "fixture-skills", capability_id: "review" }, name: "project-review", description: "Review a project", provider_name: "Fixture", source: "local" }],
+      } })
+    })
     const origin = `http://127.0.0.1:${server.httpServer.address().port}`
     if (variant === "session-actions") {
       const session = { id: "header-fixture", title: "Review the workbench", status: "active", current_run: null,
@@ -223,7 +231,7 @@ try {
     const capability = page.getByRole("button", { name: /^Capability exposure:/ })
     const model = page.getByRole("button", { name: /^Choose a model:/, includeHidden: true })
     const sessionActions = page.getByRole("button", { name: "Conversation actions", exact: true })
-    const attachments = page.getByRole("button", { name: "Add attachments", exact: true })
+    const attachments = page.getByRole("button", { name: "Add attachments or run commands", exact: true })
     const temporaryLayers = page.locator('[data-slot="popover-content"], [role="menu"]')
     await input.fill("KEEP_CENTRAL_DRAFT")
     const originalInput = await input.elementHandle()
@@ -246,7 +254,9 @@ try {
       ? page.getByRole("dialog", { name: "Choose a model", exact: true })
       : variant === "sandbox"
       ? page.locator('[data-slot="popover-content"]').filter({ has: page.getByRole("listbox") })
-      : variant === "capability" || variant === "session-actions" || variant === "attachments"
+      : variant === "attachments"
+        ? page.getByRole("listbox", { name: "Conversation commands", exact: true })
+      : variant === "capability" || variant === "session-actions"
         ? page.getByRole("menu")
         : settingsDialog
 
@@ -285,14 +295,14 @@ try {
         await page.keyboard.press("Escape")
         await settingsDialog.waitFor({ state: "hidden" })
       }
-      assert.equal(await trigger.evaluate(node => document.activeElement === node), true)
+      assert.equal(await (variant === "attachments" ? input : trigger).evaluate(node => document.activeElement === node), true)
     }
     await openLayer()
     await page.screenshot({ path: join(output, `actual-shell-resize-${width}-${variant}-reopened.png`), fullPage: true })
     await page.keyboard.press("Escape")
     await layer.waitFor({ state: "hidden" })
     assert.equal(await input.isVisible(), true, "Escape never closes central chat")
-    assert.equal(await deepestTrigger.evaluate(node => document.activeElement === node), true, "Escape returns focus to the immediate trigger")
+    assert.equal(await (variant === "attachments" ? input : deepestTrigger).evaluate(node => document.activeElement === node), true, "Escape restores focus to the control that owns keyboard input")
     if (nested) {
       assert.equal(await settingsDialog.isVisible(), true, "nested Escape retains the settings surface")
       await page.keyboard.press("Escape")
@@ -304,6 +314,68 @@ try {
     await sandbox.filter({ hasText: "Remote B" }).waitFor()
     await settings.tap()
     await capability.filter({ hasText: "All tools" }).waitFor()
+    if (variant === "attachments") {
+      await page.keyboard.press("Escape")
+      await settingsDialog.waitFor({ state: "hidden" })
+      const card = input.locator('xpath=ancestor::*[@data-slot="input-group"][1]')
+      const before = await card.boundingBox()
+      const [addBox, sendBox] = await Promise.all([attachments.boundingBox(), card.getByRole("button", { name: "Send", exact: true }).boundingBox()])
+      assert.equal(addBox.width, addBox.height)
+      assert.equal(addBox.width, sendBox.width, "add and send use the same circular button size")
+      assert.equal(addBox.y + addBox.height / 2, sendBox.y + sendBox.height / 2)
+      let releaseSkills
+      skillsGate = new Promise(resolve => { releaseSkills = resolve })
+      await input.fill("/")
+      await layer.waitFor()
+      const surface = page.locator('[data-menu-material="translucent"]').filter({ has: layer })
+      const surfaceElement = await surface.elementHandle()
+      await page.waitForFunction(node => node.getBoundingClientRect().top >= 0, surfaceElement)
+      const menu = await surface.boundingBox()
+      assert.ok(Math.abs(menu.x - before.x) <= 1 && Math.abs(menu.width - before.width) <= 1 && Math.abs(before.y - menu.y - menu.height - 4) <= 1,
+        `the slash menu aligns above the composer (${JSON.stringify({ before, menu })})`)
+      const skill = layer.getByRole("group", { name: "Skills" }).getByRole("option", { name: "project-review" })
+      assert.equal(await skill.count(), 0)
+      await surfaceElement.evaluate(node => {
+        const observer = new MutationObserver(() => {
+          if (!node.querySelector('[role="group"][aria-labelledby$="-skills"]')) return
+          observer.disconnect()
+          node.dataset.skillExpansionBottom = String(node.getBoundingClientRect().bottom)
+        })
+        observer.observe(node, { childList: true, subtree: true })
+      })
+      releaseSkills()
+      await skill.waitFor()
+      const expandedBottom = await surface.getAttribute("data-skill-expansion-bottom")
+      assert.ok(expandedBottom && Math.abs(Number(expandedBottom) - (before.y - 4)) <= 1, "the menu stays above the composer as skills arrive")
+      await surfaceElement.dispose()
+      const material = await surface.evaluate(node => {
+        const highlighted = node.querySelector('[role="option"][aria-selected="true"]')
+        const layerStyle = getComputedStyle(node.firstElementChild)
+        return { dark: document.body.hasAttribute("data-ds-dark-theme"), radius: getComputedStyle(node).borderRadius,
+          rowRadius: getComputedStyle(highlighted).borderRadius, backdrop: layerStyle.backdropFilter }
+      })
+      assert.equal(material.dark, width === 320)
+      assert.equal(material.radius, "16px")
+      assert.equal(material.rowRadius, "12px")
+      assert.match(material.backdrop, /blur\(/, "the DSH menu paints its material on a separate backdrop layer")
+      assert.deepEqual(await card.boundingBox(), before)
+      const initial = await input.getAttribute("aria-activedescendant")
+      await input.press("ArrowDown")
+      assert.notEqual(await input.getAttribute("aria-activedescendant"), initial)
+      await input.fill("/project")
+      await skill.waitFor()
+      await input.press("Enter")
+      await layer.waitFor({ state: "hidden" })
+      assert.equal(await input.inputValue(), "$<fixture-skills::review> ", "skill selection inserts its request-bound reference into the draft")
+      await input.fill("KEEP_CENTRAL_DRAFT")
+      await attachments.tap()
+      await layer.getByRole("option", { name: "Run settings", exact: true }).tap()
+      await layer.waitFor({ state: "hidden" })
+      await settingsDialog.waitFor()
+      await page.keyboard.press("Escape")
+      await settingsDialog.waitFor({ state: "hidden" })
+      await assertPreserved()
+    }
     assert.deepEqual(fixture.errors, [])
     assert.deepEqual(fixture.unexpected, [])
     results.push({ kind: "actual-shell-resize", width, variant, passed: true })

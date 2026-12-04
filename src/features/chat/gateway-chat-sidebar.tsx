@@ -7,9 +7,7 @@ import { acceptsRunLifecycleEvent, selectConversationRunPresentation } from "./r
 import { removeImageFileReference } from "@/lib/workspace-file-reference"
 import type { ChatRowWindowHandle } from "@/features/chat/components/chat-row-window"
 import { IMAGE_REFERENCE_REQUEST, IMAGE_REFERENCE_TARGET_PROBE, IMAGE_REFERENCE_TARGET_READY, type ImageReferenceRequest } from "@/lib/image-reference-events"
-import { ImageAttachmentActions } from "@/features/chat/components/image-attachment-actions"
 import { canAnalyzeImageInput } from "./model/capability-catalog-selection";
-import { WorkspaceImagePicker } from "@/features/chat/components/workspace-image-picker"
 import { terminalPageKey, terminalRunKey, useSidebarReadReceipt } from "./model/use-sidebar-read-receipt"
 import { captureConversationNavigation, conversationIdFromPath } from "@/routes/conversation-path"
 import { useComposerDraft } from "./model/use-composer-draft"
@@ -4628,13 +4626,7 @@ export function GatewayChatSidebar({
                 imageCount={imageDraft.items.length}
                 imagesReady={imageDraft.ready}
                 onImageFiles={imageDraft.enabled ? imageDraft.addFiles : undefined}
-                renderAttachmentActions={insertReference => accessToken && attachmentWorkspace
-                  ? <WorkspaceImagePicker key={`${accessToken}:${currentConversationId}:${attachmentWorkspace.id}`}
-                    accessToken={accessToken} workspaceId={attachmentWorkspace.id} disabled={!imageDraft.enabled || imageDraft.items.length >= 4}
-                    onSelect={imageDraft.addReference} renderTrigger={open => <ImageAttachmentActions
-                      disabled={!imageDraft.enabled || imageDraft.items.length >= 4} onFiles={imageDraft.addFiles}
-                      onWorkspace={open} onReference={insertReference} />} />
-                  : <ImageAttachmentActions disabled onFiles={imageDraft.addFiles} onReference={insertReference} />}
+                onWorkspaceImageSelect={imageDraft.addReference}
                 onOpenTrajectory={currentConversationId ? () => {
                   if (currentConversationIdRef.current === currentConversationId) openTrajectory(currentConversationId)
                 } : undefined}

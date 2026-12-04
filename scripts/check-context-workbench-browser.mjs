@@ -275,7 +275,7 @@ try {
   await page.goto(origin + "/chat/" + conversation)
   await page.getByText("Check context provenance", { exact: true }).waitFor()
   const composer = page.locator('[data-slot="chat-workbench"] textarea').first()
-  const compactOption = page.getByRole("option", { name: /\/compact Compact conversation history/ })
+  const compactOption = page.getByRole("option", { name: "Compact conversation history", exact: true })
   await composer.fill("/compact")
   assert.equal(await compactOption.getAttribute("aria-disabled"), "true", "manual compaction is unavailable for an active run")
   await composer.press("Enter")
@@ -467,6 +467,7 @@ try {
   const manualRow = page.locator('[data-context-record="' + manual + '"]')
   await manualRow.getByText("Context compacted manually", { exact: true }).waitFor()
   assert.equal(requestedCompactions.length, 2)
+  await compactOption.waitFor({ state: "hidden" })
   assert.equal(await page.getByText("/compact", { exact: true }).count(), 0, "the command never becomes a user message")
   includeEarlier = true
   await page.reload()

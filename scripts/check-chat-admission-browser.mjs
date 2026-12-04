@@ -100,9 +100,10 @@ try {
   // History arrives while the older paused pending projection is still current.
   holdQueue = true
   const resumeQueueHeld = new Promise(resolve => { staleQueueStarted = resolve })
-  const earlyHistory = page.waitForResponse(r => new URL(r.url()).pathname.endsWith("/messages"))
+  const commands = page.getByRole("listbox", { name: "Conversation commands", exact: true })
   await page.locator("textarea").fill("/res")
-  await page.getByRole("option", { name: "/resume Resume queued inputs", exact: true }).waitFor()
+  await commands.getByRole("option", { name: "Resume queued inputs", exact: true }).waitFor()
+  const earlyHistory = page.waitForResponse(r => new URL(r.url()).pathname.endsWith("/messages"))
   await page.locator("textarea").press("Enter")
   await resumeQueueHeld; await earlyHistory
   assert.equal(await page.getByText("WAITING_INPUT",{exact:true}).count(),1,"old pending projection retains the queue until a bubble takes over")
@@ -159,7 +160,7 @@ try {
   emit("run.started", null); emit("model.text.delta", "REAL_EXECUTION_RESULT")
   await page.getByText("REAL_EXECUTION_RESULT", { exact: true }).waitFor()
   await composer.fill("/stop")
-  const stopCommand = page.getByRole("option", { name: /\/stop Stop the current run/ })
+  const stopCommand = commands.getByRole("option", { name: "Stop the current run", exact: true })
   await stopCommand.waitFor()
   assert.equal(await stopCommand.getAttribute("aria-disabled"), "false")
   messages = [{ id: "result", conversation_id: "first", run_id: "real-run", role: "assistant", message_type: "text", message_seq: 1, content: "REAL_EXECUTION_RESULT", metadata_json: {}, created_at: "2026-10-25T00:00:00Z" }]

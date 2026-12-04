@@ -41,4 +41,6 @@ function PopoverContent({
   )
 }
 
-export { Popover, PopoverContent, PopoverTrigger }
+const PopoverAnchor = PopoverPrimitive.Anchor
+
+export { Popover, PopoverAnchor, PopoverContent, PopoverTrigger }

@@ -1,4 +1,4 @@
-/* Adapted from DeepSeek Harness InputBar and UserMessageBubble.
+/* Adapted from DeepSeek Harness InputBar, MenuView and UserMessageBubble.
  * Copyright (c) 2026 DeepSeek, MIT. See third-party-notices.txt. */
 .chat-composer-card {
   --dsw-elevation-stroke-color: var(--dsw-alias-border-l2, var(--border));
@@ -39,6 +39,7 @@
 }
 
 .chat-composer-send {
+  corner-shape: round;
   background: var(--dsw-alias-button-info-fill, #3865da);
   color: var(--dsw-alias-label-on-color, white);
   transition: background-color 100ms ease, transform 100ms ease;
@@ -376,32 +377,126 @@ button.chat-turn-summary:not(:disabled) { cursor: pointer; }
   background: var(--background);
 }
 
-.chat-composer-commands {
-  margin-inline: 8px;
-  display: grid;
-  gap: 2px;
-  padding: 4px;
-  border: 1px solid var(--dsw-alias-border-l3, var(--border));
-  border-radius: var(--dsw-radius-lg, 12px);
-  background: var(--popover);
-  box-shadow: var(--dsw-elevation-soft);
+/* Keep the menu's lower edge pinned while skill results change its height. */
+.chat-command-position {
+  position: relative;
+  width: min(var(--radix-popover-trigger-width), var(--radix-popover-content-available-width));
+  height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  animation: none;
 }
-.chat-composer-commands > button {
+.chat-composer-commands {
+  position: absolute;
+  bottom: 0;
+  inset-inline: 0;
+  container: composer-commands / inline-size;
+  max-height: min(400px, var(--radix-popover-content-available-height));
   display: flex;
-  flex-wrap: wrap;
-  gap: 4px 12px;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 4px;
+  border: 0;
+  border-radius: var(--dsw-radius-lg, 16px);
+  background: transparent;
+  --dsw-elevation-stroke-color: var(--dsw-alias-border-l1, var(--border));
+  box-shadow: var(--dsw-elevation-prominent, 0 0 0 0.5px var(--border), 0 3px 12px rgb(0 0 0 / 0.08));
+  --dsh-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2);
+  --dsh-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l2);
+  --dsh-scrollbar-width: 6px;
+  --dsh-scrollbar-thumb-border: 2px;
+  --dsh-scrollbar-track-margin: 12px;
+}
+.chat-command-viewport {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.chat-command-group + .chat-command-group {
+  margin-top: 3px;
+}
+.chat-command-heading, .chat-command-status {
+  padding: 5px 8px 2px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 16px;
+  color: var(--dsw-alias-label-tertiary, var(--muted-foreground));
+}
+.chat-command-status { padding-block: 9px; }
+.chat-command-group > button {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 34px;
+  min-width: 0;
+  gap: 6px;
   padding: 6px 8px;
-  border-radius: 6px;
+  border-radius: var(--dsw-radius-md, 12px);
   text-align: start;
   font-size: 13px;
+  line-height: 20px;
+  color: var(--dsw-alias-label-primary, var(--foreground));
+  cursor: pointer;
 }
-.chat-composer-commands > button:is([aria-selected="true"], :hover, :focus-visible) {
-  background: var(--dsw-alias-interactive-bg-hover, var(--muted));
+.chat-command-group > button:is([aria-selected="true"], :focus-visible) {
+  background: var(--dsw-alias-interactive-bg-hover, var(--accent));
 }
-.chat-composer-commands > button > code { min-width: 7em; }
-.chat-composer-commands > button > span { color: var(--muted-foreground); }
-.chat-composer-commands > button[aria-disabled="true"] { cursor: default; }
-.chat-composer-commands > button > small { color: var(--muted-foreground); margin-inline-start: auto; }
+.chat-command-icon {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  color: var(--dsw-alias-menu-icon, var(--muted-foreground));
+}
+.chat-command-title, .chat-command-alias, .chat-command-description, .chat-command-unavailable {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-command-alias, .chat-command-description, .chat-command-unavailable {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-tertiary, var(--muted-foreground));
+}
+.chat-command-alias {
+  flex: none;
+  max-width: 20%;
+}
+.chat-command-description, .chat-command-unavailable {
+  flex: 1;
+  text-align: end;
+}
+.chat-command-group > button[aria-disabled="true"] {
+  color: var(--dsw-alias-label-tertiary, var(--muted-foreground));
+  cursor: default;
+}
+.chat-command-trigger {
+  border: 0;
+  border-radius: 999px;
+  corner-shape: round;
+  background: var(--dsw-specific-selector, var(--muted));
+  color: var(--dsw-alias-label-primary, var(--foreground));
+  transition: background-color 100ms ease;
+}
+@media (hover: hover) {
+  .chat-command-trigger:hover:not(:disabled) {
+    background: var(--dsw-alias-interactive-bg-hover-solid, var(--accent));
+  }
+}
+@container composer-commands (width > 430px) {
+  .chat-command-title { max-width: 40%; }
+}
+@container composer-commands (max-width: 430px) {
+  .chat-command-description { display: none; }
+}
+@media (pointer: coarse) {
+  .chat-command-group > button { min-height: 40px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .chat-command-trigger { transition: none; }
+}
 
 .conversation-statistics {
   display: flex;

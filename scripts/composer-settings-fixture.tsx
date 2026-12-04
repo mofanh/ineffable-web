@@ -1,9 +1,7 @@
 import * as React from "react"
 import { createRoot } from "react-dom/client"
-import { useTranslation } from "react-i18next"
 import { ChatComposer } from "../src/features/chat/components/chat-composer"
 import type { SelectableModelProfile } from "../src/features/chat/components/model-profile-select"
-import { ImageAttachmentActions } from "../src/features/chat/components/image-attachment-actions"
 import { InputGroup, InputGroupInput } from "../src/components/ui/input-group"
 import { SidebarProvider } from "../src/components/ui/sidebar"
 import { TooltipProvider } from "../src/components/ui/tooltip"
@@ -30,7 +28,6 @@ if (params.get("catalog") === "long") {
 const noop = () => {}
 
 function Fixture() {
-  const { t } = useTranslation()
   const [composer, setComposer] = React.useState("")
   const [scope, setScope] = React.useState("conversation-a")
   const [model, setModel] = React.useState("long")
@@ -78,9 +75,8 @@ function Fixture() {
         onSend={() => record("send", { composer, model, sandbox, selection, iteration })}
         onStop={() => { record("stop"); setLive(false) }}
         onPromoteToGuided={noop} onDeleteFromQueue={noop} onResumePreInputQueue={noop} onClearPreInputQueue={noop}
-        renderAttachmentActions={() => <ImageAttachmentActions disabled={false} onFiles={files => record("files", files.length)} />}
+        onImageFiles={files => record("files", files.length)}
       />
-      <output className="sr-only" data-attachment-label>{t("images.add")}</output>
     </div>
   </TooltipProvider></SidebarProvider>
 }

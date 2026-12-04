@@ -1,4 +1,4 @@
-import type { ComponentType } from "react"
+import type { ComponentPropsWithoutRef, ComponentType, ForwardRefExoticComponent, RefAttributes } from "react"
 
 export const PathLabel: ComponentType<{ path: string; className?: string }>
 export const ShortcutKeys: ComponentType<{ keys: readonly string[] }>
@@ -6,6 +6,10 @@ export const CompassGlyph: ComponentType<{ size?: number; className?: string }>
 export const GuideArtworkFiles: ComponentType<{ size?: number }>
 export const PluginArtworkTerminal: ComponentType<{ size?: number }>
 export const GuideMoreIcon: ComponentType
+export const MenuSurface: ForwardRefExoticComponent<ComponentPropsWithoutRef<"div"> & RefAttributes<HTMLDivElement> & {
+  compact?: boolean
+  phase?: "enter" | "dismiss" | "replace"
+}>
 export function languageForPath(path: string): string | undefined
 export const CodeBlock: ComponentType<{
   code: string
