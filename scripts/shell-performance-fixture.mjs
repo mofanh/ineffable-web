@@ -7,7 +7,7 @@ export const image = { workspace_id: workspace, object_id: imageId, version_id: 
 const workspaces = [{ id: workspace, name: "Personal", workspace_type: "personal" }, { id: team, name: "Team", workspace_type: "team" }]
 const object = { id: imageId, workspace_id: workspace, kind: "file", parent_id: null, name: "sample.png", path: "sample.png", mime_type: "image/png", current_version_id: version, updated_at: "2026-09-23T00:00:00Z" }
 
-export async function installShellFixture(page, open, { leftOpen = true } = {}) {
+export async function installShellFixture(page, open, { leftOpen = true, role = "user" } = {}) {
   const requests = [], errors = [], unexpected = []
   page.on("request", request => requests.push({ path: new URL(request.url()).pathname, method: request.method(), auth: request.headers().authorization }))
   page.on("pageerror", error => errors.push(error.message))
@@ -34,7 +34,7 @@ export async function installShellFixture(page, open, { leftOpen = true } = {}) 
     const second = request.headers().authorization === "Bearer fixture-token-b"
     let body
     if (request.method() !== "GET") unexpected.push(`${request.method()} ${p}`)
-    if (p.endsWith("/auth/me")) body = { user: { id: second ? "user-b" : "user", email: "fixture@example.test", display_name: second ? "Second owner" : "Fixture owner", role: "user", status: "active" }, workspaces, current_workspace_id: workspace }
+    if (p.endsWith("/auth/me")) body = { user: { id: second ? "user-b" : "user", email: "fixture@example.test", display_name: second ? "Second owner" : "Fixture owner", role, status: "active" }, workspaces, current_workspace_id: workspace }
     else if (p.endsWith("/conversations/list")) body = { conversations: [] }
     else if (p.endsWith("/channel-connections")) body = []
     else if (p.endsWith("/access")) body = { workspace: workspaces.find(item => item.id === p.split("/").at(-2)), membership: { role: "owner" }, can_write: true }

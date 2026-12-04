@@ -1,7 +1,7 @@
 import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { useTranslation } from "react-i18next"
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom"
-import { ArrowLeft, Boxes, ChevronDown, Globe2, Plus, RotateCw, Terminal, Workflow } from "lucide-react"
+import { ArrowLeft, Boxes, ChevronDown, Globe2, Plus, RotateCw, Search, Terminal, Workflow } from "lucide-react"
 import { Contribution } from "@/app/dsh/frame-seats"
 import { AppPage, DataState, ErrorState, FormField, FormSection } from "@/components/app"
 import { FormControl } from "@/components/app/form"
@@ -12,6 +12,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { useAuthSession, useConversationSession, useWorkspaceSession } from "@/features/auth/app-session"
 import { DelegationPluginManager } from "@/features/plugins/delegation-plugin-manager"
 import { readDelegationPlugins } from "@/features/plugins/delegation-plugin-api"
+import { WebPluginSettings } from "@/features/plugins/web-plugin-settings"
 import { getConversationPreferences, listConversationCapabilityCatalog, listSandboxWorkspaceEnvironments } from "@/lib/api/api-client"
 import { captureAuthSession } from "@/lib/api/auth-session-runtime"
 import { requestApiJson } from "@/lib/api/base-client"
@@ -26,11 +27,6 @@ type Policy = {
   subagent_depth: number
   subagent_concurrency: number
   subagent_wait_ms: number
-  search_enabled: boolean
-  fetch_enabled?: boolean
-  search_strategy: string
-  search_providers: string[]
-  default_search_provider: string | null
   tool_parallel: number
   max_turns: number
   sandbox_enabled: boolean
@@ -44,6 +40,7 @@ type Builtins = { deployment: Policy; subagent: Preference }
 const plugins = [
   { id: "subagents", title: "builtin.subagents", summary: "builtin.subagentsSummary", icon: Boxes, tone: "text-indigo-600 dark:text-indigo-400" },
   { id: "web", title: "builtin.web", summary: "builtin.webSummary", icon: Globe2, tone: "text-teal-700 dark:text-teal-400" },
+  { id: "searxng", title: "builtin.searxng", summary: "builtin.searxngSummary", icon: Search, tone: "text-teal-700 dark:text-teal-400" },
   { id: "loop", title: "builtin.loop", summary: "builtin.loopSummary", icon: Workflow, tone: "text-violet-600 dark:text-violet-400" },
   { id: "sandbox", title: "builtin.sandbox", summary: "builtin.sandboxSummary", icon: Terminal, tone: "text-sky-700 dark:text-sky-400" },
 ] as const
@@ -248,7 +245,7 @@ function SandboxEnvironmentPreview({ token, session }: { token: string; session:
 }
 
 function PluginSettings({ id, data, token, session, onSaved, reload }: {
-  id: BuiltinId
+  id: Exclude<BuiltinId, "web" | "searxng">
   data: Builtins
   token: string
   session: string | null
@@ -270,13 +267,6 @@ function PluginSettings({ id, data, token, session, onSaved, reload }: {
           ]} />
         </div>
       )
-    case "web":
-      return <DeploymentSettings values={[
-        [t("builtin.search"), d.search_enabled ? d.search_providers.join(", ") || t("builtin.unavailable") : t("builtin.disabled")],
-        [t("builtin.strategy"), d.search_strategy],
-        [t("builtin.defaultProvider"), d.default_search_provider || "—"],
-        [t("builtin.fetch"), t((d.fetch_enabled ?? d.search_enabled) ? "builtin.directHttp" : "builtin.disabled")],
-      ]} />
     case "loop":
       return <DeploymentSettings values={[
         [t("builtin.parallel"), d.tool_parallel],
@@ -299,18 +289,20 @@ function PluginSettings({ id, data, token, session, onSaved, reload }: {
 
 export function BuiltinPluginsPage() {
   const { t } = useTranslation()
-  const { accessToken, currentSessionId } = useAuthSession()
+  const { accessToken, currentSessionId, currentUser } = useAuthSession()
   const [params] = useSearchParams()
   const location = useLocation()
   const navigate = useNavigate()
   const selected = plugins.find((plugin) => plugin.id === params.get("plugin"))
+  const selectedId = selected?.id
+  const webSelected = selectedId === "web" || selectedId === "searxng"
   const back = useRef<HTMLButtonElement>(null)
   const list = useRef<HTMLUListElement>(null)
   const previousPlugin = useRef<BuiltinId | null>(null)
   const addPluginButton = useRef<HTMLButtonElement>(null)
   const [installerSession, setInstallerSession] = useState<string | null>(null)
   const resource = useApiResource({
-    enabled: Boolean(accessToken),
+    enabled: Boolean(accessToken && !webSelected),
     cacheKey: ["builtin-config", currentSessionId],
     load: useCallback(
       () => requestApiJson<Builtins>("/gateway/v1/plugins/builtins", { accessToken }),
@@ -364,12 +356,18 @@ export function BuiltinPluginsPage() {
       )}
     >
       {resource.data && <ErrorState error={resource.error} onRetry={resource.reload} />}
-      <DataState state={resource.state} error={resource.error} onRetry={resource.reload}>
-        {selected ? resource.data && accessToken && (
+      {webSelected ? accessToken && currentSessionId && (
+        <div className="max-w-2xl">
+          <WebPluginSettings key={`${currentSessionId}:${selectedId}`}
+            plugin={selectedId === "searxng" ? "searxng" : "official"}
+            token={accessToken} session={currentSessionId} admin={currentUser?.role === "admin"} />
+        </div>
+      ) : <DataState state={resource.state} error={resource.error} onRetry={resource.reload}>
+        {selectedId ? resource.data && accessToken && (
           <div className="max-w-2xl">
             <PluginSettings
-              key={`${currentSessionId}:${selected.id}`}
-              id={selected.id}
+              key={`${currentSessionId}:${selectedId}`}
+              id={selectedId}
               token={accessToken}
               session={currentSessionId}
               data={resource.data}
@@ -409,7 +407,7 @@ export function BuiltinPluginsPage() {
             </ul>
           </section>
         )}
-      </DataState>
+      </DataState>}
       {!selected && accessToken && currentSessionId && (
         <DelegationPluginManager
           key={currentSessionId}

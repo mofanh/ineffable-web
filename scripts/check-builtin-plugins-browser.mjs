@@ -14,11 +14,11 @@ assert.ok(executablePath)
 const server = await createServer({ logLevel: "error", server: { host: "127.0.0.1", port: 0 } })
 const deployment = {
   subagent_depth: 2, subagent_concurrency: 4, subagent_wait_ms: 30000,
-  search_enabled: false, fetch_enabled: true, search_strategy: "default", search_providers: [],
-  default_search_provider: "Example search", tool_parallel: 4, max_turns: 30,
+  tool_parallel: 4, max_turns: 30,
   sandbox_enabled: true, command_timeout_seconds: 30, terminal_yield_ms: 1000, terminal_output_bytes: 16000,
 }
 const settingsPath = "/gateway/v1/plugins/builtins"
+const webPath = `${settingsPath}/web`
 const environmentPath = "/gateway/v1/sandbox/environments"
 const catalogPath = "/gateway/v1/conversations/capability-catalog"
 const delegationPath = "/gateway/v1/plugins/delegation"
@@ -32,8 +32,8 @@ const release = {
   },
 }
 
-async function setup(page) {
-  const fixture = await installShellFixture(page, false, { leftOpen: false })
+async function setup(page, role = "user") {
+  const fixture = await installShellFixture(page, false, { leftOpen: false, role })
   const catalogScopes = []
   const writes = []
   const pluginActions = []
@@ -41,6 +41,44 @@ async function setup(page) {
   let installPolls = 0
   let unavailable = false
   let preference = { revision: 3, max_concurrency: null }
+  let web = { revision: 2, deepseek_enabled: role === "admin", searxng_enabled: false, fetch_enabled: true }
+  const webSaves = [], webProbes = []
+  await page.route(`**${webPath}`, (route) => {
+    const request = route.request()
+    if (request.method() === "GET") return route.fulfill({ json: web })
+    assert.equal(role, "admin")
+    assert.equal(request.method(), "PUT")
+    assert.ok(request.headers()["idempotency-key"])
+    const write = request.postDataJSON()
+    webSaves.push(write)
+    if (write.expected_revision !== web.revision) return route.fulfill({ status: 409, json: { error: "revision changed" } })
+    const { change } = write
+    if (change.plugin === "searxng") {
+      web = {
+        ...web,
+        searxng_endpoint: change.endpoint,
+        searxng_enabled: change.enabled ?? web.searxng_enabled,
+        deepseek_enabled: change.enabled === true ? false : web.deepseek_enabled,
+      }
+    } else {
+      web = {
+        ...web,
+        deepseek_enabled: change.enabled ?? web.deepseek_enabled,
+        searxng_enabled: change.enabled === true ? false : web.searxng_enabled,
+        fetch_enabled: change.fetch_enabled,
+      }
+    }
+    web.revision += 1
+    return route.fulfill({ json: web })
+  })
+  await page.route(`**${webPath}/searxng/test`, (route) => {
+    const request = route.request()
+    assert.equal(role, "admin")
+    assert.equal(request.method(), "POST")
+    assert.ok(request.headers()["idempotency-key"])
+    webProbes.push(request.postDataJSON())
+    return route.fulfill({ json: { reachable: true, error: null, status_code: null } })
+  })
   await page.route(`**${settingsPath}`, (route) => route.fulfill(unavailable
     ? { status: 503, json: { error: "Deployment settings are temporarily unavailable" } }
     : { json: { deployment, subagent: preference } }))
@@ -117,7 +155,8 @@ async function setup(page) {
     } })
   })
   return {
-    ...fixture, writes, catalogScopes, pluginActions,
+    ...fixture, writes, catalogScopes, pluginActions, webSaves, webProbes,
+    bumpWebRevision: () => { web = { ...web, revision: web.revision + 1 } },
     changePreference: (next) => { preference = next },
     setUnavailable: (next) => { unavailable = next },
     markPluginMissing: () => { installation = { ...installation, installed_on_sandbox: false } },
@@ -135,10 +174,16 @@ try {
   const settings = page.getByRole("main").filter({ has: page.getByRole("heading", { name: "Plugins", exact: true }) })
   const subagents = settings.getByRole("link", { name: /^Subagents/ })
   await subagents.waitFor()
-  await settings.getByRole("link", { name: /^Web search and fetch/ }).click()
+  await settings.getByRole("link", { name: "Web search and fetch", exact: true }).click()
   await page.getByRole("heading", { name: "Web search and fetch", exact: true }).waitFor()
   await page.locator("dd").getByText("Read public webpages directly", { exact: true }).waitFor()
   await page.locator("dd").getByText("Disabled", { exact: true }).waitFor()
+  await page.goBack()
+  await subagents.waitFor()
+  await settings.getByRole("link", { name: "Web search and fetch (SearXNG)", exact: true }).click()
+  await page.locator("dd").getByText("Disabled", { exact: true }).waitFor()
+  assert.equal(await page.getByRole("textbox", { name: "SearXNG address" }).count(), 0)
+  assert.equal(await page.getByRole("button", { name: "Test connection" }).count(), 0)
   await page.goBack()
   await subagents.waitFor()
   const titleTypography = await settings.getByRole("heading", { name: "Plugins", exact: true }).evaluate((title) => {
@@ -239,6 +284,43 @@ try {
   assert.equal(await limit.inputValue(), "3")
   assert.deepEqual(fixture.errors, [])
   assert.deepEqual(fixture.unexpected, [])
+  assert.deepEqual(fixture.webSaves, [])
+
+  const admin = await browser.newPage({ viewport: { width: 390, height: 760 }, isMobile: true, hasTouch: true })
+  const managedWeb = await setup(admin, "admin")
+  await admin.goto(base + "/plugins")
+  await admin.getByRole("link", { name: "Web search and fetch (SearXNG)", exact: true }).click()
+  const endpoint = admin.getByRole("textbox", { name: "SearXNG address" })
+  await endpoint.fill("http://searxng:8080")
+  await admin.getByRole("button", { name: "Test connection", exact: true }).click()
+  await admin.getByRole("status").filter({ hasText: "Connected to SearXNG" }).waitFor()
+  assert.deepEqual(managedWeb.webProbes, [{ endpoint: "http://searxng:8080" }])
+  assert.deepEqual(managedWeb.webSaves, [])
+  const searxngSwitch = admin.getByRole("switch", { name: "Enable SearXNG search" })
+  await searxngSwitch.click()
+  const saveWeb = admin.getByRole("button", { name: "Save", exact: true })
+  await saveWeb.click()
+  await admin.getByText("Web search settings saved", { exact: true }).waitFor()
+  assert.deepEqual(managedWeb.webSaves, [{
+    expected_revision: 2,
+    change: { plugin: "searxng", enabled: true, endpoint: "http://searxng:8080" },
+  }])
+  const body = admin.getByRole("main")
+  assert.equal(await body.evaluate((element) => element.scrollWidth <= element.clientWidth + 1), true)
+  await admin.goBack()
+  await admin.getByRole("link", { name: "Web search and fetch", exact: true }).click()
+  const deepseekSwitch = admin.getByRole("switch", { name: "Enable DeepSeek Search API" })
+  await deepseekSwitch.waitFor()
+  assert.equal(await deepseekSwitch.getAttribute("aria-checked"), "false")
+  assert.equal(await admin.getByRole("switch", { name: "Read public webpages directly" }).getAttribute("aria-checked"), "true")
+  await deepseekSwitch.click()
+  managedWeb.bumpWebRevision()
+  await saveWeb.click()
+  await admin.getByText("This setting was updated. Reload it before editing again.", { exact: true }).waitFor()
+  await admin.getByRole("button", { name: "Retry", exact: true }).click()
+  await deepseekSwitch.and(admin.locator('[aria-checked="false"]')).waitFor()
+  assert.deepEqual(managedWeb.errors, [])
+  await admin.close()
 
   for (const [width, language, theme] of [[320, "zh-CN", "dark"], [390, "en-US", "light"]]) {
     const compact = await browser.newPage({ viewport: { width, height: 760 }, colorScheme: theme, isMobile: true, hasTouch: true })

@@ -143,6 +143,7 @@ export async function requestApiJson<T>(
     workspaceId?: string | null
     body?: unknown
     expectedSessionId?: string
+    idempotencyKey?: string
     signal?: AbortSignal
     cache?: RequestCache
   },
@@ -159,7 +160,10 @@ export async function requestApiJson<T>(
     expectedSessionId: options?.expectedSessionId,
     signal: options?.signal,
     cache: options?.cache,
-    headers: options?.body ? { "Content-Type": "application/json" } : undefined,
+    headers: {
+      ...(options?.body ? { "Content-Type": "application/json" } : {}),
+      ...(options?.idempotencyKey ? { "Idempotency-Key": options.idempotencyKey } : {}),
+    },
     body: options?.body ? JSON.stringify(options.body) : undefined,
   })
 
