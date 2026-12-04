@@ -1,4 +1,4 @@
-import { CircleHelpIcon, ExternalLinkIcon, FilePenLineIcon, FileSearchIcon, FileTextIcon, GlobeIcon,
+import { BookOpenIcon, CircleHelpIcon, ExternalLinkIcon, FilePenLineIcon, FileSearchIcon, FileTextIcon, GlobeIcon,
   ImageIcon, ListTreeIcon, PencilIcon, SearchIcon, TerminalSquareIcon, UsersIcon, WrenchIcon } from "lucide-react"
 import type { ToolCallAction, ToolProcessActivity } from "../model/tool-call-presentation"
 
@@ -13,6 +13,7 @@ const icons = {
   terminal: TerminalSquareIcon,
   webSearch: GlobeIcon,
   webFetch: ExternalLinkIcon,
+  skill: BookOpenIcon,
   subagent: UsersIcon,
   question: CircleHelpIcon,
   tool: WrenchIcon,

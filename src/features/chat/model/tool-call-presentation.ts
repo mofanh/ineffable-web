@@ -7,9 +7,10 @@ import type { resources } from "@/lib/i18n/resources"
 type JsonObject = Record<string, unknown>
 type ResultKind = "terminal" | "read" | "write" | "list" | "search" | "stat"
 type ToolTitle = keyof typeof resources["zh-CN"]["translation"]["chat"]["agent"]["toolTitles"]
-export type ToolProcessActivity = ResultKind | "image" | "edit" | "webSearch" | "webFetch" | "subagent" | "question" | "tool"
+export type ToolProcessActivity = ResultKind | "image" | "edit" | "webSearch" | "webFetch" | "skill" | "subagent" | "question" | "tool"
 type ToolOperation = { activity: ToolProcessActivity; title?: ToolTitle; target?: string; resultKind?: ResultKind }
-export type ToolCallAction = { label: string; target: string | null; kind: ResultKind | "tool"; targetIsDescription?: boolean }
+export type ToolCallAction = { label: string; target: string | null; kind: ToolProcessActivity; targetIsDescription?: boolean }
+export type ToolDetail = { label: string; content: string }
 
 export type TerminalCommandView = {
   command: string
@@ -39,6 +40,87 @@ function firstString(object: JsonObject | null, keys: readonly string[]) {
     if (value.trim()) return value
   }
   return ""
+}
+
+function firstLine(value: string) {
+  return value.trim().split(/\r?\n/, 1)[0] ?? ""
+}
+
+function taskText(value: unknown): string {
+  if (Array.isArray(value)) {
+    return value.map(item => stringValue(item) || firstString(objectValue(item), ["text", "content", "message", "path"]))
+      .filter(Boolean).join("\n")
+  }
+  return stringValue(value) || firstString(objectValue(value), ["text", "content", "message", "path"])
+}
+
+function nativeTask(input: JsonObject | null) {
+  const message = input?.message ?? input?.task ?? input?.prompt ?? input?.input
+  const items = input?.items ?? objectValue(message)?.items
+  return [taskText(message).trim(), taskText(items).trim()].filter(Boolean).join("\n")
+}
+
+function delegationTasks(key: string, input: JsonObject | null) {
+  if (key === "subagent_codex") return [stringValue(input?.prompt)].filter(value => value.trim())
+  let requests: unknown = input?.requests
+  if (typeof requests === "string") {
+    try { requests = JSON.parse(requests) } catch { requests = null }
+  }
+  const tasks = Array.isArray(requests) ? requests.map(request => nativeTask(objectValue(request))).filter(Boolean) : []
+  const task = nativeTask(input)
+  return tasks.length ? tasks : task ? [task] : []
+}
+
+const delegationStatuses = {
+  accepted: "accepted",
+  pendinginit: "queued",
+  running: "running",
+  completed: "completed",
+  errored: "failed",
+  interrupted: "interrupted",
+  shutdown: "stopped",
+  notfound: "notFound",
+} as const
+
+function delegationStatus(status: unknown) {
+  const value = stringValue(status) as keyof typeof delegationStatuses
+  return Object.hasOwn(delegationStatuses, value)
+    ? i18n.t(`chat.agent.toolResults.delegationStatus.${delegationStatuses[value]}`)
+    : value
+}
+
+function delegationReceipt(result: JsonObject | null) {
+  const identity = firstString(result, ["nickname", "agent_id"])
+  if (!identity) return ""
+  const status = delegationStatus(result?.status)
+  const wait = result?.timed_out === true ? i18n.t("chat.agent.toolResults.delegationWaitEnded") : ""
+  return [[identity, status, wait].filter(Boolean).join(" · "), stringValue(result?.final_message)]
+    .filter(Boolean).join("\n")
+}
+
+function delegationDetails(key: string, tasks: string[], result: JsonObject | null, text: string, error: string): ToolDetail[] {
+  const details = tasks.map(content => ({ label: i18n.t("chat.agent.toolResults.delegationTask"), content }))
+  if (error) return [...details, { label: i18n.t("chat.agent.output"), content: error }]
+  if (key === "subagent_codex") {
+    const outcome = objectValue(result?.outcome)
+    const answer = outcome?.status === "completed" ? stringValue(outcome.answer) : stringValue(result?.answer) || text
+    if (answer.trim()) details.push({ label: i18n.t("chat.agent.output"), content: answer })
+    return details
+  }
+  const spawned = Array.isArray(result?.spawned) ? result.spawned : [result]
+  const receipts = spawned.map(agent => delegationReceipt(objectValue(agent))).filter(Boolean)
+  const queued = integer(result?.queued) ?? 0
+  if (queued > 0) {
+    receipts.push(i18n.t("chat.agent.toolResults.delegationQueued", { count: queued }))
+  }
+  if (Array.isArray(result?.rejected)) {
+    for (const rejected of result.rejected) {
+      const reason = stringValue(objectValue(rejected)?.reason)
+      if (reason) receipts.push(i18n.t("chat.agent.toolResults.delegationRejected", { reason }))
+    }
+  }
+  if (receipts.length) details.push({ label: i18n.t("chat.agent.toolResults.delegationReceipt"), content: receipts.join("\n\n") })
+  return details
 }
 
 function integer(value: unknown) {
@@ -110,7 +192,7 @@ function invocation(tool: ToolCallView, readArguments: boolean) {
       const operation = name.startsWith(SANDBOX_CAPABILITY_PREFIX)
         ? name.slice(SANDBOX_CAPABILITY_PREFIX.length)
         : name.toLowerCase()
-      if (operationFor(operation, input)?.activity === "terminal") name = operation
+      if (operationFor(operation, null)?.title) name = operation
     }
   }
   const command = stringValue(input?.command).trim()
@@ -189,7 +271,11 @@ function operationFor(key: string, input: JsonObject | null): ToolOperation | nu
       return { activity: "webSearch" }
     case "web.fetch":
       return { activity: "webFetch" }
+    case "skills.read":
+      return { activity: "skill", title: "loadSkill", target: firstString(input, ["name", "skill_id"]) }
     case "spawn_agent":
+    case "subagent_codex":
+      return { activity: "subagent", title: "delegateAgent" }
     case "wait_agent":
     case "send_input":
     case "close_agent":
@@ -201,7 +287,6 @@ function operationFor(key: string, input: JsonObject | null): ToolOperation | nu
     case "conversation.read_agent":
     case "conversation.send_agent":
     case "conversation.close_agent":
-    case "subagent_codex":
       return { activity: "subagent" }
     case "request_user_input":
       return { activity: "question" }
@@ -285,6 +370,9 @@ export function getToolCallPresentation(tool: ToolCallView) {
   const action = operation?.title ? operation : null
   const { result: rawResult, text } = invocationResult(key, payload, Boolean(action))
   const result = objectValue(rawResult)
+  const isDelegation = action?.title === "delegateAgent"
+  const isSkill = key === "skills.read"
+  const tasks = isDelegation ? delegationTasks(key, input) : []
   const description = inlineSummary(stringValue(input?.description))
   const isTerminalCommand = action?.resultKind === "terminal"
   const isTerminalList = key === "terminal.list"
@@ -294,8 +382,9 @@ export function getToolCallPresentation(tool: ToolCallView) {
   const command = isTerminalCommand
     ? firstString(key === "exec_command" ? input : null, ["command"]) || stringValue(result?.command)
     : ""
-  const target = inlineSummary(isTerminalCommand ? command : action?.target ?? "")
-  const displayTarget = isTerminalCommand ? description ?? target : target ?? description
+  const loadedSkill = isSkill && tool.status === "succeeded" ? stringValue(result?.name) : ""
+  const target = inlineSummary(isTerminalCommand ? command : isDelegation ? firstLine(tasks[0] ?? "") : loadedSkill || action?.target || "")
+  const displayTarget = isTerminalCommand || isDelegation ? description ?? target : target ?? description
   const label = action?.title ? i18n.t(`chat.agent.toolTitles.${action.title}`) : name
   const title = displayTarget ? i18n.t("chat.agent.toolTitles.actionTarget", { action: label, target: displayTarget }) : label
   const settled = ["succeeded", "failed", "cancelled"].includes(tool.status)
@@ -306,7 +395,9 @@ export function getToolCallPresentation(tool: ToolCallView) {
   const outcome = settled ? (
     terminalListPending
       ? i18n.t("chat.agent.toolResults.observationPending")
-      : resultSummary(action?.resultKind, result, rawResult)
+      : isDelegation && result?.agent_id
+        ? delegationStatus(result.status)
+        : resultSummary(action?.resultKind, result, rawResult)
   ) : null
   const fallback = action || description ? null : genericInputSummary(tool, input)
   const extraDescription = description === displayTarget ? null : description
@@ -315,13 +406,19 @@ export function getToolCallPresentation(tool: ToolCallView) {
     ["failed", "timed_out", "interrupted"].includes(stringValue(result?.status)) ||
     (integer(result?.exit_code) !== null && result?.exit_code !== 0)
   )
+  let details: ToolDetail[] = []
+  if (isDelegation) details = delegationDetails(key, tasks, result, text, error)
+  if (isSkill && tool.status === "succeeded" && typeof result?.content === "string") {
+    details = [{ label: i18n.t("chat.agent.toolResults.skillInstructions"), content: result.content }]
+  }
   return {
     title,
     action: action || description ? {
-      label, target: displayTarget, kind: action?.resultKind ?? "tool",
+      label, target: displayTarget, kind: action?.resultKind ?? action?.activity ?? "tool",
       ...(isTerminalCommand && description ? { targetIsDescription: true } : {}),
     } satisfies ToolCallAction : null,
     summary,
+    details,
     summaryTone: failed || commandFailed ? "error" as const : undefined,
     // A successful observation is not a successful process exit.
     successLabel: showTerminalDetails ? i18n.t("chat.agent.toolResults.returned") : undefined,

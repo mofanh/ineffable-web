@@ -39,6 +39,7 @@ import {
 } from "@/features/chat/components/agent-tool-renderers"
 import { ToolCallShell } from "@/features/chat/components/tool-call-shell"
 import { ToolActionIcon, ToolActionLabel } from "./tool-action-label"
+import { ToolDetailSections } from "./tool-detail-sections"
 import { ChatProcessRowIcon } from "./chat-process-row-icon"
 import {
   registerDefaultWebNodeRenderer,
@@ -936,7 +937,7 @@ export const ToolCallCard = React.memo(function ToolCallCard({
     >
       {presentation.terminalCommand ? <TerminalCommandResult
         view={presentation.terminalCommand} failed={presentation.summaryTone === "error"}
-      /> : <>
+      /> : presentation.details.length ? <ToolDetailSections details={presentation.details} /> : <>
         {tool.input.trim() ? (
           <div className="space-y-1">
             <p className="text-[10px] font-medium tracking-wide opacity-55">

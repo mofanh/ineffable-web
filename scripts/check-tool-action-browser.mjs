@@ -40,6 +40,13 @@ try {
   assert.equal(await title("list-unconfirmed").innerText(), "查看终端会话")
   assert.doesNotMatch(await shell("list-unconfirmed").innerText(), /remote-sandbox::|arguments/)
   await row("list-unconfirmed").click()
+  assert.match(await title("skill").innerText(), /加载技能\s+release-notes/)
+  assert.match(await title("delegation").innerText(), /委派子智能体\s+Review the project/)
+  assert.doesNotMatch(await title("delegation").innerText(), /three main modules/)
+  assert.match(await title("codex").innerText(), /委派子智能体\s+只读概览项目/)
+  await row("codex").click()
+  assert.match(await shell("codex").innerText(), /Read the README/)
+  assert.doesNotMatch(await shell("codex").innerText(), /已启动|The project contains/)
   const identity = await row("command").evaluate(node => { window.originalToolNode = node; return node.dataset.toolCallId })
   await page.getByRole("button", { name: "settled", exact: true }).click()
   await page.waitForFunction(() => document.querySelector('[data-tool-call-id="command"]').dataset.toolStatus === "succeeded")
@@ -69,7 +76,10 @@ try {
   assert.match(await row("unconfirmed").innerText(), /命令状态待确认.*同一句柄/s)
   assert.doesNotMatch(await row("unconfirmed").innerText(), /成功/)
   assert.match(await row("list-unconfirmed").innerText(), /命令状态待确认/)
-  assert.equal(await page.locator("[data-tool-call-id]").count(), 15)
+  assert.equal(await page.locator("[data-tool-call-id]").count(), 19)
+  assert.match(await shell("codex").innerText(), /The project contains a frontend and a backend/)
+  assert.doesNotMatch(await shell("codex").innerText(), /codex-session|execution_session_id/)
+  await row("codex").click()
   assert.equal(await row("command").locator("[data-tool-target] code").count(), 0)
   assert.equal(await row("legacy").locator("[data-tool-target] code").textContent(), "printf legacy")
   assert.equal(await row("read").locator('[data-tool-target][data-target-kind="read"]').getAttribute("title"),"system/memory/project.md")
@@ -81,6 +91,18 @@ try {
   const settledRows = await page.locator("[data-tool-call-id]").allTextContents()
   await page.getByRole("button", { name: "history", exact: true }).click()
   assert.deepEqual(await page.locator("[data-tool-call-id]").allTextContents(), settledRows, "canonical history and live settlement must produce identical rows")
+  for (const [id, expected, unexpected] of [
+    ["skill", /技能说明.*Summarize the changes/s, /skill_id/],
+    ["delegation", /Report the three main modules.*Lane · 已接收/s, /已完成|agent_id/],
+    ["delegation-batch", /Review the docs.*Review the examples.*docs-agent · 运行中.*本次等待已结束.*Concurrency limit/s, /已完成|final_message/],
+    ["codex", /Read the README.*The project contains/s, /codex-session/],
+  ]) {
+    assert.equal(await shell(id).locator("[data-tool-detail]").count(), 0)
+    await row(id).click()
+    assert.match(await shell(id).innerText(), expected)
+    assert.doesNotMatch(await shell(id).innerText(), unexpected)
+    await row(id).click()
+  }
   assert.equal(await row("command").getAttribute("data-tool-call-id"), identity)
   await row("failure").click()
   await card("failure").getByText("PERMISSION_DENIED", { exact: true }).waitFor()
