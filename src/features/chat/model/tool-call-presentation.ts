@@ -23,7 +23,9 @@ export type TerminalCommandView = {
 }
 
 const TOOL_SUMMARY_MAX_LENGTH = 140
-const BUILTIN_PROVIDER_PREFIX = /^(?:remote-sandbox|gateway-workspace|web-tools|agent-control-tools|delegation-plugin\/[^:]+)::/
+const BUILTIN_PROVIDER_PREFIX = /^(?:__capability_discovery|remote-sandbox|gateway-workspace|web-tools|agent-control-tools|delegation-plugin\/[^:]+)::/
+const COMMAND_GROUPS = new Set(["workspace", "terminal", "tools", "skills", "web", "conversation"])
+const QUALIFIED_COMMAND_GROUP = /^(workspace|terminal|web|conversation)__[0-9a-f]{16}(?=\.|$)/
 const ANSI_ESCAPE_SEQUENCE = new RegExp(
   `${String.fromCharCode(27)}\\[[0-?]*[ -/]*[@-~]`, "g"
 )
@@ -48,18 +50,27 @@ function firstLine(value: string) {
   return value.trim().split(/\r?\n/, 1)[0] ?? ""
 }
 
-function taskText(value: unknown): string {
-  if (Array.isArray(value)) {
-    return value.map(item => stringValue(item) || firstString(objectValue(item), ["text", "content", "message", "path"]))
-      .filter(Boolean).join("\n")
-  }
-  return stringValue(value) || firstString(objectValue(value), ["text", "content", "message", "path"])
+function taskText(value: unknown) {
+  if (typeof value === "string") return value.trim()
+  if (typeof value === "number" || typeof value === "boolean") return String(value)
+  const item = objectValue(value)
+  const text = [item?.text, item?.content, item?.message, item?.path].find(field => typeof field === "string")
+  return stringValue(text).trim()
 }
 
-function nativeTask(input: JsonObject | null) {
-  const message = input?.message ?? input?.task ?? input?.prompt ?? input?.input
-  const items = input?.items ?? objectValue(message)?.items
-  return [taskText(message).trim(), taskText(items).trim()].filter(Boolean).join("\n")
+function taskItems(value: unknown) {
+  return Array.isArray(value) ? value.map(taskText).filter(Boolean) : []
+}
+
+function nativeTaskParts(input: JsonObject | null) {
+  const field = input?.message ?? input?.task ?? input?.prompt ?? input?.input
+  const message = taskText(field)
+  const items = taskItems(input?.items)
+  const aliasItems = taskItems(Array.isArray(field) ? field : objectValue(field)?.items)
+  if (!aliasItems.length || !items.length) return { message, items: aliasItems.length ? aliasItems : items }
+  const existing = new Set(aliasItems)
+  const extra = [...new Set(items)].filter(item => !existing.has(item))
+  return { message, items: [...aliasItems, ...extra] }
 }
 
 function delegationTasks(key: string, input: JsonObject | null) {
@@ -68,9 +79,12 @@ function delegationTasks(key: string, input: JsonObject | null) {
   if (typeof requests === "string") {
     try { requests = JSON.parse(requests) } catch { requests = null }
   }
-  const tasks = Array.isArray(requests) ? requests.map(request => nativeTask(objectValue(request))).filter(Boolean) : []
-  const task = nativeTask(input)
-  return tasks.length ? tasks : task ? [task] : []
+  const defaults = nativeTaskParts(input)
+  const parts = Array.isArray(requests) && requests.length
+    ? requests.map(request => nativeTaskParts(objectValue(request)))
+    : [defaults]
+  return parts.map(({ message, items }) => [message || defaults.message, ...(items.length ? items : defaults.items)]
+    .filter(Boolean).join("\n"))
 }
 
 const delegationStatuses = {
@@ -101,7 +115,12 @@ function delegationReceipt(result: JsonObject | null) {
 }
 
 function delegationDetails(key: string, tasks: string[], result: JsonObject | null, text: string, error: string): ToolDetail[] {
-  const details = tasks.map(content => ({ label: i18n.t("chat.agent.toolResults.delegationTask"), content }))
+  const details = tasks.flatMap((content, index) => content ? [{
+    label: tasks.length > 1
+      ? i18n.t("chat.agent.toolResults.delegationTaskNumbered", { number: index + 1 })
+      : i18n.t("chat.agent.toolResults.delegationTask"),
+    content,
+  }] : [])
   if (error) return [...details, { label: i18n.t("chat.agent.output"), content: error }]
   if (key === "subagent_codex") {
     const outcome = objectValue(result?.outcome)
@@ -117,8 +136,14 @@ function delegationDetails(key: string, tasks: string[], result: JsonObject | nu
   }
   if (Array.isArray(result?.rejected)) {
     for (const rejected of result.rejected) {
-      const reason = stringValue(objectValue(rejected)?.reason)
-      if (reason) receipts.push(i18n.t("chat.agent.toolResults.delegationRejected", { reason }))
+      const rejection = objectValue(rejected)
+      const reason = stringValue(rejection?.reason)
+      if (!reason) continue
+      const index = integer(rejection?.index)
+      const number = index !== null && index >= 0 && index < tasks.length ? index + 1 : null
+      receipts.push(number === null
+        ? i18n.t("chat.agent.toolResults.delegationRejected", { reason })
+        : i18n.t("chat.agent.toolResults.delegationRejectedTask", { number, reason }))
     }
   }
   if (receipts.length) details.push({ label: i18n.t("chat.agent.toolResults.delegationReceipt"), content: receipts.join("\n\n") })
@@ -169,14 +194,14 @@ function fileRead(output: unknown) {
 }
 
 // Display projection only: this never resolves aliases or executes a tool.
-// Current qualified operations work in direct and tools.call records alike.
-function usesCommand(name: string) {
-  return name === "workspace" || name === "terminal" || name === "tools"
+// Capability Runtime qualifies a group when multiple providers contribute to it.
+function operationName(name: string) {
+  return name.replace(QUALIFIED_COMMAND_GROUP, "$1")
 }
 
 function invocation(tool: ToolCallView, readArguments: boolean) {
-  let name = tool.name
-  let input = readArguments || usesCommand(name)
+  let name = stringValue(tool.name)
+  let input = readArguments || COMMAND_GROUPS.has(operationName(name))
     ? (tool.status === "preparing" ? parsePartialJsonObject(tool.input) : parseJsonObject(tool.input))
     : null
   let payload: unknown = tool.output
@@ -192,12 +217,13 @@ function invocation(tool: ToolCallView, readArguments: boolean) {
     } else {
       // Built-in qualified IDs carry their canonical operation. This only
       // labels pending calls, with status still driven by the tool lifecycle.
-      const operation = name.replace(BUILTIN_PROVIDER_PREFIX, "").toLowerCase()
+      const operation = operationName(name.replace(BUILTIN_PROVIDER_PREFIX, "").toLowerCase())
       if (operationFor(operation, null)?.title) name = operation
     }
   }
   const command = stringValue(input?.command).trim()
-  const key = usesCommand(name) && command ? `${name}.${command}` : name
+  const operation = operationName(name)
+  const key = COMMAND_GROUPS.has(operation) && command ? `${operation}.${command}` : operation
   return { name, key, input, payload }
 }
 
@@ -429,8 +455,7 @@ export function getToolCallPresentation(tool: ToolCallView) {
       activity: recordedWebTitle,
       target: stringValue(input?.[recordedWebTitle === "webSearch" ? "query" : "url"]),
     } : null
-  const isWorkspaceFile = key === "workspace.read" || key === "workspace.write" || key === "workspace.edit"
-  const workspaceFile = confirmed && isWorkspaceFile ? workspaceToolFileReference(tool, result) : null
+  const workspaceFile = confirmed ? workspaceToolFileReference(key, tool, result) : null
   const isDelegation = action?.title === "delegateAgent"
   const isSkill = key === "skills.read"
   const tasks = isDelegation ? delegationTasks(key, input) : []
@@ -444,7 +469,7 @@ export function getToolCallPresentation(tool: ToolCallView) {
     ? firstString(key === "exec_command" ? input : null, ["command"]) || stringValue(result?.command)
     : ""
   const loadedSkill = isSkill && confirmed ? stringValue(result?.name) : ""
-  const target = inlineSummary(isTerminalCommand ? command : isDelegation ? firstLine(tasks[0] ?? "") : loadedSkill || action?.target || "")
+  const target = inlineSummary(isTerminalCommand ? command : isDelegation ? firstLine(tasks.find(Boolean) ?? "") : loadedSkill || action?.target || "")
   const displayTarget = isTerminalCommand || isDelegation ? description ?? target : target ?? description
   const label = action?.title ? i18n.t(`chat.agent.toolTitles.${action.title}`) : name
   const title = displayTarget ? i18n.t("chat.agent.toolTitles.actionTarget", { action: label, target: displayTarget }) : label

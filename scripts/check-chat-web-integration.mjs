@@ -46,6 +46,7 @@ import {
   getToolCallPresentation,
   getToolCallSummary,
   getToolCallTitle,
+  getToolProcessActivity,
 } from "../src/features/chat/model/tool-call-presentation.ts"
 import { i18n } from "../src/lib/i18n/i18n.ts"
 import { parseLeadingJsonObject } from "../src/features/chat/model/leading-json-object.ts"
@@ -2734,6 +2735,15 @@ console.log("chat web integration checks passed")
 }
 
 // Web results use the same renderer for live and persisted output, selected by schema.
+for (const [name, input, activity, target] of [
+  ["web", '{"command":"search","query":"Version guide","max_results":', "webSearch", "Version guide"],
+  ["web__93a78d52796e915c", '{"command":"fetch","url":"https://example.com/","offset":', "webFetch", "https://example.com/"],
+  ["skills", '{"command":"read","skill_id":"release-notes","provider_id":', "skill", "release-notes"],
+]) {
+  const draft = { id: name, name, input, output: "", status: "preparing" }
+  assert.equal(getToolProcessActivity(draft), activity)
+  assert.equal(getToolCallPresentation(draft).action?.target, target)
+}
 assert.equal(safeWebSourceUrl("javascript:alert(1)"), null)
 assert.equal(safeWebSourceUrl("https://user:secret@example.com/"), null)
 assert.equal(parseWebToolResult('{"kind":"web_search","schema_version":2}'), null)

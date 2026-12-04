@@ -41,7 +41,9 @@ function workspaceReference(workspaceId: unknown, objectId: unknown, versionId: 
 }
 
 /** For a known Workspace file operation, use the recorded object or a committed write. */
-export function workspaceToolFileReference(tool: ToolCallView, result: JsonObject | null) {
+export function workspaceToolFileReference(operation: string, tool: ToolCallView, result: JsonObject | null) {
+  const isStat = operation === "workspace.stat"
+  if (!isStat && operation !== "workspace.read" && operation !== "workspace.write" && operation !== "workspace.edit") return null
   const changes = tool.workspaceChanges
   if (changes?.length) {
     const [change] = changes
@@ -49,8 +51,9 @@ export function workspaceToolFileReference(tool: ToolCallView, result: JsonObjec
     return workspaceReference(change.workspaceId, change.objectId, change.versionId)
   }
   const object = objectValue(result?.object)
-  if (object?.kind !== "file" || !stringValue(object.path) || !isWorkspaceResourceId(result?.version_id)) return null
-  return workspaceReference(object.workspace_id, object.id, result?.version_id)
+  const versionId = isStat ? object?.current_version_id : result?.version_id
+  if (object?.kind !== "file" || !stringValue(object.path) || !isWorkspaceResourceId(versionId)) return null
+  return workspaceReference(object.workspace_id, object.id, versionId)
 }
 
 function inferredMimeType(path: string) {

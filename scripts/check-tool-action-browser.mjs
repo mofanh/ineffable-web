@@ -41,6 +41,7 @@ try {
   assert.doesNotMatch(await shell("list-unconfirmed").innerText(), /remote-sandbox::|arguments/)
   await row("list-unconfirmed").click()
   assert.match(await title("skill").innerText(), /加载技能\s+release-notes/)
+  assert.match(await title("skill-via-tools").innerText(), /加载技能\s+verify-release/)
   assert.match(await title("delegation").innerText(), /委派子智能体\s+Review the project/)
   assert.doesNotMatch(await title("delegation").innerText(), /three main modules/)
   assert.match(await title("codex").innerText(), /委派子智能体\s+只读概览项目/)
@@ -49,10 +50,13 @@ try {
   assert.doesNotMatch(await shell("codex").innerText(), /已启动|The project contains/)
   const runningWebTitle = await title("web-search").innerText()
   assert.match(runningWebTitle, /网络搜索\s+Resource version guide/)
+  const wrappedWebTitle = await title("web-search-via-tools").innerText()
+  assert.match(wrappedWebTitle, /网络搜索\s+Release guide/)
   assert.match(await title("web-fetch").innerText(), /读取网页\s+https:\/\/example.com\/guide/)
   await row("web-search").click()
   await row("web-search").evaluate(node => { window.originalWebToolNode = node })
   assert.equal(await shell("read").getByRole("button", { name: "打开引用的版本" }).count(), 0)
+  assert.equal(await shell("stat").getByRole("button", { name: "打开引用的版本" }).count(), 0)
   const identity = await row("command").evaluate(node => { window.originalToolNode = node; return node.dataset.toolCallId })
   await page.getByRole("button", { name: "settled", exact: true }).click()
   await page.waitForFunction(() => document.querySelector('[data-tool-call-id="command"]').dataset.toolStatus === "succeeded")
@@ -82,11 +86,15 @@ try {
   assert.match(await row("unconfirmed").innerText(), /命令状态待确认.*同一句柄/s)
   assert.doesNotMatch(await row("unconfirmed").innerText(), /成功/)
   assert.match(await row("list-unconfirmed").innerText(), /命令状态待确认/)
-  assert.equal(await page.locator("[data-tool-call-id]").count(), 22)
+  assert.equal(await page.locator("[data-tool-call-id]").count(), 25)
   assert.equal(await title("web-search").innerText(), runningWebTitle)
   assert.equal(await row("web-search").evaluate(node => node === window.originalWebToolNode), true, "web settlement preserves the open row")
   await shell("web-search").getByRole("link", { name: "Version guide" }).waitFor()
   assert.match(await row("web-search").innerText(), /1 个来源/)
+  assert.equal(await title("web-search-via-tools").innerText(), wrappedWebTitle)
+  await row("web-search-via-tools").click()
+  await shell("web-search-via-tools").getByRole("link", { name: "Release guide" }).waitFor()
+  await row("web-search-via-tools").click()
   await row("web-search").click()
   assert.equal(await shell("web-search").getByRole("link").count(), 0)
   assert.match(await shell("codex").innerText(), /The project contains a frontend and a backend/)
@@ -104,11 +112,12 @@ try {
   await page.getByRole("button", { name: "history", exact: true }).click()
   assert.deepEqual(await page.locator("[data-tool-call-id]").allTextContents(), settledRows, "canonical history and live settlement must produce identical rows")
   const openVersion = { kind: "document", workspace: "10000000-0000-4000-8000-000000000001", object: "20000000-0000-4000-8000-000000000002", version: "30000000-0000-4000-8000-000000000003" }
-  for (const id of ["read", "edit"]) {
+  const inspectedVersion = { ...openVersion, version: "40000000-0000-4000-8000-000000000004" }
+  for (const [id, target] of [["read", openVersion], ["stat", inspectedVersion], ["edit", openVersion]]) {
     const opener = shell(id).getByRole("button", { name: "打开引用的版本", exact: true })
     assert.equal(await row(id).locator("button").count(), 0, "the resource and disclosure actions are siblings")
     await opener.press("Enter")
-    assert.deepEqual(JSON.parse(await page.locator("[data-opened-resource]").textContent()), openVersion)
+    assert.deepEqual(JSON.parse(await page.locator("[data-opened-resource]").textContent()), target)
     assert.equal(await row(id).getAttribute("aria-expanded"), "false")
   }
   for (const [id, expected, unexpected] of [
@@ -130,8 +139,9 @@ try {
   await row("json-file").click()
   for (const [id, expected, unexpected] of [
     ["skill", /技能说明.*Summarize the changes/s, /skill_id/],
+    ["skill-via-tools", /技能说明.*Verify the release/s, /skill_id/],
     ["delegation", /Report the three main modules.*Lane · 已接收/s, /已完成|agent_id/],
-    ["delegation-batch", /Review the docs.*Review the examples.*docs-agent · 运行中.*本次等待已结束.*Concurrency limit/s, /已完成|final_message/],
+    ["delegation-batch", /委派任务 1.*Only summarize and preserve references.*Review the docs.*委派任务 2.*Review the examples.*Use existing examples.*docs-agent · 运行中.*本次等待已结束.*第 2 项委派被拒绝 · Concurrency limit/s, /已完成|final_message/],
     ["codex", /Read the README.*The project contains/s, /codex-session/],
   ]) {
     assert.equal(await shell(id).locator("[data-tool-detail]").count(), 0)
