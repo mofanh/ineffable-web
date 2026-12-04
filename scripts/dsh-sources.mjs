@@ -13,7 +13,7 @@ export function dshSources(projectRoot = root) {
   const archive = path.join(directory, name)
   if (createHash("sha256").update(readFileSync(archive)).digest("hex") !== digest) throw Error("DSH source archive checksum mismatch")
   const cache = path.join(projectRoot, "node_modules/.cache/ineffable-dsh")
-  const patches = ["trajectory-status.patch", "sidebar-panel-actions.patch", "react-inert.patch"]
+  const patches = ["trajectory-status.patch", "sidebar-panel-actions.patch", "sidebar-directory-actions.patch", "react-inert.patch"]
     .map(name => readFileSync(path.join(directory, name), "utf8"))
   const dest = path.join(cache, createHash("sha256").update(digest).update(patches.join("\n")).digest("hex"))
   if (!existsSync(dest)) {

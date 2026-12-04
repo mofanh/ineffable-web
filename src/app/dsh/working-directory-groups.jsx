@@ -125,6 +125,7 @@ export function WorkingDirectoryGroups({ items, directories, selected, selection
           (action === "workspace/insertBefore" || (action === "session/create" && !!onStart))}
         drag={directory && !archivedOnly ? { start: () => setDrag({ id }), end: () => setDrag(null) } : undefined}
         onToggle={toggle} onCreate={() => void onStart?.(directory)}
+        onCreateUngrouped={!directory && !archivedOnly && onStart ? () => void onStart(null) : undefined}
         useContextMenu={() => ({ getTriggerProps: () => ({
           tabIndex: 0,
           onContextMenu(event) { menuTarget(event, { x: event.clientX, y: event.clientY }) },
