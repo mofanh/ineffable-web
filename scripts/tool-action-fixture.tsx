@@ -52,6 +52,13 @@ const samples = [
     },
   },
   { id: "web-search-via-tools", name: "tools", args: { command: "call", name: "web__93a78d52796e915c.search", arguments: { query: "Release guide" } }, result: { name: "web__93a78d52796e915c.search", result: { schema_version: 1, kind: "web_search", content_origin: "untrusted_external", results: [{ url: "https://example.com/releases", title: "Release guide", snippet: "Check the latest release." }] } } },
+  { id: "web-search-legacy", name: "web_search", args: { query: "Legacy guide" }, result: "LEGACY_WEB_SEARCH_OUTPUT" },
+  {
+    id: "web-fetch-error", name: "web",
+    args: { command: "fetch", url: "https://example.com/guide", description: "读取文件版本规则" },
+    result: "UPSTREAM_ERROR ".repeat(15) + "FULL_WEB_FETCH_ERROR",
+    failed: true,
+  },
   {
     id: "web-fetch", name: "web",
     args: { command: "fetch", url: "https://example.com/guide" },

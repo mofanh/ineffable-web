@@ -88,7 +88,7 @@ try {
   assert.match(await row("unconfirmed").innerText(), /命令状态待确认.*同一句柄/s)
   assert.doesNotMatch(await row("unconfirmed").innerText(), /成功/)
   assert.match(await row("list-unconfirmed").innerText(), /命令状态待确认/)
-  assert.equal(await page.locator("[data-tool-call-id]").count(), 26)
+  assert.equal(await page.locator("[data-tool-call-id]").count(), 28)
   assert.equal(await title("web-search").innerText(), runningWebTitle)
   assert.equal(await row("web-search").evaluate(node => node === window.originalWebToolNode), true, "web settlement preserves the open row")
   await shell("web-search").getByRole("link", { name: "Version guide" }).waitFor()
@@ -101,6 +101,12 @@ try {
   await row("web-search-via-tools").click()
   await row("web-search").click()
   assert.equal(await shell("web-search").getByRole("link").count(), 0)
+  for (const [id, result] of [["web-search-legacy", "LEGACY_WEB_SEARCH_OUTPUT"], ["web-fetch-error", "FULL_WEB_FETCH_ERROR"]]) {
+    assert.doesNotMatch(await row(id).innerText(), new RegExp(result))
+    await row(id).click()
+    await shell(id).locator("pre").filter({ hasText: result }).waitFor()
+    await row(id).click()
+  }
   assert.match(await shell("codex").innerText(), /The project contains a frontend and a backend/)
   assert.doesNotMatch(await shell("codex").innerText(), /codex-session|execution_session_id/)
   await row("codex").click()

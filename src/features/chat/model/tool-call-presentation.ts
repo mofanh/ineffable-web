@@ -509,12 +509,14 @@ export function getToolCallPresentation(tool: ToolCallView) {
     (integer(result?.exit_code) !== null && result?.exit_code !== 0)
   )
   let details = confirmed ? fileToolDetails(key, input, result, text) : []
-  if (action?.activity === "webSearch") {
-    const queries = webSearchQueries(input)
-    if (queries.length) details = [{ label: i18n.t("chat.agent.web.queries"), content: queries.join("\n") }]
-  }
-  if (action?.activity === "webFetch" && description && target) {
-    details = [{ label: i18n.t("chat.agent.web.requestedUrl"), content: stringValue(input?.url) }]
+  if (webResult || !tool.output.trim()) {
+    if (action?.activity === "webSearch") {
+      const queries = webSearchQueries(input)
+      if (queries.length) details = [{ label: i18n.t("chat.agent.web.queries"), content: queries.join("\n") }]
+    }
+    if (action?.activity === "webFetch" && description && target) {
+      details = [{ label: i18n.t("chat.agent.web.requestedUrl"), content: stringValue(input?.url) }]
+    }
   }
   if (isDelegation) details = delegationDetails(key, tasks, confirmed ? result : null, confirmed ? text : "", error)
   if (isSkill && confirmed && typeof result?.content === "string") {
