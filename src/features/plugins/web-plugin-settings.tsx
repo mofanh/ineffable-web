@@ -80,6 +80,7 @@ export function WebPluginSettings({ token, session, admin }: {
   const [draft, setDraft] = useState<Draft | null>(null)
   const [busy, setBusy] = useState<"save" | "test" | null>(null)
   const [error, setError] = useState<AppError | null>(null)
+  const [revisionConflict, setRevisionConflict] = useState(false)
   const [probe, setProbe] = useState<Probe | null>(null)
   const [searxngExpanded, setSearxngExpanded] = useState(false)
   const { data } = resource
@@ -91,28 +92,28 @@ export function WebPluginSettings({ token, session, admin }: {
     endpoint: data.searxng_endpoint ?? "",
   } : null
   const form = admin ? draft ?? defaults : defaults
-  const conflict = draft !== null && defaults !== null && draft.base.revision !== defaults.base.revision
+  const conflict = revisionConflict || (draft !== null && defaults !== null && draft.base.revision !== defaults.base.revision)
   const endpoint = form?.endpoint.trim() ?? ""
   const searchChanged = form !== null && form.searchProvider !== form.base.search_provider
   const fetchChanged = form !== null && form.fetchProvider !== form.base.fetch_provider
   const searxngSelected = form?.searchProvider === "searxng"
   const automaticSearch = form?.searchProvider === "automatic"
-  const editingEndpoint = searxngSelected || automaticSearch
-  const endpointChanged = editingEndpoint && endpoint !== (form?.base.searxng_endpoint ?? "")
+  const endpointChanged = endpoint !== (form?.base.searxng_endpoint ?? "")
+  const editingEndpoint = searxngSelected || automaticSearch || endpointChanged
   const missingAddress = searxngSelected && !endpoint && (endpointChanged || !form?.base.searxng_configured)
   const maxResults = Number(form?.deepseekMaxResults)
   const editingLimit = form?.searchProvider === "deepseek_search_api"
   const limitChanged = form !== null && editingLimit && maxResults !== form.base.deepseek_search_max_results
   const invalidLimit = editingLimit && (!Number.isInteger(maxResults) || maxResults < 1 || maxResults > searchResultLimit)
   const changed = searchChanged || fetchChanged || limitChanged || endpointChanged
-  const saveDisabled = !changed || conflict || error?.status === 409 || busy !== null || invalidLimit || missingAddress
+  const saveDisabled = !changed || conflict || busy !== null || invalidLimit || missingAddress
   const probeRedirected = probe?.status_code != null && probe.status_code >= 300 && probe.status_code < 400
 
   function edit(patch: Partial<Omit<Draft, "base">>) {
     if (!form || pending.current) return
     setDraft({ ...form, ...patch })
     if ("endpoint" in patch) setProbe(null)
-    if (error?.status !== 409) setError(null)
+    setError(null)
   }
 
   async function submit(action: "save" | "test") {
@@ -156,7 +157,9 @@ export function WebPluginSettings({ token, session, admin }: {
       notify.success({ title: t("builtin.webSettingsSaved") })
     } catch (cause) {
       if (isCurrent()) {
-        setError(normalizeAppError(cause))
+        const failure = normalizeAppError(cause)
+        if (action === "save" && failure.status === 409) setRevisionConflict(true)
+        else setError(failure)
         if (action === "save" && endpointChanged) setSearxngExpanded(true)
       }
     } finally {
@@ -169,6 +172,7 @@ export function WebPluginSettings({ token, session, admin }: {
     const isCurrent = captureScope()
     const refreshed = await resource.reload()
     if (isCurrent() && refreshed) {
+      setRevisionConflict(false)
       setError(null)
       setDraft(null)
       setProbe(null)
@@ -202,7 +206,7 @@ export function WebPluginSettings({ token, session, admin }: {
               </FormField>
             )}
             {editingEndpoint && (
-              <Collapsible open={searxngSelected || searxngExpanded} onOpenChange={setSearxngExpanded}>
+              <Collapsible open={!automaticSearch || searxngExpanded} onOpenChange={setSearxngExpanded}>
                 {automaticSearch && (
                   <CollapsibleTrigger asChild>
                     <Button type="button" variant="outline" className="group max-md:min-h-11" disabled={busy !== null}>
@@ -249,8 +253,8 @@ export function WebPluginSettings({ token, session, admin }: {
               onChange={(fetchProvider) => edit({ fetchProvider })}
             />
             <ErrorState
-              error={conflict || error?.status === 409 ? t("builtin.limitConflict") : error}
-              onRetry={conflict || error?.status === 409 ? reloadSettings : undefined}
+              error={conflict ? t("builtin.limitConflict") : error}
+              onRetry={conflict ? reloadSettings : undefined}
             />
             <Button type="submit" className="max-md:min-h-11" disabled={saveDisabled}>
               {t("common.save")}

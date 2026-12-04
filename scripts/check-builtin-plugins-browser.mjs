@@ -383,7 +383,12 @@ try {
   await endpoint.fill("http://other:8080")
   managedWeb.bumpWebRevision()
   await saveWeb.click()
-  await admin.getByText("This setting was updated. Reload it before editing again.", { exact: true }).waitFor()
+  const conflict = admin.getByText("This setting was updated. Reload it before editing again.", { exact: true })
+  await conflict.waitFor()
+  await testConnection.click()
+  await admin.getByRole("status").filter({ hasText: "Connected to SearXNG" }).waitFor()
+  assert.equal(await conflict.isVisible(), true)
+  assert.equal(await saveWeb.isDisabled(), true)
   await admin.getByRole("button", { name: "Retry", exact: true }).click()
   await searchProvider.getByText("Automatic", { exact: true }).waitFor()
   await choose(searchProvider, "SearXNG")
@@ -393,6 +398,21 @@ try {
     expected_revision: 6,
     change: { plugin: "providers", search_provider: "searxng", fetch_provider: "deepseek_fetch_api" },
   })
+  await endpoint.fill("")
+  await choose(searchProvider, "DeepSeek Search API")
+  assert.equal(await endpoint.inputValue(), "")
+  await saveAndWait()
+  assert.deepEqual(managedWeb.webSaves.at(-1), {
+    expected_revision: 7,
+    change: {
+      plugin: "providers", search_provider: "deepseek_search_api", fetch_provider: "deepseek_fetch_api",
+      searxng_endpoint: "",
+    },
+  })
+  await endpoint.waitFor({ state: "hidden" })
+  await choose(searchProvider, "SearXNG")
+  assert.equal(await endpoint.inputValue(), "")
+  assert.equal(await saveWeb.isDisabled(), true)
   assert.deepEqual(managedWeb.errors, [])
   await admin.close()
 
