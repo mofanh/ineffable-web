@@ -9,6 +9,14 @@ const executablePath = [process.env.CHROME_PATH, "/Applications/Google Chrome.ap
 assert.ok(executablePath)
 const server = await createServer({ root: process.cwd(), logLevel: "error", server: { host: "127.0.0.1", port: 0 } })
 let browser
+
+async function chooseModel(page, name) {
+  await page.getByRole("button", { name: /^Choose a model:/ }).click()
+  const picker = page.getByRole("dialog", { name: "Choose a model", exact: true })
+  await picker.getByRole("button", { name: /^Model / }).click()
+  await picker.getByRole("option", { name, exact: true }).click()
+}
+
 try {
   await server.listen()
   browser = await chromium.launch({ executablePath, headless: true })
@@ -40,8 +48,7 @@ try {
   await Promise.all([page.waitForResponse((r) => r.request().method() === "PATCH"), page.getByRole("button", { name: "Save fixture" }).click()])
   assert.equal(saved.runtime_config.capability_exposure.custom.capabilities.length, 20)
   assert.deepEqual(saved.runtime_config.capability_exposure.custom.discovery_scope, { kind: "disabled" })
-  await page.getByText("Model A", { exact: true }).click()
-  await page.getByRole("option", { name: "Model B" }).click()
+  await chooseModel(page, "Model B")
   await page.getByText("Workspace A", { exact: true }).click()
   await page.getByRole("option", { name: "Workspace B" }).click()
   const current = JSON.parse(await page.locator("[data-config]").textContent())
@@ -179,8 +186,7 @@ try {
       await editorPage.getByRole("combobox").filter({hasText:"Create a new conversation"}).click()
       await editorPage.getByRole("option",{name:"Existing conversation",exact:true}).click()
     }
-    await editorPage.getByText("No model selected",{exact:true}).click()
-    await editorPage.getByRole("option",{name:"Model A",exact:true}).click()
+    await chooseModel(editorPage, "Model A")
     await Promise.all([editorPage.waitForResponse(r=>r.url().endsWith("/automations")&&r.request().method()==="POST"),editorPage.locator('button[form="automation-edit-form"]').click()])
     await editorPage.getByRole("dialog",{name:/^(Edit|Create) automation$/}).waitFor({state:"hidden"})
     assert.equal(creations.at(-1).conversation_id,existing?"conversation-a":undefined)
@@ -191,8 +197,7 @@ try {
     await editorPage.getByRole("button",{name:"Create automation",exact:true}).click()
     await editorPage.locator("#automation-name").fill("Keep my draft")
     await editorPage.locator("#automation-message").fill("Read history")
-    await editorPage.getByText("No model selected",{exact:true}).click()
-    await editorPage.getByRole("option",{name:"Model A",exact:true}).click()
+    await chooseModel(editorPage, "Model A")
     createFailure = failure
     const save = editorPage.locator('button[form="automation-edit-form"]')
     await save.click()
