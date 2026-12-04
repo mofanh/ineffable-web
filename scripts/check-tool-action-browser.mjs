@@ -86,7 +86,7 @@ try {
   assert.match(await row("unconfirmed").innerText(), /命令状态待确认.*同一句柄/s)
   assert.doesNotMatch(await row("unconfirmed").innerText(), /成功/)
   assert.match(await row("list-unconfirmed").innerText(), /命令状态待确认/)
-  assert.equal(await page.locator("[data-tool-call-id]").count(), 25)
+  assert.equal(await page.locator("[data-tool-call-id]").count(), 26)
   assert.equal(await title("web-search").innerText(), runningWebTitle)
   assert.equal(await row("web-search").evaluate(node => node === window.originalWebToolNode), true, "web settlement preserves the open row")
   await shell("web-search").getByRole("link", { name: "Version guide" }).waitFor()
@@ -142,6 +142,7 @@ try {
     ["skill-via-tools", /技能说明.*Verify the release/s, /skill_id/],
     ["delegation", /Report the three main modules.*Lane · 已接收/s, /已完成|agent_id/],
     ["delegation-batch", /委派任务 1.*Only summarize and preserve references.*Review the docs.*委派任务 2.*Review the examples.*Use existing examples.*docs-agent · 运行中.*本次等待已结束.*第 2 项委派被拒绝 · Concurrency limit/s, /已完成|final_message/],
+    ["delegation-filtered", /examples-agent · 已接收.*拒绝委派 · Concurrency limit/s, /第 \d+ 项委派被拒绝/],
     ["codex", /Read the README.*The project contains/s, /codex-session/],
   ]) {
     assert.equal(await shell(id).locator("[data-tool-detail]").count(), 0)

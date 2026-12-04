@@ -128,19 +128,24 @@ function delegationDetails(key: string, tasks: string[], result: JsonObject | nu
     if (answer.trim()) details.push({ label: i18n.t("chat.agent.output"), content: answer })
     return details
   }
-  const spawned = Array.isArray(result?.spawned) ? result.spawned : [result]
+  const batch = result?.spawned
+  const spawned = Array.isArray(batch) ? batch : [result]
   const receipts = spawned.map(agent => delegationReceipt(objectValue(agent))).filter(Boolean)
   const queued = integer(result?.queued) ?? 0
   if (queued > 0) {
     receipts.push(i18n.t("chat.agent.toolResults.delegationQueued", { count: queued }))
   }
   if (Array.isArray(result?.rejected)) {
+    // Indices refer to the normalized batch. Compare counts before assigning
+    // a refusal to a requested item, since malformed items can be dropped.
+    const matchesRequests = Array.isArray(batch) && result.queued === 0
+      && spawned.length + result.rejected.length === tasks.length
     for (const rejected of result.rejected) {
       const rejection = objectValue(rejected)
       const reason = stringValue(rejection?.reason)
       if (!reason) continue
       const index = integer(rejection?.index)
-      const number = index !== null && index >= 0 && index < tasks.length ? index + 1 : null
+      const number = matchesRequests && index !== null && index >= 0 && index < tasks.length ? index + 1 : null
       receipts.push(number === null
         ? i18n.t("chat.agent.toolResults.delegationRejected", { reason })
         : i18n.t("chat.agent.toolResults.delegationRejectedTask", { number, reason }))
