@@ -1,7 +1,7 @@
 import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { useTranslation } from "react-i18next"
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom"
-import { ArrowLeft, Boxes, ChevronDown, Globe2, Plus, RotateCw, Search, Terminal, Workflow } from "lucide-react"
+import { ArrowLeft, Boxes, ChevronDown, Globe2, Plus, RotateCw, Terminal, Workflow } from "lucide-react"
 import { Contribution } from "@/app/dsh/frame-seats"
 import { AppPage, DataState, ErrorState, FormField, FormSection } from "@/components/app"
 import { FormControl } from "@/components/app/form"
@@ -40,7 +40,6 @@ type Builtins = { deployment: Policy; subagent: Preference }
 const plugins = [
   { id: "subagents", title: "builtin.subagents", summary: "builtin.subagentsSummary", icon: Boxes, tone: "text-indigo-600 dark:text-indigo-400" },
   { id: "web", title: "builtin.web", summary: "builtin.webSummary", icon: Globe2, tone: "text-teal-700 dark:text-teal-400" },
-  { id: "searxng", title: "builtin.searxng", summary: "builtin.searxngSummary", icon: Search, tone: "text-teal-700 dark:text-teal-400" },
   { id: "loop", title: "builtin.loop", summary: "builtin.loopSummary", icon: Workflow, tone: "text-violet-600 dark:text-violet-400" },
   { id: "sandbox", title: "builtin.sandbox", summary: "builtin.sandboxSummary", icon: Terminal, tone: "text-sky-700 dark:text-sky-400" },
 ] as const
@@ -245,7 +244,7 @@ function SandboxEnvironmentPreview({ token, session }: { token: string; session:
 }
 
 function PluginSettings({ id, data, token, session, onSaved, reload }: {
-  id: Exclude<BuiltinId, "web" | "searxng">
+  id: Exclude<BuiltinId, "web">
   data: Builtins
   token: string
   session: string | null
@@ -295,7 +294,7 @@ export function BuiltinPluginsPage() {
   const navigate = useNavigate()
   const selected = plugins.find((plugin) => plugin.id === params.get("plugin"))
   const selectedId = selected?.id
-  const webSelected = selectedId === "web" || selectedId === "searxng"
+  const webSelected = selectedId === "web"
   const back = useRef<HTMLButtonElement>(null)
   const list = useRef<HTMLUListElement>(null)
   const previousPlugin = useRef<BuiltinId | null>(null)
@@ -358,8 +357,7 @@ export function BuiltinPluginsPage() {
       {resource.data && <ErrorState error={resource.error} onRetry={resource.reload} />}
       {webSelected ? accessToken && currentSessionId && (
         <div className="max-w-2xl">
-          <WebPluginSettings key={`${currentSessionId}:${selectedId}`}
-            plugin={selectedId === "searxng" ? "searxng" : "providers"}
+          <WebPluginSettings key={currentSessionId}
             token={accessToken} session={currentSessionId} admin={currentUser?.role === "admin"} />
         </div>
       ) : <DataState state={resource.state} error={resource.error} onRetry={resource.reload}>

@@ -59,21 +59,16 @@ async function setup(page, role = "user") {
     webSaves.push(write)
     if (write.expected_revision !== web.revision) return route.fulfill({ status: 409, json: { error: "revision changed" } })
     const { change } = write
-    if (change.plugin === "searxng") {
-      web = {
-        ...web,
-        searxng_endpoint: change.endpoint ? change.endpoint + "/search" : undefined,
-        searxng_configured: Boolean(change.endpoint),
-      }
-    } else {
-      web = {
-        ...web,
-        search_provider: change.search_provider ?? web.search_provider,
-        fetch_provider: change.fetch_provider,
-        deepseek_search_max_results: change.deepseek_search_max_results ?? web.deepseek_search_max_results,
-      }
+    assert.equal(change.plugin, "providers")
+    const endpoint = change.searxng_endpoint
+    web = {
+      revision: web.revision + 1,
+      search_provider: change.search_provider ?? web.search_provider,
+      fetch_provider: change.fetch_provider,
+      deepseek_search_max_results: change.deepseek_search_max_results ?? web.deepseek_search_max_results,
+      searxng_configured: endpoint === undefined ? web.searxng_configured : Boolean(endpoint),
+      searxng_endpoint: endpoint === undefined ? web.searxng_endpoint : endpoint ? endpoint + "/search" : undefined,
     }
-    web.revision += 1
     return route.fulfill({ json: web })
   })
   await page.route(`**${webPath}/searxng/test`, (route) => {
@@ -183,15 +178,12 @@ try {
   const settings = page.getByRole("main").filter({ has: page.getByRole("heading", { name: "Plugins", exact: true }) })
   const subagents = settings.getByRole("link", { name: /^Subagents/ })
   await subagents.waitFor()
+  assert.equal(await settings.getByRole("link", { name: /SearXNG/ }).count(), 0)
   await settings.getByRole("link", { name: "Web search and fetch", exact: true }).click()
   await page.getByRole("heading", { name: "Web search and fetch", exact: true }).waitFor()
   await page.locator("dd").getByText("Read public webpages directly", { exact: true }).waitFor()
   await page.locator("dd").getByText("Off", { exact: true }).waitFor()
   assert.equal(await page.getByRole("combobox", { name: "Web search provider" }).count(), 0)
-  await page.goBack()
-  await subagents.waitFor()
-  await settings.getByRole("link", { name: "Web search and fetch (SearXNG)", exact: true }).click()
-  await page.locator("dd").getByText("Disabled", { exact: true }).waitFor()
   assert.equal(await page.getByRole("textbox", { name: "SearXNG address" }).count(), 0)
   assert.equal(await page.getByRole("button", { name: "Test connection" }).count(), 0)
   await page.goBack()
@@ -303,6 +295,9 @@ try {
   const searchProvider = admin.getByRole("combobox", { name: "Web search provider" })
   const fetchProvider = admin.getByRole("combobox", { name: "Web fetch provider" })
   const saveWeb = admin.getByRole("button", { name: "Save", exact: true })
+  const endpoint = admin.getByRole("textbox", { name: "SearXNG address" })
+  const testConnection = admin.getByRole("button", { name: "Test connection", exact: true })
+  const searxngSettings = admin.getByRole("button", { name: "SearXNG instance settings", exact: true })
   const choose = async (control, name) => {
     await control.click()
     await admin.getByRole("option", { name, exact: true }).click()
@@ -327,59 +322,77 @@ try {
     expected_revision: 2,
     change: { plugin: "providers", fetch_provider: "direct", deepseek_search_max_results: 8 },
   })
-  await searchProvider.click()
-  assert.equal(await admin.getByRole("option", { name: "SearXNG", exact: true }).isDisabled(), true)
-  await admin.keyboard.press("Escape")
-  await admin.getByRole("link", { name: "Configure SearXNG", exact: true }).click()
-  const endpoint = admin.getByRole("textbox", { name: "SearXNG address" })
+  assert.equal(await endpoint.count(), 0)
+  await choose(searchProvider, "SearXNG")
+  await admin.waitForURL(base + "/plugins?plugin=web")
+  assert.equal(await endpoint.inputValue(), "")
+  assert.equal(await testConnection.isDisabled(), true)
+  assert.equal(await saveWeb.isDisabled(), true)
   const writesBeforeProbe = managedWeb.webSaves.length
   await endpoint.fill("http://searxng:8080/redirect")
-  await admin.getByRole("button", { name: "Test connection", exact: true }).click()
+  await testConnection.click()
   await admin.getByRole("status").filter({ hasText: "Enter the final search URL and test again." }).waitFor()
   await endpoint.fill("http://searxng:8080")
-  await admin.getByRole("button", { name: "Test connection", exact: true }).click()
+  await testConnection.click()
   await admin.getByRole("status").filter({ hasText: "Connected to SearXNG" }).waitFor()
   assert.deepEqual(managedWeb.webProbes, [{ endpoint: "http://searxng:8080/redirect" }, { endpoint: "http://searxng:8080" }])
   assert.equal(managedWeb.webSaves.length, writesBeforeProbe)
+  await choose(fetchProvider, "DeepSeek Fetch API")
   await saveAndWait()
+  assert.equal(managedWeb.webSaves.length, writesBeforeProbe + 1)
   assert.deepEqual(managedWeb.webSaves.at(-1), {
     expected_revision: 3,
-    change: { plugin: "searxng", endpoint: "http://searxng:8080" },
+    change: {
+      plugin: "providers", search_provider: "searxng", fetch_provider: "deepseek_fetch_api",
+      searxng_endpoint: "http://searxng:8080",
+    },
   })
   assert.equal(await endpoint.inputValue(), "http://searxng:8080/search")
   const body = admin.getByRole("main")
   assert.equal(await body.evaluate((element) => element.scrollWidth <= element.clientWidth + 1), true)
-  await admin.getByRole("link", { name: "Choose a search provider", exact: true }).click()
-  await searchProvider.getByText("DeepSeek Search API", { exact: true }).waitFor()
-  await fetchProvider.getByText("Read public webpages directly", { exact: true }).waitFor()
+  await admin.reload()
+  await searchProvider.getByText("SearXNG", { exact: true }).waitFor()
+  await fetchProvider.getByText("DeepSeek Fetch API", { exact: true }).waitFor()
+  assert.equal(await endpoint.inputValue(), "http://searxng:8080/search")
+  await endpoint.fill("")
+  await admin.getByText("Enter a SearXNG address.", { exact: true }).waitFor()
+  assert.equal(await saveWeb.isDisabled(), true)
+  await endpoint.fill("http://searxng:8080/search")
+  await choose(searchProvider, "DeepSeek Search API")
   assert.equal(await maxResults.inputValue(), "8")
   await choose(searchProvider, "Automatic")
-  await choose(fetchProvider, "DeepSeek Fetch API")
+  await endpoint.waitFor({ state: "hidden" })
+  assert.equal(await searxngSettings.getAttribute("aria-expanded"), "false")
+  await searxngSettings.click()
+  await endpoint.fill("http://backup:8080")
   await saveAndWait()
   assert.deepEqual(managedWeb.webSaves.at(-1), {
     expected_revision: 4,
-    change: { plugin: "providers", search_provider: "automatic", fetch_provider: "deepseek_fetch_api" },
+    change: {
+      plugin: "providers", search_provider: "automatic", fetch_provider: "deepseek_fetch_api",
+      searxng_endpoint: "http://backup:8080",
+    },
   })
   await admin.reload()
   await searchProvider.getByText("Automatic", { exact: true }).waitFor()
   await fetchProvider.getByText("DeepSeek Fetch API", { exact: true }).waitFor()
+  assert.equal(await searxngSettings.getAttribute("aria-expanded"), "false")
   assert.equal(await saveWeb.isDisabled(), true)
   await choose(searchProvider, "SearXNG")
+  assert.equal(await endpoint.inputValue(), "http://backup:8080/search")
+  await endpoint.fill("http://other:8080")
   managedWeb.bumpWebRevision()
   await saveWeb.click()
   await admin.getByText("This setting was updated. Reload it before editing again.", { exact: true }).waitFor()
   await admin.getByRole("button", { name: "Retry", exact: true }).click()
   await searchProvider.getByText("Automatic", { exact: true }).waitFor()
   await choose(searchProvider, "SearXNG")
+  assert.equal(await endpoint.inputValue(), "http://backup:8080/search")
   await saveAndWait()
   assert.deepEqual(managedWeb.webSaves.at(-1), {
     expected_revision: 6,
     change: { plugin: "providers", search_provider: "searxng", fetch_provider: "deepseek_fetch_api" },
   })
-  await admin.getByRole("link", { name: "Configure SearXNG", exact: true }).click()
-  await endpoint.fill("")
-  await admin.getByText("Choose another search provider in Web search and fetch first.", { exact: true }).waitFor()
-  assert.equal(await saveWeb.isDisabled(), true)
   assert.deepEqual(managedWeb.errors, [])
   await admin.close()
 

@@ -1,10 +1,11 @@
 import { useCallback, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
-import { Link } from "react-router-dom"
+import { ChevronDown } from "lucide-react"
 
 import { DataState, ErrorState, FormField, FormSection } from "@/components/app"
 import { FormControl } from "@/components/app/form"
 import { Button } from "@/components/ui/button"
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { captureAuthSession } from "@/lib/api/auth-session-runtime"
@@ -39,7 +40,6 @@ const fetchHelp = {
   disabled: null,
 } as const
 const searchResultLimit = 20
-const linkClass = "w-fit text-sm font-medium text-primary underline-offset-4 hover:underline"
 
 type SearchProvider = keyof typeof searchLabels
 type FetchProvider = keyof typeof fetchLabels
@@ -63,8 +63,7 @@ type Draft = {
 
 type Probe = { reachable: boolean; error: string | null; status_code: number | null }
 
-export function WebPluginSettings({ plugin, token, session, admin }: {
-  plugin: "providers" | "searxng"
+export function WebPluginSettings({ token, session, admin }: {
   token: string
   session: string
   admin: boolean
@@ -76,13 +75,13 @@ export function WebPluginSettings({ plugin, token, session, admin }: {
       accessToken: token, expectedSessionId: session,
     }), [session, token]),
   })
-  const captureScope = useActionScope(`${session}:${plugin}:${admin}`)
+  const captureScope = useActionScope(`${session}:${admin}`)
   const pending = useRef(false)
   const [draft, setDraft] = useState<Draft | null>(null)
   const [busy, setBusy] = useState<"save" | "test" | null>(null)
   const [error, setError] = useState<AppError | null>(null)
   const [probe, setProbe] = useState<Probe | null>(null)
-  const searxng = plugin === "searxng"
+  const [searxngExpanded, setSearxngExpanded] = useState(false)
   const { data } = resource
   const defaults = data ? {
     base: data,
@@ -96,15 +95,17 @@ export function WebPluginSettings({ plugin, token, session, admin }: {
   const endpoint = form?.endpoint.trim() ?? ""
   const searchChanged = form !== null && form.searchProvider !== form.base.search_provider
   const fetchChanged = form !== null && form.fetchProvider !== form.base.fetch_provider
+  const searxngSelected = form?.searchProvider === "searxng"
+  const automaticSearch = form?.searchProvider === "automatic"
+  const editingEndpoint = searxngSelected || automaticSearch
+  const endpointChanged = editingEndpoint && endpoint !== (form?.base.searxng_endpoint ?? "")
+  const missingAddress = searxngSelected && !endpoint && (endpointChanged || !form?.base.searxng_configured)
   const maxResults = Number(form?.deepseekMaxResults)
-  const editingLimit = !searxng && form?.searchProvider === "deepseek_search_api"
+  const editingLimit = form?.searchProvider === "deepseek_search_api"
   const limitChanged = form !== null && editingLimit && maxResults !== form.base.deepseek_search_max_results
   const invalidLimit = editingLimit && (!Number.isInteger(maxResults) || maxResults < 1 || maxResults > searchResultLimit)
-  const changed = form !== null && (searxng
-    ? endpoint !== (form.base.searxng_endpoint ?? "")
-    : searchChanged || fetchChanged || limitChanged)
-  const blockedRemoval = searxng && changed && !endpoint && form?.base.search_provider === "searxng"
-  const saveDisabled = !changed || conflict || error?.status === 409 || busy !== null || invalidLimit || blockedRemoval
+  const changed = searchChanged || fetchChanged || limitChanged || endpointChanged
+  const saveDisabled = !changed || conflict || error?.status === 409 || busy !== null || invalidLimit || missingAddress
   const probeRedirected = probe?.status_code != null && probe.status_code >= 300 && probe.status_code < 400
 
   function edit(patch: Partial<Omit<Draft, "base">>) {
@@ -116,7 +117,7 @@ export function WebPluginSettings({ plugin, token, session, admin }: {
 
   async function submit(action: "save" | "test") {
     if (!admin || !form || pending.current) return
-    if (action === "save" ? saveDisabled : !searxng || !endpoint) return
+    if (action === "save" ? saveDisabled : !endpoint) return
     const isCurrent = captureScope()
     const ownsSession = captureAuthSession(token, session)
     pending.current = true
@@ -136,14 +137,13 @@ export function WebPluginSettings({ plugin, token, session, admin }: {
         if (isCurrent()) setProbe(result)
         return
       }
-      const change = searxng
-        ? { plugin: "searxng", endpoint }
-        : {
-          plugin: "providers",
-          fetch_provider: form.fetchProvider,
-          ...(searchChanged ? { search_provider: form.searchProvider } : {}),
-          ...(limitChanged ? { deepseek_search_max_results: maxResults } : {}),
-        }
+      const change = {
+        plugin: "providers",
+        fetch_provider: form.fetchProvider,
+        ...(searchChanged ? { search_provider: form.searchProvider } : {}),
+        ...(limitChanged ? { deepseek_search_max_results: maxResults } : {}),
+        ...(endpointChanged ? { searxng_endpoint: endpoint } : {}),
+      }
       const result = await requestApiJson<Settings>(settingsPath, {
         ...options, method: "PUT", body: { expected_revision: form.base.revision, change },
       })
@@ -155,7 +155,10 @@ export function WebPluginSettings({ plugin, token, session, admin }: {
       setDraft(null)
       notify.success({ title: t("builtin.webSettingsSaved") })
     } catch (cause) {
-      if (isCurrent()) setError(normalizeAppError(cause))
+      if (isCurrent()) {
+        setError(normalizeAppError(cause))
+        if (action === "save" && endpointChanged) setSearxngExpanded(true)
+      }
     } finally {
       pending.current = false
       if (isCurrent()) setBusy(null)
@@ -180,96 +183,90 @@ export function WebPluginSettings({ plugin, token, session, admin }: {
             event.preventDefault()
             void submit("save")
           }}>
-            {searxng ? (
-              <FormField label={t("builtin.searxngAddress")}
-                description={t(form.base.searxng_configured && !form.base.searxng_endpoint
-                  ? "builtin.searxngDeploymentAddress" : "builtin.searxngAddressHelp")}
-                error={blockedRemoval ? t("builtin.searxngBeforeRemove") : undefined}>
+            <ProviderSelect
+              label={t("builtin.webSearchProvider")}
+              value={form.searchProvider}
+              options={searchLabels}
+              description={searchHelp[form.searchProvider]}
+              disabled={busy !== null}
+              onChange={(searchProvider) => edit({ searchProvider })}
+            />
+            {editingLimit && (
+              <FormField label={t("builtin.webSearchResultLimit")}
+                description={t("builtin.webSearchResultLimitHelp", { max: searchResultLimit })}>
                 <FormControl>
-                  <Input type="url" name="searxng-address" autoComplete="off" spellCheck={false} maxLength={2048} className="max-md:h-11"
-                    placeholder="http://127.0.0.1:18080" disabled={busy !== null}
-                    value={form.endpoint} onChange={(event) => edit({ endpoint: event.target.value })} />
+                  <Input type="number" name="search-result-limit" min={1} max={searchResultLimit} required
+                    className="w-28 max-md:h-11" disabled={busy !== null}
+                    value={form.deepseekMaxResults} onChange={(event) => edit({ deepseekMaxResults: event.target.value })} />
                 </FormControl>
               </FormField>
-            ) : (
-              <>
-                <ProviderSelect
-                  label={t("builtin.webSearchProvider")}
-                  value={form.searchProvider}
-                  options={searchLabels}
-                  blockedOption={form.base.searxng_configured ? undefined : "searxng"}
-                  description={searchHelp[form.searchProvider]}
-                  disabled={busy !== null}
-                  onChange={(searchProvider) => edit({ searchProvider })}
-                />
-                {(!form.base.searxng_configured || form.searchProvider === "searxng") && (
-                  <Link to="/plugins?plugin=searxng" className={linkClass}>{t("builtin.searxngConfigure")}</Link>
-                )}
-                {editingLimit && (
-                  <FormField label={t("builtin.webSearchResultLimit")}
-                    description={t("builtin.webSearchResultLimitHelp", { max: searchResultLimit })}>
-                    <FormControl>
-                      <Input type="number" name="search-result-limit" min={1} max={searchResultLimit} required
-                        className="w-28 max-md:h-11" disabled={busy !== null}
-                        value={form.deepseekMaxResults} onChange={(event) => edit({ deepseekMaxResults: event.target.value })} />
-                    </FormControl>
-                  </FormField>
-                )}
-                <ProviderSelect
-                  label={t("builtin.webFetchProvider")}
-                  value={form.fetchProvider}
-                  options={fetchLabels}
-                  description={fetchHelp[form.fetchProvider]}
-                  disabled={busy !== null}
-                  onChange={(fetchProvider) => edit({ fetchProvider })}
-                />
-              </>
             )}
-            {probe && (
-              <p role="status" className={probe.reachable ? "text-sm text-muted-foreground" : "text-sm text-destructive"}>
-                {probe.reachable ? t("builtin.searxngConnected")
-                  : probe.error === "timeout" ? t("builtin.searxngTimeout")
-                  : probeRedirected ? t("builtin.searxngRedirected")
-                  : probe.status_code === 403 || probe.error === "invalid_response" ? t("builtin.searxngJsonRequired")
-                  : t("builtin.searxngConnectionFailed")}
-              </p>
+            {editingEndpoint && (
+              <Collapsible open={searxngSelected || searxngExpanded} onOpenChange={setSearxngExpanded}>
+                {automaticSearch && (
+                  <CollapsibleTrigger asChild>
+                    <Button type="button" variant="outline" className="group max-md:min-h-11" disabled={busy !== null}>
+                      <ChevronDown className="motion-safe:transition-transform group-data-[state=open]:rotate-180" />
+                      {t("builtin.searxngSettings")}
+                    </Button>
+                  </CollapsibleTrigger>
+                )}
+                <CollapsibleContent className={automaticSearch ? "pt-3" : undefined}>
+                  <div className="space-y-3">
+                    <FormField label={t("builtin.searxngAddress")}
+                      description={t(form.base.searxng_configured && !form.base.searxng_endpoint
+                        ? "builtin.searxngDeploymentAddress" : "builtin.searxngAddressHelp")}
+                      error={missingAddress ? t("builtin.searxngAddressRequired") : undefined}>
+                      <FormControl>
+                        <Input type="url" name="searxng-address" autoComplete="off" spellCheck={false} maxLength={2048} className="max-md:h-11"
+                          placeholder="http://127.0.0.1:18080" disabled={busy !== null}
+                          value={form.endpoint} onChange={(event) => edit({ endpoint: event.target.value })} />
+                      </FormControl>
+                    </FormField>
+                    <Button type="button" variant="outline" className="max-md:min-h-11" disabled={!endpoint || busy !== null}
+                      onClick={() => void submit("test")}>
+                      {t(busy === "test" ? "builtin.testingConnection" : "builtin.testConnection")}
+                    </Button>
+                    {probe && (
+                      <p role="status" className={probe.reachable ? "text-sm text-muted-foreground" : "text-sm text-destructive"}>
+                        {probe.reachable ? t("builtin.searxngConnected")
+                          : probe.error === "timeout" ? t("builtin.searxngTimeout")
+                          : probeRedirected ? t("builtin.searxngRedirected")
+                          : probe.status_code === 403 || probe.error === "invalid_response" ? t("builtin.searxngJsonRequired")
+                          : t("builtin.searxngConnectionFailed")}
+                      </p>
+                    )}
+                  </div>
+                </CollapsibleContent>
+              </Collapsible>
             )}
+            <ProviderSelect
+              label={t("builtin.webFetchProvider")}
+              value={form.fetchProvider}
+              options={fetchLabels}
+              description={fetchHelp[form.fetchProvider]}
+              disabled={busy !== null}
+              onChange={(fetchProvider) => edit({ fetchProvider })}
+            />
             <ErrorState
               error={conflict || error?.status === 409 ? t("builtin.limitConflict") : error}
               onRetry={conflict || error?.status === 409 ? reloadSettings : undefined}
             />
-            <div className="flex flex-wrap gap-2">
-              {searxng && (
-                <Button type="button" variant="outline" className="max-md:min-h-11" disabled={!endpoint || busy !== null}
-                  onClick={() => void submit("test")}>
-                  {t(busy === "test" ? "builtin.testingConnection" : "builtin.testConnection")}
-                </Button>
-              )}
-              <Button type="submit" className="max-md:min-h-11" disabled={saveDisabled}>
-                {t("common.save")}
-              </Button>
-            </div>
-            {searxng && (
-              <Link to="/plugins?plugin=web" className={linkClass}>{t("builtin.useSearchProvider")}</Link>
-            )}
+            <Button type="submit" className="max-md:min-h-11" disabled={saveDisabled}>
+              {t("common.save")}
+            </Button>
           </form>
         </FormSection>
       ) : (
         <dl className="grid gap-4 @min-[20rem]/app-page:grid-cols-2">
           <div className="space-y-1">
-            <dt className="text-sm text-muted-foreground">{searxng ? "SearXNG" : t("builtin.webSearchProvider")}</dt>
-            <dd className="text-sm">
-              {searxng
-                ? t(form.base.searxng_configured ? "builtin.configured" : "builtin.disabled")
-                : t(searchLabels[form.searchProvider])}
-            </dd>
+            <dt className="text-sm text-muted-foreground">{t("builtin.webSearchProvider")}</dt>
+            <dd className="text-sm">{t(searchLabels[form.searchProvider])}</dd>
           </div>
-          {!searxng && (
-            <div className="space-y-1">
-              <dt className="text-sm text-muted-foreground">{t("builtin.webFetchProvider")}</dt>
-              <dd className="text-sm">{t(fetchLabels[form.fetchProvider])}</dd>
-            </div>
-          )}
+          <div className="space-y-1">
+            <dt className="text-sm text-muted-foreground">{t("builtin.webFetchProvider")}</dt>
+            <dd className="text-sm">{t(fetchLabels[form.fetchProvider])}</dd>
+          </div>
         </dl>
       ))}
     </DataState>
@@ -277,14 +274,13 @@ export function WebPluginSettings({ plugin, token, session, admin }: {
 }
 
 function ProviderSelect<Provider extends string>({
-  label, value, options, description, disabled, blockedOption, onChange,
+  label, value, options, description, disabled, onChange,
 }: {
   label: string
   value: Provider
   options: Record<Provider, string>
   description: string | null
   disabled: boolean
-  blockedOption?: Provider
   onChange: (provider: Provider) => void
 }) {
   const { t } = useTranslation()
@@ -298,8 +294,7 @@ function ProviderSelect<Provider extends string>({
         </FormControl>
         <SelectContent position="popper" align="start">
           {(Object.keys(options) as Provider[]).map((provider) => (
-            <SelectItem key={provider} value={provider} className="min-h-9 max-md:min-h-11"
-              disabled={provider === blockedOption}>
+            <SelectItem key={provider} value={provider} className="min-h-9 max-md:min-h-11">
               {t(options[provider])}
             </SelectItem>
           ))}
