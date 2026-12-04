@@ -1,11 +1,12 @@
 import { useCallback, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
+import { Link } from "react-router-dom"
 
 import { DataState, ErrorState, FormField, FormSection } from "@/components/app"
 import { FormControl } from "@/components/app/form"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { Switch } from "@/components/ui/switch"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { captureAuthSession } from "@/lib/api/auth-session-runtime"
 import { createIdempotencyKey, requestApiJson } from "@/lib/api/base-client"
 import { normalizeAppError, type AppError } from "@/lib/app/api-errors"
@@ -15,26 +16,55 @@ import { useActionScope } from "@/lib/app/use-action-scope"
 import { useApiResource } from "@/lib/app/use-api-resource"
 
 const settingsPath = "/gateway/v1/plugins/builtins/web"
+const searchLabels = {
+  automatic: "builtin.webProviderAutomatic",
+  deepseek_search_api: "DeepSeek Search API",
+  searxng: "SearXNG",
+  disabled: "builtin.webProviderDisabled",
+} as const
+const searchHelp = {
+  automatic: "builtin.webSearchAutomaticHelp",
+  deepseek_search_api: "builtin.deepSeekSearchCredential",
+  searxng: "builtin.webSearchSearxngHelp",
+  disabled: null,
+} as const
+const fetchLabels = {
+  direct: "builtin.directHttp",
+  deepseek_fetch_api: "DeepSeek Fetch API",
+  disabled: "builtin.webProviderDisabled",
+} as const
+const fetchHelp = {
+  direct: "builtin.webFetchDirectHelp",
+  deepseek_fetch_api: "builtin.webFetchDeepSeekHelp",
+  disabled: null,
+} as const
+const searchResultLimit = 20
+const linkClass = "w-fit text-sm font-medium text-primary underline-offset-4 hover:underline"
+
+type SearchProvider = keyof typeof searchLabels
+type FetchProvider = keyof typeof fetchLabels
 
 type Settings = {
   revision: number
-  deepseek_enabled: boolean
-  searxng_enabled: boolean
-  fetch_enabled: boolean
+  search_provider: SearchProvider
+  fetch_provider: FetchProvider
+  deepseek_search_max_results: number
+  searxng_configured: boolean
   searxng_endpoint?: string
 }
 
 type Draft = {
   base: Settings
-  enabled: boolean
-  fetch: boolean
+  searchProvider: SearchProvider
+  fetchProvider: FetchProvider
+  deepseekMaxResults: string
   endpoint: string
 }
 
 type Probe = { reachable: boolean; error: string | null; status_code: number | null }
 
 export function WebPluginSettings({ plugin, token, session, admin }: {
-  plugin: "official" | "searxng"
+  plugin: "providers" | "searxng"
   token: string
   session: string
   admin: boolean
@@ -56,19 +86,26 @@ export function WebPluginSettings({ plugin, token, session, admin }: {
   const { data } = resource
   const defaults = data ? {
     base: data,
-    enabled: searxng ? data.searxng_enabled : data.deepseek_enabled,
-    fetch: data.fetch_enabled,
+    searchProvider: data.search_provider,
+    fetchProvider: data.fetch_provider,
+    deepseekMaxResults: String(data.deepseek_search_max_results),
     endpoint: data.searxng_endpoint ?? "",
   } : null
   const form = admin ? draft ?? defaults : defaults
   const conflict = draft !== null && defaults !== null && draft.base.revision !== defaults.base.revision
   const endpoint = form?.endpoint.trim() ?? ""
-  const enabledChanged = form !== null
-    && form.enabled !== (searxng ? form.base.searxng_enabled : form.base.deepseek_enabled)
-  const changed = form !== null && (
-    enabledChanged || (searxng ? endpoint !== (form.base.searxng_endpoint ?? "") : form.fetch !== form.base.fetch_enabled)
-  )
-  const controlLabel = t(searxng ? "builtin.enableSearxng" : "builtin.enableDeepSeekSearch")
+  const searchChanged = form !== null && form.searchProvider !== form.base.search_provider
+  const fetchChanged = form !== null && form.fetchProvider !== form.base.fetch_provider
+  const maxResults = Number(form?.deepseekMaxResults)
+  const editingLimit = !searxng && form?.searchProvider === "deepseek_search_api"
+  const limitChanged = form !== null && editingLimit && maxResults !== form.base.deepseek_search_max_results
+  const invalidLimit = editingLimit && (!Number.isInteger(maxResults) || maxResults < 1 || maxResults > searchResultLimit)
+  const changed = form !== null && (searxng
+    ? endpoint !== (form.base.searxng_endpoint ?? "")
+    : searchChanged || fetchChanged || limitChanged)
+  const blockedRemoval = searxng && changed && !endpoint && form?.base.search_provider === "searxng"
+  const saveDisabled = !changed || conflict || error?.status === 409 || busy !== null || invalidLimit || blockedRemoval
+  const probeRedirected = probe?.status_code != null && probe.status_code >= 300 && probe.status_code < 400
 
   function edit(patch: Partial<Omit<Draft, "base">>) {
     if (!form || pending.current) return
@@ -79,6 +116,7 @@ export function WebPluginSettings({ plugin, token, session, admin }: {
 
   async function submit(action: "save" | "test") {
     if (!admin || !form || pending.current) return
+    if (action === "save" ? saveDisabled : !searxng || !endpoint) return
     const isCurrent = captureScope()
     const ownsSession = captureAuthSession(token, session)
     pending.current = true
@@ -98,10 +136,14 @@ export function WebPluginSettings({ plugin, token, session, admin }: {
         if (isCurrent()) setProbe(result)
         return
       }
-      const enabled = enabledChanged ? form.enabled : undefined
       const change = searxng
-        ? { plugin, enabled, endpoint }
-        : { plugin, enabled, fetch_enabled: form.fetch }
+        ? { plugin: "searxng", endpoint }
+        : {
+          plugin: "providers",
+          fetch_provider: form.fetchProvider,
+          ...(searchChanged ? { search_provider: form.searchProvider } : {}),
+          ...(limitChanged ? { deepseek_search_max_results: maxResults } : {}),
+        }
       const result = await requestApiJson<Settings>(settingsPath, {
         ...options, method: "PUT", body: { expected_revision: form.base.revision, change },
       })
@@ -136,17 +178,13 @@ export function WebPluginSettings({ plugin, token, session, admin }: {
         <FormSection>
           <form className="space-y-5" onSubmit={(event) => {
             event.preventDefault()
-            if (changed && !conflict && error?.status !== 409 && (!searxng || !form.enabled || endpoint)) {
-              void submit("save")
-            }
+            void submit("save")
           }}>
-            <FormField label={controlLabel} description={searxng ? undefined : t("builtin.deepSeekSearchCredential")}>
-              <FormControl>
-                <Switch checked={form.enabled} disabled={busy !== null} onCheckedChange={(enabled) => edit({ enabled })} />
-              </FormControl>
-            </FormField>
             {searxng ? (
-              <FormField label={t("builtin.searxngAddress")} description={t("builtin.searxngAddressHelp")}>
+              <FormField label={t("builtin.searxngAddress")}
+                description={t(form.base.searxng_configured && !form.base.searxng_endpoint
+                  ? "builtin.searxngDeploymentAddress" : "builtin.searxngAddressHelp")}
+                error={blockedRemoval ? t("builtin.searxngBeforeRemove") : undefined}>
                 <FormControl>
                   <Input type="url" name="searxng-address" autoComplete="off" spellCheck={false} maxLength={2048} className="max-md:h-11"
                     placeholder="http://127.0.0.1:18080" disabled={busy !== null}
@@ -154,21 +192,44 @@ export function WebPluginSettings({ plugin, token, session, admin }: {
                 </FormControl>
               </FormField>
             ) : (
-              <FormField label={t("builtin.directHttp")}>
-                <FormControl>
-                  <Switch checked={form.fetch} disabled={busy !== null} onCheckedChange={(fetch) => edit({ fetch })} />
-                </FormControl>
-              </FormField>
-            )}
-            {enabledChanged && form.enabled && (searxng ? form.base.deepseek_enabled : form.base.searxng_enabled) && (
-              <p className="text-sm text-muted-foreground">
-                {t("builtin.searchProviderSwitch", { provider: searxng ? "SearXNG" : "DeepSeek Search API" })}
-              </p>
+              <>
+                <ProviderSelect
+                  label={t("builtin.webSearchProvider")}
+                  value={form.searchProvider}
+                  options={searchLabels}
+                  blockedOption={form.base.searxng_configured ? undefined : "searxng"}
+                  description={searchHelp[form.searchProvider]}
+                  disabled={busy !== null}
+                  onChange={(searchProvider) => edit({ searchProvider })}
+                />
+                {(!form.base.searxng_configured || form.searchProvider === "searxng") && (
+                  <Link to="/plugins?plugin=searxng" className={linkClass}>{t("builtin.searxngConfigure")}</Link>
+                )}
+                {editingLimit && (
+                  <FormField label={t("builtin.webSearchResultLimit")}
+                    description={t("builtin.webSearchResultLimitHelp", { max: searchResultLimit })}>
+                    <FormControl>
+                      <Input type="number" name="search-result-limit" min={1} max={searchResultLimit} required
+                        className="w-28 max-md:h-11" disabled={busy !== null}
+                        value={form.deepseekMaxResults} onChange={(event) => edit({ deepseekMaxResults: event.target.value })} />
+                    </FormControl>
+                  </FormField>
+                )}
+                <ProviderSelect
+                  label={t("builtin.webFetchProvider")}
+                  value={form.fetchProvider}
+                  options={fetchLabels}
+                  description={fetchHelp[form.fetchProvider]}
+                  disabled={busy !== null}
+                  onChange={(fetchProvider) => edit({ fetchProvider })}
+                />
+              </>
             )}
             {probe && (
               <p role="status" className={probe.reachable ? "text-sm text-muted-foreground" : "text-sm text-destructive"}>
                 {probe.reachable ? t("builtin.searxngConnected")
                   : probe.error === "timeout" ? t("builtin.searxngTimeout")
+                  : probeRedirected ? t("builtin.searxngRedirected")
                   : probe.status_code === 403 || probe.error === "invalid_response" ? t("builtin.searxngJsonRequired")
                   : t("builtin.searxngConnectionFailed")}
               </p>
@@ -184,27 +245,66 @@ export function WebPluginSettings({ plugin, token, session, admin }: {
                   {t(busy === "test" ? "builtin.testingConnection" : "builtin.testConnection")}
                 </Button>
               )}
-              <Button type="submit" className="max-md:min-h-11"
-                disabled={!changed || conflict || error?.status === 409 || busy !== null || (searxng && form.enabled && !endpoint)}>
+              <Button type="submit" className="max-md:min-h-11" disabled={saveDisabled}>
                 {t("common.save")}
               </Button>
             </div>
+            {searxng && (
+              <Link to="/plugins?plugin=web" className={linkClass}>{t("builtin.useSearchProvider")}</Link>
+            )}
           </form>
         </FormSection>
       ) : (
         <dl className="grid gap-4 @min-[20rem]/app-page:grid-cols-2">
           <div className="space-y-1">
-            <dt className="text-sm text-muted-foreground">{searxng ? "SearXNG" : "DeepSeek Search API"}</dt>
-            <dd className="text-sm">{t(form.enabled ? "builtin.enabled" : "builtin.disabled")}</dd>
+            <dt className="text-sm text-muted-foreground">{searxng ? "SearXNG" : t("builtin.webSearchProvider")}</dt>
+            <dd className="text-sm">
+              {searxng
+                ? t(form.base.searxng_configured ? "builtin.configured" : "builtin.disabled")
+                : t(searchLabels[form.searchProvider])}
+            </dd>
           </div>
           {!searxng && (
             <div className="space-y-1">
-              <dt className="text-sm text-muted-foreground">{t("builtin.fetch")}</dt>
-              <dd className="text-sm">{t(form.fetch ? "builtin.directHttp" : "builtin.disabled")}</dd>
+              <dt className="text-sm text-muted-foreground">{t("builtin.webFetchProvider")}</dt>
+              <dd className="text-sm">{t(fetchLabels[form.fetchProvider])}</dd>
             </div>
           )}
         </dl>
       ))}
     </DataState>
+  )
+}
+
+function ProviderSelect<Provider extends string>({
+  label, value, options, description, disabled, blockedOption, onChange,
+}: {
+  label: string
+  value: Provider
+  options: Record<Provider, string>
+  description: string | null
+  disabled: boolean
+  blockedOption?: Provider
+  onChange: (provider: Provider) => void
+}) {
+  const { t } = useTranslation()
+  return (
+    <FormField label={label} description={description ? t(description) : undefined}>
+      <Select value={value} disabled={disabled} onValueChange={(provider) => onChange(provider as Provider)}>
+        <FormControl>
+          <SelectTrigger className="w-full bg-background data-[size=default]:h-10 max-md:data-[size=default]:h-11">
+            <SelectValue />
+          </SelectTrigger>
+        </FormControl>
+        <SelectContent position="popper" align="start">
+          {(Object.keys(options) as Provider[]).map((provider) => (
+            <SelectItem key={provider} value={provider} className="min-h-9 max-md:min-h-11"
+              disabled={provider === blockedOption}>
+              {t(options[provider])}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </FormField>
   )
 }

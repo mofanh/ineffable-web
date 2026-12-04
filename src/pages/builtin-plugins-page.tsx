@@ -359,7 +359,7 @@ export function BuiltinPluginsPage() {
       {webSelected ? accessToken && currentSessionId && (
         <div className="max-w-2xl">
           <WebPluginSettings key={`${currentSessionId}:${selectedId}`}
-            plugin={selectedId === "searxng" ? "searxng" : "official"}
+            plugin={selectedId === "searxng" ? "searxng" : "providers"}
             token={accessToken} session={currentSessionId} admin={currentUser?.role === "admin"} />
         </div>
       ) : <DataState state={resource.state} error={resource.error} onRetry={resource.reload}>
