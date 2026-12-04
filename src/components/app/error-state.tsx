@@ -7,12 +7,14 @@ export function ErrorState({
   error,
   title,
   retryLabel,
+  retryDisabled,
   onRetry,
   className,
 }: {
   error?: AppError | string | null
   title?: string
   retryLabel?: string
+  retryDisabled?: boolean
   onRetry?: () => void
   className?: string
 }) {
@@ -37,6 +39,7 @@ export function ErrorState({
           variant="outline"
           size="sm"
           className="mt-3"
+          disabled={retryDisabled}
           onClick={onRetry}
         >
           {retryLabel ?? t("common.retry")}

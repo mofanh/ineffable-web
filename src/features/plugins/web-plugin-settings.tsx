@@ -78,7 +78,7 @@ export function WebPluginSettings({ token, session, admin }: {
   const captureScope = useActionScope(`${session}:${admin}`)
   const pending = useRef(false)
   const [draft, setDraft] = useState<Draft | null>(null)
-  const [busy, setBusy] = useState<"save" | "test" | null>(null)
+  const [busy, setBusy] = useState<"save" | "test" | "reload" | null>(null)
   const [error, setError] = useState<AppError | null>(null)
   const [revisionConflict, setRevisionConflict] = useState(false)
   const [probe, setProbe] = useState<Probe | null>(null)
@@ -116,21 +116,29 @@ export function WebPluginSettings({ token, session, admin }: {
     setError(null)
   }
 
-  async function submit(action: "save" | "test") {
+  async function submit(action: "save" | "test" | "reload") {
     if (!admin || !form || pending.current) return
-    if (action === "save" ? saveDisabled : !endpoint) return
+    if ((action === "save" && saveDisabled) || (action === "test" && !endpoint)) return
     const isCurrent = captureScope()
     const ownsSession = captureAuthSession(token, session)
     pending.current = true
     setBusy(action)
     setError(null)
     setProbe(null)
-    const options = {
-      accessToken: token,
-      expectedSessionId: session,
-      idempotencyKey: createIdempotencyKey(`web-plugin-${action}`),
-    }
     try {
+      if (action === "reload") {
+        const refreshed = await resource.reload()
+        if (isCurrent() && refreshed) {
+          setRevisionConflict(false)
+          setDraft(null)
+        }
+        return
+      }
+      const options = {
+        accessToken: token,
+        expectedSessionId: session,
+        idempotencyKey: createIdempotencyKey(`web-plugin-${action}`),
+      }
       if (action === "test") {
         const result = await requestApiJson<Probe>(`${settingsPath}/searxng/test`, {
           ...options, method: "POST", body: { endpoint },
@@ -165,17 +173,6 @@ export function WebPluginSettings({ token, session, admin }: {
     } finally {
       pending.current = false
       if (isCurrent()) setBusy(null)
-    }
-  }
-
-  async function reloadSettings() {
-    const isCurrent = captureScope()
-    const refreshed = await resource.reload()
-    if (isCurrent() && refreshed) {
-      setRevisionConflict(false)
-      setError(null)
-      setDraft(null)
-      setProbe(null)
     }
   }
 
@@ -252,10 +249,11 @@ export function WebPluginSettings({ token, session, admin }: {
               disabled={busy !== null}
               onChange={(fetchProvider) => edit({ fetchProvider })}
             />
-            <ErrorState
-              error={conflict ? t("builtin.limitConflict") : error}
-              onRetry={conflict ? reloadSettings : undefined}
-            />
+            <ErrorState error={error} />
+            {conflict && (
+              <ErrorState error={t("builtin.limitConflict")} retryDisabled={busy !== null}
+                onRetry={() => void submit("reload")} />
+            )}
             <Button type="submit" className="max-md:min-h-11" disabled={saveDisabled}>
               {t("common.save")}
             </Button>
