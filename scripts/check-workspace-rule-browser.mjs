@@ -76,8 +76,10 @@ try {
   await page.waitForTimeout(150)
   assert.equal(await notes.inputValue(), "notes/personal", "same-session renewal preserves the directory draft")
   const readsBeforeSave = preferencesReads
-  await page.getByRole("button", { name: /model/i }).click()
-  await page.getByRole("option", { name: "Model A", exact: true }).click()
+  await page.getByRole("button", { name: /^Choose a model:/ }).click()
+  const modelPicker = page.getByRole("dialog", { name: "Choose a model", exact: true })
+  await modelPicker.getByRole("button", { name: /^Model / }).click()
+  await modelPicker.getByRole("option", { name: "Model A", exact: true }).click()
   const save = page.getByRole("button", { name: "Save conversation settings", exact: true })
   await save.click()
   await page.waitForTimeout(150)
