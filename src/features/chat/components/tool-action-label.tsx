@@ -30,7 +30,7 @@ export function ToolActionLabel({ action }: { action: ToolCallAction }) {
     {action.target ? <span className="chat-process-meta">
       {" "}
       <span data-tool-target data-target-kind={action.kind} title={action.target} className="chat-process-ellipsis">
-        {action.kind === "terminal" ? <code>{action.target}</code> : action.target}
+        {action.kind === "terminal" && !action.targetIsDescription ? <code>{action.target}</code> : action.target}
       </span>
     </span> : null}
   </span>

@@ -46,7 +46,7 @@ import {
   WebNodeSeat,
   type WebNodeRenderer,
 } from "@/features/chat/components/web-node-registry"
-import { getToolCallPresentation } from "@/features/chat/model/tool-call-presentation"
+import { getToolCallPresentation, type TerminalCommandView } from "@/features/chat/model/tool-call-presentation"
 import { parseLeadingJsonObject } from "@/features/chat/model/leading-json-object"
 import { IncrementalMarkdownProjector } from "@/features/chat/runtime/incremental-markdown"
 import {
@@ -72,6 +72,7 @@ import {
 import {
   BrainCircuitIcon,
   ChevronDownIcon,
+  CopyIcon,
   ExternalLinkIcon,
   FileIcon,
   Globe2Icon,
@@ -502,10 +503,6 @@ function numberValue(value: unknown) {
   return typeof value === "number" && Number.isFinite(value) ? value : null
 }
 
-function booleanValue(value: unknown) {
-  return typeof value === "boolean" ? value : null
-}
-
 function terminalStatusTone(status: string) {
   const normalized = status.toLowerCase()
   if (normalized === "running") {
@@ -573,76 +570,58 @@ function TerminalOutputBlock({ label, content }: { label: string; content: strin
   )
 }
 
-function TerminalSessionResult({ result }: { result: JsonObject }) {
-  const sessionId = stringValue(result.session_id)
-  const command = stringValue(result.command)
-  const cwd = stringValue(result.cwd)
-  const status = stringValue(result.status)
-  const tty = booleanValue(result.tty)
-  const cursor = numberValue(result.next_cursor ?? result.cursor)
-  const exitCode = numberValue(result.exit_code)
-  const lineRange =
-    numberValue(result.start_line) || numberValue(result.end_line)
-      ? `${numberValue(result.start_line) ?? "?"}-${numberValue(result.end_line) ?? "?"} / ${
-          numberValue(result.total_lines) ?? "?"
-        }`
-      : ""
-  const stdout = stringValue(result.stdout)
-  const stderr = stringValue(result.stderr)
-  const outputTail = stringValue(result.output_tail)
-  const failureReason = stringValue(result.failure_reason)
-  const nextAction = stringValue(result.next_action) || stringValue(result.recovery_action)
-  const output = stdout || outputTail
+function TerminalCommandResult({ view, failed }: { view: TerminalCommandView; failed: boolean }) {
+  const { command, cwd, result } = view
+  const status = stringValue(result?.status)
+  const exitCode = numberValue(result?.exit_code)
+  const exitLabel = exitCode === null ? "" : `${i18n.t("chat.agent.exitCode")} ${exitCode}`
+  const state = status === "exited"
+    ? exitLabel || i18n.t("chat.agent.toolResults.missingExitCode")
+    : [terminalStatusLabel(status), exitLabel].filter(Boolean).join(" · ")
+  const stdout = stringValue(result?.stdout) || stringValue(result?.output_tail)
+    || stringValue(result?.output) || view.legacyOutput
+  const stderr = stringValue(result?.stderr)
+  const output = [stdout, stderr].filter(Boolean).join(stdout.endsWith("\n") ? "" : "\n")
+  const message = view.error || stringValue(result?.failure_reason) || stringValue(result?.message)
+  const hasNotice = Boolean(message) || result?.cursor_gap === true || result?.truncated === true
+  const copyLabel = i18n.t("chat.agent.toolResults.copyOutput")
+  const outputClass = "max-h-64 overflow-auto whitespace-pre-wrap wrap-anywhere px-3 py-2 font-mono text-xs leading-5"
+
+  if (!command && !cwd && !state && !output && !hasNotice) return null
 
   return (
-    <div className="space-y-2 rounded-md border border-border/60 bg-muted/20 p-2.5">
-      <div className="flex min-w-0 flex-wrap items-center gap-2">
-        <span className="inline-flex min-w-0 items-center gap-1.5 text-[12px] font-medium text-foreground/75">
-          <TerminalIcon className="size-3.5 flex-none" />
-          <span className="truncate">
-            {command || sessionId || i18n.t("chat.agent.terminalSession")}
-          </span>
-        </span>
-        {status ? (
-          <Badge
-            variant="outline"
-            className={cn(
-              "h-5 rounded-full bg-transparent px-1.5 text-[10px]",
-              terminalStatusTone(status)
-            )}
-          >
-            {terminalStatusLabel(status)}
-          </Badge>
-        ) : null}
-        {tty ? (
-          <Badge
-            variant="outline"
-            className="h-5 rounded-full border-border bg-transparent px-1.5 text-[10px] text-foreground/65"
-          >
-            TTY
-          </Badge>
-        ) : null}
-      </div>
-
-      <div className="grid gap-2 sm:grid-cols-2">
-        {sessionId ? <TerminalMetaItem label={i18n.t("chat.agent.session")} value={sessionId} /> : null}
-        {cwd ? <TerminalMetaItem label={i18n.t("chat.agent.cwd")} value={cwd} /> : null}
-        {cursor !== null ? <TerminalMetaItem label={i18n.t("chat.agent.cursor")} value={cursor} /> : null}
-        {lineRange ? <TerminalMetaItem label={i18n.t("chat.agent.lineRange")} value={lineRange} /> : null}
-        {exitCode !== null ? <TerminalMetaItem label={i18n.t("chat.agent.exitCode")} value={exitCode} /> : null}
-      </div>
-
-      <TerminalOutputBlock label={i18n.t("chat.agent.output")} content={output} />
-      {result.cursor_gap === true ? (
-        <p className="text-[11px] text-amber-700 dark:text-amber-400">{i18n.t("chat.agent.toolResults.outputGap")}</p>
-      ) : null}
-      {result.truncated === true ? (
-        <p className="text-[11px] text-foreground/60">{i18n.t("chat.agent.toolResults.truncated")}</p>
-      ) : null}
-      <TerminalOutputBlock label={i18n.t("chat.agent.stderr")} content={stderr} />
-      <TerminalOutputBlock label={i18n.t("chat.agent.failureReason")} content={failureReason} />
-      <TerminalOutputBlock label={i18n.t("chat.agent.toolResults.observationMessage")} content={stringValue(result.message)} />
-      <TerminalOutputBlock label={i18n.t("chat.agent.nextAction")} content={nextAction} />
+    <div data-terminal-command className="min-w-0 rounded-xl border border-border/70 bg-muted/25 text-muted-foreground">
+      {(cwd || state || output) && (
+        <div className="flex min-w-0 items-center gap-2 px-3 py-2 text-xs leading-5">
+          <div className="flex min-w-0 grow flex-wrap gap-x-2">
+            {cwd && <span className="min-w-0 truncate font-mono" title={cwd}>{cwd}</span>}
+            {state && <span className={cn(failed && "text-destructive")}>{state}</span>}
+          </div>
+          {output && <Button type="button" variant="ghost" size="icon-xs" aria-label={copyLabel} title={copyLabel}
+            onClick={() => { void copyTextToClipboard(output) }}>
+            <CopyIcon aria-hidden="true" />
+          </Button>}
+        </div>
+      )}
+      {command && <pre className="max-h-28 overflow-auto whitespace-pre-wrap wrap-anywhere px-3 py-2 font-mono text-xs leading-5 text-foreground">
+        <code>{command}</code>
+      </pre>}
+      {(stdout || stderr) && (
+        <div className="border-t border-border/70">
+          {stdout && <pre className={outputClass}>{stdout}</pre>}
+          {stderr && <div>
+            <p className="px-3 pt-2 text-xs">{i18n.t("chat.agent.stderr")}</p>
+            <pre className={outputClass}>{stderr}</pre>
+          </div>}
+        </div>
+      )}
+      {hasNotice && (
+        <div className="space-y-1 border-t border-border/70 px-3 py-2 text-xs">
+          {message && <p className={cn("max-h-24 overflow-auto whitespace-pre-wrap wrap-anywhere", failed && "text-destructive")}>{message}</p>}
+          {result?.cursor_gap === true && <p>{i18n.t("chat.agent.toolResults.outputGap")}</p>}
+          {result?.truncated === true && <p>{i18n.t("chat.agent.toolResults.truncated")}</p>}
+        </div>
+      )}
     </div>
   )
 }
@@ -700,18 +679,6 @@ function TerminalListResult({ result }: { result: JsonObject }) {
       })}
     </div>
   )
-}
-
-function renderTerminalToolResult(result: JsonObject) {
-  if (Array.isArray(result.sessions)) {
-    return <TerminalListResult result={result} />
-  }
-
-  if (stringValue(result.session_id) || stringValue(result.status)) {
-    return <TerminalSessionResult result={result} />
-  }
-
-  return null
 }
 
 type SandboxPreviewResult = {
@@ -944,9 +911,6 @@ export const ToolCallCard = React.memo(function ToolCallCard({
   const previewResult = sandboxPreviewResult(tool)
   const presentation = getToolCallPresentation(tool)
   const fileReference = workspaceResultReference(tool)
-  const terminalResult = presentation.terminalResult
-    ? renderTerminalToolResult(presentation.terminalResult) : null
-
   if (previewResult) {
     return <SandboxPreviewResultCard result={previewResult} inspect={inspect} />
   }
@@ -960,38 +924,45 @@ export const ToolCallCard = React.memo(function ToolCallCard({
       icon={presentation.action ? <ToolActionIcon kind={presentation.action.kind} /> : undefined}
       summary={presentation.summary}
       summaryTone={presentation.summaryTone}
-      statusLabel={presentation.statusLabel}
+      successLabel={presentation.successLabel}
       autoOpenActive={false}
+      className={presentation.terminalCommand ? "chat-tool-shell-command" : undefined}
     >
-      {tool.input.trim() ? (
-        <div className="space-y-1">
-          <p className="text-[10px] font-medium tracking-wide opacity-55">
-            {i18n.t("chat.agent.input")}
-          </p>
-          <pre className="overflow-x-auto whitespace-pre-wrap wrap-anywhere rounded-lg bg-background/50 px-2.5 py-1.5 text-[11px] leading-5">
-            {tool.input}
-          </pre>
-        </div>
-      ) : null}
-
-      {tool.output.trim() ? (
-        <div className={cn("space-y-1", tool.input.trim() ? "mt-2" : "")}>
-          <p className="text-[10px] font-medium tracking-wide opacity-55">
-            {i18n.t("chat.agent.output")}
-          </p>
-          {terminalResult || (
+      {presentation.terminalCommand ? <TerminalCommandResult
+        view={presentation.terminalCommand} failed={presentation.summaryTone === "error"}
+      /> : <>
+        {tool.input.trim() ? (
+          <div className="space-y-1">
+            <p className="text-[10px] font-medium tracking-wide opacity-55">
+              {i18n.t("chat.agent.input")}
+            </p>
             <pre className="overflow-x-auto whitespace-pre-wrap wrap-anywhere rounded-lg bg-background/50 px-2.5 py-1.5 text-[11px] leading-5">
-              {tool.output}
+              {tool.input}
             </pre>
-          )}
-          {terminalResult ? (
-            <details className="mt-2 min-w-0">
-              <summary className="cursor-pointer text-[11px] text-foreground/65">{i18n.t("chat.agent.toolResults.rawResult")}</summary>
-              <pre className="mt-1 max-h-72 overflow-auto whitespace-pre-wrap wrap-anywhere rounded-lg bg-background/50 px-2.5 py-1.5 text-[11px] leading-5">{tool.output}</pre>
-            </details>
-          ) : null}
-        </div>
-      ) : null}
+          </div>
+        ) : null}
+
+        {tool.output.trim() ? (
+          <div className={cn("space-y-1", tool.input.trim() ? "mt-2" : "")}>
+            <p className="text-[10px] font-medium tracking-wide opacity-55">
+              {i18n.t("chat.agent.output")}
+            </p>
+            {presentation.terminalList ? (
+              <>
+                <TerminalListResult result={presentation.terminalList} />
+                <details className="mt-2 min-w-0">
+                  <summary className="cursor-pointer text-[11px] text-foreground/65">{i18n.t("chat.agent.toolResults.rawResult")}</summary>
+                  <pre className="mt-1 max-h-72 overflow-auto whitespace-pre-wrap wrap-anywhere rounded-lg bg-background/50 px-2.5 py-1.5 text-[11px] leading-5">{tool.output}</pre>
+                </details>
+              </>
+            ) : (
+              <pre className="overflow-x-auto whitespace-pre-wrap wrap-anywhere rounded-lg bg-background/50 px-2.5 py-1.5 text-[11px] leading-5">
+                {tool.output}
+              </pre>
+            )}
+          </div>
+        ) : null}
+      </>}
       {fileReference && <OpenResource className="text-xs underline" target={documentTarget(fileReference)}>
         {i18n.t(fileReference.pinned ? "chat.agent.openReferencedVersion" : "chat.agent.openCurrentVersion")}
       </OpenResource>}

@@ -322,6 +322,7 @@ button.chat-turn-summary:not(:disabled) { cursor: pointer; }
 
 @media (hover: hover) {
   .chat-tool-inspect { opacity: 0; }
+  .chat-tool-shell-command .chat-tool-inspect,
   .chat-tool-shell:hover .chat-tool-inspect,
   .chat-tool-inspect:focus-visible { opacity: 1; }
   .chat-tool-inspect:hover {

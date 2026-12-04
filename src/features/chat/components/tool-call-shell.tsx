@@ -58,6 +58,7 @@ export function ToolCallShell({
   summary,
   summaryTone,
   statusLabel,
+  successLabel,
   icon,
   children,
   inspect,
@@ -73,6 +74,7 @@ export function ToolCallShell({
   summary?: React.ReactNode
   summaryTone?: "error"
   statusLabel?: React.ReactNode
+  successLabel?: string
   icon?: React.ReactNode
   children: React.ReactNode
   inspect?: React.ReactNode
@@ -100,7 +102,8 @@ export function ToolCallShell({
   const savePending = tool.operation?.status === "save_pending"
   const attention = outcomeUnknown || savePending
   const quietSuccess = tool.status === "succeeded" && statusLabel == null && !summaryTone && !attention
-  const progressLabel = activityEnded && preparing ? i18n.t("chat.agent.incompleteArguments") : toolStatusLabel(tool.status)
+  const progressLabel = activityEnded && preparing ? i18n.t("chat.agent.incompleteArguments")
+    : tool.status === "succeeded" && successLabel ? successLabel : toolStatusLabel(tool.status)
   const settlementLabel = outcomeUnknown ? i18n.t("trajectory.statuses.outcome_unknown")
     : savePending ? i18n.t("chat.agent.storagePending") : progressLabel
   const visibleStatus = notStarted ? i18n.t("trajectory.statuses.not_started") : statusLabel ?? settlementLabel

@@ -9,7 +9,15 @@ type ResultKind = "terminal" | "read" | "write" | "list" | "search" | "stat"
 type ToolTitle = keyof typeof resources["zh-CN"]["translation"]["chat"]["agent"]["toolTitles"]
 export type ToolProcessActivity = ResultKind | "image" | "edit" | "webSearch" | "webFetch" | "subagent" | "question" | "tool"
 type ToolOperation = { activity: ToolProcessActivity; title?: ToolTitle; target?: string; resultKind?: ResultKind }
-export type ToolCallAction = { label: string; target: string | null; kind: ResultKind | "tool" }
+export type ToolCallAction = { label: string; target: string | null; kind: ResultKind | "tool"; targetIsDescription?: boolean }
+
+export type TerminalCommandView = {
+  command: string
+  cwd: string
+  result: JsonObject | null
+  legacyOutput: string
+  error: string
+}
 
 const TOOL_SUMMARY_MAX_LENGTH = 140
 const ANSI_ESCAPE_SEQUENCE = new RegExp(
@@ -156,17 +164,17 @@ function operationFor(key: string, input: JsonObject | null): ToolOperation | nu
         target: Array.from(stringValue(input?.input).matchAll(/^\*\*\* (?:Add|Update|Delete) File: (.+)$/gm), match => match[1]).join(", "),
       }
     case "exec_command":
-      return { activity: "terminal", title: "executeCommand", target: stringValue(input?.command), resultKind: "terminal" }
+      return { activity: "terminal", title: "executeCommand", resultKind: "terminal" }
     case "terminal.read":
-      return { activity: "terminal", title: "readTerminal", target: stringValue(input?.session_id), resultKind: "terminal" }
+      return { activity: "terminal", title: "readTerminal", resultKind: "terminal" }
     case "terminal.input":
       return {
         activity: "terminal",
         title: input?.chars === "" ? "waitTerminal" : "inputTerminal",
-        target: stringValue(input?.session_id), resultKind: "terminal",
+        resultKind: "terminal",
       }
     case "terminal.stop":
-      return { activity: "terminal", title: "stopTerminal", target: stringValue(input?.session_id), resultKind: "terminal" }
+      return { activity: "terminal", title: "stopTerminal", resultKind: "terminal" }
     case "terminal.list":
       return { activity: "terminal", title: "listTerminals", resultKind: "list" }
     case "web.search":
@@ -270,37 +278,45 @@ export function getToolCallPresentation(tool: ToolCallView) {
   const { result: rawResult, text } = invocationResult(key, payload, Boolean(action))
   const result = objectValue(rawResult)
   const description = inlineSummary(stringValue(input?.description))
-  // Polls have only a handle in args. The returned command enriches the target;
-  // captured stdout never replaces either the target or the original action.
-  const target = inlineSummary(
-    action?.resultKind === "terminal" && key !== "exec_command"
-      ? stringValue(result?.command) || action.target || "" : action?.target || ""
-  )
-  const displayTarget = target ?? description
+  const isTerminalCommand = action?.resultKind === "terminal"
+  const command = isTerminalCommand
+    ? firstString(key === "exec_command" ? input : null, ["command"]) || stringValue(result?.command)
+    : ""
+  const target = inlineSummary(isTerminalCommand ? command : action?.target ?? "")
+  const displayTarget = isTerminalCommand ? description ?? target : target ?? description
   const label = action?.title ? i18n.t(`chat.agent.toolTitles.${action.title}`) : name
   const title = displayTarget ? i18n.t("chat.agent.toolTitles.actionTarget", { action: label, target: displayTarget }) : label
   const settled = ["succeeded", "failed", "cancelled"].includes(tool.status)
   const failed = tool.status === "failed" || tool.status === "cancelled"
   const errorResult = failed ? parseJsonObject(text) ?? result : result
   const error = failed
-    ? inlineSummary(firstString(errorResult, ["error", "failure_reason", "failure", "reason", "message"]) || text) : null
+    ? firstString(errorResult, ["error", "failure_reason", "failure", "reason", "message"]) || text : ""
   const outcome = settled ? resultSummary(action?.resultKind, result, rawResult) : null
   const fallback = action || description ? null : genericInputSummary(tool, input)
   const extraDescription = description === displayTarget ? null : description
-  const summary = inlineSummary([extraDescription ?? fallback, error || outcome].filter(Boolean).join(" · "))
-  const commandFailed = action?.resultKind === "terminal" && settled && (
+  const summary = inlineSummary([extraDescription ?? fallback, inlineSummary(error) || outcome].filter(Boolean).join(" · "))
+  const commandFailed = isTerminalCommand && settled && (
     ["failed", "timed_out", "interrupted"].includes(stringValue(result?.status)) ||
     (integer(result?.exit_code) !== null && result?.exit_code !== 0)
   )
   return {
     title,
-    action: action || description ? { label, target: displayTarget, kind: action?.resultKind ?? "tool" } satisfies ToolCallAction : null,
+    action: action || description ? {
+      label, target: displayTarget, kind: action?.resultKind ?? "tool",
+      ...(isTerminalCommand && description ? { targetIsDescription: true } : {}),
+    } satisfies ToolCallAction : null,
     summary,
     summaryTone: failed || commandFailed ? "error" as const : undefined,
     // A successful observation is not a successful process exit.
-    statusLabel: tool.status === "succeeded" && action?.resultKind === "terminal"
-      ? i18n.t("chat.agent.toolResults.returned") : undefined,
-    terminalResult: action?.resultKind === "terminal" || key === "terminal.list" ? result : null,
+    successLabel: isTerminalCommand ? i18n.t("chat.agent.toolResults.returned") : undefined,
+    terminalCommand: isTerminalCommand ? {
+      command,
+      cwd: stringValue(result?.cwd) || (key === "exec_command" ? stringValue(input?.cwd) : ""),
+      result,
+      legacyOutput: !failed && !result ? text : "",
+      error,
+    } satisfies TerminalCommandView : null,
+    terminalList: key === "terminal.list" && Array.isArray(result?.sessions) ? result : null,
   }
 }
 

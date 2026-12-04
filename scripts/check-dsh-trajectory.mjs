@@ -666,6 +666,47 @@ try {
   await failedStep.getByText("Attempt 2", { exact: true }).waitFor()
   assert.deepEqual(observedWrites, [])
 
+  const commandCall = "inspect-command"
+  const commandInput = { command: "pwd", description: "Check the report directory", cwd: "/reports", profile: "fixture-profile" }
+  const commandResult = { command: "pwd", cwd: "/reports", status: "exited", exit_code: 0,
+    stdout: "/reports\n", session_id: "fixture-terminal-handle", cursor_generation: 17 }
+  messages.splice(0, messages.length,
+    row(1, "user", "input", "Where is the report?"),
+    row(2, "assistant", "tool_call", "", { ...segment(1),
+      tool_calls: [{ id: commandCall, name: "exec_command", input: commandInput }] }),
+    row(3, "tool", "tool_result", JSON.stringify(commandResult), { ...segment(1),
+      tool_call_id: commandCall, tool_name: "exec_command", settlement_status: "succeeded" }),
+    row(4, "assistant", "output", "The report directory is ready.", segment(2)),
+  )
+  statistics.recent_model_attempts = []
+  await page.reload()
+  await chatTab.click()
+  const commandEntry = page.locator('[data-chat-entry-role="assistant"]').filter({ hasText: "The report directory is ready." })
+  const commandProcess = commandEntry.locator("[data-chat-process-toggle]").first()
+  await commandProcess.waitFor()
+  if (await commandProcess.getAttribute("aria-expanded") === "false") await commandProcess.click()
+  for (const group of await commandEntry.locator("[data-process-group] [data-chat-process-toggle]").all()) {
+    if (await group.getAttribute("aria-expanded") === "false") await group.click()
+  }
+  const commandCallRow = commandEntry.locator(`[data-tool-call-id$=":tool:${commandCall}"]`)
+  await commandCallRow.getByText(commandInput.description, { exact: true }).waitFor()
+  await commandCallRow.click()
+  const commandDetail = commandCallRow.locator("..")
+  await commandDetail.locator("[data-terminal-command]").waitFor()
+  assert.doesNotMatch(await commandDetail.innerText(), /fixture-profile|fixture-terminal-handle|cursor_generation/)
+  const inspectCommand = commandDetail.getByRole("button", { name: "Inspect", exact: true })
+  await page.mouse.move(1, 1)
+  assert.equal(await inspectCommand.evaluate(element => getComputedStyle(element).opacity), "1")
+  await inspectCommand.click()
+  await ledger.locator('tr[data-kind="tool"][data-selected="true"]').filter({ hasText: "exec_command" }).waitFor()
+  await ledger.getByRole("tab", { name: "Payload", exact: true }).click()
+  await ledger.getByRole("tabpanel").getByText("fixture-profile", { exact: false }).waitFor()
+  await ledger.getByRole("tab", { name: "Result", exact: true }).click()
+  const terminalResult = ledger.getByRole("tabpanel")
+  await terminalResult.getByText("fixture-terminal-handle", { exact: false }).waitFor()
+  assert.match(await terminalResult.innerText(), /"?cursor_generation"?\s*:\s*17/)
+  assert.deepEqual(observedWrites, [])
+
   messages.splice(0, messages.length,
     row(1, "user", "input", "First question"),
     row(2, "assistant", "output", "First completed reply", segment(1)),

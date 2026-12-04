@@ -529,6 +529,13 @@ assert.match(getToolCallTitle(runningCommand), /npm run build/)
 assert.deepEqual(getToolCallPresentation(runningCommand).action, {
   label: i18n.t("chat.agent.toolTitles.executeCommand"), target: "npm run build", kind: "terminal",
 })
+const describedCommand = getToolCallPresentation({
+  ...runningCommand,
+  input: JSON.stringify({ command: "npm   run  build\n", description: "Build the web app" }),
+})
+assert.equal(describedCommand.action.target, "Build the web app")
+assert.equal(describedCommand.action.targetIsDescription, true)
+assert.equal(describedCommand.terminalCommand.command, "npm   run  build\n")
 assert.equal(getToolCallSummary(runningCommand), null)
 assert.equal(
   getToolCallSummary({
@@ -657,7 +664,7 @@ const completedCommand = {
 }
 assert.equal(getToolCallTitle(completedCommand), getToolCallTitle(runningCommand))
 assert.doesNotMatch(getToolCallSummary(completedCommand), /RAW_HTML|different result/)
-assert.equal(getToolCallPresentation(completedCommand).statusLabel, i18n.t("chat.agent.toolResults.returned"))
+assert.equal(getToolCallPresentation(completedCommand).successLabel, i18n.t("chat.agent.toolResults.returned"))
 const observing = {
   id: "observe", name: "terminal", status: "succeeded",
   input: JSON.stringify({ command: "read", session_id: "handle" }),
@@ -1555,7 +1562,7 @@ const terminalHistoryEntries = mapConversationMessagesToEntries([
     run_id: runId,
     role: "assistant",
     message_type: "tool_call",
-    content: JSON.stringify({ command: "read", session_id: "session-history" }),
+    content: "",
     metadata_json: {
       scope: "main",
       tool_call_id: "tool-terminal-replay",
@@ -1967,8 +1974,6 @@ assert.equal(
 )
 await act(() => renderedToolButtons[0].props.onClick({ defaultPrevented: false }))
 const expandedTerminalTree = JSON.stringify(toolWebNodeTree.toJSON())
-assert.match(expandedTerminalTree, new RegExp(i18n.t("chat.agent.session")))
-assert.match(expandedTerminalTree, new RegExp(i18n.t("chat.agent.exitCode")))
 await act(() => toolWebNodeTree.unmount())
 
 let historyToolWebNodeTree
@@ -1994,6 +1999,13 @@ assert.equal(
   getToolCallSummary(historyTerminalTool),
   "history refresh must render the same Tool WebNode identity and summary"
 )
+await act(() => historyToolButton[0].props.onClick({ defaultPrevented: false }))
+for (const rendered of [expandedTerminalTree, JSON.stringify(historyToolWebNodeTree.toJSON())]) {
+  assert.match(rendered, /"data-terminal-command":true/)
+  assert.match(rendered, /"done"/)
+  assert.match(rendered, new RegExp(`${i18n.t("chat.agent.exitCode")} 0`))
+  assert.doesNotMatch(rendered, /session-history|start_line|end_line/)
+}
 await act(() => historyToolWebNodeTree.unmount())
 
 const previewCall = event(103, "tool.call.completed", null, {
