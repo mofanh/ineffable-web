@@ -245,9 +245,13 @@ try {
   team.name = "工作空间".repeat(300)
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto(`${origin}/team-spaces/${team.id}/members`)
-  const membersHeader = page.locator('[data-slot="app-page-header"]')
-  await membersHeader.getByText(team.name, { exact: true }).waitFor()
-  assert.equal(await membersHeader.evaluate(el => getComputedStyle(el).position), "static", "a tall heading scrolls with the page")
+  // Resolve the mobile header and measure it together because the shell can replace it during navigation.
+  await page.waitForFunction(name => {
+    const header = document.querySelector('[data-slot="app-page-header"]')
+    const scrollport = header?.closest('[data-slot="app-page-scroll"]')
+    return header?.textContent.includes(name) && scrollport &&
+      header.offsetHeight * 2 > scrollport.clientHeight && getComputedStyle(header).position === "static"
+  }, team.name)
   await page.locator('select[aria-label*="next-owner"]').click({ trial: true })
   team.name = teamName
   await page.setViewportSize({ width: 1500, height: 950 })
