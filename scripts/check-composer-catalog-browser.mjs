@@ -9,10 +9,12 @@ let browser
 try {
   await server.listen()
   browser = await chromium.launch({ executablePath, headless: true })
-  for (const scenario of ["reasoning-desktop", "reasoning-mobile", "service-ownership", "model-failure", "sandbox-refresh", "selection-during-load", "session-during-load", "model-malformed", "sandbox-malformed", "skill-reference", "goal-command"]) {
+  for (const scenario of ["reasoning-desktop", "reasoning-mobile", "service-ownership", "model-failure", "sandbox-refresh", "selection-during-load", "session-during-load", "model-malformed", "sandbox-malformed", "skill-reference", "goal-command", "goal-start-recovery"]) {
     const reasoning = scenario.startsWith("reasoning-")
     const skillReference = scenario === "skill-reference"
     const goalCommand = scenario === "goal-command"
+    const goalStartRecovery = scenario === "goal-start-recovery"
+    const newConversation = skillReference || goalStartRecovery
     const mobile = scenario === "reasoning-mobile"
     const page = await browser.newPage({ viewport: { width: scenario === "reasoning-desktop" || goalCommand ? 1280 : 390, height: 844 }, hasTouch: mobile })
     const errors = [], sends = []
@@ -28,8 +30,10 @@ try {
       }
       localStorage.setItem("ineffable.chat.model.other", "model-two")
       if (scenario.startsWith("sandbox-") || scenario === "skill-reference") localStorage.setItem("ineffable.chat.sandbox.first", "environment")
-      if (scenario === "skill-reference") {
+      if (scenario === "skill-reference" || scenario === "goal-start-recovery") {
         localStorage.setItem("ineffable.chat.model.new", "model-one")
+      }
+      if (scenario === "skill-reference") {
         localStorage.setItem("ineffable.chat.sandbox.new", "environment")
       }
     }, scenario)
@@ -65,14 +69,14 @@ try {
       if (path.endsWith("/subscribe")) return route.fulfill({ contentType: "text/event-stream", body: ": heartbeat\n\n" })
       if (path.endsWith("auth/me")) body = { user: { id: "owner", status: "active", role: "user" }, workspaces: [{ id: "personal", name: "Personal", workspace_type: "personal" }] }
       else if (path.endsWith("conversations/list")) {
-        const ids = skillReference && createdTitle === undefined ? ["other"] : ["first", "other"]
+        const ids = newConversation && createdTitle === undefined ? ["other"] : ["first", "other"]
         body = { conversations: ids.map(conversation) }
-      } else if (path.endsWith("conversations/create") && skillReference) {
+      } else if (path.endsWith("conversations/create") && newConversation) {
         createdTitle = route.request().postDataJSON().title
         body = conversation("first")
       } else if (path.endsWith("conversations/preferences")) body = { timezone: "Asia/Shanghai", version: 0, defaults_json: {} }
       else if (path.endsWith("conversations/get")) body = conversation(searchParams.get("conversation_id"))
-      else if (path.endsWith("/goal") && goalCommand) {
+      else if (path.endsWith("/goal") && (goalCommand || goalStartRecovery)) {
         if (route.request().method() === "PUT") {
           const request = route.request().postDataJSON()
           goalUpdates.push(request)
@@ -81,6 +85,7 @@ try {
             state: "active", armed: true, rounds_started: 0, round_limit: 8,
             active_run_id: null, reason: null, reason_code: null,
           }
+          if (goalStartRecovery && goalUpdates.length === 1) return route.abort("failed")
         }
         body = goal ?? null
       }
@@ -153,7 +158,7 @@ try {
       await page.waitForFunction(() => document.querySelector("textarea")?.getAttribute("aria-busy") === "false")
     }
     await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/scripts/image-send-fixture.html`)
-    if (!skillReference) {
+    if (!newConversation) {
       await page.getByRole("button", { name: "Select first", exact: true }).click()
       await page.waitForFunction(() => document.querySelector("[data-selection]")?.textContent === "first")
     }
@@ -259,6 +264,19 @@ try {
       assert.equal(goalUpdates[0].change.objective, "Verify the report")
       assert.equal(goalUpdates[0].change.action, "start")
       assert.equal(goalUpdates[0].change.round_limit, undefined, "the service owns the start limit")
+      assert.equal(sends.length, 0)
+    } else if (goalStartRecovery) {
+      await modelPicker.filter({ hasText: "Model One" }).waitFor()
+      const input = page.getByRole("textbox", { name: "Conversation message" })
+      const command = "/goal Verify the report"
+      await input.fill(command)
+      await input.press("Enter")
+      await page.waitForFunction(() => document.querySelector("[data-selection]")?.textContent === "first")
+      await page.locator("[data-conversation-goal]").getByText("Verify the report", { exact: true }).waitFor()
+      assert.equal(await input.inputValue(), command, "the draft survives an unconfirmed write")
+      await input.press("Enter")
+      await page.getByText(/^This conversation already has a goal\./).waitFor()
+      assert.equal(goalUpdates.length, 1, "retries read the existing goal before sending another write")
       assert.equal(sends.length, 0)
     } else if (skillReference) {
       await modelPicker.filter({ hasText: "Model One" }).waitFor()

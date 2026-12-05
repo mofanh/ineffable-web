@@ -14,6 +14,7 @@ export type ConversationGoalHandle = {
 }
 
 type GoalEdit = { objective: string; limit: string; snapshot: ConversationGoal }
+type GoalConversationReservation = { id: string; select: () => void }
 type GoalCommandOptions = {
   onAccepted?: () => void
   roundLimit?: number
@@ -28,7 +29,7 @@ type GoalProps = {
   pageActive: boolean
   captureSelection: () => () => boolean
   runtime: () => GoalRuntime
-  reserveConversation: (objective: string) => Promise<{ id: string; select: () => void }>
+  reserveConversation: (objective: string) => Promise<GoalConversationReservation>
   onRoundChange: (conversationId: string) => void
 }
 
@@ -95,6 +96,7 @@ export const ConversationGoalControls = React.forwardRef<ConversationGoalHandle,
     setBusy(true)
     setError(null)
     let target = conversationId
+    let reservation: GoalConversationReservation | null = null
     try {
       const current = shownGoal ?? (target ? await getGoal(accessToken, sessionId, target) : null)
       if (!ownsSelection()) return
@@ -149,7 +151,7 @@ export const ConversationGoalControls = React.forwardRef<ConversationGoalHandle,
           change = { action: input.action }
           break
       }
-      const reservation = !target && change.action === "start" ? await reserveConversation(change.objective) : null
+      if (!target && change.action === "start") reservation = await reserveConversation(change.objective)
       if (!ownsSelection()) return
       target = target ?? reservation?.id ?? null
       if (!target) return
@@ -166,6 +168,8 @@ export const ConversationGoalControls = React.forwardRef<ConversationGoalHandle,
       const description = t(`goal.errors.${message}`, { defaultValue: message })
       if (fromEditor) setError(description)
       else notify.error({ title: t("goal.updateFailed"), description })
+      // The conversation already exists. Open it so its Goal can be read before a retry.
+      reservation?.select()
     } finally {
       mutation.current = false
       if (ownsSelection()) {
