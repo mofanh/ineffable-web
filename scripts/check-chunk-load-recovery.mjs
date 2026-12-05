@@ -69,20 +69,23 @@ if (process.argv.includes("--production")) {
     browser = await chromium.launch({ executablePath, headless: true })
     const page = await browser.newPage()
     await installShellFixture(page, false)
-    await page.route("**/assets/settings-page-*.js", route => route.fulfill({ status: 404, contentType: "text/javascript", body: "" }))
     const url = `http://127.0.0.1:${server.httpServer.address().port}`
+    const failingPage = `${url}/chat/new`
     await page.goto(`${url}/channels`)
     await waitForShell(page)
+    // Fail a required shell module so the error reaches the route boundary.
+    await page.route("**/assets/App-*.js", route => route.fulfill({ status: 404, contentType: "text/javascript", body: "" }))
     let navigations = 0
     page.on("request", request => { if (request.isNavigationRequest() && request.frame() === page.mainFrame()) navigations++ })
-    await page.goto(`${url}/settings`)
+    await page.goto(failingPage)
     const retry = page.getByRole("button", { name: "Refresh page", exact: true })
+    await page.getByRole("heading", { name: "Unable to load page resources", exact: true }).waitFor()
     await retry.waitFor()
     await page.waitForLoadState("networkidle")
     assert.equal(navigations, 2, "explicit navigation to a missing production chunk gets exactly one automatic reload")
     await page.waitForTimeout(11_100)
     const before = navigations
-    await page.goto(`${url}/settings`)
+    await page.goto(failingPage)
     await retry.waitFor()
     await page.waitForLoadState("networkidle")
     assert.equal(navigations, before + 1, "the failed chunk must not trigger another automatic reload after only 11 seconds")
