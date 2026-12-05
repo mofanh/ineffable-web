@@ -236,9 +236,23 @@ try {
     await input.fill("KEEP_CENTRAL_DRAFT")
     const originalInput = await input.elementHandle()
     await model.tap()
-    await page.getByRole("dialog", { name: "Choose a model", exact: true }).getByText("Model", { exact: true }).tap()
+    const modelPicker = page.getByRole("dialog", { name: "Choose a model", exact: true })
+    await modelPicker.getByText("Model", { exact: true }).tap()
+    const switchDuringFocusRestore = width === 320 && variant === "sandbox"
+    if (switchDuringFocusRestore) {
+      // Open Sandbox when the model portal detaches, before its deferred focus restoration.
+      const modelPortal = await modelPicker.elementHandle()
+      await sandbox.evaluate((trigger, portal) => {
+        const observer = new MutationObserver(() => {
+          if (portal.isConnected) return
+          observer.disconnect()
+          trigger.click()
+        })
+        observer.observe(document.body, { childList: true, subtree: true })
+      }, modelPortal)
+    }
     await page.getByRole("option", { name: /Fixture model/ }).tap()
-    await sandbox.tap()
+    if (!switchDuringFocusRestore) await sandbox.tap()
     await page.getByRole("option", { name: /Remote B/ }).tap()
     await settings.tap()
     await capability.tap()
