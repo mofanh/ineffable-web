@@ -9,11 +9,17 @@ let browser
 try {
   await server.listen()
   browser = await chromium.launch({ executablePath, headless: true })
-  for (const scenario of ["reasoning-desktop", "reasoning-mobile", "service-ownership", "model-failure", "sandbox-refresh", "selection-during-load", "session-during-load", "model-malformed", "sandbox-malformed", "skill-reference", "goal-command", "goal-start-recovery"]) {
+  for (const scenario of ["reasoning-desktop", "reasoning-mobile", "service-ownership", "model-failure",
+    "sandbox-refresh", "selection-during-load", "session-during-load", "model-malformed", "sandbox-malformed",
+    "skill-reference", "goal-command", "goal-start-recovery", "goal-start-fast-completion", "goal-start-retry"]) {
     const reasoning = scenario.startsWith("reasoning-")
     const skillReference = scenario === "skill-reference"
     const goalCommand = scenario === "goal-command"
-    const goalStartRecovery = scenario === "goal-start-recovery"
+    const goalStartRecovery = scenario.startsWith("goal-start-")
+    const fastGoal = scenario === "goal-start-fast-completion" || scenario === "goal-start-retry"
+    let loseGoalRead = scenario === "goal-start-retry"
+    let releaseGoalStart
+    const delayedGoalStart = scenario === "goal-start-recovery" ? new Promise(resolve => { releaseGoalStart = resolve }) : null
     const newConversation = skillReference || goalStartRecovery
     const mobile = scenario === "reasoning-mobile"
     const page = await browser.newPage({ viewport: { width: scenario === "reasoning-desktop" || goalCommand ? 1280 : 390, height: 844 }, hasTouch: mobile })
@@ -30,7 +36,7 @@ try {
       }
       localStorage.setItem("ineffable.chat.model.other", "model-two")
       if (scenario.startsWith("sandbox-") || scenario === "skill-reference") localStorage.setItem("ineffable.chat.sandbox.first", "environment")
-      if (scenario === "skill-reference" || scenario === "goal-start-recovery") {
+      if (scenario === "skill-reference" || scenario.startsWith("goal-start-")) {
         localStorage.setItem("ineffable.chat.model.new", "model-one")
       }
       if (scenario === "skill-reference") {
@@ -80,12 +86,21 @@ try {
         if (route.request().method() === "PUT") {
           const request = route.request().postDataJSON()
           goalUpdates.push(request)
+          if (goal && request.expected === null) {
+            return route.fulfill({ status: 409, json: { error: "conversation_goal_changed" } })
+          }
           goal = {
             id: "goal", revision: 1, conversation_id: "first", objective: request.change.objective,
-            state: "active", armed: true, rounds_started: 0, round_limit: 8,
+            state: fastGoal ? "completed" : "active", armed: !fastGoal, rounds_started: fastGoal ? 1 : 0, round_limit: 8,
             active_run_id: null, reason: null, reason_code: null,
           }
-          if (goalStartRecovery && goalUpdates.length === 1) return route.abort("failed")
+          if (goalStartRecovery && goalUpdates.length === 1) {
+            await delayedGoalStart
+            return route.abort("failed")
+          }
+        } else if (goal && loseGoalRead) {
+          loseGoalRead = false
+          return route.abort("failed")
         }
         body = goal ?? null
       }
@@ -269,14 +284,32 @@ try {
       await modelPicker.filter({ hasText: "Model One" }).waitFor()
       const input = page.getByRole("textbox", { name: "Conversation message" })
       const command = "/goal Verify the report"
+      const nextDraft = delayedGoalStart ? "Add a follow-up" : ""
       await input.fill(command)
       await input.press("Enter")
+      if (delayedGoalStart) {
+        await wait(() => goalUpdates.length === 1, "the goal was submitted")
+        await input.fill(nextDraft)
+        releaseGoalStart()
+      }
+      if (scenario === "goal-start-retry") {
+        await page.getByText("Goal action failed", { exact: true }).waitFor()
+        assert.notEqual(await page.locator("[data-selection]").textContent(), "first")
+        assert.equal(await input.inputValue(), command, "the unconfirmed draft can be retried")
+        await input.press("Enter")
+      }
       await page.waitForFunction(() => document.querySelector("[data-selection]")?.textContent === "first")
-      await page.locator("[data-conversation-goal]").getByText("Verify the report", { exact: true }).waitFor()
-      assert.equal(await input.inputValue(), command, "the draft survives an unconfirmed write")
-      await input.press("Enter")
-      await page.getByText(/^This conversation already has a goal\./).waitFor()
-      assert.equal(goalUpdates.length, 1, "retries read the existing goal before sending another write")
+      assert.equal(await input.inputValue(), nextDraft, "confirmation removes only the submitted draft")
+      if (fastGoal) {
+        await input.fill("/goal ")
+        await input.press("Enter")
+        await page.getByText("Completed · 1 / 8 rounds", { exact: true }).waitFor()
+      } else {
+        await page.locator("[data-conversation-goal]").getByText("Verify the report", { exact: true }).waitFor()
+      }
+      assert.equal(goalUpdates.length, scenario === "goal-start-retry" ? 2 : 1)
+      assert.ok(goalUpdates.every(request => request.expected === null), "retry always uses the first-start precondition")
+      assert.equal(goal.rounds_started, fastGoal ? 1 : 0)
       assert.equal(sends.length, 0)
     } else if (skillReference) {
       await modelPicker.filter({ hasText: "Model One" }).waitFor()

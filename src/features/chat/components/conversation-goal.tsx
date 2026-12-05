@@ -164,12 +164,21 @@ export const ConversationGoalControls = React.forwardRef<ConversationGoalHandle,
       if (input.action === "clear") notify.success({ title: t("goal.cleared") })
     } catch (problem) {
       if (!ownsSelection()) return
-      const message = normalizeAppError(problem, { fallbackMessage: t("goal.updateFailed") }).message
+      if (reservation && input.action === "start") {
+        const saved = await getGoal(accessToken, sessionId, reservation.id).catch(() => null)
+        if (!ownsSelection()) return
+        if (saved?.conversation_id === reservation.id) {
+          const accepted = saved.objective === input.objective.trim()
+          if (accepted) onAccepted?.()
+          reservation.select()
+          if (accepted) return
+        }
+      }
+      const title = t("goal.updateFailed")
+      const message = normalizeAppError(problem, { fallbackMessage: title }).message
       const description = t(`goal.errors.${message}`, { defaultValue: message })
       if (fromEditor) setError(description)
-      else notify.error({ title: t("goal.updateFailed"), description })
-      // The conversation already exists. Open it so its Goal can be read before a retry.
-      reservation?.select()
+      else notify.error({ title, description: description === title ? undefined : description })
     } finally {
       mutation.current = false
       if (ownsSelection()) {
