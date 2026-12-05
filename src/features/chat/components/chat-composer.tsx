@@ -57,6 +57,7 @@ import {
   SendHorizontalIcon,
   SlidersHorizontalIcon,
   SquareIcon,
+  TargetIcon,
   Trash2Icon,
   XIcon,
 } from "lucide-react"
@@ -88,6 +89,7 @@ type ChatComposerProps = {
   onWorkspaceImageSelect?: (image: ImageReference) => void
   onOpenTrajectory?: () => void
   onCompact?: () => boolean
+  onGoal?: (fromSlash: boolean) => void
   imageAttachments?: React.ReactNode
   attachedImages?: ImageReference[]
   imageCount?: number
@@ -152,7 +154,7 @@ type ChatComposerProps = {
 }
 
 export function ChatComposer({
-  attachedImages = [], onWorkspaceImageSelect, onOpenTrajectory, onCompact, imageAttachments, imageCount = 0, imagesReady = true, onImageFiles,
+  attachedImages = [], onWorkspaceImageSelect, onOpenTrajectory, onCompact, onGoal, imageAttachments, imageCount = 0, imagesReady = true, onImageFiles,
   draftDirectory,
   composer,
   isSending,
@@ -273,6 +275,8 @@ export function ChatComposer({
       if (fromSlash) openReferenceMenu("", 0, 0)
       else openReferenceMenu()
     } : undefined },
+    { id: "goal", group: "add", icon: TargetIcon, label: t("goal.title"), description: t("goal.description"),
+      run: onGoal ? fromSlash => onGoal(Boolean(fromSlash)) : undefined },
     { id: "upload", group: "add", icon: ImagePlusIcon, label: t("images.upload"), description: t("images.uploadHint"),
       run: canAttachImage ? () => imageInputRef.current?.click() : undefined },
     { id: "image", group: "add", icon: FolderOpenIcon, label: t("images.fromWorkspace"), description: t("images.workspaceHint"),
@@ -389,7 +393,7 @@ export function ChatComposer({
     const fromSlash = commandSource === "slash"
     if (command.run(fromSlash) === false) return
     changeCommandMenu(false)
-    if (fromSlash && command.id !== "files" && command.group !== "skills") updateText("", 0)
+    if (fromSlash && command.id !== "files" && command.id !== "goal" && command.group !== "skills") updateText("", 0)
   }
   function addFileReferences(references: WorkspaceFileReference[], editedDraft: typeof draft, position: number) {
     if (!editable) return

@@ -41,6 +41,10 @@ import {
   upsertToolInPane,
 } from "@/features/chat/chat-pane-state"
 import { AgentPlanPanel } from "@/features/chat/components/agent-plan-panel"
+import { ConversationGoalControls, type ConversationGoalHandle } from "@/features/chat/components/conversation-goal"
+import type { GoalRuntime } from "@/features/chat/api/conversation-goal"
+import { readGoalCommand, type GoalCommand } from "@/features/chat/model/goal-command"
+import { splitChatInput } from "@/features/chat/model/chat-input-references"
 import type { AgentUserInputResponse } from "@/features/chat/components/agent-tool-renderers"
 import {
   ChatComposer,
@@ -422,6 +426,7 @@ export function GatewayChatSidebar({
   } | null>(null)
   const forkRequestRef = React.useRef<typeof forkingReply>(null)
   const manualCompactionRequest = React.useRef<{ conversation: string; session: string; id: string; pending: boolean } | null>(null)
+  const goalControls = React.useRef<ConversationGoalHandle>(null)
   const [compactingConversation, setCompactingConversation] = React.useState<string | null>(null)
   const runtimePreferenceRevisionRef = React.useRef(0)
   React.useLayoutEffect(() => {
@@ -4136,8 +4141,106 @@ export function GatewayChatSidebar({
     }
   }
 
+  function captureGoalSelection() {
+    const selection = getConversationSelectionIdentity()
+    const conversation = currentConversationId
+    const ownsNavigation = captureConversationNavigation()
+    return () => {
+      const current = getConversationSelectionIdentity()
+      return ownsNavigation() && currentConversationIdRef.current === conversation &&
+        current.sessionId === selection.sessionId && current.version === selection.version
+    }
+  }
+
+  function goalRuntime(): GoalRuntime {
+    if (awaitingRuntimeSelection) throw new Error(i18n.t("chat.composer.conversationRuntimeUnconfirmed"))
+    const modelId = resolveConfirmedComposerModelProfileId(
+      selectedModelProfileId, isModelCatalogLoaded, modelProfiles.map(profile => profile.id),
+    )
+    if (selectedModelProfileId && !modelId) throw new Error(i18n.t("interaction.unavailableModel"))
+    if (selectedSandboxEnvironmentId && !sandboxOptions.some(option => option.environmentId === selectedSandboxEnvironmentId)) {
+      throw new Error(i18n.t("interaction.unavailableEnvironment"))
+    }
+    return {
+      model_profile_id: modelId || undefined,
+      runtime_overrides: { workspace: { mode: "disabled" }, reasoning_effort: selectedReasoningEffort },
+      sandbox: { environment_id: selectedSandboxEnvironmentId || undefined },
+      agent_iteration_requested: agentIterationConversationId === currentConversationId && isAgentIterationResolved
+        ? agentIterationRequested : undefined,
+      capability_exposure: capabilityExposureForSubmission(
+        capabilityExposureSelectionRef.current, currentConversationId, hydratedConversationIdRef.current,
+      ),
+    }
+  }
+
+  async function reserveGoalConversation(objective: string) {
+    const current = captureGoalSelection()
+    const sessionId = currentSessionId
+    const resourceDraft: { draft?: string } = {}
+    window.dispatchEvent(new CustomEvent("ineffable:draft:capture", { detail: resourceDraft }))
+    const key = JSON.stringify([sessionId, newDraftGeneration])
+    if (reservedDraft.current?.key !== key) {
+      const workingDirectoryId = draftDirectory?.id
+      setDraftWorkingDirectory({
+        sessionId,
+        draftGeneration: newDraftGeneration,
+        directoryId: workingDirectoryId ?? null,
+        sandboxOverride: activeDraft?.sandboxOverride ?? null,
+        locked: true,
+      })
+      reservedDraft.current = {
+        key,
+        conversation: createConversation(buildConversationTitle(objective), { select: false, workingDirectoryId }),
+      }
+    }
+    const reservation = reservedDraft.current
+    let id: string
+    try {
+      id = (await reservation.conversation).id
+    } catch (error) {
+      if (reservedDraft.current === reservation) {
+        reservedDraft.current = null
+        setDraftWorkingDirectory(current => current?.sessionId === sessionId &&
+          current.draftGeneration === newDraftGeneration ? { ...current, locked: false } : current)
+      }
+      throw error
+    }
+    return { id, select: () => {
+      if (!current()) return
+      if (reservedDraft.current === reservation) {
+        reservedDraft.current = null
+        setDraftWorkingDirectory(null)
+      }
+      if (resourceDraft.draft) window.dispatchEvent(new CustomEvent("ineffable:draft:accepted", {
+        detail: { sessionId, conversationId: id, draft: resourceDraft.draft },
+      }))
+      composerDraft.moveTo(id)
+      imageDraft.moveTo(`${sessionId}:${id}:${attachmentWorkspace?.id}`)
+      selectConversationTarget(id, true)
+    } }
+  }
+
+  function runGoalCommand(command: GoalCommand, fromComposer: boolean) {
+    if (fromComposer) {
+      const draft = splitChatInput(composer, i18n.t("chat.composer.skillReference"))
+      if (imageDraft.items.length || draft.fileReferences.length || draft.skillReferences.length) {
+        notify.error({ title: i18n.t("goal.withAttachments") })
+        return
+      }
+    }
+    const draftRevision = composerDraft.revision
+    void goalControls.current?.command(command, fromComposer ? () => composerDraft.clearSubmitted(draftRevision) : undefined)
+  }
+
   async function handleSend() {
     const content = composer.trim()
+    const goalCommand = /^\/goal(?:\s|$)/iu.test(content)
+      ? readGoalCommand(splitChatInput(content, i18n.t("chat.composer.skillReference")).text)
+      : undefined
+    if (goalCommand) {
+      runGoalCommand(goalCommand, true)
+      return
+    }
     if ((!content && imageDraft.images.length === 0) || !imageDraft.ready || !accessToken || isSubmittingInput) {
       return
     }
@@ -4608,6 +4711,21 @@ export function GatewayChatSidebar({
           composer={
             <>
               <AgentPlanPanel tool={currentPlanTool} isFullScreen={isFullScreen} />
+              <ConversationGoalControls
+                key={JSON.stringify([currentSessionId, currentConversationId, imageReferenceSelectionVersion, newDraftGeneration])}
+                ref={goalControls}
+                sessionId={currentSessionId}
+                accessToken={accessToken}
+                conversationId={currentConversationId}
+                observedRun={selectedRuntime?.currentRun ? `${selectedRuntime.currentRun.id}:${selectedRuntime.currentRun.version}` : null}
+                pageActive={visible && isPageActive}
+                captureSelection={captureGoalSelection}
+                runtime={goalRuntime}
+                reserveConversation={reserveGoalConversation}
+                onRoundChange={id => {
+                  void syncLatestConversationMessagesPage(id, null, "coalesce").catch(() => {})
+                }}
+              />
               {currentConversationId && compactingConversation === currentConversationId &&
                 <div role="status" className="px-4 pb-1 text-center text-xs text-muted-foreground">
                   {i18n.t("chat.contextRecords.manualRunning")}
@@ -4631,6 +4749,7 @@ export function GatewayChatSidebar({
                   if (currentConversationIdRef.current === currentConversationId) openTrajectory(currentConversationId)
                 } : undefined}
                 onCompact={canManuallyCompact ? handleManualCompaction : undefined}
+                onGoal={accessToken ? fromSlash => runGoalCommand({ action: "show" }, fromSlash) : undefined}
                 imageAttachments={<ImageAttachments items={imageDraft.items} accessToken={accessToken} onRemove={id => {
                   const image = imageDraft.items.find(item => item.id === id)?.image
                   if (image) setComposer(removeImageFileReference(composer, image))

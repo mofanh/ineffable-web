@@ -22,6 +22,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { chatEntryIdentity as entryKey, type AssistantEntry, type ChatEntry } from "@/features/chat/gateway-chat-types"
 import {
   ListCollapseIcon,
+  TargetIcon,
   CircleAlertIcon,
   CircleHelpIcon,
   PauseIcon,
@@ -399,6 +400,13 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
           if (isAgentReportInput(entry)) {
             return <div data-chat-row-key={entryKey(entry)} data-chat-entry-role="agent-report">
               <AgentReportStep report={entry.inputProgress.agent_report} />
+            </div>
+          }
+          if (entry.role === "user" && entry.inputProgress?.goal_source) {
+            return <div data-chat-row-key={entryKey(entry)} data-chat-entry-role="goal"
+              className="flex items-center gap-1.5 text-sm text-muted-foreground">
+              <TargetIcon aria-hidden="true" className="size-4 shrink-0" />
+              {t("goal.roundMarker", { round: entry.inputProgress.goal_source.round })}
             </div>
           }
           if (entry.role === "user") {

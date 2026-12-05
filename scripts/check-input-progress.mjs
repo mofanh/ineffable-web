@@ -62,6 +62,13 @@ const automatedRefresh = reduceConversationTimeline([], { type:"hydrate", entrie
 assert.deepEqual(automatedLive[0].inputProgress.automation_source, automatedRefresh[0].inputProgress.automation_source, "live and restored inputs retain the same trusted automation source")
 assert.equal(parseInputProgress({...accepted,automation_source:{name:"Fake task"}}).automation_source,undefined, "a label alone cannot establish an automation identity")
 
+const goalSource = { id: "goal", revision: 2, round: 1, round_limit: 8 }
+const goalProgress = parseInputProgress({ ...accepted, goal_source: goalSource })
+assert.deepEqual(goalProgress.goal_source, goalSource)
+assert.deepEqual(mergeInputProgress(goalProgress, { ...accepted, run_version: 5 }).goal_source, goalSource,
+  "later progress without source metadata keeps the canonical goal round")
+assert.equal(parseInputProgress({ ...accepted, goal_source: { round: 1 } }).goal_source, undefined)
+
 // Acceptance and history can arrive while the sending HTTP receipt is still suspended.
 const drafts = ["one", "two"].map(inputRequestId => ({id:`optimistic-${inputRequestId}`,role:"user",content:"same text",inputRequestId,deliveryStatus:"sending"}))
 let fast = reduceConversationTimeline(drafts,{type:"input-progress",progress:{...accepted,input_request_id:"two",message_id:"two",message_seq:5},content:"same text"})
