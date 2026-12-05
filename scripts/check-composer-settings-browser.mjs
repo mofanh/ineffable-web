@@ -213,6 +213,8 @@ try {
       })
       await page.route("**/gateway/v1/conversations/messages?*", route => route.fulfill({ json: { messages: [], page: { has_older: false } } }))
       await page.route("**/gateway/v1/conversations/events?*", route => route.fulfill({ json: { events: [], next_seq: 0 } }))
+      await page.route("**/gateway/v1/conversations/header-fixture/goal", route => route.request().method() === "GET"
+        ? route.fulfill({ json: null }) : route.fallback())
       await page.route("**/gateway/v1/conversations/*/pending-inputs*", route => route.fulfill({ json: { pending_inputs: [] } }))
       await page.route("**/gateway/v1/conversations/run-observations/access*", route => route.fulfill({ json: { allowed: false } }))
       await page.route("**/gateway/v1/plugins/agent-evolution?*", route => route.fulfill({ json: {
@@ -374,6 +376,12 @@ try {
       await input.press("Delete")
       assert.equal(await input.inputValue(), "project-review ", "removing the slash leaves ordinary text")
       assert.equal(await skillText.count(), 0)
+      await input.fill("/goal Review the workbench")
+      const goalToken = card.locator('[data-chat-composer-command="goal"]')
+      await goalToken.waitFor()
+      assert.equal(await goalToken.textContent(), "/goal")
+      assert.equal(await goalToken.evaluate(node => getComputedStyle(node).color),
+        width === 320 ? "rgb(122, 170, 255)" : "rgb(65, 118, 230)", "the command uses the active workbench theme's blue")
       await input.fill("KEEP_CENTRAL_DRAFT")
       await attachments.tap()
       await layer.getByRole("option", { name: "Run settings", exact: true }).tap()

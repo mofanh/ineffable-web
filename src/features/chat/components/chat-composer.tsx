@@ -7,7 +7,7 @@ import { WorkspaceFileMenu, type FileMenuHandle } from "./workspace-file-menu"
 import { WorkspaceFileTags } from "./workspace-file-tags"
 import { SkillReferenceText } from "./skill-reference-text"
 import { applyChatInputEdit, chatInputPreview, joinChatInput, makeSkillReference, replaceChatInputRange, splitChatInput, type SkillReference } from "../model/chat-input-references"
-import { readGoalCommand } from "../model/goal-command"
+import { GOAL_COMMAND_PREFIX, readGoalCommand } from "../model/goal-command"
 import { referenceMatchesImage, fileMentionAt, mergeReferences, referenceUri, MAX_FILE_REFERENCES, type WorkspaceFileReference } from "@/lib/workspace-file-reference"
 import { notify } from "@/lib/app/notifications"
 import { Notice } from "@/components/app/notice"
@@ -74,6 +74,18 @@ export type PreInputQueueItem = {
 
 function commandQuery(text: string) {
   return text.match(/^\/([\p{L}\p{N}_.-]*)$/u)?.[1]?.toLocaleLowerCase()
+}
+
+function renderComposerText(text: string, offset: number) {
+  const match = offset === 0 ? GOAL_COMMAND_PREFIX.exec(text) : null
+  if (!match) return text
+
+  const [prefix, token] = match
+  return <>
+    {prefix.slice(0, prefix.length - token.length)}
+    <span data-chat-composer-command="goal" className="chat-command-token">{token}</span>
+    {text.slice(prefix.length)}
+  </>
 }
 
 type ChatComposerProps = {
@@ -215,7 +227,7 @@ export function ChatComposer({
   const draftScope = `${scope}:${inputIdentity}`
   const [cursor, setCursor] = React.useState(0)
   const textareaRef = React.useRef<HTMLTextAreaElement>(null)
-  const skillLayerRef = React.useRef<HTMLDivElement>(null)
+  const highlightLayerRef = React.useRef<HTMLDivElement>(null)
   const imageInputRef = React.useRef<HTMLInputElement>(null)
   const menuRef = React.useRef<FileMenuHandle>(null)
   const modelPickerRef = React.useRef<ComposerSingleSelectHandle>(null)
@@ -224,9 +236,10 @@ export function ChatComposer({
   const unnamedSkill = t("chat.composer.skillReference")
   const draft = React.useMemo(() => splitChatInput(composer, unnamedSkill), [composer, unnamedSkill])
   const hasSkillReferences = draft.skillReferences.length > 0
+  const hasInputHighlights = hasSkillReferences || GOAL_COMMAND_PREFIX.test(draft.text)
   React.useLayoutEffect(() => {
     const textarea = textareaRef.current
-    const layer = skillLayerRef.current
+    const layer = highlightLayerRef.current
     if (!textarea || !layer) return
     const sync = () => {
       layer.style.width = `${textarea.clientWidth}px`
@@ -240,7 +253,7 @@ export function ChatComposer({
       observer.disconnect()
       textarea.removeEventListener("scroll", sync)
     }
-  }, [draftScope, hasSkillReferences])
+  }, [draftScope, hasInputHighlights])
   const visibleFileReferences = draft.fileReferences.filter(ref => !attachedImages.some(image => referenceMatchesImage(ref, image)))
   const [referenceSource, setReferenceSource] = React.useState<"files" | "conversations">("files")
   const trigger = fileMentionAt(draft.text, cursor)
@@ -656,9 +669,9 @@ export function ChatComposer({
                 onComposerChange(joinChatInput({ ...draft, fileReferences: draft.fileReferences.filter(ref => referenceUri(ref) !== uri) })) : undefined} />
             </InputGroupAddon>
           )}
-          <div className="chat-composer-editor relative min-w-0 w-full" data-skill-highlights={hasSkillReferences || undefined}>
-            {hasSkillReferences && <div ref={skillLayerRef} aria-hidden="true" className="chat-composer-skill-layer">
-              <SkillReferenceText text={draft.text} references={draft.skillReferences} />
+          <div className="chat-composer-editor relative min-w-0 w-full" data-input-highlights={hasInputHighlights || undefined}>
+            {hasInputHighlights && <div ref={highlightLayerRef} aria-hidden="true" className="chat-composer-highlight-layer">
+              <SkillReferenceText text={draft.text} references={draft.skillReferences} renderText={renderComposerText} />
               {"\u200B"}
             </div>}
             <InputGroupTextarea

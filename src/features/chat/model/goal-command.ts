@@ -3,11 +3,12 @@ export type GoalCommand =
   | { action: "start" | "edit"; objective: string }
 
 export const MAX_GOAL_ROUNDS = 32
+export const GOAL_COMMAND_PREFIX = /^\s*(\/goal)(?=\s|$)/iu
 
 export function readGoalCommand(text: string): GoalCommand | null {
-  const match = /^\/goal(?:\s+([\s\S]*))?$/iu.exec(text.trim())
+  const match = GOAL_COMMAND_PREFIX.exec(text)
   if (!match) return null
-  const suffix = match[1]?.trim()
+  const suffix = text.slice(match[0].length).trim()
   if (!suffix) return { action: "show" }
   switch (suffix.toLowerCase()) {
     case "pause": return { action: "pause" }

@@ -43,7 +43,7 @@ import {
 import { AgentPlanPanel } from "@/features/chat/components/agent-plan-panel"
 import { ConversationGoalControls, type ConversationGoalHandle } from "@/features/chat/components/conversation-goal"
 import type { GoalRuntime } from "@/features/chat/api/conversation-goal"
-import { readGoalCommand } from "@/features/chat/model/goal-command"
+import { GOAL_COMMAND_PREFIX, readGoalCommand } from "@/features/chat/model/goal-command"
 import { splitChatInput } from "@/features/chat/model/chat-input-references"
 import type { AgentUserInputResponse } from "@/features/chat/components/agent-tool-renderers"
 import {
@@ -4222,7 +4222,7 @@ export function GatewayChatSidebar({
 
   async function handleSend() {
     const content = composer.trim()
-    if (/^\/goal(?:\s|$)/iu.test(content)) {
+    if (GOAL_COMMAND_PREFIX.test(content)) {
       const draft = splitChatInput(composer, i18n.t("chat.composer.skillReference"))
       const goalCommand = readGoalCommand(draft.text)
       if (goalCommand) {
