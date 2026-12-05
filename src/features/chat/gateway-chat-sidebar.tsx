@@ -4231,7 +4231,11 @@ export function GatewayChatSidebar({
           return
         }
         const revision = composerDraft.revision
-        void goalControls.current?.command(goalCommand, () => composerDraft.clearSubmitted(revision))
+        void goalControls.current?.command(goalCommand, {
+          draft: composerDraft.identity,
+          revision,
+          onAccepted: () => composerDraft.clearSubmitted(revision),
+        })
         return
       }
     }

@@ -11,16 +11,19 @@ try {
   browser = await chromium.launch({ executablePath, headless: true })
   for (const scenario of ["reasoning-desktop", "reasoning-mobile", "service-ownership", "model-failure",
     "sandbox-refresh", "selection-during-load", "session-during-load", "model-malformed", "sandbox-malformed",
-    "skill-reference", "goal-command", "goal-start-recovery", "goal-start-fast-completion", "goal-start-retry"]) {
+    "skill-reference", "goal-command", "goal-start-recovery", "goal-start-fast-completion", "goal-start-retry",
+    "goal-start-existing", "goal-start-existing-retry"]) {
     const reasoning = scenario.startsWith("reasoning-")
     const skillReference = scenario === "skill-reference"
     const goalCommand = scenario === "goal-command"
     const goalStartRecovery = scenario.startsWith("goal-start-")
-    const fastGoal = scenario === "goal-start-fast-completion" || scenario === "goal-start-retry"
-    let loseGoalRead = scenario === "goal-start-retry"
+    const existingConversation = scenario.startsWith("goal-start-existing")
+    const fastGoal = goalStartRecovery && scenario !== "goal-start-recovery"
+    const retryGoalStart = goalStartRecovery && scenario.endsWith("-retry")
+    let loseGoalRead = retryGoalStart
     let releaseGoalStart
     const delayedGoalStart = scenario === "goal-start-recovery" ? new Promise(resolve => { releaseGoalStart = resolve }) : null
-    const newConversation = skillReference || goalStartRecovery
+    const newConversation = skillReference || (goalStartRecovery && !existingConversation)
     const mobile = scenario === "reasoning-mobile"
     const page = await browser.newPage({ viewport: { width: scenario === "reasoning-desktop" || goalCommand ? 1280 : 390, height: 844 }, hasTouch: mobile })
     const errors = [], sends = []
@@ -62,7 +65,12 @@ try {
       }],
       environments: [{ environment_id: "environment", provider_id: "provider", status: "ready" }],
     }
-    let createdTitle, goal
+    const previousGoal = scenario === "goal-start-existing-retry" ? {
+      id: "prior-goal", revision: 7, conversation_id: "first", objective: "Verify the report",
+      state: "completed", armed: false, rounds_started: 3, round_limit: 8,
+      active_run_id: null, reason: null, reason_code: null,
+    } : null
+    let createdTitle, goal = previousGoal
     const goalUpdates = []
     const conversation = id => ({ id, title: id === "first" ? createdTitle ?? id : id, current_run: null })
     await page.route("**/gateway/v1/**", async route => {
@@ -83,10 +91,12 @@ try {
       } else if (path.endsWith("conversations/preferences")) body = { timezone: "Asia/Shanghai", version: 0, defaults_json: {} }
       else if (path.endsWith("conversations/get")) body = conversation(searchParams.get("conversation_id"))
       else if (path.endsWith("/goal") && (goalCommand || goalStartRecovery)) {
+        if (!path.endsWith("/first/goal")) return route.fulfill({ json: null })
         if (route.request().method() === "PUT") {
           const request = route.request().postDataJSON()
           goalUpdates.push(request)
-          if (goal && request.expected === null) {
+          const expected = goal ? { id: goal.id, revision: goal.revision } : null
+          if (JSON.stringify(request.expected) !== JSON.stringify(expected)) {
             return route.fulfill({ status: 409, json: { error: "conversation_goal_changed" } })
           }
           goal = {
@@ -98,7 +108,7 @@ try {
             await delayedGoalStart
             return route.abort("failed")
           }
-        } else if (goal && loseGoalRead) {
+        } else if (goalUpdates.length > 0 && loseGoalRead) {
           loseGoalRead = false
           return route.abort("failed")
         }
@@ -292,13 +302,21 @@ try {
         await input.fill(nextDraft)
         releaseGoalStart()
       }
-      if (scenario === "goal-start-retry") {
-        await page.getByText("Goal action failed", { exact: true }).waitFor()
-        assert.notEqual(await page.locator("[data-selection]").textContent(), "first")
+      if (retryGoalStart) {
+        await page.locator("[data-slot=toast-title]").filter({ hasText: /^Goal action failed$/ }).waitFor()
+        assert.equal(await page.locator("[data-selection]").textContent(), existingConversation ? "first" : "new")
+        if (existingConversation) {
+          await page.getByRole("button", { name: "Select other", exact: true }).click()
+          await page.waitForFunction(() => document.querySelector("[data-selection]")?.textContent === "other")
+          await page.getByRole("button", { name: "Select first", exact: true }).click()
+          await page.waitForFunction(() => document.querySelector("[data-selection]")?.textContent === "first")
+          await modelPicker.filter({ hasText: "Model One" }).waitFor()
+        }
         assert.equal(await input.inputValue(), command, "the unconfirmed draft can be retried")
         await input.press("Enter")
       }
       await page.waitForFunction(() => document.querySelector("[data-selection]")?.textContent === "first")
+      if (existingConversation) await page.waitForFunction(() => document.querySelector("textarea")?.value === "")
       assert.equal(await input.inputValue(), nextDraft, "confirmation removes only the submitted draft")
       if (fastGoal) {
         await input.fill("/goal ")
@@ -308,7 +326,9 @@ try {
         await page.locator("[data-conversation-goal]").getByText("Verify the report", { exact: true }).waitFor()
       }
       assert.equal(goalUpdates.length, scenario === "goal-start-retry" ? 2 : 1)
-      assert.ok(goalUpdates.every(request => request.expected === null), "retry always uses the first-start precondition")
+      const expected = previousGoal ? { id: previousGoal.id, revision: previousGoal.revision } : null
+      assert.deepEqual(goalUpdates.map(request => request.expected), Array(goalUpdates.length).fill(expected),
+        "recovery preserves the first-start precondition, including when replacing a completed goal")
       assert.equal(goal.rounds_started, fastGoal ? 1 : 0)
       assert.equal(sends.length, 0)
     } else if (skillReference) {

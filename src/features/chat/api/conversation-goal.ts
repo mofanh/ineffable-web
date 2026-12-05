@@ -1,7 +1,7 @@
 import { requestApiJson } from "@/lib/api/base-client"
 import type { CapabilityExposureSelection } from "@/lib/api/api-client"
 
-type GoalReference = { id: string; revision: number }
+export type GoalReference = { id: string; revision: number }
 export type ConversationGoal = GoalReference & {
   conversation_id: string
   objective: string
@@ -38,7 +38,7 @@ export function getGoal(token: string, sessionId: string, conversationId: string
   })
 }
 
-export function updateGoal(token: string, sessionId: string, conversationId: string, goal: ConversationGoal | null, change: GoalChange) {
+export function updateGoal(token: string, sessionId: string, conversationId: string, goal: GoalReference | null, change: GoalChange) {
   return requestApiJson<ConversationGoal | null>(goalPath(conversationId), {
     method: "PUT", accessToken: token, expectedSessionId: sessionId,
     body: { expected: goal && { id: goal.id, revision: goal.revision }, change },

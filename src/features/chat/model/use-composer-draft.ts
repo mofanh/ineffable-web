@@ -47,5 +47,5 @@ export function useComposerDraft(sessionId: string | null, key: string) {
     window.addEventListener("ineffable:conversation-denied", denied)
     return () => window.removeEventListener("ineffable:conversation-denied", denied)
   }, [store])
-  return { text, setText: draft.setText, moveTo: draft.moveTo, clearSubmitted: draft.clearSubmitted, revision: draft.revision }
+  return { text, identity: draft, setText: draft.setText, moveTo: draft.moveTo, clearSubmitted: draft.clearSubmitted, revision: draft.revision }
 }

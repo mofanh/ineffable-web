@@ -6,17 +6,19 @@ import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { normalizeAppError } from "@/lib/app/api-errors"
 import { notify } from "@/lib/app/notifications"
-import { getGoal, updateGoal, type ConversationGoal, type GoalChange, type GoalRuntime } from "../api/conversation-goal"
+import { getGoal, updateGoal, type ConversationGoal, type GoalChange, type GoalReference, type GoalRuntime } from "../api/conversation-goal"
 import { MAX_GOAL_ROUNDS, type GoalCommand } from "../model/goal-command"
 
 export type ConversationGoalHandle = {
-  command: (command: GoalCommand, onAccepted?: () => void) => Promise<void>
+  command: (command: GoalCommand, submission: GoalSubmission) => Promise<void>
 }
 
 type GoalEdit = { objective: string; limit: string; snapshot: ConversationGoal }
 type GoalConversationReservation = { id: string; select: () => void }
+type GoalSubmission = { draft: object; revision: number; onAccepted: () => void }
+type GoalStartAttempt = { conversationId: string; revision: number; objective: string; expected: GoalReference | null }
 type GoalCommandOptions = {
-  onAccepted?: () => void
+  submission?: GoalSubmission
   roundLimit?: number
   shownGoal?: ConversationGoal
   fromEditor?: boolean
@@ -31,6 +33,14 @@ type GoalProps = {
   runtime: () => GoalRuntime
   reserveConversation: (objective: string) => Promise<GoalConversationReservation>
   onRoundChange: (conversationId: string) => void
+}
+
+// Keep the original write condition with the draft across conversation switches.
+const goalStarts = new WeakMap<object, GoalStartAttempt>()
+
+function confirmsGoalStart(snapshot: ConversationGoal | null | undefined, attempt: GoalStartAttempt): snapshot is ConversationGoal {
+  return snapshot?.conversation_id === attempt.conversationId && snapshot.id !== attempt.expected?.id &&
+    snapshot.objective === attempt.objective
 }
 
 function displayGoalState(goal: ConversationGoal) {
@@ -86,7 +96,7 @@ export const ConversationGoalControls = React.forwardRef<ConversationGoalHandle,
     activeRead.current = null
   }, [])
 
-  async function command(input: GoalCommand, { onAccepted, roundLimit, shownGoal, fromEditor }: GoalCommandOptions = {}) {
+  async function command(input: GoalCommand, { submission, roundLimit, shownGoal, fromEditor }: GoalCommandOptions = {}) {
     if (!accessToken || !sessionId || mutation.current) return
     const ownsSelection = captureSelection()
     if (!ownsSelection()) return
@@ -95,8 +105,12 @@ export const ConversationGoalControls = React.forwardRef<ConversationGoalHandle,
     activeRead.current = null
     setBusy(true)
     setError(null)
+    const onAccepted = submission?.onAccepted
+    const previousStart = input.action === "start" && submission ? goalStarts.get(submission.draft) : undefined
+    const retry = previousStart?.revision === submission?.revision ? previousStart : undefined
     let target = conversationId
     let reservation: GoalConversationReservation | null = null
+    let startAttempt: GoalStartAttempt | undefined
     try {
       const current = shownGoal ?? (target ? await getGoal(accessToken, sessionId, target) : null)
       if (!ownsSelection()) return
@@ -111,6 +125,11 @@ export const ConversationGoalControls = React.forwardRef<ConversationGoalHandle,
         } else {
           notify.info({ title: t("goal.noGoal"), description: t("goal.startHint") })
         }
+        onAccepted?.()
+        return
+      }
+      if (submission && retry && confirmsGoalStart(current, retry)) {
+        goalStarts.delete(submission.draft)
         onAccepted?.()
         return
       }
@@ -155,23 +174,33 @@ export const ConversationGoalControls = React.forwardRef<ConversationGoalHandle,
       if (!ownsSelection()) return
       target = target ?? reservation?.id ?? null
       if (!target) return
-      const updated = await updateGoal(accessToken, sessionId, target, current, change)
+      if (change.action === "start" && submission) {
+        startAttempt = retry?.conversationId === target ? retry : {
+          conversationId: target, revision: submission.revision, objective: change.objective,
+          expected: current && { id: current.id, revision: current.revision },
+        }
+        goalStarts.set(submission.draft, startAttempt)
+      }
+      const expected = startAttempt ? startAttempt.expected : current
+      const updated = await updateGoal(accessToken, sessionId, target, expected, change)
       if (!ownsSelection()) return
       if (!reservation) accept(updated, target)
+      if (submission && startAttempt) goalStarts.delete(submission.draft)
       onAccepted?.()
       setEditor(null)
       reservation?.select()
       if (input.action === "clear") notify.success({ title: t("goal.cleared") })
     } catch (problem) {
       if (!ownsSelection()) return
-      if (reservation && input.action === "start") {
-        const saved = await getGoal(accessToken, sessionId, reservation.id).catch(() => null)
+      if (submission && startAttempt) {
+        const saved = await getGoal(accessToken, sessionId, startAttempt.conversationId).catch(() => undefined)
         if (!ownsSelection()) return
-        if (saved?.conversation_id === reservation.id) {
-          const accepted = saved.objective === input.objective.trim()
-          if (accepted) onAccepted?.()
-          reservation.select()
-          if (accepted) return
+        if (confirmsGoalStart(saved, startAttempt)) {
+          if (!reservation) accept(saved, startAttempt.conversationId)
+          goalStarts.delete(submission.draft)
+          onAccepted?.()
+          reservation?.select()
+          return
         }
       }
       const title = t("goal.updateFailed")
@@ -188,7 +217,7 @@ export const ConversationGoalControls = React.forwardRef<ConversationGoalHandle,
     }
   }
 
-  React.useImperativeHandle(handle, () => ({ command: (input, onAccepted) => command(input, { onAccepted }) }))
+  React.useImperativeHandle(handle, () => ({ command: (input, submission) => command(input, { submission }) }))
 
   if (!goal || goal.state === "completed") return null
   const running = goal.state === "active" && goal.armed
