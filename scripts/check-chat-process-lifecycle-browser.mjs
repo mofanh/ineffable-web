@@ -169,7 +169,12 @@ try {
   assert.equal(await replyFooter.locator("time").getAttribute("datetime"),replyTime,
     "canonical SSE owns the reply clock before history succeeds")
   if (process.env.CHAT_PROCESS_COMPLETION_SCREENSHOT) await page.screenshot({path:process.env.CHAT_PROCESS_COMPLETION_SCREENSHOT})
-  await page.waitForFunction(()=>document.querySelector("[data-chat-process-mode]")?.getAttribute("data-chat-process-mode")==="completed")
+  const turnRows = await page.locator("[data-chat-entry-role]").evaluateAll(rows => rows.map(row => {
+    const rect = row.getBoundingClientRect()
+    return { role: row.dataset.chatEntryRole, top: rect.top, bottom: rect.bottom }
+  }))
+  assert.deepEqual(turnRows.map(row => row.role), ["user", "assistant"], "terminal handoff preserves transcript order")
+  assert.ok(turnRows[0].bottom <= turnRows[1].top, "terminal handoff does not overlap the input and answer")
   assert.ok(terminalMessages>0,"inline handoff completed while terminal history was unavailable")
   await toggle.click()
   assert.equal(await toggle.getAttribute("aria-expanded"),"true")

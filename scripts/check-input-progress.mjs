@@ -31,6 +31,8 @@ assert.match(sidebar, /progress.kind === "guided"[\s\S]{0,100}completeAssistantE
 
 const queuedA = { ...user, inputProgress: { ...received, kind: "pre_input", phase: "queued" } }
 const queuedB = { ...queuedA, id: "message:m2", timelineUnitId: "message:m2", inputProgress: { ...queuedA.inputProgress, message_id: "m2" } }
+assert.deepEqual(reduceConversationTimeline([user], { type: "input-progress", progress: queuedA.inputProgress }), [],
+  "unaccepted guidance moved back to the queue leaves the timeline")
 for (const type of ["hydrate", "canonical-patch", "prepend-history"]) {
   assert.deepEqual(reduceConversationTimeline([], { type, entries: [queuedA, queuedB] }), [], `${type}: pending input must stay in the queue`)
 }

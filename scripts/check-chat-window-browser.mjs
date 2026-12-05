@@ -55,7 +55,11 @@ try {
     await settle()
     assert.equal(await answer.inputValue(), "draft survives both virtual windows")
     assert.ok(await page.locator("[data-chat-entry-role]").count() <= 80)
-    assert.ok(await page.locator("[data-web-node-row]").count() <= 80)
+    const positions = await page.locator("[data-web-node-row]").evaluateAll(
+      rows => rows.map(row => getComputedStyle(row).position)
+    )
+    assert.ok(positions.length > 0 && positions.length <= 80, "nested window mounts a bounded number of rows")
+    assert.ok(positions.every(position => position !== "absolute"), "nested rows remain in the conversation flow")
   }
   for (const key of ["node-0", "node-200", "node-500"]) {
     await page.evaluate(key => window.chatWindowFixture.restore("human-entry", 0, { key, top: 30 }), key)

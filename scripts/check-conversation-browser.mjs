@@ -21,6 +21,8 @@ try {
   })
   let retiredCalls = 0
   const creates = []
+  const renames = []
+  const slowRename = Promise.withResolvers()
   const createdConversations = new Map()
   let releaseCreate
   const holdCreate = () => new Promise(resolve => { releaseCreate = resolve })
@@ -52,6 +54,15 @@ try {
       working_directories: [directory],
     }
     else if (path.endsWith("conversations/today")) { retiredCalls++; body = root }
+    else if (path.endsWith("conversations/rename")) {
+      const payload = route.request().postDataJSON()
+      renames.push(payload)
+      assert.equal(payload.conversation_id, old.id)
+      if (renames.length === 2) return route.fulfill({ status: 500, json: { error: "Title save failed" } })
+      if (renames.length === 3) await slowRename.promise
+      old.title = payload.title
+      body = old
+    }
     else if (path.endsWith("conversations/create")) {
       const payload = route.request().postDataJSON()
       creates.push(payload)
@@ -111,9 +122,27 @@ try {
   await nav.getByRole("treeitem").filter({ hasText: "2026-09-14" }).click()
   await page.getByText("EXISTING_DAILY_HISTORY", {exact:true}).waitFor()
   assert.equal(await page.locator("textarea").first().getAttribute("readonly"),null)
-  await page.getByRole("button", { name: "Conversation actions", exact: true }).click()
-  await page.getByRole("menuitem", { name: "Edit conversation title", exact: true }).waitFor()
-  await page.keyboard.press("Escape")
+  const originalViewport = page.viewportSize()
+  for (const width of [900, 390]) {
+    await page.setViewportSize({ width, height: originalViewport.height })
+    const layout = await page.locator('[data-slot="chat-workbench"]').evaluate(workbench => {
+      const header = workbench.querySelector(".conversation-header")
+      const tabs = workbench.querySelector(".conversation-view-tabs")
+      const scrollport = workbench.querySelector("[data-chat-scroll-region]")
+      return {
+        chromeHeight: tabs.getBoundingClientRect().bottom - header.getBoundingClientRect().top,
+        headerBlur: getComputedStyle(header).backdropFilter,
+        headerBackground: getComputedStyle(header).backgroundColor,
+        tabsBottom: tabs.getBoundingClientRect().bottom,
+        scrollTop: scrollport.getBoundingClientRect().top,
+      }
+    })
+    assert.equal(layout.chromeHeight, 76, `${width}px: active conversation header and tabs`)
+    assert.equal(layout.scrollTop, layout.tabsBottom, "the scrollport starts below the tabs")
+    assert.equal(layout.headerBlur, "none")
+    assert.equal(layout.headerBackground, "rgba(0, 0, 0, 0)")
+  }
+  await page.setViewportSize(originalViewport)
   await page.getByText("Task instruction from another conversation",{exact:true}).waitFor()
   await page.getByText("This run completed",{exact:true}).waitFor()
   const composer=page.locator("textarea").first()
@@ -198,6 +227,43 @@ try {
   await page.getByText("First message delivery is unconfirmed", { exact: true }).waitFor()
   assert.equal(await composer.inputValue(), "Unconfirmed draft", "an unconfirmed receipt keeps the user's draft in the original conversation")
   assert.deepEqual(sends.map(send => send.conversation_id), ["old", "created-1", "created-2", "created-3"])
+
+  await nav.getByRole("treeitem").filter({ hasText: "2026-09-14" }).click()
+  await page.getByRole("heading", { name: "2026-09-14", exact: true }).waitFor()
+  const editTitle = async () => {
+    await page.getByRole("button", { name: "Conversation actions", exact: true }).click()
+    await page.getByRole("menuitem", { name: "Edit conversation title", exact: true }).click()
+  }
+  const titleDialog = page.getByRole("dialog", { name: "Edit conversation title", exact: true })
+  const titleInput = titleDialog.getByRole("textbox", { name: "Conversation title", exact: true })
+  await editTitle()
+  await titleInput.fill("   ")
+  assert.equal(await titleDialog.getByRole("button", { name: "Save", exact: true }).isDisabled(), true)
+  await titleInput.fill("  Renamed history  ")
+  await titleInput.press("Enter")
+  await titleDialog.waitFor({ state: "hidden" })
+  await page.getByRole("heading", { name: "Renamed history", exact: true }).waitFor()
+  assert.deepEqual(renames, [{ conversation_id: "old", title: "Renamed history" }])
+
+  await editTitle()
+  await titleInput.fill("Retry title")
+  await titleInput.press("Enter")
+  await titleDialog.getByRole("alert").waitFor()
+  assert.equal(await titleInput.inputValue(), "Retry title", "failed save retains the draft")
+  const retry = page.waitForRequest(request => request.url().endsWith("/conversations/rename"))
+  await titleInput.press("Enter")
+  await retry
+  await titleDialog.getByRole("button", { name: "Cancel", exact: true }).click()
+  await editTitle()
+  await titleInput.fill("New editor draft")
+  await titleInput.press("Enter")
+  assert.equal(await titleInput.isDisabled(), true)
+  assert.equal(renames.length, 3, "a second save waits for the previous write")
+  slowRename.resolve()
+  await titleDialog.waitFor({ state: "hidden" })
+  await page.getByRole("heading", { name: "New editor draft", exact: true }).waitFor()
+  assert.equal(renames.length, 4)
+  assert.equal(old.title, "New editor draft", "the latest title wins in the stored conversation")
   assert.deepEqual(errors, [])
   console.log("ordinary conversation browser checks passed")
 } finally {

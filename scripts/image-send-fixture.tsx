@@ -11,6 +11,7 @@ import { AppToaster } from "../src/components/app/app-toaster"
 import { i18n } from "../src/lib/i18n/i18n"
 import { NewSessionAction } from "../src/app/dsh/frame-seats"
 import "../src/index.css"
+import "../src/app/dsh/conversation-chrome.css"
 await i18n.changeLanguage("en")
 function Fixture() {
   const session = useAppSession()
@@ -30,8 +31,8 @@ function Fixture() {
     <button type="button" onClick={() => startSession.current?.()}>{t("chat.header.newChat")}</button>
   </div><RequireAuth><SidebarProvider><TooltipProvider><NewSessionAction.Provider value={startSession}>
     {withNavigation && <aside ref={setNavigationTarget} className="w-64 shrink-0" />}
-    <div className="flex min-w-0 flex-1 flex-col">
-      {withNavigation && <header><div ref={setHeaderTarget} className="flex items-center" /></header>}
+    <div data-slot={withNavigation ? "chat-workbench" : undefined} className="flex min-w-0 flex-1 flex-col">
+      {withNavigation && <header className="conversation-header"><div ref={setHeaderTarget} className="flex min-w-0 flex-1 items-center gap-1" /></header>}
       <GatewayChatSidebar isFullScreen headerTarget={headerTarget} navigationTarget={navigationTarget} />
     </div>
   </NewSessionAction.Provider></TooltipProvider></SidebarProvider></RequireAuth><AppToaster /></>
