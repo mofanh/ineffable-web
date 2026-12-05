@@ -101,14 +101,15 @@ try {
       if(scenario==="normal") {
         const add=page.getByRole("button",{name:"Add attachments or run commands",exact:true})
         const menu=page.getByRole("listbox",{name:"Conversation commands",exact:true})
+        const addOptions = ["Reference a file or conversation", "Goal", "Upload images", "Choose from workspace"]
         for(const width of [1200,390,320]) {
           await page.setViewportSize({width,height:900})
           await add.click()
           await menu.waitFor()
           await menu.evaluate(el=>Promise.all(el.getAnimations().map(animation=>animation.finished)))
           const addGroup=menu.getByRole("group",{name:"Add",exact:true})
-          assert.equal(await addGroup.getByRole("option").count(),3)
-          await addGroup.getByRole("option",{name:"Reference a file or conversation",exact:true}).waitFor()
+          assert.equal(await addGroup.getByRole("option").count(), addOptions.length)
+          for (const name of addOptions) await addGroup.getByRole("option", { name, exact: true }).waitFor()
           assert.ok(await menu.evaluate(el=>{const r=el.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth}),"attachment menu must fit mobile viewport")
           if(process.env.IMAGE_MENU_SCREENSHOT_DIR) await page.screenshot({path:`${process.env.IMAGE_MENU_SCREENSHOT_DIR}/menu-${width}.png`})
           await page.keyboard.press("Escape")
