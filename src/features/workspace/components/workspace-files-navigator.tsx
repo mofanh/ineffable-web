@@ -244,9 +244,8 @@ export function WorkspaceFilesNavigator({ workspace, canWrite, breadcrumbs, noti
   const { t } = useTranslation()
   const { accessToken, currentSessionId, currentUser } = useAuthSession()
   const { setHeaderContent } = useAppHeader()
-  // The route's authorized access result also covers archived/deep-linked roots
-  // absent from the active-workspace navigation snapshot.
-  const workspaces = React.useMemo(() => [workspace], [workspace])
+  // Access revalidation can replace workspace metadata while the directory stays open.
+  const workspaceId = workspace.id
   const location = useLocation()
   const openResource = React.useContext(DockActions)?.openResource
   const captureActionScope = useActionScope(`${currentSessionId}:${location.key}`)
@@ -254,7 +253,7 @@ export function WorkspaceFilesNavigator({ workspace, canWrite, breadcrumbs, noti
   const [workspaceTrees, setWorkspaceTrees] = React.useState<WorkspaceTreeMap>({})
   const [directoryPages, setDirectoryPages] = React.useState<Record<string, Record<string, string | null>>>({})
   const directoryGeneration = React.useRef(0)
-  const directoryScope = `${currentSessionId}:${currentUser?.id ?? ""}:${workspaces.map(w => w.id).join(",")}`
+  const directoryScope = `${currentSessionId}:${currentUser?.id ?? ""}:${workspaceId}`
   const directoryScopeRef = React.useRef(directoryScope)
   directoryScopeRef.current = directoryScope
 
@@ -276,26 +275,17 @@ export function WorkspaceFilesNavigator({ workspace, canWrite, breadcrumbs, noti
   )
 
   const refreshWorkspaceTrees = React.useCallback(
-    async (options?: { workspaceIds?: string[]; showLoading?: boolean; expandedFolders?: ReadonlySet<string> }) => {
+    async ({ showLoading = true, expandedFolders }: { showLoading?: boolean; expandedFolders?: ReadonlySet<string> } = {}) => {
       const isCurrent = captureActionScope()
       if (!isCurrent()) return
-      if (!accessToken || !workspaces.length) {
+      if (!accessToken) {
         setWorkspaceTrees({})
         setTreeError(null)
         setIsTreeLoading(false)
         return
       }
 
-      const workspaceIds = options?.workspaceIds
-      const targetWorkspaces = workspaceIds
-        ? workspaces.filter((workspace) => workspaceIds.includes(workspace.id))
-        : workspaces
-
-      if (!targetWorkspaces.length) {
-        return
-      }
-
-      if (options?.showLoading !== false) {
+      if (showLoading) {
         setIsTreeLoading(true)
       }
       setTreeError(null)
@@ -303,69 +293,53 @@ export function WorkspaceFilesNavigator({ workspace, canWrite, breadcrumbs, noti
       const generation = ++directoryGeneration.current
       const scope = directoryScopeRef.current
       const ownsRead = () => isCurrent() && generation === directoryGeneration.current && scope === directoryScopeRef.current
-      const results = await Promise.allSettled(
-        targetWorkspaces.map(async (workspace) => {
-          const objects: WorkspaceObject[] = []
-          const pages: Record<string, string | null> = Object.create(null)
-          const collapsed: string[] = []
-          const directories: { path: string; id?: string }[] = [{ path: "" }]
-          const queued = new Set([""])
-          let incomplete = false
-          // Read each open branch from the fresh parent listing. Only one
-          // directory of this workspace is in flight, including on refresh.
-          for (const { path, id } of directories) {
-            if (!ownsRead()) break
-            try {
-              const page = await listWorkspaceDirectoryDeduped(accessToken, workspace.id, path)
-              if (!ownsRead()) break
-              pages[path] = page.next_cursor
-              objects.push(...page.objects)
-              for (const object of page.objects) {
-                if (object.kind !== "folder") continue
-                if (options?.expandedFolders?.has(object.id) && !queued.has(object.path)) {
-                  queued.add(object.path)
-                  directories.push({ path: object.path, id: object.id })
-                } else {
-                  collapsed.push(object.id)
-                }
-              }
-            } catch (cause) {
-              if (!id) throw cause
-              collapsed.push(id)
-              incomplete = true
+      const objects: WorkspaceObject[] = []
+      const pages: Record<string, string | null> = Object.create(null)
+      const collapsed: string[] = []
+      const directories: { path: string; id?: string }[] = [{ path: "" }]
+      const queued = new Set([""])
+      let rootFailed = false
+      let failed = false
+      // Read each open branch from its fresh parent listing, one directory at a time.
+      for (const { path, id } of directories) {
+        if (!ownsRead()) return
+        try {
+          const page = await listWorkspaceDirectoryDeduped(accessToken, workspaceId, path)
+          if (!ownsRead()) return
+          pages[path] = page.next_cursor
+          objects.push(...page.objects)
+          for (const object of page.objects) {
+            if (object.kind !== "folder") continue
+            if (expandedFolders?.has(object.id) && !queued.has(object.path)) {
+              queued.add(object.path)
+              directories.push({ path: object.path, id: object.id })
+            } else {
+              collapsed.push(object.id)
             }
           }
-          return { workspaceId: workspace.id, objects, pages, collapsed, incomplete }
-        })
-      )
-
-      if (!ownsRead()) return
-      const nextPages: Record<string, Record<string, string | null>> = {}
-      const collapsed = new Set<string>()
-      const nextTrees: WorkspaceTreeMap = {}
-      let failed = false
-
-      for (const result of results) {
-        if (result.status === "fulfilled") {
-          const { workspaceId, objects, pages, collapsed: closed, incomplete } = result.value
-          nextTrees[workspaceId] = objects
-          nextPages[workspaceId] = pages
-          closed.forEach(id => collapsed.add(id))
-          failed ||= incomplete
-        } else {
+        } catch {
           failed = true
+          if (!id) {
+            rootFailed = true
+            break
+          }
+          collapsed.push(id)
         }
       }
 
-      setDirectoryPages(current => workspaceIds ? { ...current, ...nextPages } : nextPages)
-      setCollapsedEntryIds(current => new Set([...current, ...collapsed]))
-      setWorkspaceTrees((current) =>
-        workspaceIds ? { ...current, ...nextTrees } : nextTrees
-      )
+      if (!ownsRead()) return
+      if (!rootFailed) {
+        setDirectoryPages({ [workspaceId]: pages })
+        setWorkspaceTrees({ [workspaceId]: objects })
+        setCollapsedEntryIds(current => new Set([...current, ...collapsed]))
+      } else if (showLoading) {
+        setDirectoryPages({})
+        setWorkspaceTrees({})
+      }
       setTreeError(failed ? t("workspace.sidebarFeedback.treeFailed") : null)
       setIsTreeLoading(false)
     },
-    [accessToken, captureActionScope, t, workspaces]
+    [accessToken, captureActionScope, t, workspaceId]
   )
 
   React.useEffect(() => {
@@ -378,18 +352,11 @@ export function WorkspaceFilesNavigator({ workspace, canWrite, breadcrumbs, noti
   React.useEffect(() => {
     const handleWorkspaceObjectsChanged = (event: Event) => {
       const detail = (event as WorkspaceObjectsChangedEvent).detail
-      if (!detail?.workspaceId) {
+      if (detail?.workspaceId !== workspaceId) {
         return
       }
 
-      if (!workspaces.some((workspace) => workspace.id === detail.workspaceId)) {
-        return
-      }
-
-      void refreshWorkspaceTrees({
-        workspaceIds: [detail.workspaceId],
-        showLoading: false,
-      })
+      void refreshWorkspaceTrees({ showLoading: false })
     }
 
     window.addEventListener(
@@ -402,7 +369,7 @@ export function WorkspaceFilesNavigator({ workspace, canWrite, breadcrumbs, noti
         handleWorkspaceObjectsChanged
       )
     }
-  }, [refreshWorkspaceTrees, workspaces])
+  }, [refreshWorkspaceTrees, workspaceId])
 
   const entries = React.useMemo(() => buildWorkspaceEntries(workspace, workspaceTrees[workspace.id] ?? [], {
     collapsedEntryIds,
@@ -451,10 +418,7 @@ export function WorkspaceFilesNavigator({ workspace, canWrite, breadcrumbs, noti
         if (isCurrent() && response.object.kind === "file") {
           openResource?.({ kind: "document", workspace: workspace.id, object: response.object.id })
         }
-        void refreshWorkspaceTrees({
-          workspaceIds: [workspace.id],
-          showLoading: false,
-        })
+        void refreshWorkspaceTrees({ showLoading: false })
         if (!isCurrent()) return
         notify.success({
           title:
@@ -553,16 +517,12 @@ export function WorkspaceFilesNavigator({ workspace, canWrite, breadcrumbs, noti
 
   const handleObjectAction = React.useCallback(
     async (action: WorkspaceObjectAction, item: SidebarEntry) => {
-      if (!accessToken || !item.workspaceId) {
+      if (!accessToken || item.workspaceId !== workspace.id) {
         return
       }
 
       if (action === "open-folder" && item.object?.kind === "folder") {
         openResource?.({ kind: "workspace", workspace: item.workspaceId, path: item.object.path })
-        return
-      }
-      const workspace = workspaces.find((candidate) => candidate.id === item.workspaceId)
-      if (!workspace) {
         return
       }
       const isCurrent = captureActionScope()
@@ -625,10 +585,7 @@ export function WorkspaceFilesNavigator({ workspace, canWrite, breadcrumbs, noti
         if (action === "duplicate") {
           await duplicateObject(item)
           if (!isCurrent()) return
-          await refreshWorkspaceTrees({
-            workspaceIds: [item.workspaceId],
-            showLoading: false,
-          })
+          await refreshWorkspaceTrees({ showLoading: false })
           if (!isCurrent()) return
           notify.success({ title: t("workspace.sidebarFeedback.copyCreated") })
           return
@@ -651,10 +608,7 @@ export function WorkspaceFilesNavigator({ workspace, canWrite, breadcrumbs, noti
             { name: normalizedName }
           )
           if (isCurrent()) setSelectedEntryId(response.object.id)
-          await refreshWorkspaceTrees({
-            workspaceIds: [item.workspaceId],
-            showLoading: false,
-          })
+          await refreshWorkspaceTrees({ showLoading: false })
           if (!isCurrent()) return
           notify.success({
             title: t("workspace.sidebarFeedback.renamed"),
@@ -691,10 +645,7 @@ export function WorkspaceFilesNavigator({ workspace, canWrite, breadcrumbs, noti
             { parent_id: targetFolder?.id ?? null }
           )
           if (isCurrent()) setSelectedEntryId(response.object.id)
-          await refreshWorkspaceTrees({
-            workspaceIds: [item.workspaceId],
-            showLoading: false,
-          })
+          await refreshWorkspaceTrees({ showLoading: false })
           if (!isCurrent()) return
           notify.success({
             title: t("workspace.sidebarFeedback.moved"),
@@ -746,7 +697,7 @@ export function WorkspaceFilesNavigator({ workspace, canWrite, breadcrumbs, noti
       reportActionError,
       t,
       workspaceTrees,
-      workspaces,
+      workspace,
     ]
   )
 

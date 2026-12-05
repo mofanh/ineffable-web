@@ -88,6 +88,13 @@ try {
     id: "20000000-0000-4000-8000-000000000087",
     workspace_id: team, name: "reports", path: "reports", kind: "folder", parent_id: null,
   }
+  const teamAccess = `**/gateway/v1/workspaces/${team}/access`
+  let teamCanWrite = true
+  await page.route(teamAccess, route => route.fulfill({ json: {
+    workspace: { id: team, name: "Team", workspace_type: "team" },
+    membership: { role: teamCanWrite ? "owner" : "member" },
+    can_write: teamCanWrite,
+  } }))
   const createdFile = {
     ...object, id: "20000000-0000-4000-8000-000000000091", name: "deferred.md", path: "deferred.md",
     parent_id: null, current_version_id: "30000000-0000-4000-8000-000000000091",
@@ -103,8 +110,10 @@ try {
       size_bytes: 0, mime_type: createdFile.mime_type,
     } } })
   })
+  const teamDirectoryReads = []
   await page.route(`**/gateway/v1/workspaces/${team}/directory?*`, route => {
     const path = new URL(route.request().url()).searchParams.get("path")
+    teamDirectoryReads.push(path)
     const objects = path === "reports" ? [{ ...object, parent_id: reports.id }] : createdFileExists ? [reports, createdFile] : [reports]
     return route.fulfill({ json: { objects, next_cursor: null } })
   })
@@ -211,15 +220,22 @@ try {
   const expandedTeamTree = await weekly.elementHandle()
   const directoryTab = fromPane.getByRole("tab", { name: /^Team(?: Close tab)?$/ })
   await startTab.click()
+  teamCanWrite = false
+  const previewAccess = page.waitForResponse(teamAccess)
+  const readsBeforePreview = teamDirectoryReads.length
   await weekly.press("Enter")
+  await previewAccess
   await fromPane.getByRole("heading", { name: "Current report", exact: true }).waitFor()
   assert.equal(await startTab.count(), 1, "a file opens beside its directory tab in the originating pane")
   const previewTab = fromPane.getByRole("tab", { name: /^weekly\.md/ })
   await directoryTab.click()
-  await reportsFolder.waitFor()
+  await fromPane.getByText("You can view files in this space, but cannot edit them.", { exact: true }).waitFor()
   assert.equal(await reportsFolder.getAttribute("aria-expanded"), "true")
   await weekly.waitFor()
   assert.ok(await expandedTeamTree.evaluate(node => node.isConnected), "returning to the directory preserves the expanded branch")
+  assert.equal(teamDirectoryReads.length, readsBeforePreview, "access revalidation does not reload the directory")
+  teamCanWrite = true
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")))
   const createRequest = page.waitForRequest(`**/gateway/v1/workspaces/${team}/files`)
   await fromPane.getByRole("button", { name: "Create in Team", exact: true }).click()
   page.once("dialog", dialog => dialog.accept(createdFile.name))
