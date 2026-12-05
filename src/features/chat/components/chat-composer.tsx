@@ -7,6 +7,7 @@ import { WorkspaceFileMenu, type FileMenuHandle } from "./workspace-file-menu"
 import { WorkspaceFileTags } from "./workspace-file-tags"
 import { SkillReferenceText } from "./skill-reference-text"
 import { applyChatInputEdit, chatInputPreview, joinChatInput, makeSkillReference, replaceChatInputRange, splitChatInput, type SkillReference } from "../model/chat-input-references"
+import { readGoalCommand } from "../model/goal-command"
 import { referenceMatchesImage, fileMentionAt, mergeReferences, referenceUri, MAX_FILE_REFERENCES, type WorkspaceFileReference } from "@/lib/workspace-file-reference"
 import { notify } from "@/lib/app/notifications"
 import { Notice } from "@/components/app/notice"
@@ -89,7 +90,6 @@ type ChatComposerProps = {
   onWorkspaceImageSelect?: (image: ImageReference) => void
   onOpenTrajectory?: () => void
   onCompact?: () => boolean
-  onGoal?: (fromSlash: boolean) => void
   imageAttachments?: React.ReactNode
   attachedImages?: ImageReference[]
   imageCount?: number
@@ -154,7 +154,7 @@ type ChatComposerProps = {
 }
 
 export function ChatComposer({
-  attachedImages = [], onWorkspaceImageSelect, onOpenTrajectory, onCompact, onGoal, imageAttachments, imageCount = 0, imagesReady = true, onImageFiles,
+  attachedImages = [], onWorkspaceImageSelect, onOpenTrajectory, onCompact, imageAttachments, imageCount = 0, imagesReady = true, onImageFiles,
   draftDirectory,
   composer,
   isSending,
@@ -276,7 +276,7 @@ export function ChatComposer({
       else openReferenceMenu()
     } : undefined },
     { id: "goal", group: "add", icon: TargetIcon, label: t("goal.title"), description: t("goal.description"),
-      run: onGoal ? fromSlash => onGoal(Boolean(fromSlash)) : undefined },
+      run: accessToken ? insertGoalCommand : undefined },
     { id: "upload", group: "add", icon: ImagePlusIcon, label: t("images.upload"), description: t("images.uploadHint"),
       run: canAttachImage ? () => imageInputRef.current?.click() : undefined },
     { id: "image", group: "add", icon: FolderOpenIcon, label: t("images.fromWorkspace"), description: t("images.workspaceHint"),
@@ -355,6 +355,18 @@ export function ChatComposer({
     const textarea = textareaRef.current
     // This element is scoped by conversation; a late frame cannot focus another draft.
     window.requestAnimationFrame(() => { if (textarea?.isConnected) { textarea.focus(); textarea.setSelectionRange(position, position) } })
+  }
+  function insertGoalCommand(fromSlash: boolean) {
+    const replaceQuery = fromSlash || (slash !== undefined && "goal".startsWith(slash))
+    if (replaceQuery || !readGoalCommand(draft.text)) {
+      const next = replaceChatInputRange(draft, 0, replaceQuery ? draft.text.length : 0, "/goal ")
+      onComposerChange(joinChatInput(next))
+      setMenuScope(null)
+      setCursor(next.text.length)
+      focusComposer(next.text.length)
+      return
+    }
+    focusComposer(draft.text.length)
   }
   function openReferenceMenu(text = draft.text, start = textareaRef.current?.selectionStart ?? text.length,
     end = textareaRef.current?.selectionEnd ?? start) {

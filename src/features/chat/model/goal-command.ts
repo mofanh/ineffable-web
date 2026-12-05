@@ -2,7 +2,6 @@ export type GoalCommand =
   | { action: "show" | "pause" | "resume" | "clear" }
   | { action: "start" | "edit"; objective: string }
 
-export const DEFAULT_GOAL_ROUNDS = 8
 export const MAX_GOAL_ROUNDS = 32
 
 export function readGoalCommand(text: string): GoalCommand | null {

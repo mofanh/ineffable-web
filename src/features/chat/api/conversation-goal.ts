@@ -23,7 +23,7 @@ export type GoalRuntime = {
 }
 
 export type GoalChange =
-  | { action: "start"; objective: string; round_limit: number; runtime: GoalRuntime }
+  | { action: "start"; objective: string; runtime: GoalRuntime }
   | { action: "edit"; objective: string; round_limit: number }
   | { action: "resume"; runtime: GoalRuntime }
   | { action: "pause" | "clear" }

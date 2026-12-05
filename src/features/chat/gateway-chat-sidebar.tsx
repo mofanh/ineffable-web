@@ -43,7 +43,7 @@ import {
 import { AgentPlanPanel } from "@/features/chat/components/agent-plan-panel"
 import { ConversationGoalControls, type ConversationGoalHandle } from "@/features/chat/components/conversation-goal"
 import type { GoalRuntime } from "@/features/chat/api/conversation-goal"
-import { readGoalCommand, type GoalCommand } from "@/features/chat/model/goal-command"
+import { readGoalCommand } from "@/features/chat/model/goal-command"
 import { splitChatInput } from "@/features/chat/model/chat-input-references"
 import type { AgentUserInputResponse } from "@/features/chat/components/agent-tool-renderers"
 import {
@@ -4220,26 +4220,20 @@ export function GatewayChatSidebar({
     } }
   }
 
-  function runGoalCommand(command: GoalCommand, fromComposer: boolean) {
-    if (fromComposer) {
-      const draft = splitChatInput(composer, i18n.t("chat.composer.skillReference"))
-      if (imageDraft.items.length || draft.fileReferences.length || draft.skillReferences.length) {
-        notify.error({ title: i18n.t("goal.withAttachments") })
-        return
-      }
-    }
-    const draftRevision = composerDraft.revision
-    void goalControls.current?.command(command, fromComposer ? () => composerDraft.clearSubmitted(draftRevision) : undefined)
-  }
-
   async function handleSend() {
     const content = composer.trim()
-    const goalCommand = /^\/goal(?:\s|$)/iu.test(content)
-      ? readGoalCommand(splitChatInput(content, i18n.t("chat.composer.skillReference")).text)
-      : undefined
-    if (goalCommand) {
-      runGoalCommand(goalCommand, true)
-      return
+    if (/^\/goal(?:\s|$)/iu.test(content)) {
+      const draft = splitChatInput(composer, i18n.t("chat.composer.skillReference"))
+      const goalCommand = readGoalCommand(draft.text)
+      if (goalCommand) {
+        if (imageDraft.items.length || draft.fileReferences.length || draft.skillReferences.length) {
+          notify.error({ title: i18n.t("goal.withAttachments") })
+          return
+        }
+        const revision = composerDraft.revision
+        void goalControls.current?.command(goalCommand, () => composerDraft.clearSubmitted(revision))
+        return
+      }
     }
     if ((!content && imageDraft.images.length === 0) || !imageDraft.ready || !accessToken || isSubmittingInput) {
       return
@@ -4749,7 +4743,6 @@ export function GatewayChatSidebar({
                   if (currentConversationIdRef.current === currentConversationId) openTrajectory(currentConversationId)
                 } : undefined}
                 onCompact={canManuallyCompact ? handleManualCompaction : undefined}
-                onGoal={accessToken ? fromSlash => runGoalCommand({ action: "show" }, fromSlash) : undefined}
                 imageAttachments={<ImageAttachments items={imageDraft.items} accessToken={accessToken} onRemove={id => {
                   const image = imageDraft.items.find(item => item.id === id)?.image
                   if (image) setComposer(removeImageFileReference(composer, image))

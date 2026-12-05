@@ -9,11 +9,12 @@ let browser
 try {
   await server.listen()
   browser = await chromium.launch({ executablePath, headless: true })
-  for (const scenario of ["reasoning-desktop", "reasoning-mobile", "service-ownership", "model-failure", "sandbox-refresh", "selection-during-load", "session-during-load", "model-malformed", "sandbox-malformed", "skill-reference"]) {
+  for (const scenario of ["reasoning-desktop", "reasoning-mobile", "service-ownership", "model-failure", "sandbox-refresh", "selection-during-load", "session-during-load", "model-malformed", "sandbox-malformed", "skill-reference", "goal-command"]) {
     const reasoning = scenario.startsWith("reasoning-")
     const skillReference = scenario === "skill-reference"
+    const goalCommand = scenario === "goal-command"
     const mobile = scenario === "reasoning-mobile"
-    const page = await browser.newPage({ viewport: { width: scenario === "reasoning-desktop" ? 1280 : 390, height: 844 }, hasTouch: mobile })
+    const page = await browser.newPage({ viewport: { width: scenario === "reasoning-desktop" || goalCommand ? 1280 : 390, height: 844 }, hasTouch: mobile })
     const errors = [], sends = []
     page.on("pageerror", error => errors.push(error.message))
     await page.addInitScript(scenario => {
@@ -51,7 +52,8 @@ try {
       }],
       environments: [{ environment_id: "environment", provider_id: "provider", status: "ready" }],
     }
-    let createdTitle
+    let createdTitle, goal
+    const goalUpdates = []
     const conversation = id => ({ id, title: id === "first" ? createdTitle ?? id : id, current_run: null })
     await page.route("**/gateway/v1/**", async route => {
       const { pathname: path, searchParams } = new URL(route.request().url())
@@ -70,6 +72,18 @@ try {
         body = conversation("first")
       } else if (path.endsWith("conversations/preferences")) body = { timezone: "Asia/Shanghai", version: 0, defaults_json: {} }
       else if (path.endsWith("conversations/get")) body = conversation(searchParams.get("conversation_id"))
+      else if (path.endsWith("/goal") && goalCommand) {
+        if (route.request().method() === "PUT") {
+          const request = route.request().postDataJSON()
+          goalUpdates.push(request)
+          goal = {
+            id: "goal", revision: 1, conversation_id: "first", objective: request.change.objective,
+            state: "active", armed: true, rounds_started: 0, round_limit: 8,
+            active_run_id: null, reason: null, reason_code: null,
+          }
+        }
+        body = goal ?? null
+      }
       else if (path.endsWith("/messages")) {
         const forConversation = searchParams.get("conversation_id")
         const reasoningConversation = reasoning && forConversation === "first"
@@ -222,6 +236,30 @@ try {
       await wait(() => sends.length === 4, "another model submits")
       assert.equal(sends[3].model_profile_id, "model-two")
       assert.equal(sends[3].runtime_overrides.reasoning_effort, undefined, "changing model cannot reuse its prior effort")
+    } else if (goalCommand) {
+      await modelPicker.filter({ hasText: "Model One" }).waitFor()
+      const input = page.getByRole("textbox", { name: "Conversation message" })
+      const goalOption = page.getByRole("option", { name: /^Goal/ })
+      await page.getByRole("button", { name: "Add attachments or run commands" }).click()
+      await goalOption.click()
+      assert.equal(await input.inputValue(), "/goal ")
+      assert.equal(await page.getByRole("dialog").count(), 0)
+      assert.deepEqual(goalUpdates, [])
+      await input.press("Enter")
+      await page.getByText("This conversation has no goal yet.", { exact: true }).waitFor()
+      assert.equal(sends.length, 0)
+      await input.fill("/go")
+      await goalOption.waitFor()
+      await input.press("Tab")
+      assert.equal(await input.inputValue(), "/goal ")
+      await input.fill("/goal Verify the report")
+      await input.press("Enter")
+      await page.locator("[data-conversation-goal]").getByText("Verify the report", { exact: true }).waitFor()
+      assert.equal(goalUpdates.length, 1)
+      assert.equal(goalUpdates[0].change.objective, "Verify the report")
+      assert.equal(goalUpdates[0].change.action, "start")
+      assert.equal(goalUpdates[0].change.round_limit, undefined, "the service owns the start limit")
+      assert.equal(sends.length, 0)
     } else if (skillReference) {
       await modelPicker.filter({ hasText: "Model One" }).waitFor()
       await sandboxPicker.filter({ hasText: "Device" }).waitFor()

@@ -360,6 +360,19 @@ assert.deepEqual(findLatestConversationRuntimeSelection([
   { role: "user", metadata_json: { actor_user_id: "actor", model_profile_id: "model-a", workspace_id: "wa" } },
   { role: "user", metadata_json: { actor_user_id: "actor", model_profile_id: "model-b", workspace_id: "wb", input_progress: { kind: "guided" } } },
 ]), { modelProfileId: "model-a", sandboxEnvironmentId: "" }, "guided fallback preferences are not the active run configuration")
+const goalRound = [
+  { role: "user", run_id: "goal-run", metadata_json: {
+    model_profile_id: "goal-model",
+    input_progress: { message_id: "goal-input", conversation_id: "conversation", phase: "accepted",
+      goal_source: { id: "goal", revision: 1, round: 2, round_limit: 8 } },
+  } },
+  { role: "assistant", run_id: "goal-run", model_profile_id: "goal-model" },
+]
+assert.deepEqual(findLatestConversationRuntimeSelection([
+  { role: "user", metadata_json: { model_profile_id: "manual-model", sandbox: { environment_id: "manual-sandbox" } } },
+  ...goalRound,
+]), { modelProfileId: "manual-model", sandboxEnvironmentId: "manual-sandbox" }, "goal inputs preserve the manually selected runtime")
+assert.equal(findLatestConversationRuntimeSelection(goalRound), null, "a goal-only transcript cannot replace the composer selection")
 const oldWorkspaceStorage = memorySelectionStorage()
 oldWorkspaceStorage.setItem("ineffable.chat.workspace.old", "revoked-team")
 oldWorkspaceStorage.setItem("ineffable.chat.runtime-selection-draft.old", JSON.stringify({ version: 1, modelProfileId: "model-a", sandboxEnvironmentId: "", workspaceId: "revoked-team" }))

@@ -2,18 +2,18 @@ export const resources = {
   "zh-CN": {
     translation: {
       goal: {
-        title: "目标", description: "设定一个目标，让 Agent 在轮次上限内继续推进。",
-        objective: "目标内容", limit: "轮次上限", start: "启动目标", pause: "暂停目标",
+        title: "目标", description: "设置或查看会话目标",
+        objective: "目标内容", limit: "轮次上限", pause: "暂停目标",
         resume: "继续目标", edit: "编辑目标", clear: "清除目标", cleared: "目标已清除",
         progress: "{{count}} / {{limit}} 轮", roundMarker: "继续执行目标 · 第 {{round}} 轮",
         state: { active: "进行中", paused: "已暂停", suspended: "等待手动继续", blocked: "受阻", completed: "已完成" },
-        reason: { round_failed: "上一轮执行失败。", round_limit: "已到轮次上限。", queue_capacity: "当前执行队列已满。" },
+        reason: { round_failed: "上一轮执行失败。", predecessor_interrupted: "前一轮对话未完成，继续目标后可以推进。", round_limit: "已到轮次上限。", queue_capacity: "当前执行队列已满。" },
         alreadyExists: "此会话已有目标。可以编辑当前目标，或清除后再创建。",
-        noGoal: "此会话还没有目标。", completed: "此目标已完成。", changed: "目标已更新，请重新打开后再编辑。",
+        noGoal: "此会话还没有目标。", startHint: "发送 /goal 加上目标内容即可开始。", completed: "此目标已完成。",
         updateFailed: "目标操作失败", limitReached: "已到轮次上限。请提高上限后再继续。",
         invalidObjective: "请输入 1 至 4000 个字符的目标内容。", invalidLimit: "轮次上限须在已执行轮数和 32 轮之间，且至少为 1。",
-        withAttachments: "请用添加菜单打开目标，当前草稿和附件可留在输入框。",
-        errors: { conversation_goal_changed: "目标已更新，请再试一次。", conversation_goal_requires_tool_calls: "请选择支持工具调用的模型。", conversation_goal_round_limit: "已到轮次上限。请提高上限后再继续。" },
+        withAttachments: "目标指令暂不支持附件或引用，草稿已保留。",
+        errors: { conversation_goal_changed: "目标已更新，请重新打开编辑后再试。", conversation_goal_requires_tool_calls: "请选择支持工具调用的模型。", conversation_goal_round_limit: "已到轮次上限。请提高上限后再继续。" },
       },
       sidebarDirectory: {
         title: "工作目录", default: "默认工作目录", group: "按工作目录", tree: "按工作目录树",
@@ -2395,18 +2395,18 @@ export const resources = {
   "en-US": {
     translation: {
       goal: {
-        title: "Goal", description: "Set an objective for the agent to work toward within a round limit.",
-        objective: "Objective", limit: "Round limit", start: "Start goal", pause: "Pause goal",
+        title: "Goal", description: "Set or view the conversation goal",
+        objective: "Objective", limit: "Round limit", pause: "Pause goal",
         resume: "Resume goal", edit: "Edit goal", clear: "Clear goal", cleared: "Goal cleared",
         progress: "{{count}} / {{limit}} rounds", roundMarker: "Continuing goal · Round {{round}}",
         state: { active: "In progress", paused: "Paused", suspended: "Waiting to resume", blocked: "Blocked", completed: "Completed" },
-        reason: { round_failed: "The last round failed.", round_limit: "Round limit reached.", queue_capacity: "The execution queue is full." },
+        reason: { round_failed: "The last round failed.", predecessor_interrupted: "The prior turn was interrupted. Resume the goal to proceed.", round_limit: "Round limit reached.", queue_capacity: "The execution queue is full." },
         alreadyExists: "This conversation already has a goal. Edit it or clear it to start a new one.",
-        noGoal: "This conversation has no goal yet.", completed: "This goal is complete.", changed: "The goal changed. Reopen it to edit.",
+        noGoal: "This conversation has no goal yet.", startHint: "Send /goal followed by your objective to start.", completed: "This goal is complete.",
         updateFailed: "Goal action failed", limitReached: "Round limit reached. Increase the limit to resume.",
         invalidObjective: "Enter an objective of 1 to 4,000 characters.", invalidLimit: "Set a limit between the number of rounds started and 32, with a minimum of 1.",
-        withAttachments: "Open Goal from the Add menu to keep this draft and its attachments.",
-        errors: { conversation_goal_changed: "The goal changed. Try again.", conversation_goal_requires_tool_calls: "Choose a model that supports tool calls.", conversation_goal_round_limit: "Round limit reached. Increase the limit to resume." },
+        withAttachments: "Goal commands do not accept attachments or references yet. Your draft was kept.",
+        errors: { conversation_goal_changed: "The goal changed. Reopen the editor to try again.", conversation_goal_requires_tool_calls: "Choose a model that supports tool calls.", conversation_goal_round_limit: "Round limit reached. Increase the limit to resume." },
       },
       sidebarDirectory: {
         title: "Working directories", default: "Default directory", group: "By working directory", tree: "By directory tree",

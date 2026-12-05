@@ -74,12 +74,21 @@ export function findLatestConversationRuntimeSelection(
   }
 
   // Older transcript projections carry preferences on the input entry itself.
+  const goalInputs = new Set<ConversationMessageRecord>()
+  const goalRuns = new Set<string>()
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     const message = messages[index]
     if (message.role !== "user") continue
 
     const metadata = message.metadata_json
     const progress = metadata?.input_progress
+    const input = parseInputProgress(progress)
+    if (metadata?.goal_source || input?.goal_source) {
+      goalInputs.add(message)
+      const runId = input?.run_id ?? message.run_id
+      if (runId) goalRuns.add(runId)
+      continue
+    }
     if (progress && typeof progress === "object" && "kind" in progress && progress.kind === "guided") continue
     const modelProfileId =
       typeof metadata?.model_profile_id === "string"
@@ -110,6 +119,7 @@ export function findLatestConversationRuntimeSelection(
 
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     const message = messages[index]
+    if (goalInputs.has(message) || (message.run_id && goalRuns.has(message.run_id))) continue
     const projectedModelProfileId = message.model_profile_id?.trim()
     if (projectedModelProfileId) {
       return {
