@@ -239,9 +239,11 @@ try {
   assert.equal(await bundledSource.textContent(), comment + generated.slice(0, firstByteCursor))
   for (const fragment of [generated.slice(firstByteCursor, secondByteCursor), generated.slice(secondByteCursor)]) {
     await dock.getByRole("button", { name: "Load more", exact: true }).click()
-    await page.waitForFunction(source => [...document.querySelectorAll('[data-document-source="typescript"] pre')]
-      .some(node => node.getClientRects().length > 0 && node.textContent === source), fragment)
-    assert.equal(await bundledSource.locator("code").evaluate(node => getComputedStyle(node).counterReset), "source-line 1")
+    // Highlighting can replace the code element after the new text appears.
+    await page.waitForFunction(source => [...document.querySelectorAll(
+      '[data-slot="resource-dock"] [data-document-source="typescript"] pre code',
+    )].some(node => node.getClientRects().length > 0 &&
+      node.textContent === source && getComputedStyle(node).counterReset === "source-line 1"), fragment)
   }
   assert.deepEqual([...operations.values()].filter(operation => operation.path === generatedPath), [
     { operation: "read_file", path: generatedPath, offset: 1, limit: 200 },
