@@ -21,7 +21,10 @@ let browser
 try {
   await server.listen()
   browser = await chromium.launch({executablePath,headless:true})
-  const page = await browser.newPage({viewport:{width:800,height:900}})
+  const page = await browser.newPage({
+    viewport: { width: 800, height: 900 },
+    locale: "en-US",
+  })
   const errors=[];page.on("pageerror",error=>errors.push(error.message))
   const inputSources = new Map(), requestedSources = new Set()
   let lateSource
@@ -398,7 +401,7 @@ try {
   await page.reload()
   await draftStream
   const restoredTool = page.locator('[data-tool-call-id="refresh-run:1:1:tool:restored"]')
-  await restoredTool.filter({ has: page.getByText(/Generating arguments|正在生成参数/) }).waitFor()
+  await restoredTool.getByText("Preparing arguments", { exact: true }).waitFor()
   await activity.waitFor()
   const restoredNode = await restoredTool.elementHandle()
   frame("tool.call.delta", 'build output","prompt":"Read', draftCall)
@@ -407,7 +410,7 @@ try {
   frame("tool.call.completed", "", frozenCall)
   await page.locator('[data-tool-call-id$=":tool:restored"][data-tool-status="pending"]').waitFor()
   frame("tool.call.dispatched", "", draftCall)
-  await restoredTool.getByText(/Dispatched|已派发/).waitFor()
+  await restoredTool.getByText("Dispatched", { exact: true }).waitFor()
   frame("tool.result", "Ready", { ...draftCall, settlement_status: "succeeded" })
   await page.locator('[data-tool-call-id$=":tool:restored"][data-tool-status="succeeded"]').waitFor()
   assert.ok(await restoredNode.evaluate(node => node.isConnected), "all restored updates use one tool row")
@@ -432,7 +435,7 @@ try {
     event:"assistant.snapshot",content:"Partial reply",metadata:{...answer,canonical_reconciliation:true,transcript_segment_complete:true}})
   publish({run_id:"refresh-run",seq:++seq,ts_ms:1,stream:"run",scope:"run",event:"run.cancelled",content:null,
     metadata:{conversation_id:"refresh-conversation",execution_epoch:1,run_version:2,canonical_message_seq_end:2,canonical_reconcile_message_seq_end:2}})
-  await interruptedTool.getByText(/Argument generation incomplete|参数生成未完成/).waitFor()
+  await interruptedTool.getByText("Argument generation incomplete", { exact: true }).waitFor()
   assert.ok(await interruptedNode.evaluate(node => node.isConnected), "saving partial prose retains the original tool row")
   assert.ok(terminalMessages > 0, "the stopped state is visible while history is unavailable")
   const partialReply = page.getByText("Partial reply", { exact: true })
@@ -444,7 +447,7 @@ try {
     metadata: { ...interrupted, arguments_delta: interruptedArgs, transcript_occurrence_id: "interrupted#1" },
   }
   await page.reload()
-  await interruptedTool.getByText(/Argument generation incomplete|参数生成未完成/).waitFor()
+  await interruptedTool.getByText("Argument generation incomplete", { exact: true }).waitFor()
   assert.equal(await interruptedTool.getAttribute("data-tool-status"), "preparing")
   assert.equal(await partialReply.count(), 1)
   assert.equal(await page.locator('[data-tool-status="failed"]').count(), 0)
