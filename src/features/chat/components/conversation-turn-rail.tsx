@@ -127,7 +127,7 @@ export const ConversationTurnRail = memo(function ConversationTurnRail({
         {visibleMarks.map(mark => {
           const turn = turns[mark.index]
           const label = t("chat.turnRail.jump", { number: mark.index + 1 })
-          const preview = turnPreview(turn.content)
+          const preview = turnPreview(turn.content, t("chat.composer.skillReference"))
           return <Tooltip key={turn.key}>
             <TooltipTrigger asChild>
               <button type="button" aria-label={preview ? label + " · " + preview : label}

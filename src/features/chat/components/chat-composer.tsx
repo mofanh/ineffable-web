@@ -5,7 +5,9 @@ import type { useConversationSession } from "@/features/auth/app-session"
 import { ConversationReferenceMenu } from "./conversation-references"
 import { WorkspaceFileMenu, type FileMenuHandle } from "./workspace-file-menu"
 import { WorkspaceFileTags } from "./workspace-file-tags"
-import { referenceMatchesImage, fileMentionAt, splitFileReferences, joinFileReferences, mergeReferences, referenceUri, MAX_FILE_REFERENCES, type WorkspaceFileReference } from "@/lib/workspace-file-reference"
+import { SkillReferenceText } from "./skill-reference-text"
+import { applyChatInputEdit, chatInputPreview, joinChatInput, makeSkillReference, replaceChatInputRange, splitChatInput, type SkillReference } from "../model/chat-input-references"
+import { referenceMatchesImage, fileMentionAt, mergeReferences, referenceUri, MAX_FILE_REFERENCES, type WorkspaceFileReference } from "@/lib/workspace-file-reference"
 import { notify } from "@/lib/app/notifications"
 import { Notice } from "@/components/app/notice"
 import { ComposerRunSettings, type ComposerRunSettingsHandle } from "./composer-run-settings"
@@ -211,13 +213,33 @@ export function ChatComposer({
   const draftScope = `${scope}:${inputIdentity}`
   const [cursor, setCursor] = React.useState(0)
   const textareaRef = React.useRef<HTMLTextAreaElement>(null)
+  const skillLayerRef = React.useRef<HTMLDivElement>(null)
   const imageInputRef = React.useRef<HTMLInputElement>(null)
   const menuRef = React.useRef<FileMenuHandle>(null)
   const modelPickerRef = React.useRef<ComposerSingleSelectHandle>(null)
   const runSettingsRef = React.useRef<ComposerRunSettingsHandle>(null)
   const composing = React.useRef(false)
-  const draft = React.useMemo(() => splitFileReferences(composer), [composer])
-  const visibleFileReferences = draft.references.filter(ref => !attachedImages.some(image => referenceMatchesImage(ref, image)))
+  const unnamedSkill = t("chat.composer.skillReference")
+  const draft = React.useMemo(() => splitChatInput(composer, unnamedSkill), [composer, unnamedSkill])
+  const hasSkillReferences = draft.skillReferences.length > 0
+  React.useLayoutEffect(() => {
+    const textarea = textareaRef.current
+    const layer = skillLayerRef.current
+    if (!textarea || !layer) return
+    const sync = () => {
+      layer.style.width = `${textarea.clientWidth}px`
+      layer.scrollTop = textarea.scrollTop
+    }
+    sync()
+    const observer = new ResizeObserver(sync)
+    observer.observe(textarea)
+    textarea.addEventListener("scroll", sync, { passive: true })
+    return () => {
+      observer.disconnect()
+      textarea.removeEventListener("scroll", sync)
+    }
+  }, [draftScope, hasSkillReferences])
+  const visibleFileReferences = draft.fileReferences.filter(ref => !attachedImages.some(image => referenceMatchesImage(ref, image)))
   const [referenceSource, setReferenceSource] = React.useState<"files" | "conversations">("files")
   const trigger = fileMentionAt(draft.text, cursor)
   const showFileMenu = menuScope === draftScope && Boolean(trigger) && Boolean(accessToken)
@@ -232,7 +254,7 @@ export function ChatComposer({
   const commandList = React.useId()
   const [selectedCommandId, setSelectedCommandId] = React.useState<string | null>(null)
   const [runCatalogScope, setRunCatalogScope] = React.useState<string | null>(null)
-  const slash = commandQuery(draft.text)
+  const slash = hasSkillReferences ? undefined : commandQuery(draft.text)
   const commandSource = editable && commandMenu?.scope === commandScope ? commandMenu.source : null
   const showCommands = commandSource === "plus" || (commandSource === "slash" && slash !== undefined)
   const catalogWanted = showCommands || runCatalogScope === commandScope
@@ -269,10 +291,10 @@ export function ChatComposer({
   ]
   if (showCommands && capabilityCatalogStatus === "ready" && capabilitySkills) {
     for (const skill of capabilitySkills) {
-      const { provider_id: provider, capability_id: id } = skill.key
-      if (provider.includes("::") || provider.includes(">") || id.includes(">")) continue
-      commands.push({ id: `skill:${JSON.stringify([provider, id])}`, group: "skills", icon: BookOpenIcon,
-        label: skill.name, description: skill.description, run: fromSlash => insertSkill(`$<${provider}::${id}>`, fromSlash) })
+      const reference = makeSkillReference(skill.key.provider_id, skill.key.capability_id, skill.name)
+      if (!reference) continue
+      commands.push({ id: reference.token, group: "skills", icon: BookOpenIcon,
+        label: skill.name, description: skill.description, run: fromSlash => addSkillReference(reference, fromSlash) })
     }
   }
   const slashMatches = slash === undefined ? [] : commands.filter(command =>
@@ -318,11 +340,12 @@ export function ChatComposer({
   const isActionPending = (status?: PreInputQueueItem["status"]) =>
     status === "promoting" || status === "deleting"
   function updateText(value: string, position: number) {
-    onComposerChange(joinFileReferences(value, draft.references))
+    const next = applyChatInputEdit(draft, value, position)
+    onComposerChange(joinChatInput(next))
     setCursor(position)
     setSelectedCommandId(null)
     setMenuScope(fileMentionAt(value, position) ? draftScope : null)
-    setCommandMenu(commandQuery(value) !== undefined ? { scope: commandScope, source: "slash" } : null)
+    setCommandMenu(!next.skillReferences.length && commandQuery(value) !== undefined ? { scope: commandScope, source: "slash" } : null)
   }
   function focusComposer(position: number) {
     const textarea = textareaRef.current
@@ -338,14 +361,19 @@ export function ChatComposer({
     updateText(text.slice(0, start) + lead + text.slice(end), position)
     focusComposer(position)
   }
-  function insertSkill(reference: string, fromSlash: boolean) {
-    const position = fromSlash ? 0 : textareaRef.current?.selectionEnd ?? draft.text.length
-    const prefix = fromSlash ? "" : draft.text.slice(0, position)
-    const suffix = fromSlash ? "" : draft.text.slice(position)
-    const lead = prefix && !/\s$/u.test(prefix) ? " " : ""
-    const insertion = `${prefix}${lead}${reference} `
-    updateText(insertion + suffix, insertion.length)
-    focusComposer(insertion.length)
+  function addSkillReference(reference: SkillReference, fromSlash: boolean) {
+    const start = fromSlash ? 0 : textareaRef.current?.selectionEnd ?? draft.text.length
+    const end = fromSlash ? draft.text.length : start
+    const lead = /\S/u.test(draft.text.charAt(start - 1)) ? " " : ""
+    const label = "/" + (reference.name || unnamedSkill)
+    const insertion = lead + label + " "
+    const next = replaceChatInputRange(draft, start, end, insertion, [{
+      ...reference, start: lead.length, end: lead.length + label.length,
+    }])
+    const position = start + insertion.length
+    onComposerChange(joinChatInput(next))
+    setCursor(position)
+    focusComposer(position)
   }
   function changeCommandMenu(open: boolean) {
     setCommandMenu(open && editable ? { scope: commandScope, source: "plus" } : null)
@@ -363,11 +391,11 @@ export function ChatComposer({
     changeCommandMenu(false)
     if (fromSlash && command.id !== "files" && command.group !== "skills") updateText("", 0)
   }
-  function addReferences(references: WorkspaceFileReference[], text: string, position: number) {
+  function addFileReferences(references: WorkspaceFileReference[], editedDraft: typeof draft, position: number) {
     if (!editable) return
-    const merged = mergeReferences(draft.references, references.filter(ref => !attachedImages.some(image => referenceMatchesImage(ref, image))))
+    const merged = mergeReferences(draft.fileReferences, references.filter(ref => !attachedImages.some(image => referenceMatchesImage(ref, image))))
     if (merged.length > MAX_FILE_REFERENCES) { notify.error({ title: t("fileReferences.limit") }); return }
-    onComposerChange(joinFileReferences(text, merged))
+    onComposerChange(joinChatInput({ ...editedDraft, fileReferences: merged }))
     setMenuScope(null)
     setCommandMenu(null)
     setCursor(position)
@@ -379,7 +407,7 @@ export function ChatComposer({
       const current = getConversationSelectionIdentity?.()
       if (editable && current && data.sessionId === current.sessionId && data.version === current.version) {
         event.preventDefault()
-        addReferences([data.file], draft.text, draft.text.length)
+        addFileReferences([data.file], draft, draft.text.length)
       }
     }
     window.addEventListener(ADD_WORKSPACE_REFERENCE, receive)
@@ -387,7 +415,7 @@ export function ChatComposer({
   })
   function selectReference(reference: WorkspaceFileReference) {
     if (!trigger) return
-    addReferences([reference], draft.text.slice(0, trigger.start) + draft.text.slice(trigger.end), trigger.start)
+    addFileReferences([reference], replaceChatInputRange(draft, trigger.start, trigger.end, ""), trigger.start)
   }
   function handleComposerKeyDown(event: React.KeyboardEvent<HTMLTextAreaElement>) {
     if (event.defaultPrevented || composing.current || event.nativeEvent.isComposing || event.keyCode === 229) return
@@ -426,13 +454,14 @@ export function ChatComposer({
   }
   function handleReferencePaste(event: React.ClipboardEvent<HTMLTextAreaElement>) {
     if (!editable) return
-    const pasted = splitFileReferences(event.clipboardData.getData("text/plain"))
-    if (!pasted.references.length) return
+    const pasted = splitChatInput(event.clipboardData.getData("text/plain"), unnamedSkill)
+    if (!pasted.fileReferences.length && !pasted.skillReferences.length) return
     event.preventDefault()
     event.stopPropagation()
     const start = event.currentTarget.selectionStart
     const end = event.currentTarget.selectionEnd
-    addReferences(pasted.references, draft.text.slice(0, start) + pasted.text + draft.text.slice(end), start + pasted.text.length)
+    const next = replaceChatInputRange(draft, start, end, pasted.text, pasted.skillReferences)
+    addFileReferences(pasted.fileReferences, next, start + pasted.text.length)
   }
 
   const firstHoldReason = queuedItems[0]?.holdReason
@@ -494,8 +523,9 @@ export function ChatComposer({
             </div>
           </div>
           <div className="max-h-[140px] space-y-1 overflow-y-auto rounded-xl border border-sidebar-border bg-sidebar-accent/30 p-1.5">
-            {queuedItems.map((item) => (
-              <div
+            {queuedItems.map((item) => {
+              const preview = chatInputPreview(item.content, unnamedSkill)
+              return <div
                 key={item.id}
                 className="flex items-start gap-1.5 rounded-lg bg-background px-2.5 py-2 text-[13px] leading-snug shadow-sm"
               >
@@ -503,9 +533,7 @@ export function ChatComposer({
                   {item.holdReason && item.holdReason !== displayedHoldReason ? <span className="mb-1 block text-xs text-amber-700 dark:text-amber-400">{t(pendingHoldReasonKey(item.holdReason))}</span> : null}
                   {item.status === "promoting" ? t("chat.composer.promoting") : ""}
                   {item.status === "deleting" ? t("chat.composer.deleting") : ""}
-                  {item.content.length > 100
-                    ? `${item.content.slice(0, 100)}...`
-                    : item.content}
+                  {preview.length > 100 ? `${preview.slice(0, 100)}...` : preview}
                 </span>
                 <div className="flex shrink-0 items-center gap-0.5">
                   <Button
@@ -540,7 +568,7 @@ export function ChatComposer({
                   </Button>
                 </div>
               </div>
-            ))}
+            })}
           </div>
         </div>
       ) : null}
@@ -562,7 +590,7 @@ export function ChatComposer({
         {showFileMenu && trigger && <div className="flex gap-2 px-2"><Button type="button" variant={referenceSource === "files" ? "secondary" : "ghost"} size="sm" onClick={() => setReferenceSource("files")}>{t("workbench.files")}</Button><Button type="button" size="sm" variant={referenceSource === "conversations" ? "secondary" : "ghost"} onClick={() => setReferenceSource("conversations")}>{t("workbench.conversations")}</Button></div>}
         {showFileMenu && trigger && referenceSource === "conversations" && <ConversationReferenceMenu conversations={conversations} query={trigger.query} select={(id, label) => {
           const link = "[" + label.replace(/[[\]\r\n]/g, " ") + "](conversation://" + id + ") "
-          addReferences([], draft.text.slice(0, trigger.start) + link + draft.text.slice(trigger.end), trigger.start + link.length)
+          addFileReferences([], replaceChatInputRange(draft, trigger.start, trigger.end, link), trigger.start + link.length)
         }} />}
         {showFileMenu && referenceSource === "files" && <WorkspaceFileMenu key={scope} ref={menuRef} accessToken={accessToken!} workspaces={workspaces} currentWorkspaceId={currentWorkspaceId} query={trigger?.query ?? ""} onSelect={selectReference} />}
         {draftDirectory && (
@@ -606,26 +634,37 @@ export function ChatComposer({
         <Popover open={showCommands} onOpenChange={changeCommandMenu}>
           <PopoverAnchor asChild><InputGroup className="chat-composer-card h-auto">
           {imageCount > 0 ? <InputGroupAddon align="block-start" className="min-w-0 px-3 pt-3 pb-0">{imageAttachments}</InputGroupAddon> : null}
-          {visibleFileReferences.length > 0 && <InputGroupAddon align="block-start" className="min-w-0 px-3 pt-3 pb-0"><WorkspaceFileTags references={visibleFileReferences} onRemove={editable ? uri => onComposerChange(joinFileReferences(draft.text, draft.references.filter(ref => referenceUri(ref) !== uri))) : undefined} /></InputGroupAddon>}
-          <InputGroupTextarea
-            key={`${accessToken}:${inputIdentity ?? fileReferenceScope}:${currentWorkspaceId}`}
-            ref={textareaRef}
-            aria-label={t("chat.composer.messageLabel")}
-            aria-controls={showCommands ? commandList : undefined}
-            aria-activedescendant={showCommands && activeCommand ? composerCommandOptionId(commandList, activeCommand.id) : undefined}
-            placeholder={t("chat.composer.placeholder")}
-            rows={1}
-            value={draft.text}
-            onChange={(event) => updateText(event.target.value, event.target.selectionStart)}
-            onSelect={event => setCursor(event.currentTarget.selectionStart)}
-            onPaste={handleReferencePaste}
-            onCompositionStart={() => { composing.current = true }}
-            onCompositionEnd={() => { composing.current = false }}
-            onKeyDown={handleComposerKeyDown}
-            readOnly={isSubmittingInput || Boolean(inputDisabledReason)}
-            aria-busy={isSubmittingInput}
-            className="chat-composer-input"
-          />
+          {visibleFileReferences.length > 0 && (
+            <InputGroupAddon align="block-start" className="min-w-0 px-3 pt-3 pb-0">
+              <WorkspaceFileTags references={visibleFileReferences} onRemove={editable ? uri =>
+                onComposerChange(joinChatInput({ ...draft, fileReferences: draft.fileReferences.filter(ref => referenceUri(ref) !== uri) })) : undefined} />
+            </InputGroupAddon>
+          )}
+          <div className="chat-composer-editor relative min-w-0 w-full" data-skill-highlights={hasSkillReferences || undefined}>
+            {hasSkillReferences && <div ref={skillLayerRef} aria-hidden="true" className="chat-composer-skill-layer">
+              <SkillReferenceText text={draft.text} references={draft.skillReferences} />
+              {"\u200B"}
+            </div>}
+            <InputGroupTextarea
+              key={`${accessToken}:${inputIdentity ?? fileReferenceScope}:${currentWorkspaceId}`}
+              ref={textareaRef}
+              aria-label={t("chat.composer.messageLabel")}
+              aria-controls={showCommands ? commandList : undefined}
+              aria-activedescendant={showCommands && activeCommand ? composerCommandOptionId(commandList, activeCommand.id) : undefined}
+              placeholder={t("chat.composer.placeholder")}
+              rows={1}
+              value={draft.text}
+              onChange={(event) => updateText(event.target.value, event.target.selectionStart)}
+              onSelect={event => setCursor(event.currentTarget.selectionStart)}
+              onPaste={handleReferencePaste}
+              onCompositionStart={event => { composing.current = true; event.currentTarget.dataset.composing = "" }}
+              onCompositionEnd={event => { composing.current = false; delete event.currentTarget.dataset.composing }}
+              onKeyDown={handleComposerKeyDown}
+              readOnly={isSubmittingInput || Boolean(inputDisabledReason)}
+              aria-busy={isSubmittingInput}
+              className="chat-composer-input relative block"
+            />
+          </div>
           <InputGroupAddon
             align="block-end"
             className="cursor-default px-2 py-2"

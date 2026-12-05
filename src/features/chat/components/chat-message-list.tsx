@@ -1,11 +1,12 @@
 import { ToolTrajectoryLink } from "./tool-trajectory-link"
 import { assistantAnswerText, assistantCanonicalReply, canAutoCollapseAssistantProcess, hasAssistantReply } from "../model/assistant-process"
 import { ChatProcessDisclosureProvider } from "./chat-process"
-import { splitFileReferences } from "@/lib/workspace-file-reference"
+import { splitChatInput } from "../model/chat-input-references"
 import { ConversationReferenceText } from "./conversation-references"
 import { OpenResource } from "@/app/dsh/resource-actions"
 import { isWorkspaceResourceId } from "@/lib/workspace-file-reference"
 import { WorkspaceFileTags } from "./workspace-file-tags"
+import { SkillReferenceText } from "./skill-reference-text"
 import { copyTextToClipboard } from "@/lib/app/clipboard"
 import { ImageGallery } from "@/components/app/image-gallery"
 import type { ImageReference } from "@/lib/api/images"
@@ -401,7 +402,10 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
             </div>
           }
           if (entry.role === "user") {
-            const fileDraft = splitFileReferences(entry.content)
+            const { text, fileReferences, skillReferences } = splitChatInput(entry.content, t("chat.composer.skillReference"))
+            const visibleFiles = fileReferences.filter(ref => !entry.images?.some(image => image.version_id === ref.versionId))
+            const messageBody = <SkillReferenceText text={text} references={skillReferences}
+              renderText={value => <ConversationReferenceText text={value} open={onOpenConversation} />} />
             const progressLabel = inputProgressLabel(entry.inputProgress, entry.deliveryStatus)
             return (
               <div
@@ -423,15 +427,15 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
                           {entry.inputProgress.automation_source.summary && <span className="block line-clamp-2 text-sm text-muted-foreground">{entry.inputProgress.automation_source.summary}</span>}
                           <span className="block text-xs text-muted-foreground group-open:hidden">{t("presentation.instruction")}</span>
                         </summary>
-                        <p className="mt-3 whitespace-pre-wrap wrap-break-word">{<ConversationReferenceText text={fileDraft.text} open={onOpenConversation} />}</p>
+                        <p className="mt-3 whitespace-pre-wrap wrap-break-word">{messageBody}</p>
                       </details>
                         {isWorkspaceResourceId(entry.inputProgress.automation_source.automation_id) && <OpenResource
                           target={{ kind: "automation", id: entry.inputProgress.automation_source.automation_id }}
                           className="mt-2 text-xs text-muted-foreground underline hover:text-foreground">
                           {t("automation.form.openRule")}
                         </OpenResource>}
-                      </> : <p className="whitespace-pre-wrap wrap-break-word">{<ConversationReferenceText text={fileDraft.text} open={onOpenConversation} />}</p>}
-                      <WorkspaceFileTags references={fileDraft.references.filter(ref => !entry.images?.some(image => image.version_id === ref.versionId))} />
+                      </> : text && <p className="whitespace-pre-wrap wrap-break-word">{messageBody}</p>}
+                      <WorkspaceFileTags references={visibleFiles} />
                     </div> : null}
                   </div>
                   <div className="chat-answer-footer flex items-center gap-1.5 pt-1">

@@ -14,19 +14,58 @@
   --dsw-elevation-stroke-color: var(--dsw-alias-border-l4, var(--ring));
 }
 
-.chat-composer-card:has(> textarea:focus-visible) {
+.chat-composer-card:has(.chat-composer-input:focus-visible) {
   outline: 1px solid var(--dsw-alias-border-l4, var(--ring));
+}
+
+.chat-composer-input,
+.chat-composer-skill-layer {
+  padding: 4px 12px 0 14px;
+  font-size: var(--dsh-content-font-size, 14px);
+  line-height: calc(24px + var(--dsh-content-font-delta, 0px));
+  color: var(--dsw-alias-label-primary, var(--foreground));
 }
 
 .chat-composer-input {
   min-height: 36px;
   max-height: min(336px, 40dvh);
-  padding: 4px 12px 0 14px;
   overflow-y: auto;
-  font-size: var(--dsh-content-font-size, 14px);
-  line-height: calc(24px + var(--dsh-content-font-delta, 0px));
-  color: var(--dsw-alias-label-primary, var(--foreground));
   caret-color: var(--dsw-alias-state-business-primary, var(--foreground));
+}
+
+.chat-composer-skill-layer {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  pointer-events: none;
+}
+
+.chat-composer-editor[data-skill-highlights] .chat-composer-input:not([data-composing]) {
+  color: transparent;
+}
+
+.chat-composer-editor[data-skill-highlights] .chat-composer-input::selection {
+  color: var(--dsw-alias-label-primary, var(--foreground));
+}
+
+.chat-composer-editor:has([data-composing]) .chat-composer-skill-layer {
+  visibility: hidden;
+}
+
+.chat-skill-reference {
+  color: var(--dsw-alias-state-business-primary, var(--primary));
+}
+
+@media (forced-colors: active) {
+  .chat-composer-editor[data-skill-highlights] .chat-composer-input:not([data-composing]) {
+    color: CanvasText;
+  }
+
+  .chat-composer-skill-layer {
+    visibility: hidden;
+  }
 }
 
 .chat-composer-input::placeholder {
@@ -728,7 +767,7 @@ button.chat-turn-summary:not(:disabled) { cursor: pointer; }
 }
 
 @media (pointer: coarse) {
-  .chat-composer-input { font-size: max(16px, var(--dsh-content-font-size, 14px)); }
+  .chat-composer-input, .chat-composer-skill-layer { font-size: max(16px, var(--dsh-content-font-size, 14px)); }
 }
 
 @media (prefers-reduced-motion: reduce) {

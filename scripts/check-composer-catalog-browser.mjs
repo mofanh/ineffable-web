@@ -9,8 +9,9 @@ let browser
 try {
   await server.listen()
   browser = await chromium.launch({ executablePath, headless: true })
-  for (const scenario of ["reasoning-desktop", "reasoning-mobile", "service-ownership", "model-failure", "sandbox-refresh", "selection-during-load", "session-during-load", "model-malformed", "sandbox-malformed"]) {
+  for (const scenario of ["reasoning-desktop", "reasoning-mobile", "service-ownership", "model-failure", "sandbox-refresh", "selection-during-load", "session-during-load", "model-malformed", "sandbox-malformed", "skill-reference"]) {
     const reasoning = scenario.startsWith("reasoning-")
+    const skillReference = scenario === "skill-reference"
     const mobile = scenario === "reasoning-mobile"
     const page = await browser.newPage({ viewport: { width: scenario === "reasoning-desktop" ? 1280 : 390, height: 844 }, hasTouch: mobile })
     const errors = [], sends = []
@@ -25,7 +26,7 @@ try {
         localStorage.setItem("ineffable.chat.model.first", "model-one")
       }
       localStorage.setItem("ineffable.chat.model.other", "model-two")
-      if (scenario.startsWith("sandbox-")) localStorage.setItem("ineffable.chat.sandbox.first", "environment")
+      if (scenario.startsWith("sandbox-") || scenario === "skill-reference") localStorage.setItem("ineffable.chat.sandbox.first", "environment")
     }, scenario)
     let failModels = scenario === "model-failure", missingModels = false, modelReads = 0, releaseModels
     let movedPreference = false, coldHistoryGate, coldHistoryStarted = false
@@ -52,7 +53,7 @@ try {
       let body = { items: [], profiles: [], environments: [], providers: [], pending_inputs: [], events: [], next_seq: 0 }
       if (path.endsWith("/send")) {
         const payload = route.request().postDataJSON(); sends.push(payload)
-        return route.fulfill({ contentType: "text/event-stream", body: `data: ${JSON.stringify({ status: "queued", pending_id: sends.length, queue_len: sends.length, conversation_id: payload.conversation_id, message_id: `input-${Date.now()}`, input_request_id: payload.input_request_id, ...(reasoning ? { canonical_seq: sends.length + 3 } : {}) })}\n\n` })
+        return route.fulfill({ contentType: "text/event-stream", body: `data: ${JSON.stringify({ status: "queued", pending_id: sends.length, queue_len: sends.length, conversation_id: payload.conversation_id, message_id: `input-${sends.length}`, input_request_id: payload.input_request_id, ...(reasoning || skillReference ? { canonical_seq: sends.length + 3 } : {}) })}\n\n` })
       }
       if (path.endsWith("/subscribe")) return route.fulfill({ contentType: "text/event-stream", body: ": heartbeat\n\n" })
       if (path.endsWith("auth/me")) body = { user: { id: "owner", status: "active", role: "user" }, workspaces: [{ id: "personal", name: "Personal", workspace_type: "personal" }] }
@@ -68,6 +69,14 @@ try {
           model_profile_id: "model-one", message_type: "text",
           content: "Earlier answer", created_at: "2026-12-02T11:00:00Z",
         }] : []
+        if (skillReference && forConversation === "first") {
+          messages.push(...sends.map((payload, index) => ({
+            id: `input-${index + 1}`, conversation_id: forConversation, canonical_seq: index + 4,
+            timeline_seq: index + 4, timeline_unit_id: `message:input-${index + 1}`,
+            role: "user", message_type: "text", content: payload.content, created_at: "2026-12-02T11:00:00Z",
+            metadata_json: { input_request_id: payload.input_request_id },
+          })))
+        }
         body = { messages, next_seq: 0, page: { has_older: false, before: null } }
         if (reasoningConversation) {
           if (coldHistoryGate) {
@@ -88,6 +97,12 @@ try {
             sandbox_environment_id: null,
           }
         }
+      }
+      else if (path.endsWith("conversations/capability-catalog") && skillReference) {
+        body = { items: [], skills: [{
+          key: { provider_id: "remote-sandbox", capability_id: "sandbox:environment:filesystem:fixture" },
+          name: "directory-overview", description: "Inspect a directory", provider_name: "Device", source: "remote",
+        }] }
       }
       else if (path.endsWith("models/profiles")) {
         modelReads++
@@ -195,6 +210,29 @@ try {
       await wait(() => sends.length === 4, "another model submits")
       assert.equal(sends[3].model_profile_id, "model-two")
       assert.equal(sends[3].runtime_overrides.reasoning_effort, undefined, "changing model cannot reuse its prior effort")
+    } else if (skillReference) {
+      await sandboxPicker.filter({ hasText: "Device" }).waitFor()
+      const input = page.locator("textarea")
+      const visible = page.locator(".chat-composer-editor [data-chat-skill-reference]")
+      await input.fill("/directory")
+      await page.getByRole("option", { name: "directory-overview" }).waitFor()
+      await input.press("Enter")
+      await visible.waitFor()
+      assert.equal(await input.inputValue(), "/directory-overview ")
+      await input.press("End")
+      await page.keyboard.insertText("查看当前目录")
+      assert.equal(await input.inputValue(), "/directory-overview 查看当前目录")
+      await input.press("Enter")
+      await wait(() => sends.length === 1, "the inline skill draft sends through normal conversation input")
+      assert.equal(sends[0].content, "[directory-overview]($<remote-sandbox::sandbox:environment:filesystem:fixture>) 查看当前目录")
+      assert.equal(sends[0].sandbox.environment_id, "environment")
+      const message = page.locator("[data-user-message-text]").filter({ hasText: "查看当前目录" })
+      await message.locator("[data-chat-skill-reference]").waitFor()
+      assert.equal(await message.textContent(), "/directory-overview 查看当前目录")
+      await page.reload()
+      await page.getByRole("button", { name: "Select first", exact: true }).click()
+      await message.locator("[data-chat-skill-reference]").waitFor()
+      assert.equal(await message.textContent(), "/directory-overview 查看当前目录", "restored history uses the same display name")
     } else if (scenario === "service-ownership") {
       await openModelList()
       const platform = page.getByRole("group", { name: "Connection · Platform", exact: true })

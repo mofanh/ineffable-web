@@ -1,6 +1,6 @@
 import { isAgentReportInput } from "./agent-report-turns"
 import { chatEntryIdentity, type ChatEntry, type UserEntry } from "../gateway-chat-types"
-import { splitFileReferences } from "@/lib/workspace-file-reference"
+import { splitChatInput } from "./chat-input-references"
 
 export function opensConversationTurn(entry: ChatEntry): entry is UserEntry {
   return entry.role === "user" && !isAgentReportInput(entry) &&
@@ -18,6 +18,6 @@ export function conversationTurnAnchors(entries: readonly ChatEntry[]): Conversa
   return turns
 }
 
-export function turnPreview(content: string) {
-  return splitFileReferences(content).text.replace(/\s+/gu, " ").trim().slice(0, 100)
+export function turnPreview(content: string, unnamedSkill: string) {
+  return splitChatInput(content, unnamedSkill).text.replace(/\s+/gu, " ").trim().slice(0, 100)
 }
