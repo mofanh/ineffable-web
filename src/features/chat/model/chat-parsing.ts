@@ -2,6 +2,7 @@ import type { ConversationMessageRecord } from "@/features/chat/api/chat-api"
 import type { GatewayChatStreamEvent } from "@/lib/api/chat/gateway-events"
 import type { ApprovalEntry } from "@/features/chat/gateway-chat-types"
 import { i18n } from "@/lib/i18n/i18n"
+import { chatInputPreview } from "./chat-input-references"
 
 export function objectValue(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value)
@@ -214,7 +215,7 @@ export function parsePendingInputId(event: GatewayChatStreamEvent): number | nul
 }
 
 export function buildConversationTitle(content: string) {
-  const normalized = content.trim().replace(/\s+/g, " ")
+  const normalized = chatInputPreview(content, i18n.t("chat.composer.skillReference")).replace(/\s+/g, " ")
   if (!normalized) {
     return i18n.t("chat.header.newChat")
   }

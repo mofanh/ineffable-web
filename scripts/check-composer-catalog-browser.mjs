@@ -27,6 +27,10 @@ try {
       }
       localStorage.setItem("ineffable.chat.model.other", "model-two")
       if (scenario.startsWith("sandbox-") || scenario === "skill-reference") localStorage.setItem("ineffable.chat.sandbox.first", "environment")
+      if (scenario === "skill-reference") {
+        localStorage.setItem("ineffable.chat.model.new", "model-one")
+        localStorage.setItem("ineffable.chat.sandbox.new", "environment")
+      }
     }, scenario)
     let failModels = scenario === "model-failure", missingModels = false, modelReads = 0, releaseModels
     let movedPreference = false, coldHistoryGate, coldHistoryStarted = false
@@ -47,9 +51,10 @@ try {
       }],
       environments: [{ environment_id: "environment", provider_id: "provider", status: "ready" }],
     }
-    const conversation = id => ({ id, title: id, current_run: null })
+    let createdTitle
+    const conversation = id => ({ id, title: id === "first" ? createdTitle ?? id : id, current_run: null })
     await page.route("**/gateway/v1/**", async route => {
-      const path = new URL(route.request().url()).pathname
+      const { pathname: path, searchParams } = new URL(route.request().url())
       let body = { items: [], profiles: [], environments: [], providers: [], pending_inputs: [], events: [], next_seq: 0 }
       if (path.endsWith("/send")) {
         const payload = route.request().postDataJSON(); sends.push(payload)
@@ -57,11 +62,16 @@ try {
       }
       if (path.endsWith("/subscribe")) return route.fulfill({ contentType: "text/event-stream", body: ": heartbeat\n\n" })
       if (path.endsWith("auth/me")) body = { user: { id: "owner", status: "active", role: "user" }, workspaces: [{ id: "personal", name: "Personal", workspace_type: "personal" }] }
-      else if (path.endsWith("conversations/list")) body = { conversations: [conversation("first"), conversation("other")] }
-      else if (path.endsWith("conversations/preferences")) body = { timezone: "Asia/Shanghai", version: 0, defaults_json: {} }
-      else if (path.endsWith("conversations/get")) body = conversation(new URL(route.request().url()).searchParams.get("conversation_id"))
+      else if (path.endsWith("conversations/list")) {
+        const ids = skillReference && createdTitle === undefined ? ["other"] : ["first", "other"]
+        body = { conversations: ids.map(conversation) }
+      } else if (path.endsWith("conversations/create") && skillReference) {
+        createdTitle = route.request().postDataJSON().title
+        body = conversation("first")
+      } else if (path.endsWith("conversations/preferences")) body = { timezone: "Asia/Shanghai", version: 0, defaults_json: {} }
+      else if (path.endsWith("conversations/get")) body = conversation(searchParams.get("conversation_id"))
       else if (path.endsWith("/messages")) {
-        const forConversation = new URL(route.request().url()).searchParams.get("conversation_id")
+        const forConversation = searchParams.get("conversation_id")
         const reasoningConversation = reasoning && forConversation === "first"
         const messages = reasoningConversation ? [{
           id: "reasoning-answer", conversation_id: "first", canonical_seq: 2,
@@ -99,10 +109,10 @@ try {
         }
       }
       else if (path.endsWith("conversations/capability-catalog") && skillReference) {
-        body = { items: [], skills: [{
+        body = { items: [], skills: searchParams.get("sandbox_environment_id") === "environment" ? [{
           key: { provider_id: "remote-sandbox", capability_id: "sandbox:environment:filesystem:fixture" },
           name: "directory-overview", description: "Inspect a directory", provider_name: "Device", source: "remote",
-        }] }
+        }] : [] }
       }
       else if (path.endsWith("models/profiles")) {
         modelReads++
@@ -129,8 +139,10 @@ try {
       await page.waitForFunction(() => document.querySelector("textarea")?.getAttribute("aria-busy") === "false")
     }
     await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/scripts/image-send-fixture.html`)
-    await page.getByRole("button", { name: "Select first", exact: true }).click()
-    await page.waitForFunction(() => document.querySelector("[data-selection]")?.textContent === "first")
+    if (!skillReference) {
+      await page.getByRole("button", { name: "Select first", exact: true }).click()
+      await page.waitForFunction(() => document.querySelector("[data-selection]")?.textContent === "first")
+    }
     const modelPicker = page.getByRole("button", { name: /Choose a model:/ })
     const modelRow = page.getByRole("button", { name: /^Model / })
     const openModelList = async () => {
@@ -211,6 +223,7 @@ try {
       assert.equal(sends[3].model_profile_id, "model-two")
       assert.equal(sends[3].runtime_overrides.reasoning_effort, undefined, "changing model cannot reuse its prior effort")
     } else if (skillReference) {
+      await modelPicker.filter({ hasText: "Model One" }).waitFor()
       await sandboxPicker.filter({ hasText: "Device" }).waitFor()
       const input = page.locator("textarea")
       const visible = page.locator(".chat-composer-editor [data-chat-skill-reference]")
@@ -224,6 +237,8 @@ try {
       assert.equal(await input.inputValue(), "/directory-overview 查看当前目录")
       await input.press("Enter")
       await wait(() => sends.length === 1, "the inline skill draft sends through normal conversation input")
+      assert.equal(createdTitle, "/directory-overview 查看当前目录", "the conversation title uses the visible skill name")
+      assert.equal(sends[0].conversation_id, "first")
       assert.equal(sends[0].content, "[directory-overview]($<remote-sandbox::sandbox:environment:filesystem:fixture>) 查看当前目录")
       assert.equal(sends[0].sandbox.environment_id, "environment")
       const message = page.locator("[data-user-message-text]").filter({ hasText: "查看当前目录" })
