@@ -12,7 +12,7 @@ import {
   validateWebNodeView,
   webNodeRendererKey,
 } from "../src/features/chat/web-node.ts"
-import { WebNodeProjectionCache } from "../src/features/chat/runtime/web-node-projection.ts"
+import { WebNodeProjectionCache, showWorkspaceArtifactsForEntry } from "../src/features/chat/runtime/web-node-projection.ts"
 import {
   IncrementalMarkdownProjector,
   splitIncrementalMarkdown,
@@ -377,9 +377,26 @@ const artifactPane = {
   tools: { [artifactTool.id]: artifactTool },
 }
 const artifactProjectionCache = new WebNodeProjectionCache()
+const artifactEntry = { role: "assistant", id: "answer", runId: "run-1", status: "done", pane: artifactPane, subagentOrder: [], subagents: {} }
+const artifactOptions = status => ({ streaming: false, canRespondToUserInput: false,
+  showWorkspaceArtifacts: showWorkspaceArtifactsForEntry({ ...artifactEntry, runStatus: status }) })
+for (const status of [undefined, "queued", "streaming", "resuming", "awaiting_human", "suspended"]) {
+  assert.equal(artifactProjectionCache.project(artifactPane, artifactOptions(status)).some(node => node.renderer === "artifact-stack"), false,
+    `workspace artifacts stay hidden while run state is ${status}`)
+}
+for (const status of ["completed", "failed", "cancelled"]) {
+  assert.equal(artifactProjectionCache.project(artifactPane, artifactOptions(status)).at(-1)?.renderer, "artifact-stack",
+    `workspace artifacts appear after ${status}`)
+}
+const reportTurn = [artifactEntry, { role: "agent-report", id: "report", report: { name: "agent" } }, { ...artifactEntry, id: "later", pane }]
+assert.equal(artifactProjectionCache.project(pane, artifactOptions("streaming"), undefined, reportTurn).some(node => node.renderer === "artifact-stack"), false,
+  "earlier report sections stay hidden while their shared run is active")
+assert.equal(artifactProjectionCache.project(pane, artifactOptions("completed"), undefined, reportTurn).filter(node => node.renderer === "artifact-stack").length, 1,
+  "terminal status invalidates cached report sections")
 const artifactProjection = artifactProjectionCache.project(artifactPane, {
-  streaming: true,
+  streaming: false,
   canRespondToUserInput: false,
+  showWorkspaceArtifacts: true,
 })
 const artifactNode = artifactProjection.at(-1)
 const artifactProjectionAfterText = artifactProjectionCache.project(
@@ -390,7 +407,7 @@ const artifactProjectionAfterText = artifactProjectionCache.project(
       [tailBlock.id]: { ...tailBlock, content: "changed text" },
     },
   },
-  { streaming: true, canRespondToUserInput: false }
+  { streaming: false, canRespondToUserInput: false, showWorkspaceArtifacts: true }
 )
 assert.equal(artifactNode?.renderer, "artifact-stack")
 assert.equal(

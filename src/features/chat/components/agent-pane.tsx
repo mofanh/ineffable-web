@@ -57,6 +57,7 @@ import {
 } from "@/features/chat/runtime/workspace-artifacts"
 import {
   WebNodeProjectionCache,
+  showWorkspaceArtifactsForEntry,
   type ReasoningWebNodePayload,
   type SubagentWebNodePayload,
   type TextWebNodePayload,
@@ -130,6 +131,7 @@ const SubagentNodeRenderer: WebNodeRenderer<SubagentWebNodePayload> = ({
             pane={subagent}
             isStreaming={subagent.status === "streaming"}
             prefersReducedMotion={context.prefersReducedMotion}
+            showWorkspaceArtifacts={context.showWorkspaceArtifacts}
           />
         </ToolTrajectoryLink.Provider>
       </CollapsibleContent>
@@ -1139,6 +1141,7 @@ const WebNodeItem = React.memo(function WebNodeItem({
   context: {
     prefersReducedMotion: boolean
     onSubmitUserInput?: (response: AgentUserInputResponse) => Promise<void>
+    showWorkspaceArtifacts?: boolean
   }
 }) {
   return (
@@ -1163,6 +1166,7 @@ export const WebNodeList = React.memo(function WebNodeList({
   onSubmitUserInput,
   subagentOrder = [],
   subagents = {},
+  showWorkspaceArtifacts,
   process,
 }: {
   accessToken?: string | null
@@ -1175,6 +1179,7 @@ export const WebNodeList = React.memo(function WebNodeList({
   onSubmitUserInput?: (response: AgentUserInputResponse) => Promise<void>
   subagentOrder?: string[]
   subagents?: Record<string, SubagentView>
+  showWorkspaceArtifacts?: boolean
   process?: {
     entry: AssistantEntry
     forceOpen: boolean
@@ -1185,21 +1190,22 @@ export const WebNodeList = React.memo(function WebNodeList({
   }
 }) {
   const [projectionCache] = React.useState(() => new WebNodeProjectionCache())
+  const artifactsVisible = process ? showWorkspaceArtifactsForEntry(process.entry) : (showWorkspaceArtifacts ?? !isStreaming)
   const nodes = React.useMemo(
     () =>
       projectionCache.project(
         pane,
-        { streaming: isStreaming, canRespondToUserInput },
+        { streaming: isStreaming, canRespondToUserInput, showWorkspaceArtifacts: artifactsVisible },
         { order: subagentOrder, records: subagents },
         process?.entry.reportTurn
       ),
-    [canRespondToUserInput, isStreaming, pane, projectionCache, subagentOrder, subagents, process?.entry.reportTurn]
+    [canRespondToUserInput, isStreaming, pane, projectionCache, subagentOrder, subagents, process?.entry.reportTurn, artifactsVisible]
   )
   const toolActivityEnded = process?.entry.status === "error" ||
     ["completed", "failed", "cancelled", "suspended"].includes(process?.entry.runStatus ?? "")
   const context = React.useMemo(
-    () => ({ prefersReducedMotion, onSubmitUserInput, activeHumanNeedId, accessToken, onImageReference, toolActivityEnded }),
-    [onSubmitUserInput, prefersReducedMotion, activeHumanNeedId, accessToken, onImageReference, toolActivityEnded]
+    () => ({ prefersReducedMotion, onSubmitUserInput, activeHumanNeedId, accessToken, onImageReference, toolActivityEnded, showWorkspaceArtifacts: artifactsVisible }),
+    [onSubmitUserInput, prefersReducedMotion, activeHumanNeedId, accessToken, onImageReference, toolActivityEnded, artifactsVisible]
   )
   const pinnedKeys = React.useMemo(() => activeHumanNeedId ? nodes.filter((node) => {
     // Declared plugin envelopes pass the common gate without promising the
