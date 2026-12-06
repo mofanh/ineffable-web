@@ -46,11 +46,13 @@ import {
   getToolCallPresentation,
   getToolCallSummary,
   getToolCallTitle,
+  getToolProcessActivity,
 } from "../src/features/chat/model/tool-call-presentation.ts"
 import { i18n } from "../src/lib/i18n/i18n.ts"
 import { parseLeadingJsonObject } from "../src/features/chat/model/leading-json-object.ts"
-import { extractWorkspaceArtifact } from "../src/features/chat/runtime/workspace-artifacts.ts"
-import { WebNodeList } from "../src/features/chat/components/agent-pane.tsx"
+import { buildToolView, createEmptyAgentPane } from "../src/features/chat/chat-pane-state.ts"
+import { extractWorkspaceArtifacts, workspaceResultReference } from "../src/features/chat/runtime/workspace-artifacts.ts"
+import { ToolCallCard, WebNodeList } from "../src/features/chat/components/agent-pane.tsx"
 import {
   canonicalMessagesToGatewayEvents,
   hasCanonicalAssistantOutput,
@@ -358,6 +360,19 @@ assert.deepEqual(findLatestConversationRuntimeSelection([
   { role: "user", metadata_json: { actor_user_id: "actor", model_profile_id: "model-a", workspace_id: "wa" } },
   { role: "user", metadata_json: { actor_user_id: "actor", model_profile_id: "model-b", workspace_id: "wb", input_progress: { kind: "guided" } } },
 ]), { modelProfileId: "model-a", sandboxEnvironmentId: "" }, "guided fallback preferences are not the active run configuration")
+const goalRound = [
+  { role: "user", run_id: "goal-run", metadata_json: {
+    model_profile_id: "goal-model",
+    input_progress: { message_id: "goal-input", conversation_id: "conversation", phase: "accepted",
+      goal_source: { id: "goal", revision: 1, round: 2, round_limit: 8 } },
+  } },
+  { role: "assistant", run_id: "goal-run", model_profile_id: "goal-model" },
+]
+assert.deepEqual(findLatestConversationRuntimeSelection([
+  { role: "user", metadata_json: { model_profile_id: "manual-model", sandbox: { environment_id: "manual-sandbox" } } },
+  ...goalRound,
+]), { modelProfileId: "manual-model", sandboxEnvironmentId: "manual-sandbox" }, "goal inputs preserve the manually selected runtime")
+assert.equal(findLatestConversationRuntimeSelection(goalRound), null, "a goal-only transcript cannot replace the composer selection")
 const oldWorkspaceStorage = memorySelectionStorage()
 oldWorkspaceStorage.setItem("ineffable.chat.workspace.old", "revoked-team")
 oldWorkspaceStorage.setItem("ineffable.chat.runtime-selection-draft.old", JSON.stringify({ version: 1, modelProfileId: "model-a", sandboxEnvironmentId: "", workspaceId: "revoked-team" }))
@@ -477,6 +492,31 @@ assert.equal(reconcileCanonicalComposerRuntimeSelection(selectionStorage, conver
 assert.deepEqual(readCachedComposerRuntimeSelection(selectionStorage, conversationId), {
   modelProfileId: "removed-model", sandboxEnvironmentId: "removed-sandbox",
 }, "canonical recovery preserves unavailable runtime choices")
+const reasoningSelection = { modelProfileId: "model-a", reasoningEffort: "high", sandboxEnvironmentId: "" }
+commitAcceptedComposerRuntimeSelection(selectionStorage, conversationId, reasoningSelection)
+reconcileCanonicalComposerRuntimeSelection(selectionStorage, conversationId, {
+  modelProfileId: "model-a", sandboxEnvironmentId: null,
+})
+assert.deepEqual(readCachedComposerRuntimeSelection(selectionStorage, conversationId), reasoningSelection,
+  "an assistant-only page does not erase an accepted reasoning effort")
+reconcileCanonicalComposerRuntimeSelection(selectionStorage, conversationId, {
+  modelProfileId: "model-a", sandboxEnvironmentId: "",
+})
+assert.deepEqual(readCachedComposerRuntimeSelection(selectionStorage, conversationId), {
+  modelProfileId: "model-a", sandboxEnvironmentId: "",
+}, "a canonical user input with its model default clears the explicit effort")
+commitAcceptedComposerRuntimeSelection(selectionStorage, conversationId, reasoningSelection, { canonicalSeq: 3 })
+assert.equal(reconcileCanonicalComposerRuntimeSelection(selectionStorage, conversationId, {
+  modelProfileId: "model-a", sandboxEnvironmentId: "", canonicalSeq: 1,
+}), false, "a pre-ACK snapshot cannot overwrite the queued input's selection")
+assert.deepEqual(readCachedComposerRuntimeSelection(selectionStorage, conversationId), reasoningSelection)
+const newestPreference = findLatestConversationRuntimeSelection([], {
+  canonical_seq: 4, model_profile_id: "model-a", reasoning_effort: "low", sandbox_environment_id: null,
+})
+assert.equal(reconcileCanonicalComposerRuntimeSelection(selectionStorage, conversationId, newestPreference), true)
+assert.deepEqual(readCachedComposerRuntimeSelection(selectionStorage, conversationId), {
+  modelProfileId: "model-a", sandboxEnvironmentId: "", reasoningEffort: "low",
+}, "an empty history page still carries the latest admitted input preference")
 assert.equal(
   resolveConfirmedComposerModelProfileId("cached-model", false, []),
   "",
@@ -503,6 +543,13 @@ assert.match(getToolCallTitle(runningCommand), /npm run build/)
 assert.deepEqual(getToolCallPresentation(runningCommand).action, {
   label: i18n.t("chat.agent.toolTitles.executeCommand"), target: "npm run build", kind: "terminal",
 })
+const describedCommand = getToolCallPresentation({
+  ...runningCommand,
+  input: JSON.stringify({ command: "npm   run  build\n", description: "Build the web app" }),
+})
+assert.equal(describedCommand.action.target, "Build the web app")
+assert.equal(describedCommand.action.targetIsDescription, true)
+assert.equal(describedCommand.terminalCommand.command, "npm   run  build\n")
 assert.equal(getToolCallSummary(runningCommand), null)
 assert.equal(
   getToolCallSummary({
@@ -532,6 +579,7 @@ assert.deepEqual(getToolCallPresentation(fileRead).action, {
   label: i18n.t("chat.agent.toolTitles.readFile"), target: "src/app.ts", kind: "read",
 })
 for (const [facts, expected] of [
+  [{status:"failed",settlementStatus:"not_started"}, i18n.t("trajectory.statuses.not_started")],
   [{settlementStatus:"outcome_unknown"}, i18n.t("trajectory.statuses.outcome_unknown")],
   [{operation:{status:"save_pending",executionIdentity:"operation",replayable:false}}, i18n.t("chat.agent.storagePending")],
 ]) {
@@ -561,16 +609,18 @@ assert.equal(
   }),
   "plain streaming input"
 )
-assert.equal(
-  getToolCallSummary({
+{
+  const search = getToolCallPresentation({
     id: "tool-search",
     name: "web_search",
     input: JSON.stringify({ query: "latest agent runtime" }),
     output: "",
     status: "running",
-  }),
-  "latest agent runtime"
-)
+  })
+  assert.equal(search.action?.kind, "webSearch")
+  assert.equal(search.action?.target, "latest agent runtime")
+  assert.equal(search.summary, null)
+}
 assert.equal(
   getToolCallSummary({
     id: "tool-terminal-history",
@@ -630,7 +680,7 @@ const completedCommand = {
 }
 assert.equal(getToolCallTitle(completedCommand), getToolCallTitle(runningCommand))
 assert.doesNotMatch(getToolCallSummary(completedCommand), /RAW_HTML|different result/)
-assert.equal(getToolCallPresentation(completedCommand).statusLabel, i18n.t("chat.agent.toolResults.returned"))
+assert.equal(getToolCallPresentation(completedCommand).successLabel, i18n.t("chat.agent.toolResults.returned"))
 const observing = {
   id: "observe", name: "terminal", status: "succeeded",
   input: JSON.stringify({ command: "read", session_id: "handle" }),
@@ -666,9 +716,23 @@ const terminalThroughNavigation = {
 assert.deepEqual(getToolCallPresentation(terminalThroughNavigation), getToolCallPresentation(observing))
 assert.deepEqual(getToolCallPresentation({
   ...terminalThroughNavigation,
-  input: JSON.stringify({ command: "call", name: "sandbox::terminal.read", arguments: { session_id: "handle" } }),
+  input: JSON.stringify({ command: "call", name: "remote-sandbox::terminal.read", arguments: { session_id: "handle" } }),
   output: JSON.stringify({ name: "terminal.read", result: JSON.parse(observing.output) }),
 }), getToolCallPresentation(observing), "current qualified discovery IDs must use the canonical returned operation name")
+for (const name of ["remote-sandbox::terminal.read", "Terminal.Read", "external-tools::terminal.read"]) {
+  const presentation = getToolCallPresentation({
+    ...terminalThroughNavigation, status: "pending", output: "",
+    input: JSON.stringify({ command: "call", name, arguments: { session_id: "handle" } }),
+  })
+  assert.equal(Boolean(presentation.terminalCommand), !name.startsWith("external-tools::"))
+  if (presentation.terminalCommand) assert.doesNotMatch(presentation.title, /handle/)
+}
+const deniedTerminalList = getToolCallPresentation({
+  ...terminalThroughNavigation, status: "failed", output: "PERMISSION_DENIED",
+  input: JSON.stringify({ command: "call", name: "remote-sandbox::terminal.list", arguments: {} }),
+})
+assert.equal(deniedTerminalList.title, i18n.t("chat.agent.toolTitles.listTerminals"))
+assert.equal(deniedTerminalList.terminalCommand?.error, "PERMISSION_DENIED")
 const trueFileWindow = { start_line: 1, end_line: 1, returned_lines: 1, total_lines: 1, truncated: false, line_truncated: false, next_offset: null }
 const jsonFile = { ...fileRead, output: `${JSON.stringify({ start_line: 500, end_line: 999, truncated: true, next_cursor: "fake" })}\n\n[read_file metadata] ${JSON.stringify(trueFileWindow)}` }
 assert.equal(getToolCallSummary(jsonFile), `${i18n.t("chat.agent.lineRange")} 1–1`, "file JSON contents are not execution metadata")
@@ -687,7 +751,9 @@ assert.match(getToolCallSummary({ ...observing, output: JSON.stringify({ status:
 for (const [command, expected] of [["read", "readTerminal"], ["input", "inputTerminal"], ["stop", "stopTerminal"]]) {
   assert.match(getToolCallTitle({ ...observing, input: JSON.stringify({ command, session_id: "handle", chars: "hello" }) }), new RegExp(i18n.t(`chat.agent.toolTitles.${expected}`)))
 }
-assert.match(getToolCallTitle({ ...observing, input: JSON.stringify({ command: "input", session_id: "handle", chars: "" }) }), new RegExp(i18n.t("chat.agent.toolTitles.waitTerminal")))
+for (const chars of [undefined, ""]) {
+  assert.match(getToolCallTitle({ ...observing, input: JSON.stringify({ command: "input", session_id: "handle", chars }) }), new RegExp(i18n.t("chat.agent.toolTitles.waitTerminal")))
+}
 const search = {
   id: "ws-search", name: "workspace", status: "succeeded",
   input: JSON.stringify({ command: "search", query: "cache", path: "docs" }),
@@ -706,16 +772,33 @@ assert.deepEqual(
   parseLeadingJsonObject(repeatedArtifactOutput),
   JSON.parse(repeatedArtifactOutput.slice(0, repeatedArtifactOutput.length / 2))
 )
-assert.equal(
-  extractWorkspaceArtifact({
-    id: "tool-artifact",
-    name: "publish_sandbox_file",
-    input: "",
-    output: repeatedArtifactOutput,
-    status: "succeeded",
-  })?.artifactId,
-  "workspace-1:object-1:version-1"
-)
+const rawPublication = { id: "tool-artifact", name: "publish_sandbox_file", input: "", output: repeatedArtifactOutput, status: "succeeded" }
+assert.deepEqual(extractWorkspaceArtifacts(rawPublication), [], "output text alone cannot establish a published artifact")
+const oldWorkspace = "df775cd2-f9db-4bae-ae93-df5620612b76"
+const oldObject = "eb02628c-3059-4700-869b-bd0aede33e84"
+const oldVersion = "ff20b8bf-37ac-4b45-a10c-2a1614b08a8c"
+function legacyReference(version) {
+  return workspaceResultReference({ ...rawPublication, output: JSON.stringify({ workspace_id: oldWorkspace, object_id: oldObject, path: "notes.md", version_id: version }) })
+}
+assert.deepEqual(legacyReference(null), { workspaceId: oldWorkspace, objectId: oldObject, versionId: undefined, pinned: false })
+assert.deepEqual(legacyReference(oldVersion), { workspaceId: oldWorkspace, objectId: oldObject, versionId: oldVersion, pinned: true })
+assert.equal(legacyReference("invalid"), null)
+const recordedChanges = [
+  { action: "write_file", workspace_id: "workspace-1", object_id: "object-1", version_id: "version-1",
+    path: "reports/result.md", write_base: { kind: "version", version_id: "before" } },
+  { action: "write_file", workspace_id: "workspace-1", object_id: "old", path: "historical.md" },
+]
+for (const status of ["succeeded", "failed", "outcome_unknown", "cancelled"]) {
+  const projected = buildToolView(createEmptyAgentPane(), { event: "tool.result", metadata: { settlement_status: status, workspace_changes: recordedChanges } }, () => "tool-artifact", () => "arbitrary-provider.write")
+  const artifacts = extractWorkspaceArtifacts(projected.tool)
+  assert.equal(artifacts.length, status === "succeeded" ? 2 : 0)
+  if (artifacts.length) {
+    assert.equal(artifacts[0].artifactId, "workspace-1:object-1:version-1")
+    assert.deepEqual(artifacts[0].writeBase, { kind: "version", versionId: "before" })
+    assert.equal(artifacts[1].versionId, null)
+    assert.equal(artifacts[1].writeBase, null)
+  }
+}
 
 function event(seq, kind, content = null, metadata = {}, scope = "main") {
   return {
@@ -1479,7 +1562,7 @@ const liveTerminalCall = event(101, "tool.call.completed", null, {
   full_arguments: JSON.stringify({ command: "read", session_id: "session-history" }),
 })
 const liveTerminalResult = event(
-  102,
+  103,
   "tool.result",
   duplicateTerminalPayload.repeat(2),
   {
@@ -1489,9 +1572,9 @@ const liveTerminalResult = event(
   }
 )
 const runningTerminalEntry = projectConversationOutputEvent(
-  undefined,
-  liveTerminalCall,
-  runId
+  projectConversationOutputEvent(undefined, liveTerminalCall, runId),
+  event(102, "tool.call.dispatched", null, { tool_call_id: "tool-terminal-replay", tool_name: "terminal" }),
+  runId,
 )
 const liveTerminalBlockId = runningTerminalEntry.pane.blockOrder[0]
 const liveTerminalEntry = projectConversationOutputEvent(
@@ -1511,7 +1594,7 @@ const terminalHistoryEntries = mapConversationMessagesToEntries([
     run_id: runId,
     role: "assistant",
     message_type: "tool_call",
-    content: JSON.stringify({ command: "read", session_id: "session-history" }),
+    content: "",
     metadata_json: {
       scope: "main",
       tool_call_id: "tool-terminal-replay",
@@ -1623,12 +1706,12 @@ const legacyAnswer = {
 }
 const answerListProps = {
   entries: [legacyAnswer, canonicalWatermarkEntries[0]],
+  onInspectRun() {},
   modelDisplayNames: { "glm-5.3": "GLM 5.3" },
   sandboxDisplayNames: { "sandbox-alpha": "开发 Sandbox" },
   hasOlderEntries: false,
   isLoadingOlderEntries: false,
   olderEntriesError: null,
-  isAwaitingResponse: false,
   isLoadingInitial: false,
   showScrollToBottom: false,
   scrollViewportRef: { current: null },
@@ -1695,24 +1778,15 @@ assert.equal(
   1,
   "only the eligible trial answer gets a rollback action"
 )
-assert.match(JSON.stringify(answerFooterTree.toJSON()), /GLM 5\.3/)
+assert.equal(answerFooterTree.root.findAll((node) => node.type === "button" && node.props["aria-label"] === "在轨迹中查看").length, 0,
+  "a reply footer does not duplicate trajectory navigation")
 assert.equal(answerFooterTree.root.findAll((node) => node.type === "button" && node.props["aria-label"] === "回答信息").length, 1,
   "only answers with provenance expose a details action")
-await act(async () => {
-  answerFooterTree.update(
-    React.createElement(ChatMessageList, {
-      ...answerListProps,
-      modelDisplayNames: {},
-      sandboxDisplayNames: {},
-    })
-  )
-})
-assert.match(
+assert.doesNotMatch(
   JSON.stringify(answerFooterTree.toJSON()),
-  /glm-5\.3/,
-  "unknown or archived profiles must fall back to the persisted model id"
+  /GLM 5\.3|glm-5\.3|sandbox-alpha/,
+  "model and sandbox metadata stay behind the answer details action"
 )
-assert.doesNotMatch(JSON.stringify(answerFooterTree.toJSON()), /sandbox-alpha/, "sandbox metadata is not part of the default footer")
 await act(async () => answerFooterTree.unmount())
 
 const trialProjection = {
@@ -1932,8 +2006,6 @@ assert.equal(
 )
 await act(() => renderedToolButtons[0].props.onClick({ defaultPrevented: false }))
 const expandedTerminalTree = JSON.stringify(toolWebNodeTree.toJSON())
-assert.match(expandedTerminalTree, new RegExp(i18n.t("chat.agent.session")))
-assert.match(expandedTerminalTree, new RegExp(i18n.t("chat.agent.exitCode")))
 await act(() => toolWebNodeTree.unmount())
 
 let historyToolWebNodeTree
@@ -1959,6 +2031,13 @@ assert.equal(
   getToolCallSummary(historyTerminalTool),
   "history refresh must render the same Tool WebNode identity and summary"
 )
+await act(() => historyToolButton[0].props.onClick({ defaultPrevented: false }))
+for (const rendered of [expandedTerminalTree, JSON.stringify(historyToolWebNodeTree.toJSON())]) {
+  assert.match(rendered, /"data-terminal-command":true/)
+  assert.match(rendered, /"done"/)
+  assert.match(rendered, new RegExp(`${i18n.t("chat.agent.exitCode")} 0`))
+  assert.doesNotMatch(rendered, /session-history|start_line|end_line/)
+}
 await act(() => historyToolWebNodeTree.unmount())
 
 const previewCall = event(103, "tool.call.completed", null, {
@@ -2550,6 +2629,7 @@ assert.equal(disconnected.lifecycle, "completed")
 assert.equal(disconnected.lastSeq, 18)
 
 let cancelled = createConversationRunRuntime("conversation-cancelled")
+const startedAt = "2026-11-29T01:02:03Z"
 cancelled = reduceConversationRunRuntime(cancelled, {
   type: "event",
   event: {
@@ -2559,9 +2639,15 @@ cancelled = reduceConversationRunRuntime(cancelled, {
       schema_version: 1,
       conversation_id: "conversation-cancelled",
       conversation_run_id: "run-cancelled",
+      started_at: startedAt,
     },
   },
 })
+assert.equal(cancelled.currentRun.started_at, startedAt)
+const withoutClock = { ...cancelled.currentRun }
+delete withoutClock.started_at
+cancelled = reduceConversationRunRuntime(cancelled, { type: "run-snapshot", run: withoutClock })
+assert.equal(cancelled.currentRun.started_at, startedAt, "a same-run snapshot without timing keeps the confirmed start")
 cancelled = reduceConversationRunRuntime(cancelled, {
   type: "event",
   event: {
@@ -2664,6 +2750,15 @@ console.log("chat web integration checks passed")
 }
 
 // Web results use the same renderer for live and persisted output, selected by schema.
+for (const [name, input, activity, target] of [
+  ["web", '{"command":"search","query":"Version guide","max_results":', "webSearch", "Version guide"],
+  ["web__93a78d52796e915c", '{"command":"fetch","url":"https://example.com/","offset":', "webFetch", "https://example.com/"],
+  ["skills", '{"command":"read","skill_id":"release-notes","provider_id":', "skill", "release-notes"],
+]) {
+  const draft = { id: name, name, input, output: "", status: "preparing" }
+  assert.equal(getToolProcessActivity(draft), activity)
+  assert.equal(getToolCallPresentation(draft).action?.target, target)
+}
 assert.equal(safeWebSourceUrl("javascript:alert(1)"), null)
 assert.equal(safeWebSourceUrl("https://user:secret@example.com/"), null)
 assert.equal(parseWebToolResult('{"kind":"web_search","schema_version":2}'), null)
@@ -2675,10 +2770,11 @@ const webResult = parseWebToolResult(webOutput)
 assert.equal(webResult.results.length, 1)
 assert.equal(webResult.partial, true)
 let webTree
+const webCard = tool => React.createElement(ToolCallCard, { tool, canRespondToUserInput: false })
 await act(async () => {
-  webTree = TestRenderer.create(renderSpecializedTool({ tool: {
+  webTree = TestRenderer.create(webCard({
     id: "web-result", name: "provider_alias", input: "{}", output: webOutput, status: "succeeded",
-  }, canRespondToUserInput: false }))
+  }))
 })
 assert.match(JSON.stringify(webTree.toJSON()), /部分结果|Partial results/)
 assert.equal(webTree.root.findAllByType("a").length, 0, "collapsed web results defer source content")
@@ -2690,14 +2786,14 @@ assert.equal(sourceLinks[0].props.href, "https://example.com/")
 assert.equal(sourceLinks[0].props.rel, "noopener noreferrer")
 assert.equal(webTree.root.findAllByType("script").length, 0)
 await act(async () => { webTree.unmount() })
-assert.equal(renderSpecializedTool({tool:{id:"unknown",name:"web_search",output:"unknown payload",status:"succeeded"},canRespondToUserInput:false}),null)
+assert.equal(getToolCallPresentation({ id: "unknown", name: "web_search", input: "", output: "unknown payload", status: "succeeded" }).webResult, null)
 console.log("web search and page result rendering checks passed")
 
 for (const [code, pattern] of [["rate_limited", /限流|rate limited/], ["captcha", /验证码|CAPTCHA/]]) {
   const output = JSON.stringify({kind:"web_search",schema_version:1,error:"generic upstream",code,retry_after_seconds:30,warnings:[{source:"google cse",code}]})
   assert.equal(parseWebToolResult(output).retryAfter, 30)
   let tree
-  await act(async () => { tree = TestRenderer.create(renderSpecializedTool({tool:{id:code,name:"alias",input:"{}",output,status:"failed"},canRespondToUserInput:false})) })
+  await act(async () => { tree = TestRenderer.create(webCard({ id: code, name: "alias", input: "{}", output, status: "failed" })) })
   assert.match(JSON.stringify(tree.toJSON()), pattern)
   await act(async () => { tree.root.findByType(ToolCallShell).findByType("button").props.onClick({defaultPrevented:false}) })
   assert.match(JSON.stringify(tree.toJSON()), /30/)
@@ -2711,7 +2807,7 @@ console.log("web search failure and cooldown rendering checks passed")
 {
   let tree
   const output = JSON.stringify({kind:"web_fetch",schema_version:1,error:"Web request deadline exceeded",code:"timeout"})
-  await act(async () => { tree = TestRenderer.create(renderSpecializedTool({tool:{id:"fetch-timeout",name:"alias",input:"{}",output,status:"failed"},canRespondToUserInput:false})) })
+  await act(async () => { tree = TestRenderer.create(webCard({ id: "fetch-timeout", name: "alias", input: "{}", output, status: "failed" })) })
   const rendered = JSON.stringify(tree.toJSON())
   assert.match(rendered, /网络请求响应超时|web request timed out/)
   assert.doesNotMatch(rendered, /搜索来源|search source/)

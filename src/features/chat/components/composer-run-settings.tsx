@@ -7,7 +7,10 @@ import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { CapabilityExposurePicker } from "./capability-exposure-picker"
 
+export type ComposerRunSettingsHandle = { open: () => void }
+
 type ComposerRunSettingsProps = React.ComponentProps<typeof CapabilityExposurePicker> & {
+  ref?: React.Ref<ComposerRunSettingsHandle>
   agentIterationRequested: boolean
   agentIterationMode: "disabled" | "declarative_only" | "artifact_allowed" | "runtime_lab_allowed"
   isAgentIterationLoading: boolean
@@ -16,6 +19,7 @@ type ComposerRunSettingsProps = React.ComponentProps<typeof CapabilityExposurePi
 }
 
 export function ComposerRunSettings({
+  ref,
   agentIterationRequested,
   agentIterationMode,
   isAgentIterationLoading,
@@ -25,6 +29,7 @@ export function ComposerRunSettings({
 }: ComposerRunSettingsProps) {
   const { t } = useTranslation()
   const [open, setOpen] = React.useState(false)
+  React.useImperativeHandle(ref, () => ({ open: () => setOpen(true) }), [])
 
   return (
     <Popover open={open} onOpenChange={setOpen}>

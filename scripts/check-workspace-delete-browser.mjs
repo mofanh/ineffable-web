@@ -27,6 +27,7 @@ try {
     let deleted = unavailable
     let release
     let releaseContent
+    const deniedState = page.getByText(/^(The requested resource was not found\.|File reference is unavailable or access was denied)$/)
     const file = id => ({ id, workspace_id: "w", parent_id: "folder", kind: "file", name: `${id}.txt`, path: `notes/${id}.txt`, mime_type: "text/plain", updated_at: "2026-09-08T00:00:00Z", current_version_id: `v-${id}` })
     await page.route("**/gateway/v1/**", async route => {
       const url = new URL(route.request().url())
@@ -37,6 +38,8 @@ try {
       else if (url.pathname.endsWith("/auth/refresh")) { refreshes++; status = 401 }
       else if (url.pathname.endsWith("/auth/me")) body = { user, workspaces: [{ id: "w", name: "Workspace", workspace_type: "personal" }] }
       else if (url.pathname.includes("conversations/list")) body = { conversations: [] }
+      // Login-return mounts the real unified shell, including its account menu.
+      else if (url.pathname.endsWith("/workspace-invitations/incoming")) body = { invitations: [] }
       else if (url.pathname.endsWith("/directory")) body = { objects: [], next_cursor: null }
       else if (url.pathname.endsWith("/access") && (scenario.endsWith("-space") || loginReturn)) {
         status = scenario === "denied-space" ? 403 : 404
@@ -51,12 +54,12 @@ try {
         status = scenario === "failure" && latestReads === 1 ? 500 : 200
         body = status === 500 ? { error: "lookup unavailable" } : { object: scenario === "empty" ? null : file(scenario === "stale" ? "c" : "b") }
       } else if (route.request().method() === "DELETE") { deleted = true; body = { object: file("a") } }
-      else if (url.pathname.includes("workspace-objects/")) {
-        const id = url.pathname.split("workspace-objects/")[1].split("/")[0]
+      else if (url.pathname.includes("workspace-objects/") || url.pathname.includes("workspace-object-versions/")) {
+        const id = url.pathname.split("/")[4].replace(/^v-/, "")
         if (id === "a" && deleted) { status = scenario.startsWith("denied") ? 403 : 404; body = { error: "private object detail" } }
-        else body = url.pathname.endsWith("versions") ? { object: file(id), versions: [] } : { object: file(id), content: `Content ${id.toUpperCase()}`, version: { id: `v-${id}`, version_no: 1 } }
+        else body = { object: file(id), content: "Content " + id.toUpperCase(), version: { id: "v-" + id, object_id: id, version_no: 1, size_bytes: 10, mime_type: "text/plain" } }
       }
-      if (scenario.startsWith("loading-") && url.pathname.endsWith("/a/content")) {
+      if (scenario.startsWith("loading-") && url.pathname.endsWith("/v-a/content")) {
         await new Promise(resolve => { releaseContent = resolve })
         if (scenario.endsWith("-404")) { status = 404; body = { error: "private object detail" } }
       }
@@ -74,9 +77,13 @@ try {
       await page.goto(origin + "/scripts/workspace-delete-fixture.html")
     }
     if (unavailable) {
-      await page.getByText("The requested resource was not found.", { exact: true }).waitFor()
-      if (loginReturn) assert.equal(page.url(), origin + oldLink)
-      else assert.equal(await page.getByTestId("route").textContent(), "/workspace/w/objects/a")
+      if (loginReturn) {
+        await page.waitForURL(origin + "/chat/new")
+        assert.equal(await page.locator("[data-dockkit-tab]").count(), 0)
+      } else {
+        await deniedState.waitFor()
+        assert.equal(await page.getByTestId("route").textContent(), "a")
+      }
       assert.equal(refreshes, 0)
       assert.equal(await page.evaluate(() => localStorage.getItem("ineffable.auth.access_token")), "test-token")
       assert.equal(latestReads, 0)
@@ -92,7 +99,7 @@ try {
       const responseFirst = scenario.includes("response-first")
       if (responseFirst) {
         releaseContent()
-        await page.getByText("The requested resource was not found.", { exact: true }).waitFor()
+        await deniedState.waitFor()
         assert.equal(latestReads, 0)
       }
       await page.evaluate(path => window.dispatchEvent(new CustomEvent("ineffable:workspace-objects-changed", { detail: { workspaceId: "w", objectId: "folder", path, action: "delete", source: "user" } })), scenario.startsWith("loading-other") ? "note" : "notes")
@@ -115,9 +122,9 @@ try {
       release()
       await response
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
-      assert.equal(await page.getByTestId("route").textContent(), "/workspace/w/objects/b")
+      assert.equal(await page.getByTestId("route").textContent(), "b")
     }
-    if (scenario === "empty") await page.waitForFunction(() => document.querySelector('[data-testid="route"]').textContent === "/workspace/w/objects")
+    if (scenario === "empty") await page.waitForFunction(() => document.querySelector('[data-testid="route"]').textContent === "files")
     else if (scenario === "failure") {
       await page.getByText("lookup unavailable", { exact: true }).waitFor()
       assert.equal(await page.getByText("Content A", { exact: true }).count(), 0)
@@ -127,8 +134,8 @@ try {
       await page.getByText("Content B", { exact: true }).waitFor()
       assert.equal(latestReads, 2)
     } else if (scenario.startsWith("loading-other")) {
-      await page.getByText("The requested resource was not found.", { exact: true }).waitFor()
-      assert.equal(await page.getByTestId("route").textContent(), "/workspace/w/objects/a")
+      await deniedState.waitFor()
+      assert.equal(await page.getByTestId("route").textContent(), "a")
       assert.equal(latestReads, 0)
     } else if (scenario === "unrelated") {
       assert.equal(latestReads, 0)
@@ -136,8 +143,7 @@ try {
     } else await page.getByText("Content B", { exact: true }).waitFor()
     if (scenario.startsWith("loading-folder")) assert.equal(latestReads, 1)
     if (["editor", "event", "folder"].includes(scenario)) {
-      await page.getByRole("button", { name: "Back", exact: true }).click()
-      assert.equal(await page.getByTestId("route").textContent(), "/workspace/w/objects/b", "replace must remove the deleted URL from history")
+      assert.equal(await page.getByTestId("route").textContent(), "b", "deletion replaces the document in its own tab")
     }
     assert.equal(await page.getByText("private object detail", { exact: true }).count(), 0)
     assert.deepEqual(errors, [], scenario)

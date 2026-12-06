@@ -57,9 +57,14 @@ try {
       await route.fulfill({json:body})
     })
     await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/scripts/image-send-fixture.html`)
-    await page.getByLabel("New conversation",{exact:true}).click()
-    await page.waitForFunction(()=>![...document.querySelectorAll("button")].find(b=>b.getAttribute("aria-label")==="Add images")?.disabled)
+    await page.getByRole("button",{name:"New conversation",exact:true}).click()
+    await page.waitForFunction(()=>[...document.querySelectorAll("button")].find(b=>b.getAttribute("aria-label")==="Add attachments or run commands")?.disabled===false)
     const composer=page.locator("textarea")
+    const chooseModel = async (current, next) => {
+      await page.getByTitle(current, { exact: true }).click()
+      await page.getByRole("button", { name: /^Model / }).click()
+      await page.getByRole("option", { name: next, exact: true }).click()
+    }
     if (scenario === "human-none") {
       await page.getByRole("button", {name:"Select first",exact:true}).click()
       await page.getByText("Confirm the existing task", {exact:true}).waitFor()
@@ -92,40 +97,44 @@ try {
     }
     if(scenario==="session-helper") await page.getByRole("button",{name:"Create through session",exact:true}).click()
     else {
-      await page.getByTitle("No model selected",{exact:true}).click()
-      await page.getByRole("option",{name:/Vision/}).first().click()
+      await chooseModel("No model selected", "Vision")
       if(scenario==="normal") {
-        const add=page.getByRole("button",{name:"Add images",exact:true})
+        const add=page.getByRole("button",{name:"Add attachments or run commands",exact:true})
+        const menu=page.getByRole("listbox",{name:"Conversation commands",exact:true})
+        const addOptions = ["Reference a file or conversation", "Goal", "Upload images", "Choose from workspace"]
         for(const width of [1200,390,320]) {
           await page.setViewportSize({width,height:900})
           await add.click()
-          const menu=page.getByRole("menu")
           await menu.waitFor()
           await menu.evaluate(el=>Promise.all(el.getAnimations().map(animation=>animation.finished)))
-          assert.equal(await page.getByRole("menuitem").count(),2)
+          const addGroup=menu.getByRole("group",{name:"Add",exact:true})
+          assert.equal(await addGroup.getByRole("option").count(), addOptions.length)
+          for (const name of addOptions) await addGroup.getByRole("option", { name, exact: true }).waitFor()
           assert.ok(await menu.evaluate(el=>{const r=el.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth}),"attachment menu must fit mobile viewport")
           if(process.env.IMAGE_MENU_SCREENSHOT_DIR) await page.screenshot({path:`${process.env.IMAGE_MENU_SCREENSHOT_DIR}/menu-${width}.png`})
           await page.keyboard.press("Escape")
           await menu.waitFor({state:"hidden"})
-          assert.ok(await add.evaluate(el=>el===document.activeElement),"Escape must restore plus-button focus")
+          assert.ok(await composer.evaluate(el=>el===document.activeElement),"Escape leaves focus in the composer")
         }
         await page.setViewportSize({width:1200,height:900})
-        await add.click()
-        await page.getByRole("menuitem",{name:/workspace/i}).click()
+        await composer.fill("/image")
+        await menu.getByRole("option",{name:"Choose from workspace",exact:true,selected:true}).waitFor()
+        await composer.press("Enter")
         const dialog=page.getByRole("dialog")
         await dialog.waitFor()
+        assert.equal(await composer.inputValue(), "", "the exact command only consumes its own token")
         await page.getByText("Empty folder",{exact:true}).waitFor()
         await page.keyboard.press("Escape")
         await dialog.waitFor({state:"hidden"})
         await add.click()
         const chooser=page.waitForEvent("filechooser")
-        await page.getByRole("menuitem",{name:/Upload images/}).click()
+        await menu.getByRole("option",{name:"Upload images",exact:true}).click()
         await (await chooser).setFiles({name:"original.png",mimeType:"image/png",buffer:png})
       } else await page.locator('input[type="file"]').setInputFiles({name:"original.png",mimeType:"image/png",buffer:png})
       await page.locator('img').first().waitFor()
       if(scenario==="normal" && process.env.IMAGE_MENU_SCREENSHOT_DIR) {
         await page.waitForFunction(()=>document.querySelector('img')?.getAttribute('src')?.startsWith('blob:'))
-        await page.getByRole("menu").waitFor({state:"hidden"})
+        await page.getByRole("listbox",{name:"Conversation commands",exact:true}).waitFor({state:"hidden"})
         await page.screenshot({path:`${process.env.IMAGE_MENU_SCREENSHOT_DIR}/attachment.png`})
       }
       await composer.fill(scenario === "image-only" ? "" : "ORIGINAL_SEND")
@@ -167,7 +176,7 @@ try {
       await page.waitForFunction(()=>document.querySelector('[data-session]')?.textContent==="replacement-session")
       await composer.waitFor()
     }
-    if(["new-draft","late-ack","session-ack"].includes(scenario))await page.getByLabel("New conversation",{exact:true}).click()
+    if(["new-draft","late-ack","session-ack"].includes(scenario))await page.getByRole("button",{name:"New conversation",exact:true}).click()
     else if(!idleInput) await page.getByRole("button",{name:"Select other",exact:true}).click()
     if(scenario!=="session-helper" && !idleInput) {
       await composer.fill("NEW_DRAFT")
@@ -175,8 +184,7 @@ try {
       await page.waitForFunction(()=>document.querySelector('img')?.getAttribute('src')?.startsWith('blob:'))
     }
     if(["new-draft","late-ack","session-ack"].includes(scenario)) {
-      await page.getByTitle("Vision",{exact:true}).click()
-      await page.getByRole("option",{name:/Vision B/}).click()
+      await chooseModel("Vision", "Vision B")
       const sandboxButton=page.getByRole("button",{name:/No Sandbox/})
       await sandboxButton.click()
       await page.getByRole("option",{name:/Sandbox B/}).click()

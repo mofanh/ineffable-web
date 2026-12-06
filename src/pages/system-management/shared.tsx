@@ -1,6 +1,6 @@
 import * as React from "react";
 import { useTranslation } from "react-i18next";
-import { ShieldIcon } from "lucide-react";
+import { RotateCw, ShieldIcon } from "lucide-react";
 
 import {
   AppMetricPage,
@@ -10,7 +10,6 @@ import {
 } from "@/components/app";
 import { Button } from "@/components/ui/button";
 import {
-  type AdminModelProfilePayload,
   type AdminPlanPayload,
   type AdminPlanModelAccess,
 } from "@/lib/api/api-client";
@@ -27,28 +26,6 @@ export function systemStatusLabel(status: string) {
   });
   return translated || status;
 }
-
-export const emptyModel: AdminModelProfilePayload = {
-  display_name: "",
-  endpoint_kind: "openai_compatible",
-  upstream_model_name: "",
-  upstream_base_url: "",
-  upstream_api_key_ref: null,
-  default_temperature: null,
-  default_top_p: null,
-  default_frequency_penalty: null,
-  default_presence_penalty: null,
-  context_window_tokens: null,
-  max_output_tokens: null,
-  supports_tool_calls: true,
-  supports_reasoning: false,
-  supports_json_schema: false,
-  supports_vision: false,
-  usage_multiplier: 1,
-  enabled: true,
-  sort_order: 0,
-  metadata_json: {},
-};
 
 export const emptyPlan: AdminPlanPayload = {
   name: "pro",
@@ -90,30 +67,9 @@ export const emptyPlan: AdminPlanPayload = {
   enabled: true,
 };
 
-export const emptySecret = {
-  secret_ref: "deepseek-default",
-  secret: "",
-  status: "active",
-  metadata_json: {},
-};
-
 export function numberOrNull(value: string) {
   const trimmed = value.trim();
   return trimmed ? Number(trimmed) : null;
-}
-
-export function textOrNull(value: string) {
-  const trimmed = value.trim();
-  return trimmed ? trimmed : null;
-}
-
-export function isRawApiKey(value: string) {
-  const trimmed = value.trim().toLowerCase();
-  return (
-    trimmed.startsWith("sk-") ||
-    trimmed.startsWith("sk_") ||
-    trimmed.startsWith("bearer ")
-  );
 }
 
 export function modelAccessFor(
@@ -162,7 +118,7 @@ export function AdminAccessDenied() {
 
 export function SystemPageShell({
   title,
-  subtitle,
+  subtitle = "",
   metrics,
   state,
   resourceState,
@@ -173,7 +129,7 @@ export function SystemPageShell({
   children,
 }: {
   title: string;
-  subtitle: string;
+  subtitle?: string;
   metrics: AppMetricCard[];
   state: LoadState;
   resourceState: ApiResourceState;
@@ -197,10 +153,12 @@ export function SystemPageShell({
             }))
           : metrics
       }
-      headerActions={
+      actions={
         <Button
           type="button"
-          variant="outline"
+          variant="ghost"
+          size="toolbar"
+          className="max-md:w-11 max-md:p-0"
           onClick={onRefresh}
           disabled={
             state !== "idle" ||
@@ -208,7 +166,8 @@ export function SystemPageShell({
             resourceState === "refreshing"
           }
         >
-          {t("system.common.refresh")}
+          <RotateCw className={resourceState === "refreshing" ? "motion-safe:animate-spin" : undefined} />
+          <span className="max-md:sr-only">{t("system.common.refresh")}</span>
         </Button>
       }
     >

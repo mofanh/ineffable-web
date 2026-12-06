@@ -18,6 +18,10 @@ export class ConversationRuntimeController {
     this.store = store
   }
 
+  hasConnection(conversationId: string) {
+    return this.subscriptions.has(conversationId)
+  }
+
   async connect(
     conversationId: string,
     runId: string | null,

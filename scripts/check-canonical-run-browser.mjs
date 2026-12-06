@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { existsSync } from "node:fs"
+import { existsSync, mkdtempSync, rmSync } from "node:fs"
 import { resolve } from "node:path"
 import { createServer } from "vite"
 import { chromium } from "playwright-core"
@@ -8,34 +8,56 @@ const executablePath = [process.env.CHROME_PATH, "/Applications/Google Chrome.ap
 assert.ok(executablePath, "Chrome required")
 const streams = new Set()
 let mode = "approval", version = 3, epoch = 1, seq = 30, status = "awaiting_human", approved = false
-let heldStop, heldOlder, stopStarted, olderStarted
+let heldStop, heldOlder, stopStarted, olderStarted, receiptPage, releaseReceiptPage
+const seenReads = []
 let needId = "formal-need"
 const calls = []
 const need = () => ({ kind: "approval", need_id: needId, payload: { action: "FORMAL_BATCH", operations: [{call_id:"reused"}], ...(mode === "sandbox" ? {approval_id:"sandbox-id"} : {}) } })
 const conversation = id => ({id, title:"Refresh test",current_run_id:"refresh-run",current_run:{id:"refresh-run",status,version,execution_epoch:epoch,lifecycle_seq:seq,
   is_live:false,is_streaming:status === "streaming",accepts_guided_input:false,resume_mode:mode === "automatic" ? "automatic" : "none",
   pending_segments:mode === "automatic" ? [{segment_seq:2,attempt:0,status:"pending"}] : [],pending_need:status === "awaiting_human" ? need() : null}})
-const message = id => ({id:"user",conversation_id:id,role:"user",message_type:"input",message_seq:1,content:"STATE_FIXTURE",created_at:"2026-10-06T00:00:00Z",updated_at:"2026-10-06T00:00:00Z",metadata_json:{}})
-const server = await createServer({root:process.cwd(),logLevel:"error",optimizeDeps:{entries:["scripts/live-refresh-fixture.html"]},plugins:[{
+const message = id => ({id:"user",conversation_id:id,run_id:"refresh-run",role:"user",message_type:"input",message_seq:1,content:"STATE_FIXTURE",created_at:"2026-10-06T00:00:00Z",updated_at:"2026-10-06T00:00:00Z",metadata_json:{}})
+const cacheDir = mkdtempSync("node_modules/.vite-canonical-run-")
+const server = await createServer({root:process.cwd(),cacheDir,logLevel:"error",optimizeDeps:{entries:["scripts/live-refresh-fixture.html"]},plugins:[{
   name:"canonical-run-fixture",enforce:"pre",resolveId(id){if(id === "@/features/auth/app-session" || id.endsWith("/src/features/auth/app-session")) return resolve("scripts/live-refresh-session-fixture.ts")},
   configureServer(server){server.middlewares.use((req,res,next)=>{
     if(!new URL(req.url,"http://localhost").pathname.endsWith("/subscribe")) return next()
     res.writeHead(200,{"Content-Type":"text/event-stream"});res.write(": ready\n\n");streams.add(res)
     res.on("close",()=>streams.delete(res))
   })}
-}],server:{host:"127.0.0.1",port:0,watch:null,hmr:false}})
-let browser
+}],server:{host:"127.0.0.1",port:0,watch:null,hmr:false,ws:false}})
+let browser, diagnosticPage
+const diagnostics = { navigations: [], viteMessages: [] }
+const observeRefresh = () => diagnosticPage.evaluate(() => ({
+  identity: window.fixtureRefreshIdentity, documentOrigin: performance.timeOrigin, count: window.fixtureRefreshCount,
+}))
+const assertObserverOwner = (actual, expected) => {
+  assert.equal(actual.documentOrigin, expected.documentOrigin, "observation must stay in the same document")
+  assert.equal(actual.identity, expected.identity, "observation must stay in the same fixture module instance")
+}
 try {
   await server.listen();browser = await chromium.launch({executablePath,headless:true})
   const page = await browser.newPage({locale:"zh-CN"}), errors=[]
+  diagnosticPage = page
   page.on("pageerror",error=>errors.push(error.message))
+  page.on("framenavigated",frame=>{
+    if(frame === page.mainFrame()) diagnostics.navigations.push({url:frame.url(),time:Date.now()})
+  })
+  page.on("console",message=>{
+    if(message.text().includes("[vite]")) {
+      diagnostics.viteMessages.push({text:message.text(),time:Date.now()})
+      if(diagnostics.viteMessages.length > 20) diagnostics.viteMessages.shift()
+    }
+  })
   await page.route("**/gateway/**",async route=>{
     const url=new URL(route.request().url()),path=url.pathname,id=url.searchParams.get("conversation_id") ?? "refresh-conversation"
     if(path.endsWith("/subscribe")) return route.continue()
     let body={items:[],profiles:[],environments:[],pending_inputs:[],events:[],next_seq:seq}
     if(path.endsWith("/get")) body=conversation(id)
     if(path.endsWith("/list")) body={items:[conversation("refresh-conversation")]}
+    if(path.endsWith("/sidebar")) seenReads.push(route.request().postDataJSON())
     if(path.endsWith("/messages")) {
+      if(receiptPage) await receiptPage
       if(url.searchParams.has("before") && mode === "older") {
         olderStarted?.();await new Promise(resolve=>{heldOlder=resolve})
         return route.fulfill({status:500,json:{error:{message:"STALE_OLDER_FAILURE"}}})
@@ -49,7 +71,7 @@ try {
         ...["a","b"].map((toolId,index)=>({...message(id),id:`settled-${toolId}`,run_id:"refresh-run",role:"tool",message_type:"tool_result",
           canonical_seq:3+index,timeline_seq:2,timeline_unit_id:"run:refresh-run:anchor:2",content:`Not started: ${toolId}`,
           metadata_json:{tool_call_id:toolId,tool_name:"read_file",settlement_status:"not_started",...(index===0?{blocking_need:need()}:{})}}))
-      ] : [])],next_seq:0,page:{has_older:mode === "older",before:mode === "older" ? "older-cursor" : null}}
+      ] : [])],next_seq:["completed","cancelled","failed"].includes(status) ? seq : 0,page:{has_older:mode === "older",before:mode === "older" ? "older-cursor" : null}}
     }
     if(path.endsWith("/observations/access")) body={allowed:false}
     if(path.endsWith("/approvals/approve") || path.endsWith("/approvals/reject")) calls.push({path,payload:route.request().postDataJSON()})
@@ -64,8 +86,9 @@ try {
     }
     await route.fulfill({json:body})
   })
-  const url=`http://127.0.0.1:${server.httpServer.address().port}/scripts/live-refresh-fixture.html`
+  const url=`http://127.0.0.1:${server.httpServer.address().port}/scripts/live-refresh-fixture.html?navigation`
   const select=id=>page.evaluate(id=>window.dispatchEvent(new CustomEvent("fixture:select",{detail:id})),id)
+  const sidebarRow = page.locator('[data-row-key="session:refresh-conversation"]')
   for(const kind of ["approval","sandbox"]) {
     mode=kind;status="awaiting_human";version=3;epoch=1;seq=30;calls.length=0
     console.log("Checking approval",kind)
@@ -126,22 +149,25 @@ try {
   while(!streams.size && Date.now()<deadline) await new Promise(resolve=>setTimeout(resolve,10))
   assert.ok(streams.size)
   status="completed";version=6;seq=60
+  const beforeRead = seenReads.length
+  receiptPage = new Promise(resolve => {releaseReceiptPage=resolve})
+  const pendingPage = page.waitForRequest(r => new URL(r.url()).pathname.endsWith("/conversations/messages"))
+  const viewedReceipt = page.waitForRequest(request => request.method() === "PUT" && request.url().endsWith("/refresh-conversation/sidebar"))
   for(const stream of streams) stream.write(`data: ${JSON.stringify({type:"event",event:{run_id:"refresh-run",seq:60,event:"run.completed",content:null,stream:"chat",metadata:{conversation_id:"refresh-conversation",execution_epoch:1,run_version:6}}})}\n\n`)
   await page.getByRole("button",{name:"停止",exact:true}).waitFor({state:"hidden"})
+  await pendingPage
+  assert.equal(seenReads.length, beforeRead, "terminal snapshot must wait for its visible message page")
+  releaseReceiptPage(); receiptPage = null
+  assert.deepEqual((await viewedReceipt).postDataJSON(),{action:"read",run_id:"refresh-run",execution_epoch:1})
   await select(null)
   const publish=items=>page.evaluate(items=>window.dispatchEvent(new CustomEvent("fixture:conversations",{detail:items})),items)
   const terminalSummary=conversation("refresh-conversation")
   status="streaming";version=3;seq=30
   await publish([conversation("refresh-conversation")])
-  await page.getByRole("button",{name:"新对话",exact:true}).first().click()
-  let menuRow=page.getByRole("button").filter({hasText:"Refresh test"}).last()
-  await menuRow.waitFor();assert.equal(await menuRow.getByText("运行中",{exact:true}).count(),0)
-  await page.keyboard.press("Escape")
+  await sidebarRow.waitFor()
+  assert.equal(await sidebarRow.getByText("进行中",{exact:true}).count(),0)
   await publish([terminalSummary])
-  await page.getByRole("button",{name:"新对话",exact:true}).first().click()
-  menuRow=page.getByRole("button").filter({hasText:"Refresh test"}).last()
-  assert.equal(await menuRow.getByText("已完成",{exact:true}).count(),0,"late terminal list must not recreate viewed unread completion")
-  await page.keyboard.press("Escape")
+  assert.equal(await sidebarRow.getByText("未读",{exact:true}).count(),0,"late terminal list must not recreate viewed unread completion")
   // With a new draft selected, unfinished background work stays polled even
   // without a live lease. Its actual completion produces one unread badge.
   for(const kind of ["non-live","automatic","awaiting-human","manual-suspended"]) {
@@ -150,28 +176,36 @@ try {
     await page.goto(url);await page.getByText("STATE_FIXTURE",{exact:true}).waitFor()
     await page.evaluate(()=>window.dispatchEvent(new CustomEvent("fixture:poll-list")))
     await publish([conversation("refresh-conversation")]);await select(null)
-    const before=await page.evaluate(()=>window.fixtureRefreshCount)
+    const observerOwner=await observeRefresh()
+    assert.equal(typeof observerOwner.identity,"string")
+    assert.ok(observerOwner.identity.length > 0)
+    const before=observerOwner.count
     await page.waitForFunction(before=>window.fixtureRefreshCount>=before+2,before,{timeout:12000})
+    assertObserverOwner(await observeRefresh(),observerOwner)
     if(kind === "awaiting-human") {
       status="streaming";version=4;epoch++;seq=45
       await page.waitForTimeout(5500)
-      await page.getByRole("button",{name:"新对话",exact:true}).first().click()
-      menuRow=page.getByRole("button").filter({hasText:"Refresh test"}).last()
-      await menuRow.getByText("运行中",{exact:true}).waitFor({timeout:12000})
-      assert.equal(await menuRow.getByText("运行中",{exact:true}).count(),1,"another client's answer is observed from a draft")
-      await page.keyboard.press("Escape")
+      await sidebarRow.getByText("进行中",{exact:true}).waitFor({timeout:12000})
+      assert.equal(await sidebarRow.getByText("进行中",{exact:true}).count(),1,"another client's answer is observed from a draft")
     }
     status=kind === "manual-suspended" ? "cancelled" : "completed";version=6;seq=60
     await page.waitForTimeout(5500)
-    await page.getByRole("button",{name:"新对话",exact:true}).first().click()
-    menuRow=page.getByRole("button").filter({hasText:"Refresh test"}).last()
-    await menuRow.getByText("已完成",{exact:true}).waitFor({timeout:12000})
-    assert.equal(await menuRow.getByText("已完成",{exact:true}).count(),1)
-    await page.keyboard.press("Escape")
-    const finished=await page.evaluate(()=>window.fixtureRefreshCount)
+    await sidebarRow.getByText("未读",{exact:true}).waitFor({timeout:12000})
+    assert.equal(await sidebarRow.getByText("未读",{exact:true}).count(),1)
+    const finished=await observeRefresh()
+    assertObserverOwner(finished,observerOwner)
     await page.waitForTimeout(5500)
-    assert.equal(await page.evaluate(()=>window.fixtureRefreshCount),finished,"terminal background work stops timed observation")
+    const idle=await observeRefresh()
+    assertObserverOwner(idle,observerOwner)
+    assert.equal(idle.count,finished.count,"terminal background work stops timed observation")
   }
   assert.deepEqual(errors,[])
   console.log("generic/sandbox approvals, unfinished run observation and async view ownership browser checks passed")
-} finally {heldStop?.();heldOlder?.();for(const stream of streams) stream.end();await browser?.close();await server.close()}
+} catch(error) {
+  const fixture=await diagnosticPage?.evaluate(()=>({
+    identity:window.fixtureRefreshIdentity,documentOrigin:performance.timeOrigin,count:window.fixtureRefreshCount,
+    visibility:document.visibilityState,
+  })).catch(()=>null)
+  console.error("canonical observation failure diagnostics",JSON.stringify({mode,status,version,epoch,seq,...diagnostics,fixture}))
+  throw error
+} finally {releaseReceiptPage?.();heldStop?.();heldOlder?.();for(const stream of streams) stream.end();await browser?.close();await server.close();rmSync(cacheDir,{recursive:true,force:true})}

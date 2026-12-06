@@ -31,6 +31,8 @@ assert.match(sidebar, /progress.kind === "guided"[\s\S]{0,100}completeAssistantE
 
 const queuedA = { ...user, inputProgress: { ...received, kind: "pre_input", phase: "queued" } }
 const queuedB = { ...queuedA, id: "message:m2", timelineUnitId: "message:m2", inputProgress: { ...queuedA.inputProgress, message_id: "m2" } }
+assert.deepEqual(reduceConversationTimeline([user], { type: "input-progress", progress: queuedA.inputProgress }), [],
+  "unaccepted guidance moved back to the queue leaves the timeline")
 for (const type of ["hydrate", "canonical-patch", "prepend-history"]) {
   assert.deepEqual(reduceConversationTimeline([], { type, entries: [queuedA, queuedB] }), [], `${type}: pending input must stay in the queue`)
 }
@@ -61,6 +63,13 @@ const automatedLive = reduceConversationTimeline([user], { type:"input-progress"
 const automatedRefresh = reduceConversationTimeline([], { type:"hydrate", entries:[{...user,inputProgress:automatedProgress}] })
 assert.deepEqual(automatedLive[0].inputProgress.automation_source, automatedRefresh[0].inputProgress.automation_source, "live and restored inputs retain the same trusted automation source")
 assert.equal(parseInputProgress({...accepted,automation_source:{name:"Fake task"}}).automation_source,undefined, "a label alone cannot establish an automation identity")
+
+const goalSource = { id: "goal", revision: 2, round: 1, round_limit: 8 }
+const goalProgress = parseInputProgress({ ...accepted, goal_source: goalSource })
+assert.deepEqual(goalProgress.goal_source, goalSource)
+assert.deepEqual(mergeInputProgress(goalProgress, { ...accepted, run_version: 5 }).goal_source, goalSource,
+  "later progress without source metadata keeps the canonical goal round")
+assert.equal(parseInputProgress({ ...accepted, goal_source: { round: 1 } }).goal_source, undefined)
 
 // Acceptance and history can arrive while the sending HTTP receipt is still suspended.
 const drafts = ["one", "two"].map(inputRequestId => ({id:`optimistic-${inputRequestId}`,role:"user",content:"same text",inputRequestId,deliveryStatus:"sending"}))

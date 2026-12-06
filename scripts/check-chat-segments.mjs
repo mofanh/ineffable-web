@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { projectConversationOutputEvent, projectConversationUserInputNeed } from "../src/features/chat/runtime/conversation-event-projector.ts"
 import { mapConversationMessagesToEntries, reconcilePendingUserInput } from "../src/features/chat/model/chat-history.ts"
 import { reduceConversationTimeline } from "../src/features/chat/model/conversation-entry-reconciliation.ts"
+import { assistantCanonicalReply, hasAssistantReply } from "../src/features/chat/model/assistant-process.ts"
 import { mergeAssistantDeltaEvents } from "../src/features/chat/runtime/assistant-event-coalescing.ts"
 const segment = turn => ({id:`run:1:${turn}`, turn, execution_epoch:1})
 let seq=0
@@ -14,6 +15,20 @@ const record = (turn, type, content, canonicalSeq, metadata={}) => ({id:`${turn}
   metadata_json:{transcript_segment:segment(turn),...metadata}})
 const canonical = turn => [record(turn,"tool_call",`canonical-${turn}`,turn*2+1,{tool_calls:[{id:"reused",name:"read_file",input:{turn}}]}),
   record(turn,"tool_result",`result-${turn}`,turn*2+2,{tool_call_id:"reused",tool_name:"read_file",status:"succeeded"})]
+
+const reply = { ...record(1, "output", "Final answer", 4), created_at: "2026-09-12T00:00:00.000Z", run_status: "completed" }
+const replyPoint = { messageSeq: 4, createdAt: reply.created_at }
+assert.deepEqual(assistantCanonicalReply(mapConversationMessagesToEntries([reply])[0]), replyPoint)
+assert.equal(assistantCanonicalReply(mapConversationMessagesToEntries([reply, ...canonical(2)])[0]), undefined,
+  "a reply followed by canonical tool work is not the run boundary")
+const replySnapshot = event(1, "assistant.snapshot", reply.content, {
+  canonical_reconciliation: true, canonical_message_seq: 4, transcript_segment_complete: true,
+})
+const liveReply = projectConversationOutputEvent(undefined, { ...replySnapshot, role: "assistant", ts_ms: Date.parse(reply.created_at) }, "run")
+assert.equal(assistantCanonicalReply(liveReply), undefined, "the snapshot alone does not complete the run")
+assert.deepEqual(assistantCanonicalReply({ ...liveReply, status: "done", runStatus: "completed" }), replyPoint,
+  "stream and history use the same canonical reply point")
+
 let live
 for(let turn=0;turn<100;turn++){
   live=projectConversationOutputEvent(live,event(turn,"model.text.delta",`live-${turn}`),"run")
@@ -127,9 +142,12 @@ imageLive=projectConversationOutputEvent(imageLive,event(0,"assistant.snapshot",
 assert.deepEqual(paneImages(imageLive),[image],"canonical handoff preserves one image")
 const imageHistory=mapConversationMessagesToEntries([record(0,"output","edited",2,{images:[image]})])[0]
 assert.deepEqual(paneImages(imageHistory),paneImages(imageLive),"refresh/history use the same image reference")
-const imageOnly=mapConversationMessagesToEntries([record(0,"output","",2,{images:[image]})])[0]
+const imageOutput={...record(0,"output","",2,{images:[image]}),run_status:"completed"}
+const imageOnly=mapConversationMessagesToEntries([imageOutput])[0]
 assert.deepEqual(paneImages(imageOnly),[image],"image-only assistant output is not dropped")
 assert.equal(body(imageOnly),"")
+assert.equal(hasAssistantReply(imageOnly),true)
+assert.equal(assistantCanonicalReply(imageOnly)?.messageSeq,2)
 const withTool=mapConversationMessagesToEntries([record(0,"tool_call","",3,{images:[image],tool_calls:[{id:"inspect",name:"read_file",input:{}}]}),record(0,"tool_result","result",4,{tool_call_id:"inspect",tool_name:"read_file"})])[0]
 assert.deepEqual(paneImages(withTool),[image],"image accompanying assistant tool calls belongs to assistant output")
 assert.ok(Object.values(withTool.pane.tools).every(tool=>!tool.images?.length),"assistant image is not copied into tool cards")

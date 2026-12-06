@@ -15,11 +15,6 @@ export type ConversationRunLifecycle =
   | "failed"
   | "idle"
 
-export type ConversationRunObservation = {
-  runId: string
-  lifecycle: ConversationRunLifecycle
-}
-
 export function getLiveRunResumeCursor(
   backendLiveRunId: string | null,
   coveredAfterSeq: number | null | undefined
@@ -67,57 +62,8 @@ export function getConversationRunLifecycle(
   return "idle"
 }
 
-export function observeConversationRuns(
-  conversations: Conversation[]
-): Record<string, ConversationRunObservation> {
-  return Object.fromEntries(
-    conversations.flatMap((conversation) => {
-      const run = conversation.current_run
-      if (!run) {
-        return []
-      }
-
-      return [
-        [
-          conversation.id,
-          {
-            runId: run.id,
-            lifecycle: getConversationRunLifecycle(conversation),
-          },
-        ],
-      ]
-    })
-  )
-}
-
-export function findNewlyTerminalConversationIds(
-  previous: Record<string, ConversationRunObservation>,
-  conversations: Conversation[],
-  selectedConversationId: string | null
-) {
-  return conversations.flatMap((conversation) => {
-    if (conversation.id === selectedConversationId || !conversation.current_run) {
-      return []
-    }
-
-    const before = previous[conversation.id]
-    if (!before || before.runId !== conversation.current_run.id) {
-      return []
-    }
-
-    const after = getConversationRunLifecycle(conversation)
-    const wasInProgress =
-      before.lifecycle === "active" ||
-      before.lifecycle === "awaiting_human" ||
-      before.lifecycle === "suspended"
-    const isTerminal = after === "completed" || after === "failed"
-    return wasInProgress && isTerminal ? [conversation.id] : []
-  })
-}
-
 export function getConversationRuntimeStatus(
   conversation: Conversation,
-  hasUnreadCompletion: boolean
 ): ConversationRuntimeStatus | null {
   const lifecycle = getConversationRunLifecycle(conversation)
   if (lifecycle === "active") {
@@ -129,11 +75,11 @@ export function getConversationRuntimeStatus(
   if (lifecycle === "suspended") {
     return conversation.current_run?.resume_mode === "automatic" ? "running" : "suspended"
   }
-  if (lifecycle === "failed") {
-    return "failed"
-  }
-  if (hasUnreadCompletion && lifecycle === "completed") {
-    return "completed_unread"
+  const run = conversation.current_run
+  if (run && conversation.status !== "archived" && (lifecycle === "completed" || lifecycle === "failed")) {
+    if (conversation.read_run_id !== run.id || conversation.read_execution_epoch !== run.execution_epoch) {
+      return lifecycle === "failed" ? "failed" : "completed_unread"
+    }
   }
   return null
 }

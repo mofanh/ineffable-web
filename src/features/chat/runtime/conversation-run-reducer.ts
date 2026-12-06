@@ -32,6 +32,7 @@ export type ConversationRunRuntime = {
   compacting: boolean
   activityVersion: number
   activitySeq: number
+  measurementSeq: number
   lastSeq: number
   terminalEventSeen: boolean
   error: string | null
@@ -49,6 +50,12 @@ export type RuntimeAction =
   | { type: "reset-coverage" }
   | { type: "reset" }
 
+export function selectConversationRunPresentation(state: ConversationRunRuntime | null) {
+  if (!state) return null
+  const { admission, runId, currentRun, lifecycle, connection, compacting, measurementSeq } = state
+  return { admission, runId, currentRun, lifecycle, connection, compacting, measurementSeq }
+}
+
 export function createConversationRunRuntime(
   conversationId: string
 ): ConversationRunRuntime {
@@ -64,6 +71,7 @@ export function createConversationRunRuntime(
     connection: "idle",
     compacting: false,
     activitySeq: 0,
+    measurementSeq: 0,
     activityVersion: 0,
     lastSeq: 0,
     terminalEventSeen: false,
@@ -156,7 +164,9 @@ export function reduceConversationRunRuntime(
     const lifecycle = lifecycleFromRun(run)
     if (sameRun && state.terminalEventSeen && lifecycle !== state.lifecycle) return state
     const epochChanged = !sameRun || (epoch != null && epoch > (state.executionEpoch ?? 0))
-    return { ...state, currentRun: run, runId: run.id, executionEpoch: epoch ?? (sameRun ? state.executionEpoch : null),
+    const startedAt = run.started_at ?? (sameRun ? state.currentRun?.started_at : undefined)
+    return { ...state, currentRun: startedAt === run.started_at ? run : { ...run, started_at: startedAt },
+      runId: run.id, executionEpoch: epoch ?? (sameRun ? state.executionEpoch : null),
       runVersion: version ?? (sameRun ? state.runVersion : null), lifecycleSeq: seq, lifecycle,
       terminalEventSeen: isTerminal(lifecycle),
       compacting: epochChanged || lifecycle !== "running" ? false : state.compacting,
@@ -225,13 +235,21 @@ export function reduceConversationRunRuntime(
   }
   const seq = validCounter(action.event.seq)
   if (seq == null || seq <= state.lastSeq) return state
+  const epoch = validCounter(action.event.metadata?.execution_epoch)
+  if (action.event.event === "model.attempt.settled") {
+    // A numeric measurement cannot establish a run or execution epoch.
+    const accepted = state.lifecycle === "running" && state.currentRun?.id === identity.runId &&
+      epoch != null && epoch === state.currentRun.execution_epoch &&
+      action.event.stream === "agentic" && action.event.scope === "run" &&
+      action.event.metadata?.source_run_id === identity.runId
+    return { ...state, lastSeq: seq, measurementSeq: accepted ? seq : state.measurementSeq }
+  }
   const lifecycle = lifecycleFromEvent(action.event.event)
   if (lifecycle && !acceptsRunLifecycleEvent(state, action.event)) return { ...state, lastSeq: seq }
   if (state.runId && state.runId !== identity.runId) {
     if (!lifecycle) return { ...state, lastSeq: seq }
     state = { ...createConversationRunRuntime(state.conversationId), admission: state.admission, lastSeq: state.lastSeq, connection: state.connection }
   }
-  const epoch = validCounter(action.event.metadata?.execution_epoch)
   if (!lifecycle && epoch != null && state.executionEpoch != null && epoch < state.executionEpoch) return { ...state, lastSeq: seq }
   const nextLifecycle = lifecycle ?? state.lifecycle
   const terminal = isTerminal(nextLifecycle)
@@ -253,9 +271,12 @@ export function reduceConversationRunRuntime(
   }
 
   const metadata = action.event.metadata
+  const startedAt = nextLifecycle === "running" && typeof metadata?.started_at === "string" && Number.isFinite(Date.parse(metadata.started_at))
+    ? metadata.started_at : undefined
   const currentRun = lifecycle ? {
     ...(state.currentRun ?? { id: identity.runId, is_live: false, is_streaming: false, accepts_guided_input: false }),
     status: nextLifecycle === "running" ? "streaming" : nextLifecycle,
+    ...(!state.currentRun?.started_at && startedAt ? { started_at: startedAt } : {}),
     execution_epoch: epoch ?? state.executionEpoch ?? undefined,
     version: validCounter(metadata?.run_version) ?? state.runVersion ?? undefined,
     lifecycle_seq: seq,

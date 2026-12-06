@@ -2,11 +2,9 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 
 const {
-  findNewlyTerminalConversationIds,
   getLiveRunResumeCursor,
   getConversationRunLifecycle,
   getConversationRuntimeStatus,
-  observeConversationRuns,
 } = await import("../src/features/chat/model/conversation-runtime-status.ts")
 const {
   commitConversationSelection,
@@ -35,6 +33,7 @@ function run(id, status, isLive) {
   return {
     id,
     status,
+    execution_epoch: 2,
     is_streaming: status === "streaming",
     is_live: isLive,
   }
@@ -145,29 +144,14 @@ assert.equal(getConversationRuntimeStatus(failed, false), "failed")
 assert.equal(getConversationRunLifecycle(suspended), "suspended")
 assert.equal(getConversationRuntimeStatus(suspended, false), "suspended")
 
-const previous = observeConversationRuns([active, awaiting])
-const completedA = conversation(
-  "conversation-a",
-  run("run-a", "completed", false)
-)
-const completedB = conversation(
-  "conversation-b",
-  run("run-b", "completed", false)
-)
-
-assert.deepEqual(
-  findNewlyTerminalConversationIds(
-    previous,
-    [completedA, completedB],
-    "conversation-b"
-  ),
-  ["conversation-a"]
-)
-assert.equal(
-  getConversationRuntimeStatus(completedA, true),
-  "completed_unread"
-)
-assert.equal(getConversationRuntimeStatus(completedA, false), null)
+for (const [state, unread] of [["completed", "completed_unread"], ["failed", "failed"]]) {
+  const terminal = conversation("A", run("run-a", state, false))
+  assert.equal(getConversationRuntimeStatus(terminal), unread)
+  assert.equal(getConversationRuntimeStatus({ ...terminal, read_run_id: "run-a", read_execution_epoch: 2 }), null)
+  assert.equal(getConversationRuntimeStatus({ ...terminal, read_run_id: "run-a", read_execution_epoch: 1 }), unread)
+  assert.equal(getConversationRuntimeStatus({ ...terminal, read_run_id: "previous", read_execution_epoch: 2 }), unread)
+  assert.equal(getConversationRuntimeStatus({ ...terminal, status: "archived" }), null)
+}
 // A refreshed page can cover less than a persisted transport cursor.
 assert.deepEqual(getLiveRunResumeCursor("run-a", 0), { runId: "run-a", afterSeq: 0 })
 assert.deepEqual(getLiveRunResumeCursor("run-a", 12), { runId: "run-a", afterSeq: 12 })
@@ -211,11 +195,11 @@ const sidebarSource = readFileSync(
 assert.match(sidebarSource, /selectConversationTarget\(null\)/)
 assert.match(
   sidebarSource,
-  /selectConversationTarget\(targetConversationId\)/
+  /selectConversationTarget\(targetConversationId, true\)/
 )
 assert.match(
   sidebarSource,
-  /onSelectConversation=\{selectConversationTarget\}/
+  /onSelectConversation=\{\(id\)\s*=>\s*\{\s*selectConversationTarget\(id\)/
 )
 assert.doesNotMatch(
   sidebarSource,

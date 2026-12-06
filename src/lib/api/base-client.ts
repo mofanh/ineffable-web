@@ -1,3 +1,4 @@
+import { workbenchRemotePath } from "./workbench-remote"
 import { ApiRequestError } from "@/lib/app/api-errors"
 import {
   captureAuthSession,
@@ -6,15 +7,19 @@ import {
 } from "@/lib/api/auth-session-runtime"
 
 const API_BASE_URL =
-  (import.meta.env.VITE_GATEWAY_API_BASE_URL as string | undefined)?.trim() ||
-  (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim() ||
+  (import.meta.env?.VITE_GATEWAY_API_BASE_URL as string | undefined)?.trim() ||
+  (import.meta.env?.VITE_API_BASE_URL as string | undefined)?.trim() ||
   ""
 
 export function getApiBaseUrl() {
   return API_BASE_URL || "(same-origin)"
 }
 
-export function toApiUrl(path: string) {
+export function toApiUrl(path: string, method = "GET") {
+  if (import.meta.env?.VITE_WORKBENCH_TRANSPORT === "host") {
+    const remote = workbenchRemotePath(path, method)
+    if (remote) return remote
+  }
   if (!API_BASE_URL) {
     return path
   }
@@ -95,7 +100,7 @@ export async function requestApi(
   }
   const performRequest = (token: string | null) => {
     assertSession()
-    return fetch(toApiUrl(path), {
+    return fetch(toApiUrl(path, requestInit.method), {
       ...requestInit,
       headers: {
         ...buildApiHeaders({
@@ -138,6 +143,9 @@ export async function requestApiJson<T>(
     workspaceId?: string | null
     body?: unknown
     expectedSessionId?: string
+    idempotencyKey?: string
+    signal?: AbortSignal
+    cache?: RequestCache
   },
 ) {
   const isCurrentSession = captureAuthSession(options?.accessToken, options?.expectedSessionId)
@@ -150,7 +158,12 @@ export async function requestApiJson<T>(
     accessToken: options?.accessToken,
     workspaceId: options?.workspaceId,
     expectedSessionId: options?.expectedSessionId,
-    headers: options?.body ? { "Content-Type": "application/json" } : undefined,
+    signal: options?.signal,
+    cache: options?.cache,
+    headers: {
+      ...(options?.body ? { "Content-Type": "application/json" } : {}),
+      ...(options?.idempotencyKey ? { "Idempotency-Key": options.idempotencyKey } : {}),
+    },
     body: options?.body ? JSON.stringify(options.body) : undefined,
   })
 

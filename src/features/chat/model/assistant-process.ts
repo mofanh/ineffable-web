@@ -3,6 +3,9 @@ import { reportSectionNodeId } from "./agent-report-turns"
 import type { WebNodeView } from "../web-node"
 import { DEFAULT_WEB_PLUGIN_ID } from "../web-node"
 import type { TextWebNodePayload, ToolWebNodePayload } from "../runtime/web-node-projection"
+import { contextInjectionOwner, type ContextRecord } from "./context-records"
+import { assistantStepKey, modelStepKey } from "./conversation-model-measurements"
+import { getToolProcessActivity, type ToolProcessActivity } from "./tool-call-presentation"
 
 export function assistantAnswerText(entry: AssistantEntry) {
   const finalIds = finalAssistantBlockIds(entry)
@@ -12,12 +15,29 @@ export function assistantAnswerText(entry: AssistantEntry) {
   }).join("\n\n").trim()
 }
 
+export function hasAssistantReply(entry: AssistantEntry, text = assistantAnswerText(entry)) {
+  return Boolean(text) || Object.values(entry.pane.blocks).some(block => block.type === "text" && block.images?.length)
+}
+
 function hasCanonicalCoverage(entry: AssistantEntry) {
   // Every loaded live segment must have completed its canonical handoff. A
   // terminal run event, one canonical tail or transport EOF is insufficient.
   const segments = entry.segments ? Object.values(entry.segments) : [entry]
   return segments.length > 0 && segments.every(segment =>
     Number.isSafeInteger(segment.canonicalMessageSeqEnd) && !segment.canonicalDraft)
+}
+
+export function assistantCanonicalReply(entry: AssistantEntry) {
+  if (entry.status !== "done" || (entry.runId && entry.runStatus !== "completed")) return undefined
+  if (entry.reportTurn?.some(part => part.role === "assistant" && !hasCanonicalCoverage(part))) return undefined
+  const answer = entry.reportTurn?.at(-1) ?? entry
+  if (answer.role !== "assistant" || !hasCanonicalCoverage(answer)) return undefined
+
+  const segments = Object.values(answer.segments ?? { answer })
+  const tail = segments.reduce((latest, segment) =>
+    segment.canonicalMessageSeqEnd! > latest.canonicalMessageSeqEnd! ? segment : latest)
+  if (tail.canonicalReplyMessageSeq === undefined) return undefined
+  return { messageSeq: tail.canonicalReplyMessageSeq, createdAt: tail.createdAt }
 }
 
 export function canAutoCollapseAssistantProcess(entry: AssistantEntry) {
@@ -31,13 +51,72 @@ export function canAutoCollapseAssistantProcess(entry: AssistantEntry) {
 export type AssistantProcessGroup = {
   id: string
   nodeIds: ReadonlySet<string>
-  autoCollapse: boolean
+  activities?: readonly (ToolProcessActivity | "context" | "analysis")[]
 }
 
 export type AssistantProcessLayout = {
   groups: AssistantProcessGroup[]
   membership: ReadonlyMap<string, AssistantProcessGroup>
   consolidated: boolean
+  completedGroup?: AssistantProcessGroup
+}
+
+type ProcessInjection = { nodeId: string; contextRecord: ContextRecord }
+export type AssistantProcessItem = WebNodeView | ProcessInjection
+
+/** Position public context events before the corresponding model step when it
+ * is loaded. The record remains tied to its input even before that step renders. */
+export function projectAssistantProcessItems(
+  entry: AssistantEntry,
+  nodes: readonly WebNodeView[],
+  injections?: readonly ContextRecord[],
+): readonly AssistantProcessItem[] {
+  if (!injections?.length) return nodes
+
+  const positions = new Map(nodes.map((node, index) => [node.nodeId, index]))
+  const additions = new Map<number, ProcessInjection[]>()
+  const parts = entry.reportTurn ?? [entry]
+  let nextSectionStart = nodes.length
+  for (let partIndex = parts.length - 1; partIndex >= 0; partIndex--) {
+    const part = parts[partIndex]
+    if (part.role === "agent-report") {
+      nextSectionStart = positions.get(`report:${part.id}`) ?? nextSectionStart
+      continue
+    }
+    const firstPosition = (segment: AssistantEntry) => {
+      for (const id of segment.pane.blockOrder) {
+        const position = positions.get(reportSectionNodeId(part, partIndex, id))
+        if (position !== undefined) return position
+      }
+    }
+    const start = firstPosition(part)
+    const own = injections.filter(record => contextInjectionOwner(record) === part.timelineUnitId)
+    if (own.length) {
+      const steps = new Map<string, number>()
+      for (const segment of Object.values(part.segments ?? { current: part })) {
+        const step = assistantStepKey(segment)
+        const position = firstPosition(segment)
+        if (step && position !== undefined) steps.set(step, position)
+      }
+      const fallback = part.status === "streaming" && steps.size ? nextSectionStart : start ?? nextSectionStart
+      for (const record of own) {
+        const { run_id: run, execution_epoch: epoch, data: { turn } } = record
+        const step = run && epoch != null && turn != null ? modelStepKey(run, epoch, turn) : null
+        const position = (step ? steps.get(step) : undefined) ?? fallback
+        const row = { nodeId: `context-record/${record.id}`, contextRecord: record }
+        const inserted = additions.get(position)
+        if (inserted) inserted.push(row)
+        else additions.set(position, [row])
+      }
+    }
+    nextSectionStart = start ?? nextSectionStart
+  }
+  const items: AssistantProcessItem[] = []
+  for (const [index, node] of nodes.entries()) {
+    items.push(...(additions.get(index) ?? []), node)
+  }
+  items.push(...(additions.get(nodes.length) ?? []))
+  return items
 }
 
 function blockOwners(entry: AssistantEntry) {
@@ -77,21 +156,15 @@ function textPayload(node: WebNodeView) {
   return typeof payload?.content === "string" ? payload as TextWebNodePayload : null
 }
 
-function belongsToProcess(node: WebNodeView, finalAnswerIds: ReadonlySet<string>, activeNeedId?: string | null) {
+function canFoldProcessNode(node: WebNodeView, activeNeedId?: string | null) {
   if (node.pluginId !== DEFAULT_WEB_PLUGIN_ID || node.status === "waiting") return false
   if (node.renderer === "tool") {
     const tool = (node.payload as Partial<ToolWebNodePayload> | null)?.tool
     if (!tool || tool.images?.length || tool.operation?.status === "save_pending" || tool.settlementStatus === "outcome_unknown") return false
     if (activeNeedId && (tool.needId ?? tool.protocolId) === activeNeedId) return false
-    // A failed attempt stays visible during execution and joins the process once the answer is confirmed.
-    return tool.status === "succeeded" ||
-      (finalAnswerIds.size > 0 && (tool.status === "failed" || tool.status === "cancelled"))
+    return ["succeeded", "failed", "cancelled"].includes(tool.status)
   }
   if (node.status === "failed" || node.status === "cancelled") return false
-  if (node.renderer === "text") {
-    const text = textPayload(node)
-    return finalAnswerIds.size > 0 && text !== null && !text.images?.length && !finalAnswerIds.has(node.nodeId)
-  }
   const payload = payloadObject(node.payload)
   if (node.renderer === "reasoning") {
     const block = payloadObject(payload?.block)
@@ -102,56 +175,74 @@ function belongsToProcess(node: WebNodeView, finalAnswerIds: ReadonlySet<string>
   return false
 }
 
+function processActivities(items: readonly AssistantProcessItem[]): AssistantProcessGroup["activities"] {
+  const counts = new Map<ToolProcessActivity, number>()
+  const seen = new Set<string>()
+  let hasReasoning = false
+  let onlyContext = true
+  for (const item of items) {
+    if ("contextRecord" in item) continue
+    onlyContext = false
+    if (item.renderer === "reasoning") hasReasoning = true
+    if (item.renderer === "tool" && !seen.has(item.nodeId)) {
+      seen.add(item.nodeId)
+      const activity = getToolProcessActivity((item.payload as ToolWebNodePayload).tool)
+      counts.set(activity, (counts.get(activity) ?? 0) + 1)
+    }
+  }
+  if (counts.size > 0) {
+    // Stable sorting retains first appearance when call counts tie.
+    return [...counts].sort((left, right) => right[1] - left[1]).map(([activity]) => activity)
+  }
+  if (onlyContext) return ["context"]
+  return hasReasoning ? ["analysis"] : undefined
+}
+
 /** Pure presentation over the existing ordered nodes. Payloads, lifecycle and
  * canonical transcript are untouched; membership retains references only. */
 export function projectAssistantProcessLayout(
   entry: AssistantEntry,
-  nodes: readonly WebNodeView[],
+  nodes: readonly AssistantProcessItem[],
   eligible: (node: WebNodeView) => boolean,
   activeNeedId?: string | null,
   allowConsolidation = true
 ): AssistantProcessLayout {
-  let answerIndex = (entry.reportTurn?.length ?? 1) - 1
-  while (answerIndex > 0 && entry.reportTurn?.[answerIndex].role !== "assistant") answerIndex--
-  const answer = entry.reportTurn?.[answerIndex]
-  const finalBlockIds = allowConsolidation ? finalAssistantBlockIds(entry) : new Set<string>()
-  const finalIds = answerIndex > 0 && answer?.role === "assistant"
-    ? new Set([...finalBlockIds].map(id => reportSectionNodeId(answer, answerIndex, id))) : finalBlockIds
-  const consolidated = finalIds.size > 0
-  const scope = entry.timelineUnitId ?? `${entry.runId ?? "local"}:${entry.humanInputBoundarySeq ?? entry.id}`
+  const consolidated = allowConsolidation && canAutoCollapseAssistantProcess(entry)
   const groups: AssistantProcessGroup[] = []
   const membership = new Map<string, AssistantProcessGroup>()
-  const owners = entry.reportTurn ? new Map(entry.reportTurn.flatMap((part, index) => part.role === "assistant"
-    ? [...blockOwners(part)].map(([id, owner]) => [reportSectionNodeId(part, index, id), owner] as const) : [])) : blockOwners(entry)
-  const occurrences = new Map<string, number>()
-  const followingBody = new Set<string>()
-  let bodyFollows = false
-  for (let i = nodes.length - 1; i >= 0; i--) {
-    if (bodyFollows) followingBody.add(nodes[i].nodeId)
-    if (textPayload(nodes[i])?.content.trim() && eligible(nodes[i])) bodyFollows = true
-  }
-  let pending: WebNodeView[] = []
+  if (!consolidated) return { groups, membership, consolidated }
+
+  const scope = entry.timelineUnitId ?? `${entry.runId ?? "local"}:${entry.humanInputBoundarySeq ?? entry.id}`
+  let stageId = `${scope}:process`
+  let pending: AssistantProcessItem[] = []
   const flush = () => {
-    const first = pending[0]
-    if (!first) return
-    const owner = owners.get(first.nodeId) ?? first.nodeId
-    const occurrence = occurrences.get(owner) ?? 0
-    occurrences.set(owner, occurrence + 1)
+    if (pending.length === 0) return
     const group: AssistantProcessGroup = {
-      // The occurrence only distinguishes presentation groups within one stable
-      // segment. It never sorts/deduplicates canonical messages or events.
-      id: consolidated ? `${scope}:completed-process` : `${scope}:process:${owner}:${occurrence}`,
+      id: stageId,
       nodeIds: new Set(pending.map(node => node.nodeId)),
-      autoCollapse: consolidated || followingBody.has(first.nodeId),
+      activities: processActivities(pending),
     }
     groups.push(group)
-    for (const node of pending) membership.set(node.nodeId, group)
+    for (const id of group.nodeIds) membership.set(id, group)
     pending = []
   }
   for (const node of nodes) {
-    if (eligible(node) && belongsToProcess(node, finalIds, activeNeedId)) pending.push(node)
-    else if (!consolidated) flush()
+    if ("contextRecord" in node) {
+      pending.push(node)
+      continue
+    }
+    if (!eligible(node)) continue
+    const text = textPayload(node)
+    if (text && (text.content.trim() || text.images?.length)) {
+      flush()
+      stageId = `${scope}:process:after:${node.nodeId}`
+    } else if (canFoldProcessNode(node, activeNeedId)) {
+      pending.push(node)
+    }
   }
   flush()
-  return { groups, membership, consolidated }
+  const completedGroup = groups.length
+    ? { id: `${scope}:completed-process`, nodeIds: new Set(membership.keys()) }
+    : undefined
+  return { groups, membership, consolidated, completedGroup }
 }

@@ -23,7 +23,8 @@ try {
     const page = await browser.newPage({ viewport: { width, height: 900 }, locale: language, hasTouch: width <= 390 })
     const errors = []
     page.on("pageerror", error => errors.push(error.message))
-    await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/scripts/composer-settings-fixture.html?${new URLSearchParams({ width: String(width), lang: language, theme })}`)
+    const longCatalog = width !== 300
+    await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/scripts/composer-settings-fixture.html?${new URLSearchParams({ width: String(width), lang: language, theme, catalog: longCatalog ? "long" : "short" })}`)
     const input = page.getByRole("textbox", { name: t.chat.composer.messageLabel, exact: true })
     const model = page.getByRole("button", { name: new RegExp(`^${t.chat.composer.modelPickerLabel}:`) })
     const sandbox = page.getByRole("button", { name: new RegExp(`^${t.chat.composer.sandboxPickerLabel}:`) })
@@ -51,16 +52,61 @@ try {
     assert.ok(await model.getAttribute("title"), "the complete model name remains available")
     assert.ok(await sandbox.locator("span").last().evaluate(node => node.getBoundingClientRect().width > 0), "Sandbox retains visible label space")
     if (width === 768) {
-      const compact = await page.locator("[data-composer-primary-actions]").evaluate(row => {
-        const buttons = [...row.querySelectorAll("button")].map(button => button.getBoundingClientRect())
-        const sandbox = buttons[2]
-        const settings = buttons[3]
-        return { sandboxWidth: sandbox.width, settingsGap: settings.left - sandbox.right, sendGap: buttons.at(-1).left - settings.right }
-      })
-      assert.ok(compact.sandboxWidth < 140 && compact.settingsGap <= 5 && compact.sendGap > 50, `left controls keep content width; spare room precedes Send: ${JSON.stringify(compact)}`)
+      const [sandboxBox, settingsBox, modelBox, sendBox] = await Promise.all(
+        [sandbox, settings, model, send].map(control => control.boundingBox())
+      )
+      assert.ok(sandboxBox.width < 140 && settingsBox.x - (sandboxBox.x + sandboxBox.width) <= 5,
+        "Sandbox and run settings keep their content width on the left")
+      assert.ok(modelBox.x - (settingsBox.x + settingsBox.width) > 50 && sendBox.x - (modelBox.x + modelBox.width) <= 5,
+        "the model selector sits beside Send at the right")
     }
     await page.screenshot({ path: join(output, `${language}-${theme}-${width}-composer.png`), fullPage: true })
     await input.fill("KEEP_MY_DRAFT")
+    await model.click()
+    const models = page.getByRole("listbox", { name: t.chat.composer.modelPickerLabel, exact: true })
+    const picker = page.getByRole("dialog", { name: t.chat.composer.modelPickerLabel, exact: true })
+    await picker.getByText(t.chat.composer.model, { exact: true }).click()
+    const modelSearch = page.getByRole("combobox", { name: t.chat.composer.modelSearch, exact: true })
+    const platform = models.getByRole("group", { name: `Example Relay · ${t.modelServices.platform}`, exact: true })
+    const personal = models.getByRole("group", { name: `Example Relay · ${t.modelServices.personal}`, exact: true })
+    const current = platform.getByRole("option", { selected: true })
+    await current.waitFor()
+    assert.ok((await current.getAttribute("title")).includes("带完整名称的长模型"))
+    assert.equal(await current.locator("span.truncate").evaluate(node => getComputedStyle(node).whiteSpace), "nowrap")
+    assert.equal(await modelSearch.count(), longCatalog ? 1 : 0, "search is only necessary in a long catalog")
+    await picker.evaluate(async node => { await Promise.allSettled(node.getAnimations().map(animation => animation.finished)) })
+    const modelMenu = await picker.boundingBox()
+    assert.ok(modelMenu.x >= 11 && modelMenu.x + modelMenu.width <= width - 11 && modelMenu.y >= 11 && modelMenu.height <= 353, JSON.stringify(modelMenu))
+    if (longCatalog) {
+      assert.ok(await models.evaluate(node => node.scrollHeight > node.clientHeight), "a long catalog scrolls inside the picker")
+      assert.equal(await modelSearch.evaluate(node => node === document.activeElement), width > 390, "touch opening leaves the search keyboard closed")
+      await page.screenshot({ path: join(output, `${language}-${theme}-${width}-model-picker.png`) })
+      await modelSearch.fill("Exmple")
+      assert.equal(await models.getByRole("option").count(), 16, "search matches ordered, nonconsecutive characters")
+      await modelSearch.fill("not_in_this_catalog")
+      await picker.getByRole("status").filter({ hasText: t.chat.composer.noMatchingModels }).waitFor()
+      await modelSearch.press("Enter")
+      assert.equal(await picker.isVisible(), true)
+      assert.equal((await page.evaluate(() => window.composerSettingsFixture.snapshot().calls)).filter(call => call.action === "send").length, 0)
+      await picker.getByRole("button", { name: t.chat.composer.clearModelSearch, exact: true }).click()
+      assert.equal(await modelSearch.inputValue(), "")
+      assert.equal(await models.getByRole("option").count(), 18)
+      const initial = await modelSearch.getAttribute("aria-activedescendant")
+      assert.equal(initial, await current.getAttribute("id"))
+      await modelSearch.press("ArrowDown")
+      assert.notEqual(await modelSearch.getAttribute("aria-activedescendant"), initial)
+      assert.equal(await modelSearch.evaluate(node => node === document.activeElement), true)
+      await modelSearch.fill("Short model")
+      assert.equal(await platform.count(), 0, "search hides empty provider groups")
+      assert.equal(await personal.getByRole("option").count(), 1)
+      await modelSearch.press(width === 768 ? "Tab" : "Enter")
+    } else {
+      await personal.getByRole("option", { name: /^Short model/ }).click()
+    }
+    await picker.waitFor({ state: "hidden" })
+    assert.equal(await model.evaluate(node => node === document.activeElement), true, "choosing a model restores trigger focus")
+    await model.filter({ hasText: "Short model" }).waitFor()
+    assert.equal(await input.inputValue(), "KEEP_MY_DRAFT")
     await sandbox.focus(); await page.keyboard.press("Enter")
     await page.getByRole("option", { name: /Remote B/ }).click()
     assert.equal(await dialog.isVisible(), false, "Sandbox selection requires no settings surface")
@@ -115,6 +161,7 @@ try {
     await send.click()
     let snapshot = await page.evaluate(() => window.composerSettingsFixture.snapshot())
     assert.equal(snapshot.calls.filter(call => call.action === "send").length, 1)
+    assert.equal(snapshot.calls.find(call => call.action === "send").value.model, "short")
     assert.equal(snapshot.calls.find(call => call.action === "send").value.sandbox, "b")
     assert.equal(snapshot.calls.find(call => call.action === "send").value.selection.mode, "full")
     assert.equal(snapshot.calls.find(call => call.action === "send").value.iteration, true)
@@ -137,109 +184,75 @@ try {
     console.log(`composer settings: ${language}/${theme}/${width}px passed`)
     await page.close()
   }
-  // Exercise the same nested portals inside the real modal mobile Sidebar Sheet.
-  for (const width of [390, 900]) {
-    const page = await browser.newPage({ viewport: { width, height: 900 }, locale: "en-US", hasTouch: true })
-    const fixture = await installShellFixture(page, false)
-    const policy = { allowed_modes: ["smart", "clean", "full", "custom"], exposure_budget: { max_count: 12 } }
-    let policyReads = 0
-    await page.route("**/gateway/v1/conversations/capability-exposure/policy*", route => { policyReads++; return route.fulfill({ json: { selection: { mode: "smart" }, capability_exposure_policy: { policy } } }) })
-    await page.route("**/gateway/v1/sandbox/environments*", route => route.fulfill({ json: { providers: [{ provider_id: "remote-a", display_name: "Remote A", status: "online" }, { provider_id: "remote-b", display_name: "Remote B", status: "online" }], environments: [{ environment_id: "a", provider_id: "remote-a", status: "ready" }, { environment_id: "b", provider_id: "remote-b", status: "ready" }] } }))
-    await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/channels`)
-    await page.getByRole("button", { name: "Open AI assistant", exact: true }).click()
-    const sheet = page.getByRole("dialog", { name: "Sidebar", exact: true })
-    const input = page.getByRole("textbox", { name: "Conversation message", exact: true })
-    await sheet.waitFor()
-    const backgroundButton = page.locator('header button[aria-label="Close AI assistant"]').first()
-    await page.waitForFunction(() => Boolean(document.querySelector('header button[aria-label="Close AI assistant"]')?.closest('[aria-hidden="true"]')))
-    assert.equal(await backgroundButton.evaluate(node => Boolean(node.closest('[aria-hidden="true"]'))), true, "the modal Sheet hides background controls from the accessibility tree")
-    await backgroundButton.evaluate(node => node.focus())
-    assert.equal(await sheet.evaluate(node => node.contains(document.activeElement)), true, "the modal Sheet prevents background focus")
-    await input.fill("KEEP_REAL_SHEET_DRAFT")
-    const settings = page.getByRole("button", { name: "Run settings", exact: true })
-    const dialog = page.getByRole("dialog", { name: "Run settings", exact: true })
-    const sandbox = page.getByRole("button", { name: /^Choose a Sandbox environment:/ })
-    assert.equal(await sandbox.isVisible(), true)
-    await sandbox.tap()
-    await page.getByRole("option", { name: /Remote B/ }).tap()
-    await sandbox.filter({ hasText: "Remote B" }).waitFor()
-    assert.equal(await dialog.isVisible(), false)
-    assert.equal(await sheet.isVisible(), true, "sandbox portal interaction stays inside the parent Sheet")
-    await sandbox.tap()
-    await page.getByRole("listbox").waitFor()
-    await page.keyboard.press("Escape")
-    await page.getByRole("listbox").waitFor({ state: "hidden" })
-    assert.equal(await sandbox.evaluate(node => document.activeElement === node), true)
-    assert.equal(await sheet.isVisible(), true, "Sandbox Escape leaves the parent Sheet open")
-    await settings.tap()
-    await dialog.waitFor()
-    const capability = page.getByRole("button", { name: /^Capability exposure:/ })
-    await capability.tap()
-    assert.ok(policyReads > 0, "the real draft policy request uses the configured test policy")
-    await page.getByRole("menuitemradio", { name: "All tools", exact: true }).tap()
-    await capability.filter({ hasText: "All tools" }).waitFor()
-    assert.equal(await dialog.isVisible(), true)
-    assert.equal(await sheet.isVisible(), true, "capability portal interaction stays inside the parent Sheet")
-    await capability.tap()
-    await page.getByRole("menu").waitFor()
-    await page.keyboard.press("Escape")
-    await page.getByRole("menu").waitFor({ state: "hidden" })
-    assert.equal(await dialog.isVisible(), true)
-    assert.equal(await sheet.isVisible(), true)
-    assert.equal(await capability.evaluate(node => document.activeElement === node), true)
-    await page.screenshot({ path: join(output, `actual-shell-${width}-settings.png`), fullPage: true })
-    await page.keyboard.press("Escape")
-    await dialog.waitFor({ state: "hidden" })
-    assert.equal(await sheet.isVisible(), true, "the second Escape closes only the settings layer")
-    assert.equal(await settings.evaluate(node => document.activeElement === node), true)
-    await settings.tap()
-    await dialog.waitFor()
-    const popoverBounds = await dialog.boundingBox()
-    assert.ok(popoverBounds && !(width - 16 >= popoverBounds.x && width - 16 <= popoverBounds.x + popoverBounds.width && 100 >= popoverBounds.y && 100 <= popoverBounds.y + popoverBounds.height), "outside tap point is clear of the settings surface")
-    await sheet.tap({ position: { x: width - 16, y: 100 } })
-    await dialog.waitFor({ state: "hidden" })
-    assert.equal(await sheet.isVisible(), true, "outside settings interaction inside the Sheet does not close the Sheet")
-    assert.equal(await input.inputValue(), "KEEP_REAL_SHEET_DRAFT")
-    await page.keyboard.press("Escape")
-    await sheet.waitFor({ state: "hidden" })
-    await page.getByRole("button", { name: "Open AI assistant", exact: true }).click()
-    await sheet.waitFor()
-    assert.equal(await input.inputValue(), "KEEP_REAL_SHEET_DRAFT", "closing and reopening the real Sheet retains the draft")
-    await sandbox.filter({ hasText: "Remote B" }).waitFor()
-    await settings.tap()
-    await capability.filter({ hasText: "All tools" }).waitFor()
-    assert.deepEqual(fixture.errors, [])
-    assert.deepEqual(fixture.unexpected, [])
-    results.push({ kind: "actual-shell", width, passed: true })
-    console.log(`composer settings: actual mobile Sheet/${width}px nested portals and draft passed`)
-    await page.close()
-  }
-  // Preserve the real Composer while temporary portals close at each dock/Sheet
-  // transition. Reopen each surface on both sides to exercise stack ownership.
-  for (const width of [320, 900]) for (const variant of ["settings", "sandbox", "capability", "model", "history", "attachments"]) {
+  // Persistent central composer: portal interaction and responsive round trips.
+  for (const width of [320, 900]) for (const variant of ["settings", "sandbox", "capability", "model", "session-actions", "attachments"]) {
     const page = await browser.newPage({ viewport: { width, height: 900 }, locale: "en-US", hasTouch: true })
     const fixture = await installShellFixture(page, false, { leftOpen: false })
+    if (variant === "attachments" && width === 320) await page.addInitScript(() => localStorage.setItem("theme", "dark"))
     const policy = { allowed_modes: ["smart", "full"], exposure_budget: { max_count: 12 } }
     await page.route("**/gateway/v1/conversations/capability-exposure/policy*", route => route.fulfill({ json: { selection: { mode: "smart" }, capability_exposure_policy: { policy } } }))
     await page.route("**/gateway/v1/sandbox/environments*", route => route.fulfill({ json: { providers: [{ provider_id: "remote-b", display_name: "Remote B", status: "online" }], environments: [{ environment_id: "b", provider_id: "remote-b", status: "ready" }] } }))
-    await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/channels`)
-    const opener = page.getByRole("button", { name: "Open AI assistant", exact: true })
-    await opener.click()
-    const sheet = page.getByRole("dialog", { name: "Sidebar", exact: true })
-    const input = page.getByRole("textbox", { name: "Conversation message", exact: true })
+    let skillsGate
+    if (variant === "attachments") await page.route("**/gateway/v1/conversations/capability-catalog*", async route => {
+      await skillsGate
+      return route.fulfill({ json: {
+        items: [], skills: [{ key: { provider_id: "fixture-skills", capability_id: "review" }, name: "project-review", description: "Review a project", provider_name: "Fixture", source: "local" }],
+      } })
+    })
+    const origin = `http://127.0.0.1:${server.httpServer.address().port}`
+    if (variant === "session-actions") {
+      const session = { id: "header-fixture", title: "Review the workbench", status: "active", current_run: null,
+        capability_exposure_policy: { policy }, capability_exposure_selection: { mode: "smart" } }
+      await page.route("**/gateway/v1/conversations/list*", route => route.fulfill({ json: { conversations: [session] } }))
+      await page.route("**/gateway/v1/conversations/get?*", route => route.fulfill({ json: session }))
+      await page.route("**/gateway/v1/conversations/capability-exposure", route => {
+        const { conversation_id, selection } = route.request().postDataJSON()
+        assert.equal(conversation_id, session.id)
+        session.capability_exposure_selection = selection
+        return route.fulfill({ json: { selection } })
+      })
+      await page.route("**/gateway/v1/conversations/messages?*", route => route.fulfill({ json: { messages: [], page: { has_older: false } } }))
+      await page.route("**/gateway/v1/conversations/events?*", route => route.fulfill({ json: { events: [], next_seq: 0 } }))
+      await page.route("**/gateway/v1/conversations/*/pending-inputs*", route => route.fulfill({ json: { pending_inputs: [] } }))
+      await page.route("**/gateway/v1/conversations/run-observations/access*", route => route.fulfill({ json: { allowed: false } }))
+      await page.route("**/gateway/v1/plugins/agent-evolution?*", route => route.fulfill({ json: {
+        conversation_id: session.id, requested: false, effective_mode: "disabled", policy: {}, definitions: [], actions: [],
+      } }))
+      await page.goto(origin + "/chat/" + session.id)
+    } else {
+      await page.goto(origin + "/channels")
+      await page.getByRole("button", { name: "Return to conversation", exact: true }).click()
+    }
+    // Modal menus may aria-hide the underlying composer without unmounting it.
+    const input = page.locator('[data-slot="chat-workbench"] textarea')
     const settings = page.getByRole("button", { name: "Run settings", exact: true })
     const settingsDialog = page.getByRole("dialog", { name: "Run settings", exact: true })
     const sandbox = page.getByRole("button", { name: /^Choose a Sandbox environment:/ })
     const capability = page.getByRole("button", { name: /^Capability exposure:/ })
-    const model = page.getByRole("button", { name: /^Choose a model:/ })
-    const history = page.locator('[data-slot="sidebar-header"] [data-slot="dropdown-menu-trigger"]').last()
-    const attachments = page.getByRole("button", { name: "Add images", exact: true })
-    const temporaryLayers = page.locator('[data-slot="popover-content"], [data-slot="dropdown-menu-content"]')
-    await input.fill("KEEP_RESIZE_DRAFT")
+    const model = page.getByRole("button", { name: /^Choose a model:/, includeHidden: true })
+    const sessionActions = page.getByRole("button", { name: "Conversation actions", exact: true })
+    const attachments = page.getByRole("button", { name: "Add attachments or run commands", exact: true })
+    const temporaryLayers = page.locator('[data-slot="popover-content"], [role="menu"]')
+    await input.fill("KEEP_CENTRAL_DRAFT")
     const originalInput = await input.elementHandle()
     await model.tap()
+    const modelPicker = page.getByRole("dialog", { name: "Choose a model", exact: true })
+    await modelPicker.getByText("Model", { exact: true }).tap()
+    const switchDuringFocusRestore = width === 320 && variant === "sandbox"
+    if (switchDuringFocusRestore) {
+      // Open Sandbox when the model portal detaches, before its deferred focus restoration.
+      const modelPortal = await modelPicker.elementHandle()
+      await sandbox.evaluate((trigger, portal) => {
+        const observer = new MutationObserver(() => {
+          if (portal.isConnected) return
+          observer.disconnect()
+          trigger.click()
+        })
+        observer.observe(document.body, { childList: true, subtree: true })
+      }, modelPortal)
+    }
     await page.getByRole("option", { name: /Fixture model/ }).tap()
-    await sandbox.tap()
+    if (!switchDuringFocusRestore) await sandbox.tap()
     await page.getByRole("option", { name: /Remote B/ }).tap()
     await settings.tap()
     await capability.tap()
@@ -249,11 +262,15 @@ try {
     await settingsDialog.waitFor({ state: "hidden" })
 
     const nested = variant === "capability"
-    const trigger = variant === "sandbox" ? sandbox : variant === "model" ? model : variant === "history" ? history : variant === "attachments" ? attachments : settings
+    const trigger = variant === "sandbox" ? sandbox : variant === "model" ? model : variant === "session-actions" ? sessionActions : variant === "attachments" ? attachments : settings
     const deepestTrigger = variant === "sandbox" ? sandbox : variant === "capability" ? capability : trigger
-    const layer = variant === "sandbox" || variant === "model"
+    const layer = variant === "model"
+      ? page.getByRole("dialog", { name: "Choose a model", exact: true })
+      : variant === "sandbox"
       ? page.locator('[data-slot="popover-content"]').filter({ has: page.getByRole("listbox") })
-      : variant === "capability" || variant === "history" || variant === "attachments"
+      : variant === "attachments"
+        ? page.getByRole("listbox", { name: "Conversation commands", exact: true })
+      : variant === "capability" || variant === "session-actions"
         ? page.getByRole("menu")
         : settingsDialog
 
@@ -267,61 +284,129 @@ try {
         const rect = node.getBoundingClientRect()
         return node.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2))
       })
-      assert.equal(hit, true, "the top temporary surface is above the parent Sheet")
+      assert.equal(hit, true, "the top temporary surface is above the persistent conversation")
     }
 
     async function assertPreserved() {
       assert.equal(await input.evaluate((node, original) => node === original, originalInput), true, "presentation changes retain the same Composer input DOM instance")
       assert.equal(await input.count(), 1, "there is only one Composer input")
-      assert.equal(await input.inputValue(), "KEEP_RESIZE_DRAFT")
-      assert.equal(await page.evaluate(() => localStorage.getItem("ineffable.ui.right-sidebar.open")), "true", "a presentation change does not close chat")
+      assert.equal(await input.inputValue(), "KEEP_CENTRAL_DRAFT")
+      assert.equal(await input.isVisible(), true, "central chat stays visible across breakpoints")
       await model.filter({ hasText: "Fixture model" }).waitFor()
     }
 
-    await openLayer()
-    await page.setViewportSize({ width: 1200, height: 900 })
-    await sheet.waitFor({ state: "hidden" })
-    await page.waitForFunction(() => !document.querySelector('[data-slot="popover-content"], [data-slot="dropdown-menu-content"]'))
-    await assertPreserved()
-    assert.equal(await trigger.evaluate(node => document.activeElement === node), true, "leaving the Sheet returns focus to the temporary layer trigger")
-    await openLayer()
-    await page.setViewportSize({ width, height: 900 })
-    await sheet.waitFor()
-    await page.waitForFunction(() => !document.querySelector('[data-slot="popover-content"], [data-slot="dropdown-menu-content"]'))
-    await assertPreserved()
-    assert.equal(await trigger.evaluate(node => document.activeElement === node), true, "entering the Sheet restores focus to the temporary layer trigger")
-    const background = page.locator('header button[aria-label="Close AI assistant"]').first()
-    assert.equal(await background.evaluate(node => Boolean(node.closest('[aria-hidden="true"]'))), true, "the new Sheet retains background aria isolation")
-    await background.evaluate(node => node.focus())
-    assert.equal(await sheet.evaluate(node => node.contains(document.activeElement)), true, "the new Sheet retains focus containment")
-    await page.screenshot({ path: join(output, `actual-shell-resize-${width}-${variant}-returned.png`), fullPage: true })
-
+    for (const nextWidth of [1200, width]) {
+      await openLayer()
+      await page.setViewportSize({ width: nextWidth, height: 900 })
+      await assertPreserved()
+      // No parent Sheet is introduced by a breakpoint. The existing portal
+      // remains operable; Escape closes only its own stack and restores focus.
+      assert.equal(await layer.isVisible(), true)
+      await page.keyboard.press("Escape")
+      await layer.waitFor({ state: "hidden" })
+      if (nested) {
+        assert.equal(await settingsDialog.isVisible(), true)
+        await page.keyboard.press("Escape")
+        await settingsDialog.waitFor({ state: "hidden" })
+      }
+      assert.equal(await (variant === "attachments" ? input : trigger).evaluate(node => document.activeElement === node), true)
+    }
     await openLayer()
     await page.screenshot({ path: join(output, `actual-shell-resize-${width}-${variant}-reopened.png`), fullPage: true })
     await page.keyboard.press("Escape")
     await layer.waitFor({ state: "hidden" })
-    assert.equal(await sheet.isVisible(), true, "Escape closes the top temporary surface before the Sheet")
-    assert.equal(await deepestTrigger.evaluate(node => document.activeElement === node), true, "Escape returns focus to the immediate trigger")
+    assert.equal(await input.isVisible(), true, "Escape never closes central chat")
+    assert.equal(await (variant === "attachments" ? input : deepestTrigger).evaluate(node => document.activeElement === node), true, "Escape restores focus to the control that owns keyboard input")
     if (nested) {
       assert.equal(await settingsDialog.isVisible(), true, "nested Escape retains the settings surface")
       await page.keyboard.press("Escape")
       await settingsDialog.waitFor({ state: "hidden" })
       assert.equal(await settings.evaluate(node => document.activeElement === node), true)
-      assert.equal(await sheet.isVisible(), true)
     }
-    await page.keyboard.press("Escape")
-    await sheet.waitFor({ state: "hidden" })
-    assert.equal(await temporaryLayers.count(), 0, "closing chat leaves no orphan temporary portals")
-    await opener.click()
-    await sheet.waitFor()
+    assert.equal(await temporaryLayers.count(), 0, "no orphan temporary portals remain")
     await assertPreserved()
     await sandbox.filter({ hasText: "Remote B" }).waitFor()
     await settings.tap()
     await capability.filter({ hasText: "All tools" }).waitFor()
+    if (variant === "attachments") {
+      await page.keyboard.press("Escape")
+      await settingsDialog.waitFor({ state: "hidden" })
+      const card = input.locator('xpath=ancestor::*[@data-slot="input-group"][1]')
+      const before = await card.boundingBox()
+      const [addBox, sendBox] = await Promise.all([attachments.boundingBox(), card.getByRole("button", { name: "Send", exact: true }).boundingBox()])
+      assert.equal(addBox.width, addBox.height)
+      assert.equal(addBox.width, sendBox.width, "add and send use the same circular button size")
+      assert.equal(addBox.y + addBox.height / 2, sendBox.y + sendBox.height / 2)
+      let releaseSkills
+      skillsGate = new Promise(resolve => { releaseSkills = resolve })
+      await input.fill("/")
+      await layer.waitFor()
+      const surface = page.locator('[data-menu-material="translucent"]').filter({ has: layer })
+      const surfaceElement = await surface.elementHandle()
+      await page.waitForFunction(node => node.getBoundingClientRect().top >= 0, surfaceElement)
+      const menu = await surface.boundingBox()
+      assert.ok(Math.abs(menu.x - before.x) <= 1 && Math.abs(menu.width - before.width) <= 1 && Math.abs(before.y - menu.y - menu.height - 4) <= 1,
+        `the slash menu aligns above the composer (${JSON.stringify({ before, menu })})`)
+      const skill = layer.getByRole("group", { name: "Skills" }).getByRole("option", { name: "project-review" })
+      assert.equal(await skill.count(), 0)
+      await surfaceElement.evaluate(node => {
+        const observer = new MutationObserver(() => {
+          if (!node.querySelector('[role="group"][aria-labelledby$="-skills"]')) return
+          observer.disconnect()
+          node.dataset.skillExpansionBottom = String(node.getBoundingClientRect().bottom)
+        })
+        observer.observe(node, { childList: true, subtree: true })
+      })
+      releaseSkills()
+      await skill.waitFor()
+      const expandedBottom = await surface.getAttribute("data-skill-expansion-bottom")
+      assert.ok(expandedBottom && Math.abs(Number(expandedBottom) - (before.y - 4)) <= 1, "the menu stays above the composer as skills arrive")
+      await surfaceElement.dispose()
+      const material = await surface.evaluate(node => {
+        const highlighted = node.querySelector('[role="option"][aria-selected="true"]')
+        const layerStyle = getComputedStyle(node.firstElementChild)
+        return { dark: document.body.hasAttribute("data-ds-dark-theme"), radius: getComputedStyle(node).borderRadius,
+          rowRadius: getComputedStyle(highlighted).borderRadius, backdrop: layerStyle.backdropFilter }
+      })
+      assert.equal(material.dark, width === 320)
+      assert.equal(material.radius, "16px")
+      assert.equal(material.rowRadius, "12px")
+      assert.match(material.backdrop, /blur\(/, "the DSH menu paints its material on a separate backdrop layer")
+      assert.deepEqual(await card.boundingBox(), before)
+      const initial = await input.getAttribute("aria-activedescendant")
+      await input.press("ArrowDown")
+      assert.notEqual(await input.getAttribute("aria-activedescendant"), initial)
+      await input.fill("/project")
+      await skill.waitFor()
+      await input.press("Enter")
+      await layer.waitFor({ state: "hidden" })
+      const skillText = card.locator("[data-chat-skill-reference]")
+      await skillText.waitFor()
+      assert.equal(await input.inputValue(), "/project-review ", "the editor displays the skill by name")
+      assert.equal(await skillText.textContent(), "/project-review")
+      await input.evaluate(node => node.setSelectionRange(0, 0))
+      await input.press("Delete")
+      assert.equal(await input.inputValue(), "project-review ", "removing the slash leaves ordinary text")
+      assert.equal(await skillText.count(), 0)
+      await input.fill("/goal Review the workbench")
+      const goalToken = card.locator('[data-chat-composer-command="goal"]')
+      await goalToken.waitFor()
+      assert.equal(await goalToken.textContent(), "/goal")
+      assert.equal(await goalToken.evaluate(node => getComputedStyle(node).color),
+        width === 320 ? "rgb(122, 170, 255)" : "rgb(65, 118, 230)", "the command uses the active workbench theme's blue")
+      await input.fill("KEEP_CENTRAL_DRAFT")
+      await attachments.tap()
+      await layer.getByRole("option", { name: "Run settings", exact: true }).tap()
+      await layer.waitFor({ state: "hidden" })
+      await settingsDialog.waitFor()
+      await page.keyboard.press("Escape")
+      await settingsDialog.waitFor({ state: "hidden" })
+      await assertPreserved()
+    }
     assert.deepEqual(fixture.errors, [])
     assert.deepEqual(fixture.unexpected, [])
     results.push({ kind: "actual-shell-resize", width, variant, passed: true })
-    console.log(`composer settings: actual Sheet/${width}px dock round trip/${variant} passed`)
+    console.log(`composer settings: central workbench/${width}px responsive round trip/${variant} passed`)
     await originalInput.dispose()
     await page.close()
   }

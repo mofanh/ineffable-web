@@ -2,6 +2,7 @@ import type { ApprovalEntry } from "../gateway-chat-types"
 import { imageReferences } from "@/lib/image-reference"
 import { mergeAssistantSegments, transcriptSegment, updateUserInputTool } from "./assistant-segments"
 import { parseInputProgress } from "./input-progress"
+import { contextRecordEntry, contextRecordPageEntry, type ContextRecord, type ContextRecordCursor } from "./context-records"
 import { canonicalReplyTo } from "./agent-report-turns"
 import { humanInputResponseIdentity, reconcileHumanInputAnswers, inputBoundaryForRun } from "./human-input-timeline"
 import {
@@ -44,7 +45,9 @@ import {
 import type {
   Conversation,
   ConversationMessageRecord,
+  ConversationMessagesResponse,
 } from "@/features/chat/api/chat-api"
+import type { CanonicalComposerRuntimeSelection } from "@/features/chat/model/composer-runtime-selection"
 import type { GatewayChatStreamEvent } from "@/lib/api/chat/gateway-events"
 import { projectDeclaredWebNode } from "@/features/chat/runtime/plugin-web-node-projection"
 import { canonicalMessagesToGatewayEvents } from "@/features/chat/model/canonical-message-event"
@@ -55,20 +58,37 @@ import { canonicalMessagesToGatewayEvents } from "@/features/chat/model/canonica
 // 3. Structural records such as tool_call/tool_result must be preserved verbatim so
 //    tool blocks and their ordering survive the post-stream resync path.
 
-export type ConversationRuntimeSelection = {
-  modelProfileId: string
-  sandboxEnvironmentId: string | null
-}
-
 export function findLatestConversationRuntimeSelection(
-  messages: ConversationMessageRecord[]
-): ConversationRuntimeSelection | null {
+  messages: ConversationMessageRecord[],
+  preference?: ConversationMessagesResponse["latest_input_runtime_preference"]
+): CanonicalComposerRuntimeSelection | null {
+  if (preference !== undefined) {
+    if (!preference || !Number.isSafeInteger(preference.canonical_seq) || preference.canonical_seq <= 0 ||
+        typeof preference.model_profile_id !== "string" || !preference.model_profile_id.trim()) return null
+    return {
+      canonicalSeq: preference.canonical_seq,
+      modelProfileId: preference.model_profile_id,
+      sandboxEnvironmentId: typeof preference.sandbox_environment_id === "string" ? preference.sandbox_environment_id : "",
+      ...(typeof preference.reasoning_effort === "string" ? { reasoningEffort: preference.reasoning_effort } : {}),
+    }
+  }
+
+  // Older transcript projections carry preferences on the input entry itself.
+  const goalInputs = new Set<ConversationMessageRecord>()
+  const goalRuns = new Set<string>()
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     const message = messages[index]
     if (message.role !== "user") continue
 
     const metadata = message.metadata_json
     const progress = metadata?.input_progress
+    const input = parseInputProgress(progress)
+    if (metadata?.goal_source || input?.goal_source) {
+      goalInputs.add(message)
+      const runId = input?.run_id ?? message.run_id
+      if (runId) goalRuns.add(runId)
+      continue
+    }
     if (progress && typeof progress === "object" && "kind" in progress && progress.kind === "guided") continue
     const modelProfileId =
       typeof metadata?.model_profile_id === "string"
@@ -86,11 +106,20 @@ export function findLatestConversationRuntimeSelection(
         ? sandbox.environment_id.trim()
         : ""
 
-    return { modelProfileId, sandboxEnvironmentId }
+    const reasoning = metadata?.model_reasoning
+    const effort = reasoning && typeof reasoning === "object" && "requested_effort" in reasoning
+      ? reasoning.requested_effort : undefined
+    return {
+      modelProfileId,
+      sandboxEnvironmentId,
+      ...(message.canonical_seq != null ? { canonicalSeq: message.canonical_seq } : {}),
+      ...(typeof effort === "string" ? { reasoningEffort: effort } : {}),
+    }
   }
 
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     const message = messages[index]
+    if (goalInputs.has(message) || (message.run_id && goalRuns.has(message.run_id))) continue
     const projectedModelProfileId = message.model_profile_id?.trim()
     if (projectedModelProfileId) {
       return {
@@ -208,7 +237,7 @@ export function findAssistantEntryIdForRun(
   return null
 }
 
-export function getLiveConversationRun(conversation: Conversation | null) {
+export function getLiveConversationRun(conversation: Pick<Conversation, "current_run"> | null) {
   if (!conversation?.current_run) {
     return null
   }
@@ -273,6 +302,7 @@ function hasRenderableConversationMessageContent(
 ) {
   if (
     message.message_type === "tool_call" ||
+    message.message_type === "tool_call_draft" ||
     message.message_type === "tool_result"
   ) {
     return true
@@ -381,15 +411,19 @@ function buildAssistantEntryFromMessages(
         : earliest,
     null
   )
-  const canonicalMessageSeqEnd = messages.reduce<number | null>(
+  const canonicalTail = messages.reduce<ConversationMessageRecord | undefined>(
     (latest, message) => {
       const sequence = message.canonical_seq ?? Number.NaN
-      return Number.isSafeInteger(sequence) && (latest == null || sequence > latest)
-        ? sequence
+      return Number.isSafeInteger(sequence) && sequence > (latest?.canonical_seq ?? -1)
+        ? message
         : latest
     },
-    null
+    undefined
   )
+  const canonicalReplyMessageSeq = canonicalTail?.role === "assistant" && canonicalTail.message_type === "output" &&
+    canonicalTail.metadata_json?.assistant_phase !== "commentary" &&
+    (canonicalTail.content.trim() || imageReferences(canonicalTail.metadata_json?.images).length > 0)
+    ? canonicalTail.canonical_seq ?? undefined : undefined
   let pane = createEmptyAgentPane()
   const subagents: Record<string, SubagentView> = {}
   const subagentOrder: string[] = []
@@ -475,8 +509,9 @@ function buildAssistantEntryFromMessages(
     runDurationMs,
     runStatus: messages.find(message => message.run_status)?.run_status ?? null,
     capabilityExposure,
-    createdAt,
-    canonicalMessageSeqEnd,
+    createdAt: canonicalReplyMessageSeq !== undefined ? canonicalTail?.created_at ?? createdAt : createdAt,
+    canonicalMessageSeqEnd: canonicalTail?.canonical_seq ?? null,
+    canonicalReplyMessageSeq,
     canonicalReplyTo: canonicalReplyTo(messages.find(message => Number.isSafeInteger(message.canonical_seq) &&
       message.metadata_json?.response_to_message_seq != null)?.metadata_json),
     historyMessages: messages,
@@ -517,7 +552,9 @@ export function prependAssistantHistory(current: AssistantEntry, older: Assistan
 }
 
 export function mapConversationMessagesToEntries(
-  messages: ConversationMessageRecord[]
+  messages: ConversationMessageRecord[],
+  contextRecords: ContextRecord[] = [],
+  contextRecordCursor?: ContextRecordCursor,
 ): ChatEntry[] {
   const entries: ChatEntry[] = []
   let pendingAssistantMessages: ConversationMessageRecord[] = []
@@ -552,6 +589,7 @@ export function mapConversationMessagesToEntries(
         entries.push({
           id: message.timeline_unit_id || message.id,
           role: "user",
+          createdAt: message.created_at,
           images: imageReferences(message.metadata_json?.images),
           inputRequestId: typeof message.metadata_json?.input_request_id === "string" ? message.metadata_json.input_request_id : undefined,
           inputProgress: parseInputProgress(message.metadata_json?.input_progress),
@@ -620,6 +658,11 @@ export function mapConversationMessagesToEntries(
     })
 
   flushAssistantMessages()
+  for (const record of contextRecords) {
+    const entry = contextRecordEntry(record)
+    if (entry) entries.push(entry)
+  }
+  if (contextRecordCursor) entries.push(contextRecordPageEntry(contextRecordCursor))
   return reconcileHumanInputAnswers(entries)
 }
 

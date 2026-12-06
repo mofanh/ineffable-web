@@ -4,12 +4,19 @@ import { Button } from "@/components/ui/button"
 import { DownloadIcon, ExpandIcon, ShrinkIcon, FolderOpenIcon, ImagePlusIcon } from "lucide-react"
 import { AppDialog, AppDialogFooter } from "@/components/app/app-dialog"
 import type { ImageReference } from "@/lib/image-reference"
+import { documentTarget } from "@/app/dsh/resource-address"
+import { OpenResource } from "@/app/dsh/resource-actions"
+import { DocumentBook } from "@/features/workspace/model/document-editors"
+import { confirmWorkspaceRestriction, deniedWorkspaceRead } from "@/features/workspace/api/workspace-access-recheck"
+import { normalizeAppError } from "@/lib/app/api-errors"
 
 function ImageTile({ image, accessToken, onReference, onReadError, compact, userMessage, multiple }: {
   onReadError?: (cause: unknown) => void
   image: ImageReference; accessToken: string; compact?: boolean; userMessage?: boolean; multiple?: boolean; onReference?: (image: ImageReference) => void
 }) {
   const { t } = useTranslation()
+  const target = documentTarget({ workspaceId: image.workspace_id, objectId: image.object_id, versionId: image.version_id })
+  const openLabel = <><FolderOpenIcon className="size-4" />{t("images.openWorkspace")}</>
   const actionClass = "h-auto min-h-8 min-w-0 justify-start gap-2 rounded-lg px-2.5 py-1.5 text-left text-[13px] font-normal whitespace-normal text-muted-foreground hover:text-foreground sm:justify-center"
   const tile = compact || (userMessage && multiple)
   const tileClass = compact ? "size-20" : "size-16"
@@ -84,12 +91,43 @@ function ImageTile({ image, accessToken, onReference, onReadError, compact, user
         <a href={full.url} download={`image-${image.version_id}.${image.mime_type === "image/jpeg" ? "jpg" : image.mime_type.split("/")[1]}`}><DownloadIcon className="size-4" />{t("images.download")}</a>
       </Button> : <span role="status" className="px-2.5 text-xs text-muted-foreground">{full?.error ? t("images.loadFailed") : t("common.loading")}</span>}
       <Button type="button" variant="ghost" size="sm" className={actionClass} onClick={() => setFullSize((value) => !value)}>{fullSize ? <ShrinkIcon className="size-4" /> : <ExpandIcon className="size-4" />}{fullSize ? t("images.fit") : t("images.actualSize")}</Button>
-      <Button asChild variant="ghost" size="sm" className={actionClass}><a href={`/workspace/${encodeURIComponent(image.workspace_id)}/objects/${encodeURIComponent(image.object_id)}`}><FolderOpenIcon className="size-4" />{t("images.openWorkspace")}</a></Button>
+      <Button asChild variant="ghost" size="sm" className={actionClass}><OpenResource target={target} onClick={() => setOpen(false)}>{openLabel}</OpenResource></Button>
       {onReference ? <Button type="button" variant="ghost" size="sm" className={actionClass} onClick={() => { onReference(image); setOpen(false) }}><ImagePlusIcon className="size-4" />{t("images.useReference")}</Button> : null}
     </AppDialogFooter> : undefined}>
       {current?.url ? <div className="max-h-[65vh] overflow-auto"><img src={full?.url ?? current.url} alt={t("images.preview")} width={image.width} height={image.height} className={fullSize ? "h-auto max-w-none" : "h-auto max-w-full"} /></div> : null}
     </AppDialog>
   </div>
+}
+
+// An authoritative denial removes the tile, its dialog and both owned blob URLs together.
+function AuthorizedImageTile(props: React.ComponentProps<typeof ImageTile>) {
+  const { t } = useTranslation()
+  const { image, accessToken, onReadError } = props
+  const { workspace_id: workspace, object_id: object, version_id: version } = image
+  const book = React.useContext(DocumentBook)
+  const [denied, setDenied] = React.useState(false)
+  const verification = React.useRef<AbortController | null>(null)
+  React.useLayoutEffect(() => {
+    const unsubscribe = book?.onRestriction((space, id, rev) => {
+      if (space === workspace && (!id || id === object) && (!rev || rev === version)) setDenied(true)
+    })
+    return () => { unsubscribe?.(); verification.current?.abort() }
+  }, [accessToken, book, workspace, object, version])
+  const report = React.useCallback((error: unknown) => {
+    if (deniedWorkspaceRead(error)) {
+      setDenied(true)
+      if (book && !onReadError) {
+        verification.current?.abort()
+        const controller = new AbortController()
+        verification.current = controller
+        void confirmWorkspaceRestriction(book, accessToken, workspace, object, version, normalizeAppError(error).status!, controller.signal)
+      }
+    }
+    onReadError?.(error)
+  }, [accessToken, book, workspace, object, version, onReadError])
+  return denied
+    ? <Button variant="ghost" size="sm" onClick={() => setDenied(false)}>{t("images.unavailableRetry")}</Button>
+    : <ImageTile {...props} onReadError={report} />
 }
 
 export function ImageGallery({ images, accessToken, onReference, onReadError, compact, userMessage }: {
@@ -98,6 +136,6 @@ export function ImageGallery({ images, accessToken, onReference, onReadError, co
 }) {
   if (!accessToken || images.length === 0) return null
   return <div className={compact ? "flex max-w-full" : userMessage ? "flex max-w-full flex-wrap justify-end gap-2" : "my-2 flex max-w-full flex-wrap items-start gap-2"}>{images.map((image, index) =>
-    <ImageTile key={`${image.version_id}:${index}`} image={image} accessToken={accessToken} onReference={onReference} onReadError={onReadError} compact={compact} userMessage={userMessage} multiple={images.length > 1} />
+    <AuthorizedImageTile key={JSON.stringify([accessToken, image.workspace_id, image.object_id, image.version_id, index])} image={image} accessToken={accessToken} onReference={onReference} onReadError={onReadError} compact={compact} userMessage={userMessage} multiple={images.length > 1} />
   )}</div>
 }

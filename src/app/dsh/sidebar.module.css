@@ -1,0 +1,84 @@
+@property --dsh-scrollbar-thumb {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: transparent;
+}
+
+@property --dsh-scrollbar-thumb-hover {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: transparent;
+}
+
+.conversationNavigation {
+  --dsh-scrollbar-width: 5px;
+  padding-inline-end: calc(var(--dsh-sidebar-inline-padding) - 2px);
+  margin-inline-end: calc(2px - var(--dsh-sidebar-inline-padding));
+}
+
+.conversationNavigation :global([data-dsh-session-list]) {
+  text-autospace: normal;
+}
+
+.conversationNavigation .sessionRows {
+  padding-bottom: 0;
+}
+
+.workspaceSectionLabel[aria-hidden="false"] {
+  flex: 0 1 auto;
+  max-width: 100%;
+  text-overflow: ellipsis;
+}
+
+[data-sidebar-workspace-header] > .workspaceSearchCollapsed {
+  flex: 0 0 28px;
+}
+
+.directoryGroups :global([data-icon="dsw-icon-folder-open-regular"]) {
+  color: var(--dsw-alias-state-business-primary);
+}
+
+.conversationNavigation :global([data-sidebar-list-area])::-webkit-scrollbar {
+  width: var(--dsh-scrollbar-width);
+  background: transparent;
+}
+
+.conversationNavigation :global([data-sidebar-list-area])::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: var(--dsh-scrollbar-thumb);
+}
+
+.conversationNavigation :global([data-sidebar-list-area])::-webkit-scrollbar-thumb:hover {
+  background: var(--dsh-scrollbar-thumb-hover);
+}
+
+@supports not selector(::-webkit-scrollbar) {
+  .conversationNavigation :global([data-sidebar-list-area]) {
+    scrollbar-width: thin;
+    scrollbar-color: var(--dsh-scrollbar-thumb) transparent;
+  }
+}
+
+/* Hover follows the sidebar DOM because the conversation list is a React portal. */
+@media (any-hover: hover) {
+  .conversationNavigation {
+    --dsh-scrollbar-thumb: transparent;
+    --dsh-scrollbar-thumb-hover: transparent;
+    transition:
+      --dsh-scrollbar-thumb 200ms linear 500ms,
+      --dsh-scrollbar-thumb-hover 200ms linear 500ms;
+  }
+
+  :global([data-sidebar-scrollport]:hover) .conversationNavigation,
+  .conversationNavigation:focus-within {
+    --dsh-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2);
+    --dsh-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l2);
+    transition: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .conversationNavigation {
+    transition-duration: 0s;
+  }
+}

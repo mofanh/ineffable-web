@@ -8,7 +8,7 @@ let browser
 try {
  await server.listen(); const origin=`http://127.0.0.1:${server.httpServer.address().port}`
  browser=await chromium.launch({executablePath,headless:true})
- const { emptyModel }=await server.ssrLoadModule("/src/pages/system-management/shared.tsx")
+ const { emptyModel }=await server.ssrLoadModule("/src/features/models/model-profile-defaults.ts")
  const setup=async(page)=>{
   await page.addInitScript(()=>{localStorage.setItem("ineffable.auth.access_token","test-token");localStorage.setItem("ineffable.auth.session_id","test-session");localStorage.setItem("ineffable.auth.access_expires_at",String(Date.now()/1000+3600))})
  }
@@ -31,7 +31,7 @@ try {
  for(const section of ["models","secrets"]) for(const outcome of ["replacement","success","failure"]) {
   const page=await browser.newPage();page.on("pageerror",e=>console.error("pageerror",e.message));await setup(page);let release,entered, writes=0
   const gate=new Promise(resolve=>{release=resolve}), held=new Promise(resolve=>{entered=resolve})
-  const models=["a","b"].map(id=>({...emptyModel,id,display_name:`Item ${id}`,upstream_model_name:`image-${id}`,upstream_base_url:"http://image-fixture/v1",endpoint_kind:"openai_images",metadata_json:{image_generation:{enabled:true,quality:"medium",reservation_credits:1,max_calls_per_run:3}},archived_at:null}))
+  const models=["a","b"].map(id=>({...emptyModel,id,display_name:`Item ${id}`,upstream_model_name:`image-${id}`,upstream_base_url:"http://image-fixture/v1",upstream_api_key_ref:`item-${id}`,endpoint_kind:"openai_images",metadata_json:{image_generation:{enabled:true,quality:"medium",reservation_credits:1,max_calls_per_run:3}},archived_at:null}))
   const secrets=["a","b"].map(id=>({secret_ref:`item-${id}`,status:"active",has_secret:true,metadata_json:{}}))
   await page.route("**/gateway/v1/**",async route=>{
    const path=new URL(route.request().url()).pathname, write=route.request().method()!=="GET"
@@ -39,14 +39,18 @@ try {
    if(write){writes++;entered();await gate;body=section==="models"?{profile:{...models[0],...route.request().postDataJSON()}}:{secret:secrets[0]}}
    else if(path.endsWith("auth/me"))body={user:{id:"admin",role:"admin",email:"admin@example.com",display_name:"Admin",status:"active"},workspaces:[]}
    else if(path.endsWith("admin/models"))body={profiles:models}
-   else if(path.endsWith("llm/secrets"))body={secrets,models:[]}
+   else if(/admin\/models\/[ab]$/.test(path))body={profile:models.find(model=>path.endsWith("/"+model.id))}
+   else if(path.endsWith("admin/model-services"))body={services:[]}
+   else if(path.endsWith("llm/secrets"))body={secrets,references:models.map(model=>({secret_ref:model.upstream_api_key_ref,service_id:null,model_profile_id:model.id,model_name:model.display_name}))}
    await route.fulfill({status:write && outcome==="failure"?400:200,json:write && outcome==="failure"?{error:"save rejected"}:body})
   })
   await page.goto(`${origin}/scripts/admin-editor-fixture.html?page=${section}&language=en`)
-  const row=id=>page.getByRole("row",{includeHidden:true}).filter({hasText:section==="models"?`Item ${id}`:`item-${id}`}).first()
-  await row("a").getByRole("button",{name:/edit/i}).click()
+  const openEditor=id=>page.getByRole("listitem",{includeHidden:true}).filter({hasText:`Item ${id}`})
+    .getByRole("button",{name:section==="models"?"Parameters":"Manage referenced key",exact:true,includeHidden:true})
+  await openEditor("a").click()
   const dialog=page.getByRole("dialog");await dialog.waitFor()
   if(section==="models") await dialog.getByRole("button",{name:"Advanced settings"}).click()
+  else await dialog.locator('input[type="password"]').fill("replacement-fixture-key")
   const labels=await dialog.locator("label[for]").evaluateAll(labels=>labels.map(label=>({text:label.textContent,id:label.htmlFor,exists:!!document.getElementById(label.htmlFor)})))
   assert.ok(labels.length>0&&labels.every(label=>label.exists),JSON.stringify(labels))
   await dialog.locator("form").evaluate(form=>{for(let i=0;i<2;i++)form.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true}))})
@@ -67,17 +71,20 @@ try {
    const response=page.waitForResponse(response=>response.request().method()!=="GET");release();await response
    if(outcome==="success")await dialog.waitFor({state:"hidden"})
    else {
-    await page.locator('[role="alert"]').filter({hasText:"save rejected"}).waitFor()
+    await page.locator('[role="alert"]').filter({hasText:section==="models"?"save rejected":"Unable to save secret"}).waitFor()
     assert.deepEqual(await dialog.locator("input").evaluateAll(inputs=>inputs.map(input=>input.value)),draft,"failed save keeps the submitted draft")
     assert.equal(await dialog.getByRole("button",{name:/save/i}).isEnabled(),true)
     assert.equal(await dialog.locator("fieldset").isDisabled(),false)
    }
    await page.close();continue
   }
-  await row("b").getByRole("button",{name:/edit/i,includeHidden:true}).evaluate(button=>button.click())
+  await openEditor("b").evaluate(button=>button.click())
   release();await page.waitForResponse(response=>response.request().method()!=="GET")
-  const expected=section==="models"?"image-b":"item-b"
-  await page.waitForFunction(value=>[...document.querySelectorAll('[role="dialog"] input')].some(input=>input.value===value),expected)
+  if(section==="models") await page.waitForFunction(()=>[...document.querySelectorAll('[role="dialog"] input')].some(input=>input.value==="image-b"))
+  else {
+   await dialog.getByText("item-b",{exact:true}).waitFor()
+   await dialog.locator('input[type="password"]').fill("second-fixture-key")
+  }
   assert.equal(await dialog.isVisible(),true,"A save cannot close B's editor")
   assert.equal(await dialog.getByRole("button",{name:/save/i}).isEnabled(),true,"old finally cannot leave new editor busy")
   await page.close()
@@ -105,6 +112,45 @@ try {
   await page.evaluate(()=>window.tickets[0]());await page.waitForTimeout(100)
   assert.ok(page.url().startsWith(origin),"a stale ticket cannot navigate")
   if(change==="target") {await page.evaluate(()=>window.session.logout());await page.evaluate(()=>window.tickets[1]());await page.waitForTimeout(100);assert.ok(page.url().startsWith(origin))}
+  await page.close()
+ }
+ {
+  const page = await browser.newPage()
+  await setup(page)
+  const exposure = "00000000-0000-4000-8000-000000000001"
+  const service = "http://" + exposure + ".preview.localhost"
+  let issued = 0
+  const credentials = []
+  await page.route("**/gateway/v1/**", async route => {
+    const path = new URL(route.request().url()).pathname
+    if (path.endsWith("/exposures/" + exposure + "/session")) {
+      credentials.push(route.request().headers().authorization)
+      const launch_url = service + "/?__ineffable_preview_ticket=" + ++issued
+      return route.fulfill({ json: { launch_url, expires_at: "2099-01-01" } })
+    }
+    const json = path.endsWith("auth/me") ? { user: { id: "admin", status: "active" }, workspaces: [] } : { conversations: [] }
+    return route.fulfill({ json })
+  })
+  await page.route(service + "/**", route => route.fulfill({ contentType: "text/html", body: '<input aria-label="Preview notes">' }))
+  await page.goto(origin + "/scripts/full-logic-fixture.html?panes")
+  await page.locator("iframe").nth(1).waitFor()
+  const launches = await page.locator("iframe").evaluateAll(nodes => nodes.map(node => node.src))
+  assert.equal(issued, 2)
+  assert.equal(new Set(launches).size, 2, "each visible preview consumes its own single-use ticket")
+  const notes = page.frameLocator("iframe").nth(0).getByRole("textbox", { name: "Preview notes" })
+  await notes.fill("Keep my changes")
+  const refreshed = page.waitForResponse(r => r.url().includes("/auth/me") && r.request().headers().authorization === "Bearer fresh-token")
+  await page.evaluate(() => {
+    localStorage.setItem("ineffable.auth.access_token", "fresh-token")
+    window.dispatchEvent(new StorageEvent("storage", { key: "ineffable.auth.access_token" }))
+  })
+  await refreshed
+  assert.equal(await notes.inputValue(), "Keep my changes")
+  assert.deepEqual(await page.locator("iframe").evaluateAll(nodes => nodes.map(node => node.src)), launches)
+  await page.getByRole("button", { name: "Refresh", exact: true }).first().click()
+  await page.waitForFunction(url => document.querySelector("iframe")?.src !== url && document.querySelectorAll("iframe").length === 2, launches[0])
+  assert.equal(await notes.inputValue(), "")
+  assert.deepEqual(credentials, ["Bearer test-token", "Bearer test-token", "Bearer fresh-token"])
   await page.close()
  }
  const {workspaceFileCapabilities}=await server.ssrLoadModule("/src/features/workspace/model/file-capabilities.ts")
@@ -139,7 +185,7 @@ try {
   const saved=await download;assert.deepEqual(readFileSync(await saved.path()),png)
   await page.getByRole("button",{name:"Actions for folder",exact:true}).click()
   await page.getByRole("menuitem",{name:"Duplicate",exact:true}).click()
-  await page.getByText(/cannot be duplicated/).waitFor()
+  await page.locator('[data-slot="toast-description"]').filter({ hasText: /cannot be duplicated/ }).waitFor()
   assert.equal(writes,0,"preflight must fail before creating a partial folder")
   assert.equal(textReads,0,"binary actions must never use the UTF-8 content endpoint")
   await page.close()

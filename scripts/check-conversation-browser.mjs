@@ -20,11 +20,26 @@ try {
     localStorage.setItem("ineffable.chat.new_conversation_draft", "true")
   })
   let retiredCalls = 0
-  let createCalls = 0
+  const creates = []
+  const renames = []
+  const slowRename = Promise.withResolvers()
+  const createdConversations = new Map()
+  let releaseCreate
+  const holdCreate = () => new Promise(resolve => { releaseCreate = resolve })
+  let createGate = holdCreate()
+  let rejectFirstCursor = true
+  let admittedInput = null
+  let releaseFirstSend
+  const firstSendGate = new Promise(resolve => { releaseFirstSend = resolve })
   const workspace = "00000000-0000-0000-0000-000000000001"
   const root = { id: "today", title: "2026-09-15", last_message_at: "2026-09-15T10:00:00Z", current_run_id: "failed-root-run", current_run: {id:"failed-root-run",status:"failed",is_streaming:false,is_live:false} }
   const old = { ...root, id: "old", title: "2026-09-14", current_run_id:null, current_run:null }
   const task = { id: "task", title: "Independent task", current_run: null }
+  const directory = { id: "weekly", environment_id: "machine-one", path: "projects/weekly", title: "Weekly reports", created_at: "2026-09-14T10:00:00Z" }
+  const machines = [
+    [directory.environment_id, "Machine One"],
+    ["machine-two", "Machine Two"],
+  ]
   const sends = []
   const runs = new Map()
   const project = conversation => runs.has(conversation.id) ? {...conversation,current_run_id:runs.get(conversation.id).id,current_run:runs.get(conversation.id)} : conversation
@@ -34,18 +49,63 @@ try {
     let body = { items: [], profiles: [], environments: [], pending_inputs: [], events: [], next_seq: 0 }
     if (path.endsWith("auth/me")) body = { user: { id: "owner", status: "active", role: "user" }, workspaces: [{ id: workspace, name: "Workspace", workspace_type: "personal" }], current_workspace_id: workspace }
     else if (path.endsWith("conversations/preferences")) body = { timezone: "Asia/Shanghai", version: 0, defaults_json: {} }
-    else if (path.endsWith("conversations/list")) body = { conversations: [root, old, task].map(project) }
+    else if (path.endsWith("conversations/list")) body = {
+      conversations: [root, old, task, ...createdConversations.values()].map(project),
+      working_directories: [directory],
+    }
     else if (path.endsWith("conversations/today")) { retiredCalls++; body = root }
-    else if (path.endsWith("conversations/create")) { createCalls++; body = { id: "task", title: "Task", current_run: null } }
-    else if (path.endsWith("conversations/get")) body = project(url.searchParams.get("conversation_id") === "old" ? old : url.searchParams.get("conversation_id") === "task" ? task : root)
+    else if (path.endsWith("conversations/rename")) {
+      const payload = route.request().postDataJSON()
+      renames.push(payload)
+      assert.equal(payload.conversation_id, old.id)
+      if (renames.length === 2) return route.fulfill({ status: 500, json: { error: "Title save failed" } })
+      if (renames.length === 3) await slowRename.promise
+      old.title = payload.title
+      body = old
+    }
+    else if (path.endsWith("conversations/create")) {
+      const payload = route.request().postDataJSON()
+      creates.push(payload)
+      const id = "created-" + creates.length
+      await createGate
+      body = { id, title: payload.title, working_directory_id: payload.working_directory_id, current_run: null }
+      createdConversations.set(id, body)
+    }
+    else if (path.endsWith("/events") && url.searchParams.get("conversation_id") === "created-1" && rejectFirstCursor) {
+      rejectFirstCursor = false
+      return route.fulfill({ status: 503, json: { error: "Cursor temporarily unavailable" } })
+    }
+    else if (path.endsWith("conversations/get")) {
+      const id = url.searchParams.get("conversation_id")
+      body = project(createdConversations.get(id) ?? [old, task].find(conversation => conversation.id === id) ?? root)
+    }
     else if (path.endsWith("/messages")) body = { messages: [{ id: "history", conversation_id: url.searchParams.get("conversation_id"), message_seq: 1, role: "user", message_type: "input", content: "EXISTING_DAILY_HISTORY", metadata_json: { input_progress: { message_id: "history", conversation_id: url.searchParams.get("conversation_id"), phase: "accepted", kind: "pre_input", task_source: { conversation_id: "old", run_id: "source-run" } } }, created_at: "2026-09-15T10:00:00Z" }, { id: "result", conversation_id: url.searchParams.get("conversation_id"), message_seq: 2, role: "system", message_type: "system", content: "Task run status data", metadata_json: { task_result: { conversation_id: "task", run_id: "task-run", outcome: "completed", title: "Task result card" } }, created_at: "2026-09-15T10:00:01Z" }], next_seq: 0, page: { has_older: false, before: null } }
 
     else if (path.endsWith("models/profiles")) body = { profiles: [{ id: "model", display_name: "Model", supports_tool_calls: true, enabled: true }] }
+    else if (path.endsWith("sandbox/environments")) body = {
+      providers: machines.map(([id, name]) => ({ provider_id: id, display_name: name, status: "online" })),
+      environments: machines.map(([id]) => ({ environment_id: id, provider_id: id, status: "ready" })),
+    }
     else if (path.endsWith("/send")) {
       sends.push(route.request().postDataJSON())
       const payload=sends.at(-1)
+      if (payload.conversation_id === "created-3") {
+        return route.fulfill({ contentType: "text/event-stream", body: ": receipt unavailable\n\n" })
+      }
       runs.set(payload.conversation_id,{id:`new-${payload.conversation_id}`,status:"streaming",is_live:true,is_streaming:true,execution_epoch:1,lifecycle_seq:9,version:1})
+      if (payload.conversation_id === "created-1") {
+        admittedInput = { conversation_id: payload.conversation_id, input_request_id: payload.input_request_id, message_id: "00000000-0000-0000-0000-000000000004", phase: "queued", kind: "ordinary" }
+        await firstSendGate
+        return route.fulfill({ contentType: "text/event-stream", body: ": receipt lost\n\n" })
+      }
       return route.fulfill({json:{status:"queued",pending_id:sends.length,message_id:`input-${sends.length}`,conversation_id:payload.conversation_id,input_request_id:payload.input_request_id}})
+    }
+    else if (path.endsWith("/created-1/pending-inputs") && admittedInput) {
+      const ids = url.searchParams.get("message_ids")?.split(",") ?? []
+      body = {
+        pending_inputs: [{ id: 2, message_id: admittedInput.message_id }],
+        input_progress: ids.includes(admittedInput.message_id) ? [admittedInput] : [],
+      }
     }
     else if (path.endsWith("/subscribe")) {
       const id=url.searchParams.get("conversation_id"),run=runs.get(id)
@@ -56,24 +116,154 @@ try {
     else if (path.endsWith("/observations/access")) body = { allowed: false }
     await route.fulfill({ json: body })
   })
-  await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/scripts/image-send-fixture.html`)
+  await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/scripts/image-send-fixture.html?navigation`)
   assert.equal(await page.getByRole("button",{name:"Go to today",exact:true}).count(),0)
-  await page.getByTitle("New conversation",{exact:true}).first().click()
-  await page.getByRole("button",{name:"2026-09-14",exact:true}).click()
+  const nav = page.getByRole("navigation", { name: "Conversations", exact: true })
+  await nav.getByRole("treeitem").filter({ hasText: "2026-09-14" }).click()
   await page.getByText("EXISTING_DAILY_HISTORY", {exact:true}).waitFor()
   assert.equal(await page.locator("textarea").first().getAttribute("readonly"),null)
-  await page.getByRole("button",{name:"Edit conversation title",exact:true}).waitFor()
+  const originalViewport = page.viewportSize()
+  for (const width of [900, 390]) {
+    await page.setViewportSize({ width, height: originalViewport.height })
+    const layout = await page.locator('[data-slot="chat-workbench"]').evaluate(workbench => {
+      const header = workbench.querySelector(".conversation-header")
+      const tabs = workbench.querySelector(".conversation-view-tabs")
+      const scrollport = workbench.querySelector("[data-chat-scroll-region]")
+      return {
+        chromeHeight: tabs.getBoundingClientRect().bottom - header.getBoundingClientRect().top,
+        headerBlur: getComputedStyle(header).backdropFilter,
+        headerBackground: getComputedStyle(header).backgroundColor,
+        tabsBottom: tabs.getBoundingClientRect().bottom,
+        scrollTop: scrollport.getBoundingClientRect().top,
+      }
+    })
+    assert.equal(layout.chromeHeight, 76, `${width}px: active conversation header and tabs`)
+    assert.equal(layout.scrollTop, layout.tabsBottom, "the scrollport starts below the tabs")
+    assert.equal(layout.headerBlur, "none")
+    assert.equal(layout.headerBackground, "rgba(0, 0, 0, 0)")
+  }
+  await page.setViewportSize(originalViewport)
   await page.getByText("Task instruction from another conversation",{exact:true}).waitFor()
   await page.getByText("This run completed",{exact:true}).waitFor()
   const composer=page.locator("textarea").first()
+  const directoryPicker = page.getByRole("button", { name: /^Working directory:/ })
+  assert.equal(await directoryPicker.count(), 0, "the picker belongs to the new draft")
   await composer.fill("Continue this old conversation")
   await composer.press("Enter")
   await page.getByText(/ROOT_FAILURE_FIXTURE/).first().waitFor()
   assert.equal(sends[0].conversation_id,"old")
   await page.getByRole("button",{name:"New conversation",exact:true}).click()
-  assert.equal(await page.locator("[data-selection]").textContent(),"new")
+  await page.waitForFunction(() => document.querySelector("[data-selection]")?.textContent === "new")
   assert.equal(retiredCalls,0)
-  assert.equal(createCalls,0,"opening a draft does not create a persisted conversation")
+  await directoryPicker.filter({ hasText: "Default directory" }).waitFor()
+  const reference = "[weekly.md](workspace://00000000-0000-0000-0000-000000000001/00000000-0000-0000-0000-000000000002/00000000-0000-0000-0000-000000000003)"
+  await composer.fill("Draft report\n\n" + reference)
+  await directoryPicker.click()
+  const weekly = page.getByRole("option", { name: /Weekly reports.*projects\/weekly/ })
+  await weekly.click()
+  const sandboxPicker = page.getByRole("button", { name: /^Choose a Sandbox environment:/ })
+  await sandboxPicker.filter({ hasText: "Machine One" }).waitFor()
+  await directoryPicker.filter({ hasText: "Weekly reports" }).click()
+  await page.getByRole("option", { name: "Default directory", exact: true }).click()
+  await directoryPicker.filter({ hasText: "Default directory" }).click()
+  await weekly.click()
+  await sandboxPicker.click()
+  await page.getByRole("option", { name: /Machine Two/ }).click()
+  await directoryPicker.filter({ hasText: "Weekly reports" }).waitFor()
+  assert.equal(await composer.inputValue(), "Draft report")
+  assert.equal(creates.length, 0, "opening the picker and changing settings stay on the draft")
+  const creating = page.waitForRequest(request => request.url().endsWith("/conversations/create"))
+  await composer.press("Enter")
+  await page.waitForFunction(() => document.querySelector("textarea")?.getAttribute("aria-busy") === "true")
+  assert.equal(await directoryPicker.isDisabled(), true)
+  assert.equal((await creating).postDataJSON().working_directory_id, directory.id)
+  releaseCreate()
+  await page.getByText("Cursor temporarily unavailable", { exact: true }).waitFor()
+  await page.waitForFunction(() => document.querySelector("textarea")?.getAttribute("aria-busy") === "false")
+  assert.equal(creates.length, 1)
+  assert.equal(sends.length, 1, "the cursor failure occurred before sending the draft")
+  assert.equal(await directoryPicker.isDisabled(), true, "an allocated conversation keeps its directory on retry")
+  assert.equal(await composer.inputValue(), "Draft report")
+  const sending = page.waitForRequest(request => request.url().endsWith("/conversations/send"))
+  await composer.press("Enter")
+  await sending
+  await nav.getByRole("treeitem").filter({ hasText: "2026-09-14" }).click()
+  await page.waitForFunction(() => document.querySelector("[data-selection]")?.textContent === "old")
+  await page.getByRole("button", { name: "Return to existing draft", exact: true }).click()
+  await page.waitForFunction(() => document.querySelector("[data-selection]")?.textContent === "new")
+  assert.equal(await directoryPicker.isDisabled(), true, "returning to the same draft keeps the submitted directory")
+  assert.equal(await composer.inputValue(), "Draft report")
+  await composer.press("Enter")
+  await page.waitForFunction(() => document.querySelector("[data-selection]")?.textContent === "created-1")
+  releaseFirstSend()
+  assert.equal(creates.length, 1, "the retry uses the original conversation")
+  assert.equal(sends.length, 2, "a lost receipt is reconciled without repeating the send")
+  assert.equal(await composer.inputValue(), "", "confirmed admission clears the submitted draft")
+  assert.equal(sends[1].conversation_id, "created-1")
+  assert.equal(sends[1].content, "Draft report\n\n" + reference)
+  assert.equal(sends[1].sandbox.environment_id, "machine-two", "the explicit Sandbox selection still applies")
+  assert.equal(await directoryPicker.count(), 0, "the picker disappears after first send")
+
+  createGate = holdCreate()
+  const newChat = page.getByRole("button", { name: "New conversation", exact: true })
+  await newChat.click()
+  await directoryPicker.click()
+  await weekly.click()
+  await composer.fill("Another draft")
+  const anotherCreate = page.waitForRequest(request => request.url().endsWith("/conversations/create"))
+  await composer.press("Enter")
+  await anotherCreate
+  await newChat.click()
+  await directoryPicker.click()
+  await page.getByRole("option", { name: "Default directory", exact: true }).click()
+  await directoryPicker.filter({ hasText: "Default directory" }).waitFor()
+  const backgroundSend = page.waitForResponse(response => response.url().endsWith("/conversations/send"))
+  releaseCreate()
+  await backgroundSend
+  assert.equal(await page.locator("[data-selection]").textContent(), "new", "the old submission leaves the new draft selected")
+  await composer.fill("Unconfirmed draft")
+  await composer.press("Enter")
+  await page.waitForFunction(() => document.querySelector("[data-selection]")?.textContent === "created-3")
+  await page.getByText("First message delivery is unconfirmed", { exact: true }).waitFor()
+  assert.equal(await composer.inputValue(), "Unconfirmed draft", "an unconfirmed receipt keeps the user's draft in the original conversation")
+  assert.deepEqual(sends.map(send => send.conversation_id), ["old", "created-1", "created-2", "created-3"])
+
+  await nav.getByRole("treeitem").filter({ hasText: "2026-09-14" }).click()
+  await page.getByRole("heading", { name: "2026-09-14", exact: true }).waitFor()
+  const editTitle = async () => {
+    await page.getByRole("button", { name: "Conversation actions", exact: true }).click()
+    await page.getByRole("menuitem", { name: "Edit conversation title", exact: true }).click()
+  }
+  const titleDialog = page.getByRole("dialog", { name: "Edit conversation title", exact: true })
+  const titleInput = titleDialog.getByRole("textbox", { name: "Conversation title", exact: true })
+  await editTitle()
+  await titleInput.fill("   ")
+  assert.equal(await titleDialog.getByRole("button", { name: "Save", exact: true }).isDisabled(), true)
+  await titleInput.fill("  Renamed history  ")
+  await titleInput.press("Enter")
+  await titleDialog.waitFor({ state: "hidden" })
+  await page.getByRole("heading", { name: "Renamed history", exact: true }).waitFor()
+  assert.deepEqual(renames, [{ conversation_id: "old", title: "Renamed history" }])
+
+  await editTitle()
+  await titleInput.fill("Retry title")
+  await titleInput.press("Enter")
+  await titleDialog.getByRole("alert").waitFor()
+  assert.equal(await titleInput.inputValue(), "Retry title", "failed save retains the draft")
+  const retry = page.waitForRequest(request => request.url().endsWith("/conversations/rename"))
+  await titleInput.press("Enter")
+  await retry
+  await titleDialog.getByRole("button", { name: "Cancel", exact: true }).click()
+  await editTitle()
+  await titleInput.fill("New editor draft")
+  await titleInput.press("Enter")
+  assert.equal(await titleInput.isDisabled(), true)
+  assert.equal(renames.length, 3, "a second save waits for the previous write")
+  slowRename.resolve()
+  await titleDialog.waitFor({ state: "hidden" })
+  await page.getByRole("heading", { name: "New editor draft", exact: true }).waitFor()
+  assert.equal(renames.length, 4)
+  assert.equal(old.title, "New editor draft", "the latest title wins in the stored conversation")
   assert.deepEqual(errors, [])
   console.log("ordinary conversation browser checks passed")
 } finally {

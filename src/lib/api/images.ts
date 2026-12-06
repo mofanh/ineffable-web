@@ -15,10 +15,19 @@ export async function uploadImage(accessToken: string, workspaceId: string, file
   return image
 }
 
-export async function getImageReference(accessToken: string, versionId: string) {
-  const result = await requestApiJson<{ image: unknown }>(`/gateway/v1/workspace-object-versions/${encodeURIComponent(versionId)}/image`, { accessToken })
+export async function getImageReference(
+  accessToken: string,
+  file: Pick<ImageReference, "workspace_id" | "object_id" | "version_id">,
+  signal?: AbortSignal,
+) {
+  const result = await requestApiJson<{ image: unknown }>(
+    "/gateway/v1/workspace-object-versions/" + encodeURIComponent(file.version_id) + "/image",
+    { accessToken, workspaceId: file.workspace_id, signal },
+  )
   const image = imageReferences([result.image])[0]
-  if (!image) throw createApiError("image_invalid_reference")
+  if (!image || image.workspace_id !== file.workspace_id || image.object_id !== file.object_id || image.version_id !== file.version_id) {
+    throw createApiError("image_invalid_reference")
+  }
   return image
 }
 

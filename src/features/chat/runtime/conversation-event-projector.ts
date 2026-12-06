@@ -33,6 +33,7 @@ import type {
 } from "@/features/chat/gateway-chat-types"
 import type { UserInputNeed } from "@/features/chat/model/chat-parsing"
 import type { GatewayChatStreamEvent } from "@/lib/api/chat/gateway-events"
+import { imageReferences } from "@/lib/image-reference"
 import { projectDeclaredWebNode } from "@/features/chat/runtime/plugin-web-node-projection"
 
 function projectPaneEvent(
@@ -72,6 +73,7 @@ function projectToolEvent(
     getToolCallId,
     getToolName
   )
+  if (event.event === "tool.call.dispatched" && pane.tools[toolId]?.status !== "pending") return pane
   return projectDeclaredWebNode(upsertToolInPane(pane, toolId, tool), event)
 }
 
@@ -156,10 +158,27 @@ export function projectConversationOutputEvent(
       content: event.content ?? "", metadata, runId, reasoningContent: firstForMessage && typeof metadata.reasoning_content === "string" ? metadata.reasoning_content : null,
     }], { stream: "history", phase: "history", defaultRunId: runId })
     for (const projected of converted) draft = projectConversationOutputFragment(draft, projected, runId)
-    draft = { ...draft, segmentIdentity: identity, canonicalMessageSeqEnd: sequence, eventCoverage: event.seq,
+    const canonicalReplyMessageSeq = event.event === "assistant.snapshot" && event.role === "assistant" &&
+      metadata.assistant_phase !== "commentary" && (event.content?.trim() || imageReferences(metadata.images).length > 0) &&
+      Number.isSafeInteger(sequence)
+      ? sequence : undefined
+    const replyTime = canonicalReplyMessageSeq !== undefined ? new Date(event.ts_ms ?? Number.NaN) : undefined
+    const createdAt = replyTime && Number.isFinite(replyTime.getTime())
+      ? replyTime.toISOString() : draft.createdAt
+    draft = { ...draft, segmentIdentity: identity, canonicalMessageSeqEnd: sequence, canonicalReplyMessageSeq, eventCoverage: event.seq, createdAt,
       canonicalReplyTo: canonicalReplyTo(metadata) ?? draft.canonicalReplyTo }
     if (event.metadata.transcript_segment_complete === true) {
       draft.pane = finalizePane(draft.pane)
+      if (event.event === "assistant.snapshot" && previous && !previous.canonicalDraft) {
+        for (const blockId of previous.pane.blockOrder) {
+          const block = previous.pane.blocks[blockId]
+          if (block?.type !== "tool") continue
+          const tool = previous.pane.tools[block.toolId]
+          if (tool?.status === "preparing") {
+            draft.pane = upsertToolInPane(draft.pane, tool.id, tool)
+          }
+        }
+      }
       return updateAssistantSegment(base, key, draft)
     }
     return { ...base, eventCoverage: Math.max(base.eventCoverage ?? 0, event.seq ?? 0),
@@ -176,7 +195,7 @@ export function projectConversationOutputEvent(
   // projection is not an output segment requiring canonical handoff. Compare
   // projected state rather than event names or visible text: phase frames,
   // split tags, images, declared views and child panes can carry no body text.
-  if (!identity && !previous && fragment.pane === seed.pane &&
+  if ((!identity || event.event === "tool.call.dispatched") && !previous && fragment.pane === seed.pane &&
       fragment.subagents === seed.subagents && fragment.subagentOrder === seed.subagentOrder) {
     return { ...base, eventCoverage: Math.max(base.eventCoverage ?? 0, event.seq ?? 0) }
   }

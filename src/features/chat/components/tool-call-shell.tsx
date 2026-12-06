@@ -10,14 +10,17 @@ import type {
 } from "@/features/chat/chat-pane-state"
 import { i18n } from "@/lib/i18n/i18n"
 import { cn } from "@/lib/utils"
-import { CheckIcon, ChevronDownIcon, CircleHelpIcon, CircleMinusIcon, CircleXIcon, DotIcon, LoaderCircleIcon, WrenchIcon } from "lucide-react"
+import { CircleHelpIcon, CircleMinusIcon, CircleXIcon, DotIcon, LoaderCircleIcon, WrenchIcon } from "lucide-react"
+import { ChatProcessRowIcon } from "./chat-process-row-icon"
 
 function toolStatusLabel(status: ToolCallStatus) {
   switch (status) {
+    case "preparing":
+      return i18n.t("chat.agent.preparingArguments")
     case "pending":
-      return i18n.t("chat.agent.waiting")
+      return i18n.t("chat.agent.waitingToDispatch")
     case "running":
-      return i18n.t("chat.agent.running")
+      return i18n.t("chat.agent.dispatched")
     case "waiting":
       return i18n.t("chat.agent.awaitingInput")
     case "succeeded":
@@ -38,7 +41,7 @@ function statusTone(status: ToolCallStatus) {
     case "waiting":
       return "text-amber-700 dark:text-amber-400"
     case "succeeded":
-      return "text-emerald-700 dark:text-emerald-400"
+      return "text-muted-foreground"
     case "failed":
       return "text-destructive"
     case "cancelled":
@@ -50,12 +53,16 @@ function statusTone(status: ToolCallStatus) {
 
 export function ToolCallShell({
   tool,
+  activityEnded = false,
   title,
   summary,
   summaryTone,
   statusLabel,
+  successLabel,
   icon,
   children,
+  inspect,
+  resourceAction,
   defaultOpen,
   autoOpenActive = false,
   autoOpenWaiting = false,
@@ -63,12 +70,16 @@ export function ToolCallShell({
   className,
 }: {
   tool: ToolCallView
+  activityEnded?: boolean
   title?: React.ReactNode
   summary?: React.ReactNode
   summaryTone?: "error"
   statusLabel?: React.ReactNode
+  successLabel?: string
   icon?: React.ReactNode
   children: React.ReactNode
+  inspect?: React.ReactNode
+  resourceAction?: React.ReactNode
   defaultOpen?: boolean
   autoOpenActive?: boolean
   autoOpenWaiting?: boolean
@@ -76,6 +87,9 @@ export function ToolCallShell({
   className?: string
 }) {
   const isActive = tool.status === "running" || tool.status === "waiting"
+  const preparing = tool.status === "preparing"
+  const executing = tool.status === "running" && !activityEnded
+  const unconfirmed = activityEnded && (tool.status === "pending" || tool.status === "running")
   const isTerminal =
     tool.status === "succeeded" ||
     tool.status === "failed" ||
@@ -84,12 +98,22 @@ export function ToolCallShell({
     defaultOpen ?? (autoOpenActive && isActive)
   )
   const previousStatusRef = React.useRef<ToolCallStatus>(tool.status)
-  const attention = tool.settlementStatus === "outcome_unknown" || tool.operation?.status === "save_pending"
-  const quietSuccess = tool.status === "succeeded" && statusLabel == null && !summaryTone &&
-    tool.settlementStatus !== "outcome_unknown" && tool.operation?.status !== "save_pending"
-  const StatusIcon = tool.status === "failed" || summaryTone === "error" ? CircleXIcon
-    : tool.status === "cancelled" ? CircleMinusIcon
-    : quietSuccess ? CheckIcon : tool.status === "running" ? LoaderCircleIcon
+  const notStarted = tool.settlementStatus === "not_started"
+  const showError = !notStarted && (tool.status === "failed" || summaryTone === "error")
+  const outcomeUnknown = unconfirmed || tool.settlementStatus === "outcome_unknown"
+  const savePending = tool.operation?.status === "save_pending"
+  const attention = outcomeUnknown || savePending
+  const quietSuccess = tool.status === "succeeded" && statusLabel == null && !summaryTone && !attention
+  const progressLabel = activityEnded && preparing ? i18n.t("chat.agent.incompleteArguments")
+    : tool.status === "succeeded" && successLabel ? successLabel : toolStatusLabel(tool.status)
+  const settlementLabel = outcomeUnknown ? i18n.t("trajectory.statuses.outcome_unknown")
+    : savePending ? i18n.t("chat.agent.storagePending") : progressLabel
+  const visibleStatus = notStarted ? i18n.t("trajectory.statuses.not_started") : statusLabel ?? settlementLabel
+  const describedFailure = showError && Boolean(summary) && tool.output.trim().length > 0 && statusLabel == null && !attention
+  const showStatus = !quietSuccess && !describedFailure
+  const StatusIcon = showError ? CircleXIcon
+    : notStarted || tool.status === "cancelled" ? CircleMinusIcon
+    : executing ? LoaderCircleIcon
     : tool.status === "waiting" || attention ? CircleHelpIcon : DotIcon
 
   React.useEffect(() => {
@@ -100,7 +124,8 @@ export function ToolCallShell({
     ) {
       setOpen(true)
     } else if (
-      (previousStatus === "running" || previousStatus === "waiting") &&
+      ((autoOpenActive && previousStatus === "running") ||
+        ((autoOpenActive || autoOpenWaiting) && previousStatus === "waiting")) &&
       isTerminal
     ) {
       setOpen(false)
@@ -111,57 +136,55 @@ export function ToolCallShell({
   return (
     <Collapsible
       open={open}
+      disabled={preparing}
       onOpenChange={(nextOpen) => {
         if (lockOpen && !nextOpen) return
         setOpen(nextOpen)
       }}
-      className={cn("@container/tool flex flex-col", className)}
+      className={cn(
+        "chat-tool-shell @container/tool",
+        resourceAction ? "grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-1" : "flex flex-col",
+        className
+      )}
     >
       <CollapsibleTrigger asChild>
         <button
           type="button"
           data-tool-call-id={tool.id}
           data-tool-status={tool.status}
-          className="group flex min-h-8 w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 py-0.5 text-left text-[13px] text-foreground/70 select-none transition-colors hover:text-foreground/90 focus-visible:rounded-md focus-visible:outline-2 focus-visible:outline-ring"
+          className="chat-process-disclosure chat-tool-row"
         >
-          <span className="order-1 inline-flex min-w-0 flex-1 items-center gap-1.5">
-            {icon ?? <WrenchIcon className="size-3.5 flex-none" />}
-            <span data-tool-title className="min-w-0 flex-1 truncate">{title ?? tool.name}</span>
-          </span>
-          {!open && summary ? (
-            <span
-              data-tool-summary
-              className={cn(
-                "order-3 min-w-0 basis-full truncate pl-5 text-[11px] text-foreground/50 @md/tool:order-2 @md/tool:max-w-[35%] @md/tool:basis-auto @md/tool:pl-0",
-                (tool.status === "failed" || summaryTone === "error") && "text-destructive/85"
-              )}
-            >
-              {summary}
+          <ChatProcessRowIcon>{icon ?? <WrenchIcon />}</ChatProcessRowIcon>
+          <span data-tool-title className="chat-tool-row-title chat-process-ellipsis">{title ?? tool.name}</span>
+          {summary ? (
+            <span className={cn("chat-process-meta chat-tool-row-summary", showError && "chat-process-error")}>
+              {" "}
+              <span data-tool-summary className="chat-process-ellipsis">{summary}</span>
             </span>
           ) : null}
           <span
             aria-live="polite"
-            className={cn(
-              "order-2 ml-auto inline-flex shrink-0 items-center gap-1 text-[10px] @md/tool:order-3",
-              summaryTone === "error" ? "text-destructive" : attention ? "text-amber-700 dark:text-amber-400"
+            className={showStatus ? cn(
+              "chat-tool-row-status",
+              notStarted ? "text-muted-foreground" : summaryTone === "error" ? "text-destructive" : attention ? "text-amber-700 dark:text-amber-400"
                 : tool.status === "succeeded" && statusLabel != null ? "text-foreground/60" : statusTone(tool.status)
-            )}
+            ) : undefined}
           >
-            <StatusIcon
+            {showStatus && <StatusIcon
               aria-hidden="true"
               className={cn(
-                "size-3.5 shrink-0",
-                tool.status === "running" && "motion-safe:animate-spin"
+                "size-3 shrink-0",
+                executing && "motion-safe:animate-spin"
               )}
-            />
-            <span data-tool-status-label className={quietSuccess ? "sr-only" : undefined}>{statusLabel ?? (tool.settlementStatus === "outcome_unknown" ? i18n.t("trajectory.statuses.outcome_unknown")
-              : tool.operation?.status === "save_pending" ? i18n.t("chat.agent.storagePending") : toolStatusLabel(tool.status))}</span>
-            <ChevronDownIcon className="size-3.5 flex-none -rotate-90 transition-transform group-data-[state=open]:rotate-0" />
+            />}
+            <span data-tool-status-label className={showStatus ? undefined : "sr-only"}>{visibleStatus}</span>
           </span>
         </button>
       </CollapsibleTrigger>
-      <CollapsibleContent className="animated-collapsible-content relative ml-[6.5px] border-l-[0.5px] border-border/50 pt-2 pl-3.5 text-xs text-foreground/65">
+      {resourceAction}
+      <CollapsibleContent className={cn("animated-collapsible-content chat-process-detail", resourceAction && "col-span-full")}>
         {children}
+        {open && inspect}
       </CollapsibleContent>
     </Collapsible>
   )

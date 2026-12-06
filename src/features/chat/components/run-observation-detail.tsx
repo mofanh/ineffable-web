@@ -4,19 +4,12 @@ import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { DataState } from "@/components/app/data-state"
 import { Notice } from "@/components/app/notice"
-import { getRunObservationDetail, type RunObservationDetailItem } from "@/features/chat/api/chat-api"
+import { getRunObservationDetail } from "@/features/chat/api/chat-api"
 import { useApiResource } from "@/lib/app/use-api-resource"
 import type { AppError } from "@/lib/app/api-errors"
+import { RunObservationBody } from "./run-observation-body"
 
 type Props = {accessToken:string; conversationId:string; runId:string; requestId:string; epoch:number; attempt:number; onAccessDenied:(error:AppError)=>void}
-function Body({item}:{item:RunObservationDetailItem}) {
-  const {t}=useTranslation()
-  if (item.restricted) return <p className="text-xs text-muted-foreground">{t("trajectory.restrictedBody")}</p>
-  return <div className="min-w-0 space-y-2">
-    {(item.truncated || item.redacted) && <div className="flex flex-wrap gap-1">{item.truncated && <Badge variant="outline">{t("trajectory.bodyTruncated")}</Badge>}{item.redacted && <Badge variant="outline">{t("trajectory.redacted")}</Badge>}</div>}
-    <pre className="max-h-80 max-w-full overflow-auto whitespace-pre-wrap break-words rounded-lg bg-muted/50 p-3 font-mono text-xs [overflow-wrap:anywhere]">{item.body || t("trajectory.emptyBody")}</pre>
-  </div>
-}
 function DetailPage(props:Props & {section:string; offset:number; onOffset:(offset:number)=>void}) {
   const {t}=useTranslation()
   const {accessToken,conversationId,runId,requestId,epoch,attempt,section,offset,onAccessDenied}=props
@@ -40,9 +33,9 @@ function DetailPage(props:Props & {section:string; offset:number; onOffset:(offs
             return <section key={item.id} className="min-w-0 space-y-2 rounded-lg border p-3" data-detail-item={item.id}>
               <div className="flex flex-wrap items-center gap-2"><h4 className="text-sm font-medium">{t(`trajectory.kinds.${item.kind}`,{defaultValue:item.kind})}</h4>{item.status && <Badge variant="outline">{t(`trajectory.statuses.${item.status}`,{defaultValue:item.status})}</Badge>}{item.duration_ms!=null && <span className="text-xs text-muted-foreground">{item.duration_ms} ms</span>}</div>
               <p className="break-all text-xs text-muted-foreground">{item.source}</p>
-              <Body item={item}/>
+              <RunObservationBody item={item}/>
               {section==="input" && <details className="text-xs"><summary className="cursor-pointer text-muted-foreground">{t("trajectory.compareContent")}</summary>
-                {item.restricted || before?.restricted ? <p className="mt-2 text-muted-foreground">{t("trajectory.restrictedBody")}</p> : !item.comparable || !page.previous ? <p className="mt-2 text-muted-foreground">{t("trajectory.diffUnavailable")}</p> : !before ? <p className="mt-2 text-muted-foreground">{t((page.previous.truncated || page.previous.comparison_incomplete)?"trajectory.diffUnavailable":"trajectory.addedContent")}</p> : !changed ? <p className="mt-2 text-muted-foreground">{t("trajectory.sameContent")}</p> : <div className="mt-3 space-y-2"><p className="break-all text-muted-foreground">{t("trajectory.previousContent")} · {page.previous.request_id}</p><Body item={before}/><p className="text-muted-foreground">{t("trajectory.diffHint")}</p></div>}
+                {item.restricted || before?.restricted ? <p className="mt-2 text-muted-foreground">{t("trajectory.restrictedBody")}</p> : !item.comparable || !page.previous ? <p className="mt-2 text-muted-foreground">{t("trajectory.diffUnavailable")}</p> : !before ? <p className="mt-2 text-muted-foreground">{t((page.previous.truncated || page.previous.comparison_incomplete)?"trajectory.diffUnavailable":"trajectory.addedContent")}</p> : !changed ? <p className="mt-2 text-muted-foreground">{t("trajectory.sameContent")}</p> : <div className="mt-3 space-y-2"><p className="break-all text-muted-foreground">{t("trajectory.previousContent")} · {page.previous.request_id}</p><RunObservationBody item={before}/><p className="text-muted-foreground">{t("trajectory.diffHint")}</p></div>}
               </details>}
             </section>
           })}

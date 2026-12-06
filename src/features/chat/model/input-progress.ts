@@ -8,6 +8,7 @@ export type InputProgress = {
   queued_in_timeline?: boolean
   input_request_id?: string
   automation_source?: { automation_id: string; occurrence_id: string; name?: string; summary?: string }
+  goal_source?: { id: string; revision: number; round: number; round_limit: number }
   task_source?: { conversation_id: string; run_id: string }
   message_seq?: number
   message_id: string
@@ -27,6 +28,7 @@ export function parseInputProgress(value: unknown): InputProgress | undefined {
       !["received", "queued", "resuming", "accepted", "cancelled"].includes(String(item.phase))) return undefined
   const automation = item.automation_source as Record<string, unknown> | null | undefined
   const report = item.agent_report as Partial<AgentReport> | null | undefined
+  const goal = item.goal_source as Partial<NonNullable<InputProgress["goal_source"]>> | null | undefined
   return {
     images: Array.isArray(item.images) ? imageReferences(item.images) : undefined,
     agent_report: report && typeof report.task_id === "string" && report.task_id.length > 0 &&
@@ -38,6 +40,9 @@ export function parseInputProgress(value: unknown): InputProgress | undefined {
       ? { automation_id: automation.automation_id, occurrence_id: automation.occurrence_id,
           name: typeof automation.name === "string" ? automation.name : undefined,
           summary: typeof automation.summary === "string" ? automation.summary : undefined } : undefined,
+    goal_source: goal && typeof goal.id === "string" && typeof goal.revision === "number" &&
+      typeof goal.round === "number" && typeof goal.round_limit === "number" ?
+      { id: goal.id, revision: goal.revision, round: goal.round, round_limit: goal.round_limit } : undefined,
     task_source: item.task_source && typeof item.task_source === "object" &&
       typeof (item.task_source as Record<string, unknown>).conversation_id === "string" &&
       typeof (item.task_source as Record<string, unknown>).run_id === "string"
@@ -67,9 +72,12 @@ function selectInputProgress(current: InputProgress | undefined, incoming: Input
 }
 
 export function mergeInputProgress(current: InputProgress | undefined, incoming: InputProgress | undefined) {
-  const selected = selectInputProgress(current, incoming)
-  if (!selected || selected.agent_report || !current || !incoming ||
-      current.message_id !== incoming.message_id || current.conversation_id !== incoming.conversation_id) return selected
+  const receipt = selectInputProgress(current, incoming)
+  if (!receipt || !current || !incoming ||
+      current.message_id !== incoming.message_id || current.conversation_id !== incoming.conversation_id) return receipt
+  const goalSource = current.goal_source ?? incoming.goal_source
+  const selected = goalSource && !receipt.goal_source ? { ...receipt, goal_source: goalSource } : receipt
+  if (selected.agent_report) return selected
   // Older durable events lack the immutable mailbox source. Keep the newer
   // receipt while enriching it from the same canonical message.
   const source = current.agent_report ? current : incoming

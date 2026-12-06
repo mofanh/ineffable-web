@@ -19,7 +19,7 @@ const inputGroup = source("src/components/ui/input-group.tsx")
 const composerSingleSelect = source(
   "src/features/chat/components/composer-single-select.tsx"
 )
-const chatHeader = source("src/features/chat/components/chat-sidebar-header.tsx")
+const chatHeader = source("src/app/dsh/conversation-header.jsx")
 const agentNodePage = source("src/pages/agent-node-management-page.tsx")
 const agentNodeView = source(
   "src/features/chat/components/agent-evolution-panel.tsx"
@@ -27,7 +27,7 @@ const agentNodeView = source(
 const agentEvolutionInvalidation = source(
   "src/features/chat/model/agent-evolution-invalidation.ts"
 )
-const appSidebar = source("src/features/workspace/app-sidebar.tsx")
+const appSidebar = source("src/app/dsh/sidebar.jsx")
 const router = source("src/routes/router.tsx")
 const agentPane = source("src/features/chat/components/agent-pane.tsx")
 const toolCallShell = source(
@@ -65,7 +65,7 @@ assert.match(sidebar, /messageProjectionRequestRef/)
 assert.match(sidebar, /shouldApplyConversationProjection/)
 assert.match(
   sidebar,
-  /clearConversation\(\)[\s\S]*selectConversationTarget\(targetConversationId\)/
+  /selectConversationTarget\(targetConversationId\s*,\s*true\)/
 )
 assert.match(projector, /"assistant\.snapshot"/)
 assert.match(projector, /"subagent\.completed"/)
@@ -76,7 +76,8 @@ assert.match(agentPane, /getToolCallPresentation\(tool\)/)
 assert.match(toolCallShell, /data-tool-call-id=\{tool\.id\}/)
 assert.doesNotMatch(toolPresentation, /tool\.output\.(includes|startsWith)/)
 assert.match(agentPane, /parseLeadingJsonObject\(tool\.output\)/)
-assert.match(workspaceArtifacts, /parseLeadingJsonObject\(tool\.output\)/)
+assert.match(workspaceArtifacts, /tool\.workspaceChanges/)
+assert.doesNotMatch(workspaceArtifacts, /includes\(tool\.name\)/)
 assert.match(webNodeRegistry, /registry\.render\(node, context, fallbackRenderer\)/)
 assert.doesNotMatch(messageList, /SubagentNodeGroup|subagentOrder\.map/)
 assert.match(agentPane, /registerDefaultWebNodeRenderer\([\s\S]*"subagent"/)
@@ -93,16 +94,17 @@ assert.match(messageList, /data-answer-run-metadata/)
 assert.match(sidebar, /modelDisplayNames=\{modelDisplayNames\}/)
 assert.match(sidebar, /sandboxDisplayNames=\{sandboxDisplayNames\}/)
 assert.match(messageList, /entry\.sandboxEnvironmentId/)
-assert.match(sidebar, /findLatestConversationRuntimeSelection\(response\.messages\)/)
+assert.match(sidebar, /findLatestConversationRuntimeSelection\(response\.messages, response\.latest_input_runtime_preference\)/)
 assert.match(sidebar, /reconcileCanonicalComposerRuntimeSelection/)
 assert.match(sidebar, /commitAcceptedComposerRuntimeSelection/)
 assert.match(router, /["']\/agent-nodes["']/)
 assert.doesNotMatch(appSidebar, /sidebar\.navigation\.agentNodes/)
-assert.match(source("src/pages/settings-page.tsx"), /\/agent-nodes/)
+assert.match(source("src/app/shell/settings-overlay.tsx"), /\/agent-nodes/)
+assert.match(source("src/pages/settings-page.tsx"), /return null/)
 assert.match(agentNodePage, /getAgentEvolutionProjection/)
 assert.match(agentNodePage, /searchParams\.get\("workspace"\) \|\| undefined/)
 assert.doesNotMatch(agentNodePage, /readCachedComposerRuntimeSelection|useWorkspaceSession/)
-assert.match(sidebar, /submissionRuntimeOverrides = \{ workspace: \{ mode: "disabled" as const \} \}/)
+assert.match(sidebar, /submissionRuntimeOverrides = \{\s*workspace: \{ mode: "disabled" as const \},\s*reasoning_effort: submissionRuntimeSelection\.reasoningEffort,\s*\}/)
 assert.doesNotMatch(sidebar, /workspaceControls|setWorkspaceDraft/)
 assert.match(agentNodePage, /<AgentNodeManagementView/)
 assert.match(agentNodePage, /matchesAgentNodeProjectionTarget/)
@@ -140,12 +142,17 @@ assert.doesNotMatch(
 )
 assert.match(
   composerSingleSelect,
-  /onClick=\{\(\) => \{[\s\S]{0,160}onValueChange\(option\.value\)/,
-  "the Composer picker must publish a value only from an explicit option click"
+  /function choose\(option: ComposerSingleSelectOption\) \{\s*if \(disabled \|\| option\.disabled\) return\s*const changeValue = secondary\?\.onValueChange \?\? onValueChange\s*changeValue\(option\.value\)/,
+  "the Composer picker must reject disabled choices at its single selection boundary"
 )
+assert.equal([...composerSingleSelect.matchAll(/\bchangeValue\(/g)].length, 1)
+assert.match(composerSingleSelect, /onClick=\{\(\) => choose\(option\)\}/)
+assert.match(composerSingleSelect, /event\.key === "Enter"[\s\S]{0,220}choose\(activeOption\)/)
+assert.equal([...composerSingleSelect.matchAll(/\bchoose\(/g)].length, 3,
+  "only an option click or an explicit keyboard confirmation may publish a choice")
 assert.match(composerSingleSelect, /role="listbox"/)
 assert.match(composerSingleSelect, /overflow-y-auto overscroll-contain/)
-assert.match(composerSingleSelect, /tabIndex=\{option\.value === rovingOptionValue/)
+assert.match(composerSingleSelect, /tabIndex=\{option\.value === activeValue/)
 assert.match(
   inputGroup,
   /!e\.currentTarget\.contains\(target\)/,
@@ -156,8 +163,9 @@ assert.match(
   /querySelector<HTMLElement>\("\[data-slot='input-group-control'\]"\)/,
   "InputGroup addon whitespace must focus its declared control instead of a hidden descendant input"
 )
+const modelProfileSelect = source("src/features/chat/components/model-profile-select.tsx")
 assert.doesNotMatch(
-  chatComposer,
+  chatComposer + modelProfileSelect,
   /__auto__|__default__|chat\.composer\.defaultModel/,
   "an empty model selection must not be represented as a synthetic Auto option"
 )
@@ -167,7 +175,7 @@ assert.match(
   "an empty model selection must remain an actual empty controlled value"
 )
 assert.match(
-  chatComposer,
+  modelProfileSelect,
   /chat\.composer\.noModelSelected/,
   "an available catalog with no selection must render an explicit unselected placeholder"
 )

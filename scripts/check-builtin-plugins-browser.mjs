@@ -1,0 +1,507 @@
+import assert from "node:assert/strict"
+import { existsSync } from "node:fs"
+import { chromium } from "playwright-core"
+import { createServer } from "vite"
+import { countPath, installShellFixture, team } from "./shell-performance-fixture.mjs"
+
+const executablePath = [
+  process.env.CHROME_PATH,
+  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+  "/usr/bin/google-chrome",
+  "/usr/bin/chromium",
+].find((path) => path && existsSync(path))
+assert.ok(executablePath)
+const server = await createServer({ logLevel: "error", server: { host: "127.0.0.1", port: 0 } })
+const deployment = {
+  subagent_depth: 2, subagent_concurrency: 4, subagent_wait_ms: 30000,
+  tool_parallel: 4, max_turns: 30,
+  sandbox_enabled: true, command_timeout_seconds: 30, terminal_yield_ms: 1000, terminal_output_bytes: 16000,
+}
+const settingsPath = "/gateway/v1/plugins/builtins"
+const webPath = `${settingsPath}/web`
+const environmentPath = "/gateway/v1/sandbox/environments"
+const catalogPath = "/gateway/v1/conversations/capability-catalog"
+const delegationPath = "/gateway/v1/plugins/delegation"
+const source = "https://github.com/ineffable-test/subagent-codex"
+const release = {
+  release_url: `${source}/releases/tag/v1.0.0`,
+  manifest_digest: "sha256:" + "b".repeat(64),
+  manifest: {
+    package: { id: "subagent-codex", version: "1.0.0", protocol_version: 1, digest: "sha256:" + "a".repeat(64) },
+    display_name: "Codex", tool_name: "subagent_codex", description: "Delegate a task to Codex in the selected Sandbox.",
+  },
+}
+
+async function setup(page, role = "user") {
+  const fixture = await installShellFixture(page, false, { leftOpen: false, role })
+  const catalogScopes = []
+  const writes = []
+  const pluginActions = []
+  let installation
+  let installPolls = 0
+  let unavailable = false
+  let preference = { revision: 3, max_concurrency: null }
+  let web = {
+    revision: 2,
+    search_provider: role === "admin" ? "deepseek_search_api" : "disabled",
+    fetch_provider: "direct",
+    deepseek_search_max_results: 20,
+    searxng_configured: false,
+  }
+  const webSaves = [], webProbes = []
+  await page.route(`**${webPath}`, (route) => {
+    const request = route.request()
+    if (request.method() === "GET") return route.fulfill({ json: web })
+    assert.equal(role, "admin")
+    assert.equal(request.method(), "PUT")
+    assert.ok(request.headers()["idempotency-key"])
+    const write = request.postDataJSON()
+    webSaves.push(write)
+    if (write.expected_revision !== web.revision) return route.fulfill({ status: 409, json: { error: "revision changed" } })
+    const { change } = write
+    assert.equal(change.plugin, "providers")
+    const endpoint = change.searxng_endpoint
+    web = {
+      revision: web.revision + 1,
+      search_provider: change.search_provider ?? web.search_provider,
+      fetch_provider: change.fetch_provider,
+      deepseek_search_max_results: change.deepseek_search_max_results ?? web.deepseek_search_max_results,
+      searxng_configured: endpoint === undefined ? web.searxng_configured : Boolean(endpoint),
+      searxng_endpoint: endpoint === undefined ? web.searxng_endpoint : endpoint ? endpoint + "/search" : undefined,
+    }
+    return route.fulfill({ json: web })
+  })
+  await page.route(`**${webPath}/searxng/test`, (route) => {
+    const request = route.request()
+    assert.equal(role, "admin")
+    assert.equal(request.method(), "POST")
+    assert.ok(request.headers()["idempotency-key"])
+    const probe = request.postDataJSON()
+    webProbes.push(probe)
+    if (probe.endpoint === "http://searxng:8080/redirect") {
+      return route.fulfill({ json: { reachable: false, error: "upstream", status_code: 302 } })
+    }
+    return route.fulfill({ json: { reachable: true, error: null, status_code: null } })
+  })
+  await page.route(`**${settingsPath}`, (route) => route.fulfill(unavailable
+    ? { status: 503, json: { error: "Deployment settings are temporarily unavailable" } }
+    : { json: { deployment, subagent: preference } }))
+  await page.route(`**${settingsPath}/subagents`, (route) => {
+    const request = route.request()
+    assert.equal(request.method(), "PUT")
+    const payload = request.postDataJSON()
+    writes.push(payload)
+    if (payload.expected_revision !== preference.revision) {
+      return route.fulfill({ status: 409, json: { error: "Settings revision changed" } })
+    }
+    preference = { revision: preference.revision + 1, max_concurrency: payload.max_concurrency }
+    return route.fulfill({ json: preference })
+  })
+  await page.route(`**${delegationPath}/inspect`, (route) => {
+    assert.equal(route.request().method(), "POST")
+    assert.deepEqual(route.request().postDataJSON(), { source })
+    return route.fulfill({ json: release })
+  })
+  await page.route(`**${delegationPath}`, (route) => {
+    const request = route.request()
+    if (request.method() === "GET") {
+      if (installation?.state === "installing" && ++installPolls >= 2) {
+        installation = { ...installation, revision: "installed", state: "installed", installed_on_sandbox: true }
+      } else if (installation?.state === "removing") {
+        installation = undefined
+      }
+      return route.fulfill({ json: {
+        plugins: installation ? [installation] : [],
+        targets: [
+          { provider_id: "home", display_name: "Home machine", supported: true, online: true },
+          { provider_id: "offline", display_name: "Offline machine", supported: true, online: false },
+        ],
+      } })
+    }
+    const body = request.postDataJSON()
+    if (request.method() === "POST") {
+      assert.deepEqual(body, { provider_id: "home", release_url: release.release_url, manifest_digest: release.manifest_digest })
+      installation = {
+        provider_id: "home", plugin_id: release.manifest.package.id, manifest_json: release.manifest,
+        release_url: release.release_url, revision: "pending", enabled: true, state: "installing",
+      }
+    } else {
+      assert.equal(request.method(), "PUT")
+      assert.equal(body.revision, installation.revision)
+      assert.equal(body.provider_id, installation.provider_id)
+      assert.equal(body.plugin_id, installation.plugin_id)
+      pluginActions.push(body.action)
+      installation = {
+        ...installation, revision: body.action, enabled: body.action === "enable",
+        state: body.action === "remove" ? "removing" : "installed",
+      }
+    }
+    return route.fulfill({ json: installation })
+  })
+  await page.route(`**${environmentPath}*`, (route) => {
+    const url = new URL(route.request().url())
+    const shared = url.searchParams.get("workspace_id") === team
+    const name = shared ? "Team server" : "Home machine"
+    return route.fulfill({ json: {
+      providers: [{ provider_id: "runner", display_name: name, provider_type: "local_daemon", runtime_kind: "local_daemon", status: "ready" }],
+      environments: [{ environment_id: shared ? "team-env" : "home-env", provider_id: "runner", environment_type: "local", status: "ready" }],
+    } })
+  })
+  await page.route(`**${catalogPath}*`, (route) => {
+    const request = route.request()
+    const environment = new URL(request.url()).searchParams.get("sandbox_environment_id")
+    catalogScopes.push({ environment, workspace: request.headers()["x-tenant-id"] ?? null })
+    return route.fulfill({ json: {
+      items: [
+        ...(environment ? [{ key: { provider_id: "runner", capability_id: "terminal" }, name: "Shell command", provider_name: "Team server" }] : []),
+        ...(environment === "team-env" ? [{ key: { provider_id: "delegation-plugin/subagent-codex", capability_id: "subagent_codex" }, name: "subagent_codex", provider_name: "Codex v1.0.1" }] : []),
+      ],
+    } })
+  })
+  return {
+    ...fixture, writes, catalogScopes, pluginActions, webSaves, webProbes,
+    bumpWebRevision: () => { web = { ...web, revision: web.revision + 1 } },
+    changePreference: (next) => { preference = next },
+    setUnavailable: (next) => { unavailable = next },
+    markPluginMissing: () => { installation = { ...installation, installed_on_sandbox: false } },
+  }
+}
+
+let browser
+try {
+  await server.listen()
+  const base = "http://127.0.0.1:" + server.httpServer.address().port
+  browser = await chromium.launch({ executablePath, headless: true })
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+  const fixture = await setup(page)
+  await page.goto(base + "/plugins")
+  const settings = page.getByRole("main").filter({ has: page.getByRole("heading", { name: "Plugins", exact: true }) })
+  const subagents = settings.getByRole("link", { name: /^Subagents/ })
+  await subagents.waitFor()
+  assert.equal(await settings.getByRole("link", { name: /SearXNG/ }).count(), 0)
+  await settings.getByRole("link", { name: "Web search and fetch", exact: true }).click()
+  await page.getByRole("heading", { name: "Web search and fetch", exact: true }).waitFor()
+  await page.locator("dd").getByText("Read public webpages directly", { exact: true }).waitFor()
+  await page.locator("dd").getByText("Off", { exact: true }).waitFor()
+  assert.equal(await page.getByRole("combobox", { name: "Web search provider" }).count(), 0)
+  assert.equal(await page.getByRole("textbox", { name: "SearXNG address" }).count(), 0)
+  assert.equal(await page.getByRole("button", { name: "Test connection" }).count(), 0)
+  await page.goBack()
+  await subagents.waitFor()
+  const titleTypography = await settings.getByRole("heading", { name: "Plugins", exact: true }).evaluate((title) => {
+    const { fontSize, lineHeight, fontWeight } = getComputedStyle(title)
+    return [fontSize, lineHeight, fontWeight]
+  })
+  assert.deepEqual(titleTypography, ["20px", "28px", "500"], "the workbench title uses its shared type scale")
+  const refreshDimensions = await settings.getByRole("button", { name: "Refresh", exact: true }).evaluate((button) => ({
+    height: button.offsetHeight,
+    fontSize: getComputedStyle(button).fontSize,
+    glyph: button.querySelector("svg").getBoundingClientRect().width,
+  }))
+  assert.deepEqual(refreshDimensions, { height: 32, fontSize: "13px", glyph: 13 }, "toolbar sizing keeps the hit area")
+  const iconDimensions = await subagents.locator("svg").evaluate((svg) => ({
+    glyph: svg.getBoundingClientRect().width,
+    frame: svg.parentElement.offsetWidth,
+  }))
+  assert.deepEqual(iconDimensions, { glyph: 22, frame: 48 }, "plugin artwork has its own size")
+  assert.equal(await page.locator('[data-slot="resource-workbench"]').getByText("Plugins", { exact: true }).count(), 1)
+  await page.waitForLoadState("networkidle")
+  assert.ok(countPath(fixture.requests, environmentPath) <= 1, "plugin index does not add to the shell's environment warmup")
+  assert.equal(countPath(fixture.requests, catalogPath), 0, "plugin index does not query capabilities")
+  const add = settings.getByRole("button", { name: "Add plugin", exact: true })
+  await add.click()
+  const installer = page.getByRole("dialog", { name: "Add plugin", exact: true })
+  await installer.getByRole("textbox", { name: "Plugin link" }).fill(source)
+  await installer.getByRole("button", { name: "Check link" }).click()
+  await installer.getByText("Codex · v1.0.0", { exact: true }).waitFor()
+  const target = installer.getByRole("combobox", { name: "Personal Sandbox" })
+  assert.equal(await target.inputValue(), "home")
+  assert.equal(await target.getByRole("option", { name: "Offline machine" }).count(), 0)
+  await installer.getByRole("button", { name: "Install and enable" }).click()
+  await installer.waitFor({ state: "hidden" })
+  await settings.getByRole("status").getByText("Installing", { exact: true }).waitFor()
+  await settings.getByRole("button", { name: "Disable", exact: true }).click()
+  await settings.getByRole("button", { name: "Enable", exact: true }).click()
+  await settings.getByRole("status").getByText("Enabled", { exact: true }).waitFor()
+  fixture.markPluginMissing()
+  await settings.getByRole("button", { name: "Refresh", exact: true }).click()
+  await settings.getByRole("status").getByText("Installation not detected", { exact: true }).waitFor()
+  await settings.getByRole("button", { name: "Remove", exact: true }).click()
+  const removal = page.getByRole("alertdialog", { name: "Remove Codex?" })
+  await removal.getByRole("button", { name: "Remove", exact: true }).click()
+  await settings.getByRole("heading", { name: "Installed plugins" }).waitFor({ state: "hidden" })
+  assert.deepEqual(fixture.pluginActions, ["disable", "enable", "remove"])
+  await subagents.click()
+  await page.getByRole("heading", { name: "Subagents", exact: true }).waitFor()
+  const limit = page.getByRole("spinbutton", { name: "My concurrency limit" })
+  const save = page.getByRole("button", { name: "Save", exact: true })
+  assert.equal(await save.isDisabled(), true)
+  await limit.fill("2")
+  await save.click()
+  await page.getByText("Subagent settings saved", { exact: true }).waitFor()
+  assert.deepEqual(fixture.writes, [{ expected_revision: 3, max_concurrency: 2 }])
+  assert.equal(await limit.inputValue(), "2")
+  assert.equal(await save.isDisabled(), true)
+
+  fixture.changePreference({ revision: 5, max_concurrency: 3 })
+  await limit.fill("1")
+  await save.click()
+  await page.getByText("This setting was updated. Reload it before editing again.", { exact: true }).waitFor()
+  assert.equal(await save.isDisabled(), true)
+  const retry = page.getByRole("button", { name: "Retry", exact: true })
+  fixture.setUnavailable(true)
+  await retry.click()
+  await page.getByText("Deployment settings are temporarily unavailable", { exact: true }).waitFor()
+  fixture.setUnavailable(false)
+  await retry.first().click()
+  await page.waitForFunction(() => document.querySelector("main input[type=number]")?.value === "3")
+  assert.deepEqual(fixture.writes.at(-1), { expected_revision: 4, max_concurrency: 1 })
+
+  await page.getByRole("button", { name: "Back to plugins", exact: true }).click()
+  await settings.getByRole("link", { name: /^Sandbox and terminal/ }).click()
+  const environment = page.getByRole("combobox", { name: "Preview environment" })
+  await environment.waitFor()
+  await page.waitForLoadState("networkidle")
+  assert.equal(fixture.catalogScopes.length, 0, "opening Sandbox detail does not query capabilities")
+  const preview = page.getByRole("button", { name: "View available capabilities" })
+  await preview.click()
+  await page.getByText("No capabilities in this scope", { exact: true }).waitFor()
+  await preview.click()
+  await page.getByRole("combobox", { name: "Environment source" }).selectOption(team)
+  await environment.getByRole("option", { name: "Team server" }).waitFor({ state: "attached" })
+  await environment.selectOption({ label: "Team server" })
+  await preview.click()
+  await page.getByText("Shell command", { exact: true }).waitFor()
+  await page.getByText("subagent_codex", { exact: true }).waitFor()
+  await page.getByText("Codex v1.0.1", { exact: true }).waitFor()
+  assert.deepEqual(fixture.catalogScopes.at(-1), { environment: "team-env", workspace: team })
+  await page.getByRole("combobox", { name: "Environment source" }).selectOption("")
+  await environment.selectOption({ label: "Home machine" })
+  await page.getByText("No delegation plugins are available to this conversation in the selected environment", { exact: true }).waitFor()
+  assert.equal(await page.getByText("Codex v1.0.1", { exact: true }).count(), 0)
+
+  await page.goBack()
+  await subagents.waitFor()
+  await subagents.click()
+  assert.equal(await limit.inputValue(), "3")
+  assert.deepEqual(fixture.errors, [])
+  assert.deepEqual(fixture.unexpected, [])
+  assert.deepEqual(fixture.webSaves, [])
+
+  const admin = await browser.newPage({ viewport: { width: 390, height: 760 }, isMobile: true, hasTouch: true })
+  const managedWeb = await setup(admin, "admin")
+  await admin.goto(base + "/plugins")
+  await admin.getByRole("link", { name: "Web search and fetch", exact: true }).click()
+  const searchProvider = admin.getByRole("combobox", { name: "Web search provider" })
+  const fetchProvider = admin.getByRole("combobox", { name: "Web fetch provider" })
+  const saveWeb = admin.getByRole("button", { name: "Save", exact: true })
+  const endpoint = admin.getByRole("textbox", { name: "SearXNG address" })
+  const testConnection = admin.getByRole("button", { name: "Test connection", exact: true })
+  const searxngSettings = admin.getByRole("button", { name: "SearXNG instance settings", exact: true })
+  const choose = async (control, name) => {
+    await control.click()
+    await admin.getByRole("option", { name, exact: true }).click()
+  }
+  const saveAndWait = async () => {
+    const [response] = await Promise.all([
+      admin.waitForResponse((response) => response.url().endsWith(webPath) && response.request().method() === "PUT"),
+      saveWeb.click(),
+    ])
+    assert.equal(response.status(), 200)
+    await saveWeb.and(admin.locator(":disabled")).waitFor()
+  }
+  await searchProvider.getByText("DeepSeek Search API", { exact: true }).waitFor()
+  assert.equal(await saveWeb.isDisabled(), true)
+  const maxResults = admin.getByRole("spinbutton", { name: "Maximum results per query" })
+  assert.equal(await maxResults.inputValue(), "20")
+  await maxResults.fill("21")
+  assert.equal(await saveWeb.isDisabled(), true)
+  await maxResults.fill("8")
+  await saveAndWait()
+  assert.deepEqual(managedWeb.webSaves.at(-1), {
+    expected_revision: 2,
+    change: { plugin: "providers", fetch_provider: "direct", deepseek_search_max_results: 8 },
+  })
+  assert.equal(await endpoint.count(), 0)
+  await choose(searchProvider, "SearXNG")
+  await admin.waitForURL(base + "/plugins?plugin=web")
+  assert.equal(await endpoint.inputValue(), "")
+  assert.equal(await testConnection.isDisabled(), true)
+  assert.equal(await saveWeb.isDisabled(), true)
+  const writesBeforeProbe = managedWeb.webSaves.length
+  await endpoint.fill("http://searxng:8080/redirect")
+  await testConnection.click()
+  await admin.getByRole("status").filter({ hasText: "Enter the final search URL and test again." }).waitFor()
+  await endpoint.fill("http://searxng:8080")
+  await testConnection.click()
+  await admin.getByRole("status").filter({ hasText: "Connected to SearXNG" }).waitFor()
+  assert.deepEqual(managedWeb.webProbes, [{ endpoint: "http://searxng:8080/redirect" }, { endpoint: "http://searxng:8080" }])
+  assert.equal(managedWeb.webSaves.length, writesBeforeProbe)
+  await choose(fetchProvider, "DeepSeek Fetch API")
+  await saveAndWait()
+  assert.equal(managedWeb.webSaves.length, writesBeforeProbe + 1)
+  assert.deepEqual(managedWeb.webSaves.at(-1), {
+    expected_revision: 3,
+    change: {
+      plugin: "providers", search_provider: "searxng", fetch_provider: "deepseek_fetch_api",
+      searxng_endpoint: "http://searxng:8080",
+    },
+  })
+  assert.equal(await endpoint.inputValue(), "http://searxng:8080/search")
+  const body = admin.getByRole("main")
+  assert.equal(await body.evaluate((element) => element.scrollWidth <= element.clientWidth + 1), true)
+  await admin.reload()
+  await searchProvider.getByText("SearXNG", { exact: true }).waitFor()
+  await fetchProvider.getByText("DeepSeek Fetch API", { exact: true }).waitFor()
+  assert.equal(await endpoint.inputValue(), "http://searxng:8080/search")
+  await endpoint.fill("")
+  await admin.getByText("Enter a SearXNG address.", { exact: true }).waitFor()
+  assert.equal(await saveWeb.isDisabled(), true)
+  await endpoint.fill("http://searxng:8080/search")
+  await choose(searchProvider, "DeepSeek Search API")
+  assert.equal(await maxResults.inputValue(), "8")
+  await choose(searchProvider, "Automatic")
+  await endpoint.waitFor({ state: "hidden" })
+  assert.equal(await searxngSettings.getAttribute("aria-expanded"), "false")
+  await searxngSettings.click()
+  await endpoint.fill("http://backup:8080")
+  await saveAndWait()
+  assert.deepEqual(managedWeb.webSaves.at(-1), {
+    expected_revision: 4,
+    change: {
+      plugin: "providers", search_provider: "automatic", fetch_provider: "deepseek_fetch_api",
+      searxng_endpoint: "http://backup:8080",
+    },
+  })
+  await admin.reload()
+  await searchProvider.getByText("Automatic", { exact: true }).waitFor()
+  await fetchProvider.getByText("DeepSeek Fetch API", { exact: true }).waitFor()
+  assert.equal(await searxngSettings.getAttribute("aria-expanded"), "false")
+  assert.equal(await saveWeb.isDisabled(), true)
+  await choose(searchProvider, "SearXNG")
+  assert.equal(await endpoint.inputValue(), "http://backup:8080/search")
+  await endpoint.fill("http://other:8080")
+  managedWeb.bumpWebRevision()
+  await saveWeb.click()
+  const conflict = admin.getByText("This setting was updated. Reload it before editing again.", { exact: true })
+  await conflict.waitFor()
+  await testConnection.click()
+  await admin.getByRole("status").filter({ hasText: "Connected to SearXNG" }).waitFor()
+  assert.equal(await conflict.isVisible(), true)
+  assert.equal(await saveWeb.isDisabled(), true)
+  const failedProbe = Promise.withResolvers()
+  await admin.route(`**${webPath}/searxng/test`, async (route) => {
+    await failedProbe.promise
+    await route.fulfill({ status: 503, json: { error: "SearXNG connection tests are busy" } })
+  }, { times: 1 })
+  await testConnection.click()
+  const reloadWeb = admin.getByRole("button", { name: "Retry", exact: true })
+  assert.equal(await reloadWeb.isDisabled(), true)
+  failedProbe.resolve()
+  await admin.getByText("SearXNG connection tests are busy", { exact: true }).waitFor()
+  assert.equal(await conflict.isVisible(), true)
+  await reloadWeb.click()
+  await searchProvider.getByText("Automatic", { exact: true }).waitFor()
+  await choose(searchProvider, "SearXNG")
+  assert.equal(await endpoint.inputValue(), "http://backup:8080/search")
+  await saveAndWait()
+  assert.deepEqual(managedWeb.webSaves.at(-1), {
+    expected_revision: 6,
+    change: { plugin: "providers", search_provider: "searxng", fetch_provider: "deepseek_fetch_api" },
+  })
+  await endpoint.fill("")
+  await choose(searchProvider, "DeepSeek Search API")
+  assert.equal(await endpoint.inputValue(), "")
+  await saveAndWait()
+  assert.deepEqual(managedWeb.webSaves.at(-1), {
+    expected_revision: 7,
+    change: {
+      plugin: "providers", search_provider: "deepseek_search_api", fetch_provider: "deepseek_fetch_api",
+      searxng_endpoint: "",
+    },
+  })
+  await endpoint.waitFor({ state: "hidden" })
+  await choose(searchProvider, "SearXNG")
+  assert.equal(await endpoint.inputValue(), "")
+  assert.equal(await saveWeb.isDisabled(), true)
+  assert.deepEqual(managedWeb.errors, [])
+  await admin.close()
+
+  for (const [width, language, theme] of [[320, "zh-CN", "dark"], [390, "en-US", "light"]]) {
+    const compact = await browser.newPage({ viewport: { width, height: 760 }, colorScheme: theme, isMobile: true, hasTouch: true })
+    const spec = await setup(compact)
+    await compact.addInitScript((locale) => localStorage.setItem("ineffable.ui.language", locale), language)
+    await compact.goto(base + "/chat/new")
+    const opener = compact.locator("[data-sidebar-opener]:visible")
+    const drawer = compact.getByRole("dialog")
+    const pluginsTitle = language === "zh-CN" ? "插件" : "Plugins"
+    const backTitle = language === "zh-CN" ? "返回插件" : "Back to plugins"
+    await opener.tap()
+    await drawer.getByRole("button", { name: pluginsTitle, exact: true }).tap()
+    await compact.waitForURL(base + "/plugins")
+    await drawer.waitFor({ state: "hidden" })
+    await opener.and(compact.locator(":focus")).waitFor()
+    const pluginRows = compact.locator("[data-builtin-plugin]")
+    await pluginRows.last().waitFor()
+    const addTitle = language === "zh-CN" ? "添加插件" : "Add plugin"
+    const addPlugin = compact.getByRole("button", { name: addTitle, exact: true })
+    await addPlugin.tap()
+    const addDialog = compact.getByRole("dialog", { name: addTitle })
+    assert.ok((await addDialog.boundingBox()).width <= width, "installer fits the mobile viewport")
+    await addDialog.getByRole("button", { name: language === "zh-CN" ? "取消" : "Cancel", exact: true }).tap()
+    await addDialog.waitFor({ state: "hidden" })
+    const refresh = compact.getByRole("button", { name: language === "zh-CN" ? "刷新" : "Refresh", exact: true })
+    assert.deepEqual(await refresh.evaluate((button) => ({
+      width: button.offsetWidth,
+      height: button.offsetHeight,
+      glyph: button.querySelector("svg").getBoundingClientRect().width,
+    })), { width: 44, height: 44, glyph: 16 }, "icon-only refresh keeps its touch target and a visible glyph")
+    const { rowHeights, rightEdge, viewportEdge } = await pluginRows.evaluateAll((rows) => ({
+      rowHeights: rows.map((item) => item.offsetHeight),
+      rightEdge: Math.max(...rows.map((item) => item.getBoundingClientRect().right)),
+      viewportEdge: rows[0].closest("main").getBoundingClientRect().right,
+    }))
+    assert.ok(rowHeights.every((height) => height <= 68), `plugin summaries fit compact rows at ${width}px: ${rowHeights.join(", ")}`)
+    assert.ok(rightEdge <= viewportEdge + 1, `plugin rows stay within the ${width}px viewport`)
+    const row = compact.getByRole("link", { name: language === "zh-CN" ? /^子智能体/ : /^Subagents/ })
+    await row.tap()
+    const header = compact.locator('[data-slot="app-page-header"]')
+    const back = header.getByRole("button", { name: backTitle, exact: true })
+    await back.and(compact.locator(":focus")).waitFor()
+    assert.ok((await back.boundingBox()).y < (await header.getByRole("heading").boundingBox()).y, "the back action precedes the plugin title")
+    await back.tap()
+    await compact.waitForURL(base + "/plugins")
+    await row.and(compact.locator(":focus")).waitFor()
+    await compact.goBack()
+    await compact.waitForURL(base + "/chat/new")
+    await compact.goto(base + "/plugins?plugin=sandbox")
+    const title = language === "zh-CN" ? "Sandbox 与终端" : "Sandbox and terminal"
+    const pageMain = compact.getByRole("main").filter({ has: compact.getByRole("heading", { name: title, exact: true }) })
+    const environmentControl = pageMain.getByRole("combobox").last()
+    const deploymentHeading = pageMain.getByRole("heading", { name: language === "zh-CN" ? "部署配置" : "Deployment settings" })
+    await environmentControl.waitFor()
+    assert.ok((await environmentControl.boundingBox()).y < (await deploymentHeading.boundingBox()).y, "environment controls precede deployment settings")
+    assert.equal(await pageMain.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), true)
+    await pageMain.getByRole("button", { name: backTitle, exact: true }).tap()
+    await compact.waitForURL(base + "/plugins")
+    assert.deepEqual(spec.writes, [])
+    assert.deepEqual(spec.errors, [])
+    assert.deepEqual(spec.unexpected, [])
+    await compact.close()
+  }
+  const slow = await browser.newPage({ viewport: { width: 390, height: 760 }, isMobile: true, hasTouch: true })
+  await setup(slow)
+  let releaseSettings
+  const settingsRead = new Promise(resolve => { releaseSettings = resolve })
+  await slow.route(`**${settingsPath}`, async route => { await settingsRead; await route.fallback() })
+  await slow.goto(base + "/plugins?plugin=subagents")
+  await slow.getByRole("button", { name: "Back to plugins", exact: true }).tap()
+  await slow.waitForURL(base + "/plugins")
+  releaseSettings()
+  await slow.getByRole("link", { name: /^Subagents/ }).and(slow.locator(":focus")).waitFor()
+  await slow.close()
+  console.log("Built-in plugin browser checks passed")
+} finally {
+  await browser?.close()
+  await server.close()
+}

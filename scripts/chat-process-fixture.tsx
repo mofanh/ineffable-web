@@ -1,8 +1,10 @@
 import * as React from "react"
 import { createRoot } from "react-dom/client"
 import { MemoryRouter } from "react-router-dom"
+import { DockActions, type ResourceActions } from "../src/app/dsh/resource-actions"
 import { TooltipProvider } from "../src/components/ui/tooltip"
 import { ChatMessageList } from "../src/features/chat/components/chat-message-list"
+import { ChatScrollBody } from "../src/features/chat/components/chat-scroll-body"
 import { projectConversationOutputEvent } from "../src/features/chat/runtime/conversation-event-projector"
 import type { AssistantEntry } from "../src/features/chat/gateway-chat-types"
 import type { GatewayChatStreamEvent } from "../src/lib/api/chat/gateway-events"
@@ -25,6 +27,11 @@ for (let i=0;i<60;i++) {
   if (i) emit(1,"tool.call.started","",{tool_call_id:`read-${i}`,tool_name:"workspace.read"})
   emit(1,"tool.call.completed","",{tool_call_id:`read-${i}`,tool_name:"workspace.read",full_arguments:JSON.stringify({path:`/file-${i}.md`})})
   emit(1,"tool.result","tool result",{tool_call_id:`read-${i}`,tool_name:"workspace.read",settlement_status:"succeeded"})
+}
+for (const tool_name of ["workspace.list", "workspace.search", "subagent_codex"]) {
+  const call = {tool_call_id:`activity-${tool_name}`,tool_name}
+  emit(1,"tool.call.completed","",{...call,full_arguments:"{}"})
+  emit(1,"tool.result","tool result",{...call,settlement_status:"succeeded"})
 }
 emit(2,"model.text.delta","PROCESS ONLY\n\n"+"Checking implementation details.\n\n".repeat(12),{assistant_phase:"commentary"})
 save("body-1")
@@ -50,7 +57,7 @@ save("declared-plugin")
 emit(2,"model.text.delta","Actual prose",{assistant_phase:"commentary"})
 save("plugin-body")
 current=undefined
-emit(1,"model.reasoning.delta","先检查配置文件与端口监听状态，再测试网络连接。")
+emit(1,"model.reasoning.delta","先检查配置文件与端口监听状态，再测试网络连接。\n\n完整思考正文保留在展开面板中。")
 emit(1,"model.text.delta","我先查看当前配置和端口情况。",{assistant_phase:"commentary"})
 for (const [index,path] of ["/config/proxy.toml","/config/network.toml"].entries()) {
   emit(2,"tool.call.completed","",{tool_call_id:`config-${index}`,tool_name:"workspace.read",full_arguments:JSON.stringify({path})})
@@ -80,7 +87,9 @@ function Fixture() {
     }
     const id="artifact"
     if(stage==="final-stream") next.pane={...next.pane,blockOrder:[...next.pane.blockOrder.slice(0,-1),id,...next.pane.blockOrder.slice(-1)],blocks:{...next.pane.blocks,[id]:{id,type:"tool",toolId:id}},tools:{...next.pane.tools,[id]:{
-      id,name:"workspace",input:"{}",status:"succeeded",output:JSON.stringify({workspace_id:"workspace",object_id:"object",path:"notes/result.md",mime_type:"text/markdown",version_id:"version",size_bytes:2048}),
+      id, name: "workspace", input: "{}", status: "succeeded",
+          workspaceChanges: [{ workspaceId: "10000000-0000-4000-8000-000000000001", objectId: "20000000-0000-4000-8000-000000000002", versionId: "30000000-0000-4000-8000-000000000003", path: "notes/result.md", action: "write_file", writeBase: { kind: "created" } }],
+          output: JSON.stringify({ workspace_id: "10000000-0000-4000-8000-000000000001", object_id: "20000000-0000-4000-8000-000000000002", version_id: "30000000-0000-4000-8000-000000000003", mime_type: "text/markdown", size_bytes: 2048 }),
     }}}
     if(status==="awaiting_human") {
       const id="question"
@@ -102,13 +111,26 @@ function Fixture() {
       <button onClick={()=>document.documentElement.classList.toggle("dark")}>theme</button>
     </div>
     <div className="min-h-0 flex-1">
-      <ChatMessageList entries={[entry]} hasOlderEntries={false} isLoadingOlderEntries={false} olderEntriesError={null}
-        isAwaitingResponse={status==="streaming"} isLoadingInitial={false} showScrollToBottom={false} scrollViewportRef={viewport}
-        onViewportScroll={()=>{}} onLoadOlderConversationMessagesPage={()=>{}} onScrollToBottomClick={()=>{}} onStreamingContentProgress={()=>{}}
+      <div className="chat-conversation flex h-full min-h-0 flex-1 flex-col">
+      <ChatScrollBody empty={false} composer={null} scrollViewportRef={viewport}
+        hasOlderEntries={false} isLoadingOlderEntries={false} olderEntriesError={null}
+        showScrollToBottom={false} onViewportScroll={() => {}} onViewportScrollIntent={() => {}}
+        onLoadOlderConversationMessagesPage={() => {}} onScrollToBottomClick={() => {}}
+        onStreamingContentProgress={() => {}}>
+        <ChatMessageList entries={[entry]} hasOlderEntries={false} isLoadingOlderEntries={false} olderEntriesError={null}
+        runningRun={status==="streaming" ? {id:"process-run"} : null} isLoadingInitial={false} onStreamingContentProgress={()=>{}}
         onApproveApproval={()=>{}} onRejectApproval={()=>{}} activeHumanRunId={status==="awaiting_human"?"process-run":null}
         activeHumanNeedId={status==="awaiting_human"?"fixture-need":null} activeHumanNeedKind={status==="awaiting_human"?"user_input":null}
-        onSubmitUserInput={async()=>{}} isFullScreen />
+        onSubmitUserInput={async()=>{}} />
+      </ChatScrollBody>
+    </div>
     </div>
   </div>
 }
-createRoot(document.getElementById("root")!).render(<MemoryRouter><TooltipProvider><Fixture /></TooltipProvider></MemoryRouter>)
+const resourceActions: ResourceActions = {
+  openResource(target) { document.body.dataset.openedResource = JSON.stringify(target) },
+  compare() { throw new Error("Unexpected comparison in the conversation fixture") },
+}
+createRoot(document.getElementById("root")!).render(
+  <MemoryRouter><TooltipProvider><DockActions.Provider value={resourceActions}><Fixture /></DockActions.Provider></TooltipProvider></MemoryRouter>,
+)

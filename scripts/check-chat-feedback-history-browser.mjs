@@ -32,6 +32,8 @@ try {
       localStorage.setItem("ineffable.auth.session_id", "fixture-session")
       localStorage.setItem("ineffable.auth.access_expires_at", String(Date.now() / 1000 + 3600))
       localStorage.setItem("ineffable.chat.new_conversation_draft", "true")
+      // Receipt feedback exercises a send against a known model while history is still in flight.
+      localStorage.setItem("ineffable.chat.model.first", "model")
     })
     await page.route("**/gateway/**", async route => {
       const path = new URL(route.request().url()).pathname
@@ -92,7 +94,7 @@ try {
           }], next_seq: 0, page: { has_older: false, before: null } } })
           await page.waitForTimeout(150)
           assert.equal(await page.getByText("RECEIVED_INPUT", { exact: true }).count(), 1, "canonical history takes over the same entity")
-          assert.equal(await page.locator('[data-chat-thinking-placeholder]').count(), 0, "a receipt cannot assert a running model")
+          assert.equal(await page.locator('[data-chat-run-activity]').count(), 0, "a receipt cannot assert a running model")
         }
       }
       if (isQueue || scenario === "history-focus") {

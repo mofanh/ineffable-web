@@ -1,7 +1,7 @@
 import {
   getWorkspaceObjectContent,
   listWorkspaceDirectory,
-  listWorkspaceObjectVersions,
+  statWorkspaceObject,
   type WorkspaceObjectContentResponse,
 } from "@/features/workspace/api/workspace-api"
 
@@ -71,8 +71,13 @@ export function listWorkspaceDirectoryDeduped(accessToken: string, workspaceId: 
 export function isWorkspaceImage(mimeType?: string | null) {
   return Boolean(mimeType?.toLowerCase().startsWith("image/"))
 }
-const versionRequests = new Map<string, InFlightRequest<Awaited<ReturnType<typeof listWorkspaceObjectVersions>>>>()
+const metadataRequests = new Map<string, InFlightRequest<Awaited<ReturnType<typeof statWorkspaceObject>>>>()
+
+export function invalidateWorkspaceDocumentMetadata(workspaceId: string, objectId: string) {
+  metadataRequests.delete(`${workspaceId}:${objectId}`)
+}
+
 export function getWorkspaceDocumentMetadata(accessToken: string, workspaceId: string, objectId: string) {
-  return reuseInFlightRequest({ requests: versionRequests, key: `${workspaceId}:${objectId}`, accessToken,
-    load: () => listWorkspaceObjectVersions(accessToken, workspaceId, objectId) })
+  return reuseInFlightRequest({ requests: metadataRequests, key: `${workspaceId}:${objectId}`, accessToken,
+    load: () => statWorkspaceObject(accessToken, objectId, { workspaceId }) })
 }

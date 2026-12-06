@@ -1,23 +1,33 @@
+import { ADD_WORKSPACE_REFERENCE, type AddFileRequest } from "@/features/workspace/components/add-file-to-conversation"
 import { pendingHoldReasonKey } from "@/features/chat/model/pending-queue-presentation"
 import type { ImageReference } from "@/lib/image-reference"
+import type { useConversationSession } from "@/features/auth/app-session"
+import { ConversationReferenceMenu } from "./conversation-references"
 import { WorkspaceFileMenu, type FileMenuHandle } from "./workspace-file-menu"
 import { WorkspaceFileTags } from "./workspace-file-tags"
-import { referenceMatchesImage, fileMentionAt, splitFileReferences, joinFileReferences, mergeReferences, normalizeReferencePaste, referenceUri, MAX_FILE_REFERENCES, type WorkspaceFileReference } from "@/lib/workspace-file-reference"
+import { SkillReferenceText } from "./skill-reference-text"
+import { applyChatInputEdit, chatInputPreview, joinChatInput, makeSkillReference, replaceChatInputRange, splitChatInput, type SkillReference } from "../model/chat-input-references"
+import { GOAL_COMMAND_PREFIX, readGoalCommand } from "../model/goal-command"
+import { referenceMatchesImage, fileMentionAt, mergeReferences, referenceUri, MAX_FILE_REFERENCES, type WorkspaceFileReference } from "@/lib/workspace-file-reference"
 import { notify } from "@/lib/app/notifications"
-import type { SandboxResultDeliveryHealth } from "@/lib/api/api-client"
 import { Notice } from "@/components/app/notice"
-import { sandboxDeliveryPresentation } from "@/features/chat/model/sandbox-delivery-presentation"
-import { ComposerRunSettings } from "@/features/chat/components/composer-run-settings"
+import { ComposerRunSettings, type ComposerRunSettingsHandle } from "./composer-run-settings"
+import { ComposerCommandMenu, composerCommandOptionId, type ComposerCommand } from "./composer-command-menu"
+import { ImageFileInput } from "./image-file-input"
+import { WorkspaceImagePicker } from "./workspace-image-picker"
 import * as React from "react"
 import { useTranslation } from "react-i18next"
 
 import { Button } from "@/components/ui/button"
 import { StatusBadge } from "@/components/app"
-import { useChatScrollBoundary } from "@/features/chat/components/chat-scroll-boundary"
+import { OverlayPresentationContext } from "@/components/ui/overlay-presentation"
+import { Popover, PopoverAnchor, PopoverTrigger } from "@/components/ui/popover"
 import {
   ComposerSingleSelect,
+  type ComposerSingleSelectHandle,
   type ComposerSingleSelectOption,
 } from "@/features/chat/components/composer-single-select"
+import { ModelProfileSelect, type SelectableModelProfile } from "./model-profile-select"
 import {
   InputGroup,
   InputGroupAddon,
@@ -28,18 +38,27 @@ import { SidebarFooter } from "@/components/ui/sidebar"
 import type {
   CapabilityExposurePolicy,
   CapabilityExposureSelection,
-  CapabilityCatalogEntry,
+  CapabilityCatalogEntry, CapabilityCatalogSkill, ConversationWorkingDirectory,
 } from "@/lib/api/api-client"
-import { cn } from "@/lib/utils"
 import {
   ArrowUpIcon,
-  BotIcon,
+  BookOpenIcon,
   BoxIcon,
+  CircleDashedIcon,
+  DatabaseIcon,
+  FileTextIcon,
+  FolderIcon,
+  FolderOpenIcon,
   GripVerticalIcon,
+  ImagePlusIcon,
+  ListTreeIcon,
   LoaderCircleIcon,
+  PlusIcon,
   RotateCcwIcon,
   SendHorizontalIcon,
+  SlidersHorizontalIcon,
   SquareIcon,
+  TargetIcon,
   Trash2Icon,
   XIcon,
 } from "lucide-react"
@@ -53,18 +72,36 @@ export type PreInputQueueItem = {
   status?: "queued" | "promoting" | "deleting"
 }
 
-export type ModelProfileOption = {
-  id: string
-  displayName: string
-  supportsReasoning: boolean
-  supportsVision?: boolean
-  supportsAuxiliaryVision?: boolean
-  supportsToolCalls: boolean
+function commandQuery(text: string) {
+  return text.match(/^\/([\p{L}\p{N}_.-]*)$/u)?.[1]?.toLocaleLowerCase()
+}
+
+function renderComposerText(text: string, offset: number) {
+  const match = offset === 0 ? GOAL_COMMAND_PREFIX.exec(text) : null
+  if (!match) return text
+
+  const [prefix, token] = match
+  return <>
+    {prefix.slice(0, prefix.length - token.length)}
+    <span data-chat-composer-command="goal" className="chat-command-token">{token}</span>
+    {text.slice(prefix.length)}
+  </>
 }
 
 type ChatComposerProps = {
+  conversations?: { id: string; title?: string | null }[]
+  draftDirectory?: {
+    value: string
+    options: ConversationWorkingDirectory[]
+    locked?: boolean
+    onChange: (value: string) => void
+  }
+  getConversationSelectionIdentity?: ReturnType<typeof useConversationSession>["getConversationSelectionIdentity"]
   inputDisabledReason?: string
-  imageActions?: React.ReactNode
+  sendDisabledReason?: string
+  onWorkspaceImageSelect?: (image: ImageReference) => void
+  onOpenTrajectory?: () => void
+  onCompact?: () => boolean
   imageAttachments?: React.ReactNode
   attachedImages?: ImageReference[]
   imageCount?: number
@@ -82,10 +119,13 @@ type ChatComposerProps = {
   pendingQueueAction: "idle" | "resuming" | "clearing"
   preInputQueue: PreInputQueueItem[]
   fileReferenceScope?: string
+  /** Presentation identity; only the owning draft-to-conversation handoff preserves it. */
+  inputIdentity?: string
   accessToken?: string | null
   workspaces?: { id: string; name: string }[]
   currentWorkspaceId?: string
-  modelOptions: ModelProfileOption[]
+  modelProfiles: SelectableModelProfile[]
+  auxiliaryVisionAvailable?: boolean
   isModelCatalogLoaded: boolean
   isModelCatalogLoading: boolean
   modelCatalogError: string | null
@@ -93,13 +133,16 @@ type ChatComposerProps = {
   isSandboxCatalogLoaded: boolean
   sandboxCatalogError: string | null
   selectedModelProfileId: string
-  sandboxOptions: { environmentId: string; label: string; status: string; resultDelivery?: SandboxResultDeliveryHealth | null }[]
+  selectedReasoningEffort?: string
+  sandboxOptions: { environmentId: string; label: string; status: string }[]
   isRefreshingSandboxOptions: boolean
   selectedSandboxEnvironmentId: string
   capabilityExposureSelection: CapabilityExposureSelection | null
   capabilityExposurePolicy: CapabilityExposurePolicy | null
   capabilityExposureDraftStatus: "idle" | "loading" | "ready" | "error"
   capabilityCatalog: CapabilityCatalogEntry[]
+  capabilitySkills?: CapabilityCatalogSkill[]
+  onCatalogOpenChange?: (open: boolean) => void
   capabilityCatalogStatus: "idle" | "loading" | "ready" | "error"
   onCapabilityCatalogRefresh: () => void
   agentIterationRequested: boolean
@@ -108,7 +151,7 @@ type ChatComposerProps = {
   agentIterationUnavailableReason?: string | null
   onComposerChange: (value: string) => void
   onComposerKeyDown: (event: React.KeyboardEvent<HTMLTextAreaElement>) => void
-  onModelProfileChange: (value: string) => void
+  onModelProfileChange: (value: string, reasoningEffort?: string) => void
   onSandboxEnvironmentChange: (value: string) => void
   onSandboxOptionsRefresh: () => void
   onCapabilityExposureChange: (selection: CapabilityExposureSelection) => void
@@ -123,8 +166,8 @@ type ChatComposerProps = {
 }
 
 export function ChatComposer({
-  attachedImages = [], imageActions, imageAttachments, imageCount = 0, imagesReady = true, onImageFiles,
-  isFullScreen,
+  attachedImages = [], onWorkspaceImageSelect, onOpenTrajectory, onCompact, imageAttachments, imageCount = 0, imagesReady = true, onImageFiles,
+  draftDirectory,
   composer,
   isSending,
   canStop = isSending,
@@ -135,8 +178,9 @@ export function ChatComposer({
   blockedPreInputErrorCode,
   pendingQueueAction,
   preInputQueue,
-  accessToken, workspaces = [], currentWorkspaceId, fileReferenceScope,
-  modelOptions,
+  conversations = [], getConversationSelectionIdentity, accessToken, workspaces = [], currentWorkspaceId, fileReferenceScope, inputIdentity,
+  modelProfiles,
+  auxiliaryVisionAvailable = false,
   isModelCatalogLoaded,
   isModelCatalogLoading,
   modelCatalogError,
@@ -144,6 +188,7 @@ export function ChatComposer({
   isSandboxCatalogLoaded,
   sandboxCatalogError,
   selectedModelProfileId,
+  selectedReasoningEffort,
   sandboxOptions,
   isRefreshingSandboxOptions,
   selectedSandboxEnvironmentId,
@@ -151,6 +196,8 @@ export function ChatComposer({
   capabilityExposurePolicy,
   capabilityExposureDraftStatus,
   capabilityCatalog,
+  capabilitySkills,
+  onCatalogOpenChange,
   capabilityCatalogStatus,
   onCapabilityCatalogRefresh,
   agentIterationRequested,
@@ -172,49 +219,112 @@ export function ChatComposer({
   onResumePreInputQueue,
   onClearPreInputQueue,
   inputDisabledReason,
+  sendDisabledReason,
 }: ChatComposerProps) {
-  const scrollBoundaryRef = useChatScrollBoundary<HTMLDivElement>()
   const { t } = useTranslation()
   const [menuScope, setMenuScope] = React.useState<string | null>(null)
   const scope = `${accessToken}:${fileReferenceScope}:${currentWorkspaceId}`
+  const draftScope = `${scope}:${inputIdentity}`
   const [cursor, setCursor] = React.useState(0)
   const textareaRef = React.useRef<HTMLTextAreaElement>(null)
+  const highlightLayerRef = React.useRef<HTMLDivElement>(null)
+  const imageInputRef = React.useRef<HTMLInputElement>(null)
   const menuRef = React.useRef<FileMenuHandle>(null)
+  const modelPickerRef = React.useRef<ComposerSingleSelectHandle>(null)
+  const runSettingsRef = React.useRef<ComposerRunSettingsHandle>(null)
   const composing = React.useRef(false)
-  const draft = React.useMemo(() => splitFileReferences(composer), [composer])
-  const visibleFileReferences = draft.references.filter(ref => !attachedImages.some(image => referenceMatchesImage(ref, image)))
+  const unnamedSkill = t("chat.composer.skillReference")
+  const draft = React.useMemo(() => splitChatInput(composer, unnamedSkill), [composer, unnamedSkill])
+  const hasSkillReferences = draft.skillReferences.length > 0
+  const hasInputHighlights = hasSkillReferences || GOAL_COMMAND_PREFIX.test(draft.text)
+  React.useLayoutEffect(() => {
+    const textarea = textareaRef.current
+    const layer = highlightLayerRef.current
+    if (!textarea || !layer) return
+    const sync = () => {
+      layer.style.width = `${textarea.clientWidth}px`
+      layer.scrollTop = textarea.scrollTop
+    }
+    sync()
+    const observer = new ResizeObserver(sync)
+    observer.observe(textarea)
+    textarea.addEventListener("scroll", sync, { passive: true })
+    return () => {
+      observer.disconnect()
+      textarea.removeEventListener("scroll", sync)
+    }
+  }, [draftScope, hasInputHighlights])
+  const visibleFileReferences = draft.fileReferences.filter(ref => !attachedImages.some(image => referenceMatchesImage(ref, image)))
+  const [referenceSource, setReferenceSource] = React.useState<"files" | "conversations">("files")
   const trigger = fileMentionAt(draft.text, cursor)
-  const showFileMenu = menuScope === scope && Boolean(trigger) && Boolean(accessToken)
+  const showFileMenu = menuScope === draftScope && Boolean(trigger) && Boolean(accessToken)
   const editable = !isSubmittingInput && !inputDisabledReason
-  const modelPickerOptions = React.useMemo<ComposerSingleSelectOption[]>(
-    () =>
-      [...modelOptions.map((option) => ({
-        value: option.id,
-        label: option.displayName,
-        searchText: [
-          option.supportsReasoning ? t("chat.composer.modelReasoning") : "",
-          option.supportsToolCalls ? t("chat.composer.modelTools") : "",
-        ].join(" "),
-        supportingContent: (
-          <>
-            {option.supportsReasoning ? (
-              <span className="text-muted-foreground">
-                {t("chat.composer.modelReasoning")}
-              </span>
-            ) : null}
-            {option.supportsToolCalls ? (
-              <span className="text-muted-foreground">
-                {t("chat.composer.modelTools")}
-              </span>
-            ) : null}
-            {!option.supportsReasoning && !option.supportsToolCalls ? (
-              <span>{t("chat.composer.modelTextOnly")}</span>
-            ) : null}
-          </>
-        ),
-      })), ...(selectedModelProfileId && !modelOptions.some(option => option.id === selectedModelProfileId) ? [{ value: selectedModelProfileId, label: t(isModelCatalogLoaded ? "interaction.unavailableModel" : "chat.composer.modelUnconfirmed") }] : [])],
-    [modelOptions, selectedModelProfileId, isModelCatalogLoaded, t]
-  )
+  const canInsertReference = editable && !!accessToken && (workspaces.length > 0 || conversations.length > 0)
+  const canAttachImage = editable && Boolean(onImageFiles) && imageCount < 4
+  const canChooseWorkspaceImage = canAttachImage && accessToken && currentWorkspaceId && onWorkspaceImageSelect
+  const presentation = React.useContext(OverlayPresentationContext)
+  const commandScope = `${draftScope}:${presentation}:${selectedSandboxEnvironmentId}:${selectedModelProfileId}`
+  const [workspaceImageScope, setWorkspaceImageScope] = React.useState<string | null>(null)
+  const [commandMenu, setCommandMenu] = React.useState<{ scope: string; source: "plus" | "slash" } | null>(null)
+  const commandList = React.useId()
+  const [selectedCommandId, setSelectedCommandId] = React.useState<string | null>(null)
+  const [runCatalogScope, setRunCatalogScope] = React.useState<string | null>(null)
+  const slash = hasSkillReferences ? undefined : commandQuery(draft.text)
+  const commandSource = editable && commandMenu?.scope === commandScope ? commandMenu.source : null
+  const showCommands = commandSource === "plus" || (commandSource === "slash" && slash !== undefined)
+  const catalogWanted = showCommands || runCatalogScope === commandScope
+  React.useLayoutEffect(() => {
+    setCommandMenu(null)
+    setWorkspaceImageScope(null)
+    setRunCatalogScope(null)
+  }, [commandScope])
+  React.useEffect(() => {
+    onCatalogOpenChange?.(catalogWanted)
+    return () => { if (catalogWanted) onCatalogOpenChange?.(false) }
+  }, [catalogWanted, onCatalogOpenChange])
+
+  const commands: ComposerCommand[] = [
+    { id: "files", group: "add", icon: FileTextIcon, label: t("chat.composer.insertReference"), run: canInsertReference ? fromSlash => {
+      if (fromSlash) openReferenceMenu("", 0, 0)
+      else openReferenceMenu()
+    } : undefined },
+    { id: "goal", group: "add", icon: TargetIcon, label: t("goal.title"), description: t("goal.description"),
+      run: accessToken ? insertGoalCommand : undefined },
+    { id: "upload", group: "add", icon: ImagePlusIcon, label: t("images.upload"), description: t("images.uploadHint"),
+      run: canAttachImage ? () => imageInputRef.current?.click() : undefined },
+    { id: "image", group: "add", icon: FolderOpenIcon, label: t("images.fromWorkspace"), description: t("images.workspaceHint"),
+      run: canChooseWorkspaceImage ? () => setWorkspaceImageScope(commandScope) : undefined },
+    { id: "compact", group: "commands", icon: CircleDashedIcon, label: t("chat.composer.command.compact"),
+      description: t("chat.composer.commandDescription.compact"), run: onCompact },
+    { id: "settings", group: "commands", icon: SlidersHorizontalIcon, label: t("chat.composer.runSettings"),
+      description: t("chat.composer.commandDescription.settings"), run: () => runSettingsRef.current?.open() },
+    { id: "model", group: "commands", icon: DatabaseIcon, label: t("chat.composer.command.model"),
+      description: t("chat.composer.commandDescription.model"), run: () => modelPickerRef.current?.openOptions() },
+    { id: "trace", group: "commands", icon: ListTreeIcon, label: t("chat.composer.command.trace"),
+      description: t("chat.composer.commandDescription.trace"), run: onOpenTrajectory },
+    { id: "stop", group: "commands", icon: SquareIcon, label: t("chat.composer.command.stop"), run: canStop ? onStop : undefined },
+    { id: "resume", group: "commands", icon: RotateCcwIcon, label: t("chat.composer.command.resume"),
+      run: canResumePreInputQueue && pendingQueueAction === "idle" ? onResumePreInputQueue : undefined },
+  ]
+  if (showCommands && capabilityCatalogStatus === "ready" && capabilitySkills) {
+    for (const skill of capabilitySkills) {
+      const reference = makeSkillReference(skill.key.provider_id, skill.key.capability_id, skill.name)
+      if (!reference) continue
+      commands.push({ id: reference.token, group: "skills", icon: BookOpenIcon,
+        label: skill.name, description: skill.description, run: fromSlash => addSkillReference(reference, fromSlash) })
+    }
+  }
+  const slashMatches = slash === undefined ? [] : commands.filter(command =>
+    command.label.toLocaleLowerCase().includes(slash) || (command.group !== "skills" && command.id.startsWith(slash)))
+  const isCommand = slash !== undefined && slashMatches.length > 0
+  const commandRows = commandSource === "plus" ? commands.filter(command => command.run) :
+    slashMatches.filter(command => command.run || (slash && (command.id === slash || command.id === selectedCommandId)))
+  const selectableCommands = commandRows.filter(command => command.run)
+  const activeCommand = commandRows.find(command => command.id === (selectedCommandId ?? slash)) ?? selectableCommands[0]
+  const skillsLoading = Boolean(accessToken && (capabilityCatalogStatus === "idle" || capabilityCatalogStatus === "loading"))
+  const blocksSend = isCommand || commandSource === "plus" || (showCommands && skillsLoading)
+  const selectedModel = modelProfiles.find(model => model.id === selectedModelProfileId)
+  const supportsImageInput = Boolean(selectedModel && (selectedModel.supports_vision || auxiliaryVisionAvailable))
 
   const sandboxPickerOptions = React.useMemo<ComposerSingleSelectOption[]>(
     () => [
@@ -230,7 +340,6 @@ export function ChatComposer({
         label: option.label,
         searchText: option.status,
         supportingContent: (
-          <div className="space-y-0.5">
           <StatusBadge
             status={option.status}
             label={t(`chat.composer.sandboxStatus.${option.status}`, {
@@ -238,8 +347,6 @@ export function ChatComposer({
             })}
             className="px-1.5 py-0 text-[10px]"
           />
-          {sandboxDeliveryPresentation(option.resultDelivery) ? <span className="block text-[11px] leading-4 text-muted-foreground">{t(sandboxDeliveryPresentation(option.resultDelivery)!.key, { count: option.resultDelivery?.pending_results ?? 0 })}</span> : null}
-          </div>
         ),
       })),
     ],
@@ -250,45 +357,140 @@ export function ChatComposer({
   const isActionPending = (status?: PreInputQueueItem["status"]) =>
     status === "promoting" || status === "deleting"
   function updateText(value: string, position: number) {
-    onComposerChange(joinFileReferences(value, draft.references))
+    const next = applyChatInputEdit(draft, value, position)
+    onComposerChange(joinChatInput(next))
     setCursor(position)
-    setMenuScope(fileMentionAt(value, position) ? scope : null)
+    setSelectedCommandId(null)
+    setMenuScope(fileMentionAt(value, position) ? draftScope : null)
+    setCommandMenu(!next.skillReferences.length && commandQuery(value) !== undefined ? { scope: commandScope, source: "slash" } : null)
   }
-  function addReferences(references: WorkspaceFileReference[], text: string, position: number) {
-    if (!editable) return
-    const merged = mergeReferences(draft.references, references.filter(ref => !attachedImages.some(image => referenceMatchesImage(ref, image))))
-    if (merged.length > MAX_FILE_REFERENCES) { notify.error({ title: t("fileReferences.limit") }); return }
-    onComposerChange(joinFileReferences(text, merged))
-    setMenuScope(null)
-    setCursor(position)
+  function focusComposer(position: number) {
     const textarea = textareaRef.current
-    // The element is scoped by conversation; a late frame cannot focus another draft.
+    // This element is scoped by conversation; a late frame cannot focus another draft.
     window.requestAnimationFrame(() => { if (textarea?.isConnected) { textarea.focus(); textarea.setSelectionRange(position, position) } })
   }
+  function insertGoalCommand(fromSlash: boolean) {
+    const replaceQuery = fromSlash || (slash !== undefined && "goal".startsWith(slash))
+    if (replaceQuery || !readGoalCommand(draft.text)) {
+      const next = replaceChatInputRange(draft, 0, replaceQuery ? draft.text.length : 0, "/goal ")
+      onComposerChange(joinChatInput(next))
+      setMenuScope(null)
+      setCursor(next.text.length)
+      focusComposer(next.text.length)
+      return
+    }
+    focusComposer(draft.text.length)
+  }
+  function openReferenceMenu(text = draft.text, start = textareaRef.current?.selectionStart ?? text.length,
+    end = textareaRef.current?.selectionEnd ?? start) {
+    if (!canInsertReference) return
+    const lead = start > 0 && !/\s/u.test(text.charAt(start - 1)) ? " @" : "@"
+    const position = start + lead.length
+    setReferenceSource(workspaces.length ? "files" : "conversations")
+    updateText(text.slice(0, start) + lead + text.slice(end), position)
+    focusComposer(position)
+  }
+  function addSkillReference(reference: SkillReference, fromSlash: boolean) {
+    const start = fromSlash ? 0 : textareaRef.current?.selectionEnd ?? draft.text.length
+    const end = fromSlash ? draft.text.length : start
+    const lead = /\S/u.test(draft.text.charAt(start - 1)) ? " " : ""
+    const label = "/" + (reference.name || unnamedSkill)
+    const insertion = lead + label + " "
+    const next = replaceChatInputRange(draft, start, end, insertion, [{
+      ...reference, start: lead.length, end: lead.length + label.length,
+    }])
+    const position = start + insertion.length
+    onComposerChange(joinChatInput(next))
+    setCursor(position)
+    focusComposer(position)
+  }
+  function changeCommandMenu(open: boolean) {
+    setCommandMenu(open && editable ? { scope: commandScope, source: "plus" } : null)
+    setSelectedCommandId(null)
+    if (open && editable) {
+      setMenuScope(null)
+      textareaRef.current?.focus({ preventScroll: true })
+    }
+  }
+  function runCommand(id: string) {
+    const command = commandRows.find(item => item.id === id)
+    if (!showCommands || !command?.run) return
+    const fromSlash = commandSource === "slash"
+    if (command.run(fromSlash) === false) return
+    changeCommandMenu(false)
+    if (fromSlash && command.id !== "files" && command.id !== "goal" && command.group !== "skills") updateText("", 0)
+  }
+  function addFileReferences(references: WorkspaceFileReference[], editedDraft: typeof draft, position: number) {
+    if (!editable) return
+    const merged = mergeReferences(draft.fileReferences, references.filter(ref => !attachedImages.some(image => referenceMatchesImage(ref, image))))
+    if (merged.length > MAX_FILE_REFERENCES) { notify.error({ title: t("fileReferences.limit") }); return }
+    onComposerChange(joinChatInput({ ...editedDraft, fileReferences: merged }))
+    setMenuScope(null)
+    setCommandMenu(null)
+    setCursor(position)
+    focusComposer(position)
+  }
+  React.useLayoutEffect(() => {
+    function receive(event: Event) {
+      const data = (event as CustomEvent<AddFileRequest>).detail
+      const current = getConversationSelectionIdentity?.()
+      if (editable && current && data.sessionId === current.sessionId && data.version === current.version) {
+        event.preventDefault()
+        addFileReferences([data.file], draft, draft.text.length)
+      }
+    }
+    window.addEventListener(ADD_WORKSPACE_REFERENCE, receive)
+    return () => window.removeEventListener(ADD_WORKSPACE_REFERENCE, receive)
+  })
   function selectReference(reference: WorkspaceFileReference) {
     if (!trigger) return
-    addReferences([reference], draft.text.slice(0, trigger.start) + draft.text.slice(trigger.end), trigger.start)
+    addFileReferences([reference], replaceChatInputRange(draft, trigger.start, trigger.end, ""), trigger.start)
   }
   function handleComposerKeyDown(event: React.KeyboardEvent<HTMLTextAreaElement>) {
-    if (composing.current || event.nativeEvent.isComposing || event.keyCode === 229) return
+    if (event.defaultPrevented || composing.current || event.nativeEvent.isComposing || event.keyCode === 229) return
+    if (event.key === "Enter" && event.repeat) { event.preventDefault(); return }
     if (showFileMenu) {
       if (event.key === "Escape") { event.preventDefault(); setMenuScope(null); return }
-      if (menuRef.current?.keyDown(event)) { event.preventDefault(); return }
+      if (referenceSource === "files" && menuRef.current?.keyDown(event)) { event.preventDefault(); return }
       // Loading/empty menus must never accidentally submit on selection keys.
       if (event.key === "Enter" || event.key === "Tab") { event.preventDefault(); return }
     }
+    if (showCommands) {
+      if (event.key === "Escape" || (event.key === "Tab" && event.shiftKey)) {
+        event.preventDefault()
+        changeCommandMenu(false)
+        return
+      }
+      const unmodified = !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey
+      if (unmodified && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+        event.preventDefault()
+        const length = selectableCommands.length
+        if (length) {
+          const index = selectableCommands.findIndex(command => command === activeCommand)
+          const next = event.key === "ArrowDown" ? (index + 1) % length : (Math.max(0, index) + length - 1) % length
+          setSelectedCommandId(selectableCommands[next].id)
+        }
+        return
+      }
+      if ((event.key === "Enter" && !event.shiftKey && blocksSend) || (event.key === "Tab" && unmodified && activeCommand?.run)) {
+        event.preventDefault()
+        if (unmodified && activeCommand) runCommand(activeCommand.id)
+        return
+      }
+    }
+    if (blocksSend && event.key === "Enter" && !event.shiftKey) { event.preventDefault(); return }
     onComposerKeyDown(event)
   }
   function handleReferencePaste(event: React.ClipboardEvent<HTMLTextAreaElement>) {
     if (!editable) return
-    const normalized = normalizeReferencePaste(event.clipboardData.getData("text/plain"), window.location.origin)
-    const pasted = splitFileReferences(normalized)
-    if (!pasted.references.length) return
+    const pasted = splitChatInput(event.clipboardData.getData("text/plain"), unnamedSkill)
+    if (!pasted.fileReferences.length && !pasted.skillReferences.length) return
     event.preventDefault()
     event.stopPropagation()
     const start = event.currentTarget.selectionStart
     const end = event.currentTarget.selectionEnd
-    addReferences(pasted.references, draft.text.slice(0, start) + pasted.text + draft.text.slice(end), start + pasted.text.length)
+    const next = replaceChatInputRange(draft, start, end, pasted.text, pasted.skillReferences)
+    addFileReferences(pasted.fileReferences, next, start + pasted.text.length)
   }
 
   const firstHoldReason = queuedItems[0]?.holdReason
@@ -296,16 +498,10 @@ export function ChatComposer({
     firstHoldReason && queuedItems.every(item => item.holdReason === firstHoldReason) ? firstHoldReason : null
   )
 
-  const delivery = sandboxDeliveryPresentation(sandboxOptions.find((option) => option.environmentId === selectedSandboxEnvironmentId)?.resultDelivery)
-
   return (
     <SidebarFooter
-      className={cn(
-        "@container/chat-composer w-full px-2 pt-0 pb-[calc(0.5rem+env(safe-area-inset-bottom))]",
-        isFullScreen && "mx-auto max-w-[780px] px-5 md:px-2"
-      )}
+      className="@container/chat-composer w-full p-0"
     >
-      {delivery ? <Notice tone="warning" className="mb-2">{t(delivery.key, { count: delivery.count })}</Notice> : null}
       {queuedItems.length > 0 ? (
         <div className="mb-1.5 space-y-1.5">
           <div className="flex min-h-6 items-center justify-between gap-2 px-1 text-[11px] font-medium text-muted-foreground">
@@ -356,8 +552,9 @@ export function ChatComposer({
             </div>
           </div>
           <div className="max-h-[140px] space-y-1 overflow-y-auto rounded-xl border border-sidebar-border bg-sidebar-accent/30 p-1.5">
-            {queuedItems.map((item) => (
-              <div
+            {queuedItems.map((item) => {
+              const preview = chatInputPreview(item.content, unnamedSkill)
+              return <div
                 key={item.id}
                 className="flex items-start gap-1.5 rounded-lg bg-background px-2.5 py-2 text-[13px] leading-snug shadow-sm"
               >
@@ -365,9 +562,7 @@ export function ChatComposer({
                   {item.holdReason && item.holdReason !== displayedHoldReason ? <span className="mb-1 block text-xs text-amber-700 dark:text-amber-400">{t(pendingHoldReasonKey(item.holdReason))}</span> : null}
                   {item.status === "promoting" ? t("chat.composer.promoting") : ""}
                   {item.status === "deleting" ? t("chat.composer.deleting") : ""}
-                  {item.content.length > 100
-                    ? `${item.content.slice(0, 100)}...`
-                    : item.content}
+                  {preview.length > 100 ? `${preview.slice(0, 100)}...` : preview}
                 </span>
                 <div className="flex shrink-0 items-center gap-0.5">
                   <Button
@@ -402,7 +597,7 @@ export function ChatComposer({
                   </Button>
                 </div>
               </div>
-            ))}
+            })}
           </div>
         </div>
       ) : null}
@@ -414,64 +609,112 @@ export function ChatComposer({
         className="space-y-1.5"
         onSubmit={(event) => {
           event.preventDefault()
-          if (!inputDisabledReason) onSend()
+          if (!blocksSend && !inputDisabledReason && !sendDisabledReason) onSend()
         }}
       >
-        {imageCount > 0 && modelOptions.some(model => model.id === selectedModelProfileId && !model.supportsVision && model.supportsAuxiliaryVision) ? <Notice>{t("images.auxiliaryHint")}</Notice> : null}
-        {imageCount > 0 && !modelOptions.some((model) => model.id === selectedModelProfileId && (model.supportsVision || model.supportsAuxiliaryVision)) ? <Notice tone="warning">{t("images.visionRequired")}</Notice> : null}
+        {imageCount > 0 && selectedModel && !selectedModel.supports_vision && auxiliaryVisionAvailable ? <Notice>{t("images.auxiliaryHint")}</Notice> : null}
+        {imageCount > 0 && !supportsImageInput ? <Notice tone="warning">{t("images.visionRequired")}</Notice> : null}
         {inputDisabledReason && <Notice>{inputDisabledReason}</Notice>}
 
-        {showFileMenu && <WorkspaceFileMenu key={scope} ref={menuRef} accessToken={accessToken!} workspaces={workspaces} currentWorkspaceId={currentWorkspaceId} query={trigger?.query ?? ""} onSelect={selectReference} />}
-
-        <InputGroup
-          className="h-auto overflow-hidden rounded-[26px] border border-sidebar-border/90 bg-background shadow-[0_10px_32px_-20px_rgba(15,23,42,0.45)] transition-[border-color,box-shadow] focus-within:border-foreground/25 focus-within:shadow-[0_14px_38px_-20px_rgba(15,23,42,0.5)] dark:shadow-[0_12px_34px_-22px_rgba(0,0,0,0.8)]"
-          ref={scrollBoundaryRef}
-        >
+        {showFileMenu && trigger && <div className="flex gap-2 px-2"><Button type="button" variant={referenceSource === "files" ? "secondary" : "ghost"} size="sm" onClick={() => setReferenceSource("files")}>{t("workbench.files")}</Button><Button type="button" size="sm" variant={referenceSource === "conversations" ? "secondary" : "ghost"} onClick={() => setReferenceSource("conversations")}>{t("workbench.conversations")}</Button></div>}
+        {showFileMenu && trigger && referenceSource === "conversations" && <ConversationReferenceMenu conversations={conversations} query={trigger.query} select={(id, label) => {
+          const link = "[" + label.replace(/[[\]\r\n]/g, " ") + "](conversation://" + id + ") "
+          addFileReferences([], replaceChatInputRange(draft, trigger.start, trigger.end, link), trigger.start + link.length)
+        }} />}
+        {showFileMenu && referenceSource === "files" && <WorkspaceFileMenu key={scope} ref={menuRef} accessToken={accessToken!} workspaces={workspaces} currentWorkspaceId={currentWorkspaceId} query={trigger?.query ?? ""} onSelect={selectReference} />}
+        {draftDirectory && (
+          <div className="w-fit max-w-full px-1.5" title={draftDirectory.locked ? t("chat.composer.directoryAlreadySet") : undefined}>
+            <ComposerSingleSelect
+              label={t("chat.composer.workingDirectory")}
+              value={draftDirectory.value}
+              placeholder={t("sidebarDirectory.default")}
+              emptyLabel={t("chat.composer.noMatchingWorkingDirectories")}
+              searchPlaceholder={t("chat.composer.searchWorkingDirectories")}
+              options={[
+                { value: "", label: t("sidebarDirectory.default") },
+                ...draftDirectory.options.map(directory => {
+                  const environment = sandboxOptions.find(option => option.environmentId === directory.environment_id)
+                  const path = directory.path === "." ? t("sidebarDirectory.root") : directory.path
+                  const details = environment ? `${environment.label} · ${path}` : path
+                  return {
+                    value: directory.id,
+                    label: directory.title,
+                    searchText: details,
+                    supportingContent: <span className="truncate" title={details}>{details}</span>,
+                  }
+                }),
+              ]}
+              icon={<FolderIcon className="size-3.5 shrink-0" />}
+              disabled={isSubmittingInput || draftDirectory.locked}
+              className="w-fit max-w-full gap-1.5 px-2.5 text-[13px]"
+              onValueChange={draftDirectory.onChange}
+            />
+          </div>
+        )}
+        <ImageFileInput key={`image-input:${draftScope}`} ref={imageInputRef} onFiles={canAttachImage ? onImageFiles : undefined} />
+        {accessToken && currentWorkspaceId && onWorkspaceImageSelect && <WorkspaceImagePicker
+          key={`workspace-image:${commandScope}`}
+          accessToken={accessToken}
+          workspaceId={currentWorkspaceId}
+          open={workspaceImageScope === commandScope}
+          onSelect={onWorkspaceImageSelect}
+          onClose={() => setWorkspaceImageScope(null)}
+        />}
+        <Popover open={showCommands} onOpenChange={changeCommandMenu}>
+          <PopoverAnchor asChild><InputGroup className="chat-composer-card h-auto">
           {imageCount > 0 ? <InputGroupAddon align="block-start" className="min-w-0 px-3 pt-3 pb-0">{imageAttachments}</InputGroupAddon> : null}
-          {visibleFileReferences.length > 0 && <InputGroupAddon align="block-start" className="min-w-0 px-3 pt-3 pb-0"><WorkspaceFileTags accessToken={accessToken} references={visibleFileReferences} onRemove={editable ? uri => onComposerChange(joinFileReferences(draft.text, draft.references.filter(ref => referenceUri(ref) !== uri))) : undefined} /></InputGroupAddon>}
-          <InputGroupTextarea
-            key={scope}
-            ref={textareaRef}
-            data-chat-scroll-region
-            aria-label={t("chat.composer.messageLabel")}
-            placeholder={t("chat.composer.placeholder")}
-            rows={2}
-            value={draft.text}
-            onChange={(event) => updateText(event.target.value, event.target.selectionStart)}
-            onSelect={event => setCursor(event.currentTarget.selectionStart)}
-            onPaste={handleReferencePaste}
-            onCompositionStart={() => { composing.current = true }}
-            onCompositionEnd={() => { composing.current = false }}
-            onKeyDown={handleComposerKeyDown}
-            readOnly={isSubmittingInput || Boolean(inputDisabledReason)}
-            aria-busy={isSubmittingInput}
-            className="min-h-14 max-h-32 overflow-y-auto overscroll-contain border-0 bg-transparent px-4 py-3 text-[15px] leading-6 shadow-none placeholder:text-muted-foreground/65 focus-visible:ring-0"
-          />
+          {visibleFileReferences.length > 0 && (
+            <InputGroupAddon align="block-start" className="min-w-0 px-3 pt-3 pb-0">
+              <WorkspaceFileTags references={visibleFileReferences} onRemove={editable ? uri =>
+                onComposerChange(joinChatInput({ ...draft, fileReferences: draft.fileReferences.filter(ref => referenceUri(ref) !== uri) })) : undefined} />
+            </InputGroupAddon>
+          )}
+          <div className="chat-composer-editor relative min-w-0 w-full" data-input-highlights={hasInputHighlights || undefined}>
+            {hasInputHighlights && <div ref={highlightLayerRef} aria-hidden="true" className="chat-composer-highlight-layer">
+              <SkillReferenceText text={draft.text} references={draft.skillReferences} renderText={renderComposerText} />
+              {"\u200B"}
+            </div>}
+            <InputGroupTextarea
+              key={`${accessToken}:${inputIdentity ?? fileReferenceScope}:${currentWorkspaceId}`}
+              ref={textareaRef}
+              aria-label={t("chat.composer.messageLabel")}
+              aria-controls={showCommands ? commandList : undefined}
+              aria-activedescendant={showCommands && activeCommand ? composerCommandOptionId(commandList, activeCommand.id) : undefined}
+              placeholder={t("chat.composer.placeholder")}
+              rows={1}
+              value={draft.text}
+              onChange={(event) => updateText(event.target.value, event.target.selectionStart)}
+              onSelect={event => setCursor(event.currentTarget.selectionStart)}
+              onPaste={handleReferencePaste}
+              onCompositionStart={event => { composing.current = true; event.currentTarget.dataset.composing = "" }}
+              onCompositionEnd={event => { composing.current = false; delete event.currentTarget.dataset.composing }}
+              onKeyDown={handleComposerKeyDown}
+              readOnly={isSubmittingInput || Boolean(inputDisabledReason)}
+              aria-busy={isSubmittingInput}
+              className="chat-composer-input relative block"
+            />
+          </div>
           <InputGroupAddon
             align="block-end"
-            className="cursor-default px-2 pb-2 pt-1"
+            className="cursor-default px-2 py-2"
           >
             <div className="flex w-full min-w-0 items-center gap-0.5 @[480px]/chat-composer:gap-1" data-composer-primary-actions>
-              {imageActions}
-              <div className="min-w-14 max-w-64 flex-initial">
-                <ComposerSingleSelect
-                  value={selectedModelProfileId}
-                  options={modelPickerOptions}
-                  icon={<BotIcon className="size-3.5 shrink-0 text-muted-foreground" />}
-                  label={t("chat.composer.modelPickerLabel")}
-                  placeholder={t(isModelCatalogLoaded ? "chat.composer.noModelSelected" : "chat.composer.model")}
-                  emptyLabel={t("chat.composer.noMatchingModels")}
-                  searchPlaceholder={t("chat.composer.modelSearch")}
-                  loading={isModelCatalogLoading}
-                  loadingLabel={t("chat.composer.catalogLoading")}
-                  error={modelCatalogError}
-                  onRetry={onModelCatalogRefresh}
-                  retryLabel={t("common.retry")}
-                  onOpenChange={open => { if (open) onModelCatalogRefresh() }}
-                  onValueChange={onModelProfileChange}
-                  className="px-1 @[480px]/chat-composer:px-2"
-                />
-              </div>
+              <PopoverTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  disabled={!editable}
+                  aria-label={t("chat.composer.openCommands")}
+                  title={t("chat.composer.openCommands")}
+                  aria-haspopup="listbox"
+                  aria-controls={showCommands ? commandList : undefined}
+                  className="chat-command-trigger"
+                  onMouseDown={event => event.preventDefault()}
+                >
+                  <PlusIcon className="size-3.5" aria-hidden />
+                </Button>
+              </PopoverTrigger>
               <div className="min-w-14 max-w-48 flex-initial">
                 <ComposerSingleSelect
                   key={scope}
@@ -494,10 +737,11 @@ export function ChatComposer({
               </div>
               <ComposerRunSettings
                 key={`run-settings:${scope}`}
+                ref={runSettingsRef}
                 capabilityExposureSelection={capabilityExposureSelection}
                 capabilityExposurePolicy={capabilityExposurePolicy}
                 capabilityExposureDraftStatus={capabilityExposureDraftStatus}
-                capabilityCatalog={capabilityCatalog}
+                capabilityCatalog={capabilityCatalog} capabilitySkills={capabilitySkills} onCatalogOpenChange={open => setRunCatalogScope(open ? commandScope : null)}
                 capabilityCatalogStatus={capabilityCatalogStatus}
                 onCapabilityCatalogRefresh={onCapabilityCatalogRefresh}
                 onCapabilityExposureChange={onCapabilityExposureChange}
@@ -508,7 +752,22 @@ export function ChatComposer({
                 agentIterationUnavailableReason={agentIterationUnavailableReason}
                 onAgentIterationChange={onAgentIterationChange}
               />
-              <div className="ml-auto flex shrink-0 items-center gap-1">
+              <div className="ms-auto min-w-14 max-w-64 flex-initial">
+                <ModelProfileSelect
+                  ref={modelPickerRef}
+                  value={selectedModelProfileId}
+                  profiles={modelProfiles}
+                  loaded={isModelCatalogLoaded}
+                  loading={isModelCatalogLoading}
+                  error={modelCatalogError}
+                  onRefresh={onModelCatalogRefresh}
+                  onValueChange={onModelProfileChange}
+                  reasoningEffort={selectedReasoningEffort}
+                  onReasoningEffortChange={effort => onModelProfileChange(selectedModelProfileId, effort)}
+                  className="px-1 @[480px]/chat-composer:px-2"
+                />
+              </div>
+              <div className="flex shrink-0 items-center gap-1">
                 {canStop ? (
                   <Button
                     size="icon"
@@ -523,24 +782,23 @@ export function ChatComposer({
                   </Button>
                 ) : null}
 
-                <InputGroupButton
+                {(!canStop || Boolean(composer.trim()) || imageCount > 0 || isSubmittingInput) && <InputGroupButton
                   type="submit"
                   size="icon-sm"
-                  className={cn(
-                    "size-10 rounded-full bg-foreground text-background transition-[color,background-color,transform] hover:bg-foreground/85 active:scale-95 disabled:bg-muted disabled:text-muted-foreground",
-                    isSending && "bg-amber-500 text-white hover:bg-amber-600"
-                  )}
-                  disabled={Boolean(inputDisabledReason) || (!composer.trim() && imageCount === 0) || !imagesReady || isSubmittingInput || (imageCount > 0 && !modelOptions.some((model) => model.id === selectedModelProfileId && (model.supportsVision || model.supportsAuxiliaryVision)))}
-                  title={
+                  className="chat-composer-send rounded-full"
+                  data-queueing={isSending || undefined}
+                  data-submitting={isSubmittingInput || undefined}
+                  disabled={blocksSend || Boolean(inputDisabledReason || sendDisabledReason) || (!composer.trim() && imageCount === 0) || !imagesReady || isSubmittingInput || (imageCount > 0 && !supportsImageInput)}
+                  title={sendDisabledReason ?? (
                     isSubmittingInput
                       ? t("chat.composer.submitting")
                       : isSending
-                      ? t("chat.composer.enqueue")
-                      : t("chat.composer.sendMessage")
-                  }
+                        ? t("chat.composer.enqueue")
+                        : t("chat.composer.sendMessage")
+                  )}
                 >
                   {isSubmittingInput ? (
-                    <LoaderCircleIcon className="animate-spin" />
+                    <LoaderCircleIcon className="motion-safe:animate-spin" />
                   ) : (
                     <ArrowUpIcon />
                   )}
@@ -551,11 +809,21 @@ export function ChatComposer({
                         ? t("chat.composer.joinQueue")
                         : t("chat.composer.send")}
                   </span>
-                </InputGroupButton>
+                </InputGroupButton>}
               </div>
             </div>
           </InputGroupAddon>
-        </InputGroup>
+          </InputGroup></PopoverAnchor>
+          <ComposerCommandMenu
+            id={commandList}
+            commands={commandRows}
+            activeId={showCommands ? activeCommand?.id : undefined}
+            loading={skillsLoading}
+            textarea={textareaRef}
+            onHighlight={setSelectedCommandId}
+            onSelect={runCommand}
+          />
+        </Popover>
       </form>
     </SidebarFooter>
   )

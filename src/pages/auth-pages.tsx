@@ -17,7 +17,6 @@ import {
   CardContent,
   CardDescription,
   CardHeader,
-  CardTitle,
 } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { requestEmailVerificationCode } from "@/features/auth/api/auth-api"
@@ -198,17 +197,12 @@ function AuthPage({ mode }: AuthPageProps) {
 
   return (
     <Card className="gap-0 border-border/80 bg-card/95 py-0 shadow-[0_28px_90px_-44px_rgba(0,0,0,0.5)] backdrop-blur-sm">
-      <CardHeader className="gap-2 border-b border-border/70 px-6 py-6 sm:px-7">
-        <p className="text-xs font-semibold tracking-[0.18em] text-muted-foreground uppercase">
-          {isLogin
-            ? t("auth.form.loginEyebrow")
-            : t("auth.form.registerEyebrow")}
-        </p>
-        <CardTitle className="text-2xl tracking-tight">
+      <CardHeader className="gap-2 border-b border-border/70 px-6 py-5 sm:px-7">
+        <h1 className="text-2xl leading-8 font-medium tracking-tight">
           {isLogin
             ? t("auth.form.loginTitle")
             : t("auth.form.registerTitle")}
-        </CardTitle>
+        </h1>
         <CardDescription className="leading-6">
           {isLogin
             ? t("auth.form.loginDescription")

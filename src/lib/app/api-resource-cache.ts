@@ -85,8 +85,8 @@ export function loadApiResource<T>(entry: ApiResourceEntry, load: () => Promise<
   if (entry.inFlight) return entry.inFlight as Promise<T | null>
 
   const revision = entry.revision
-  const canCommit = () => entry.revision === revision && entry.inFlight === promise
-  const promise = Promise.resolve().then(load).then(result => {
+  const canCommit = (): boolean => entry.revision === revision && entry.inFlight === promise
+  const promise = Promise.resolve().then(() => canCommit() ? load() : null).then(result => {
     if (!canCommit()) return null
     entry.inFlight = undefined
     entry.publish({ data: result, error: undefined, state: "success", updatedAt: Date.now() })

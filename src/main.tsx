@@ -6,7 +6,6 @@ import "./index.css"
 import "@/lib/i18n/i18n"
 import { AppToaster } from "@/components/app/app-toaster"
 import { ThemeProvider } from "@/components/theme-provider"
-import { AppSessionProvider } from "@/features/auth/app-session"
 import { installChunkLoadRecovery } from "@/lib/app/chunk-load-recovery"
 import { router } from "@/routes/router"
 
@@ -20,10 +19,8 @@ createRoot(document.getElementById("root")!).render(
       enableSystem
       disableTransitionOnChange
     >
-      <AppSessionProvider>
-        <RouterProvider router={router} />
-        <AppToaster />
-      </AppSessionProvider>
+      <RouterProvider router={router} />
+      <AppToaster />
     </ThemeProvider>
   </StrictMode>
 )

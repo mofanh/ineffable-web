@@ -1,3 +1,4 @@
+import { committedWorkspaceChanges, type CommittedWorkspaceChange } from "./model/workspace-mutations.ts"
 import { imageReferences, type ImageReference } from "@/lib/image-reference"
 import type { GatewayChatStreamEvent } from "@/lib/api/chat/gateway-events"
 import type { WebNodeView } from "@/features/chat/web-node"
@@ -10,6 +11,7 @@ import type { WebNodeView } from "@/features/chat/web-node"
 //    instead of mutating the previous one.
 
 export type ToolCallStatus =
+  | "preparing"
   | "pending"
   | "running"
   | "waiting"
@@ -18,7 +20,9 @@ export type ToolCallStatus =
   | "cancelled"
 
 export type ToolCallView = {
+  workspaceChanges?: CommittedWorkspaceChange[]
   settlementStatus?: string
+  durationMs?: number
   operation?: { model?: { profileId: string; displayName: string }; executionIdentity?: string; status: string; replayable: boolean }
   images?: ImageReference[]
   id: string
@@ -661,7 +665,7 @@ export function buildToolView(
   // ID. Join that unfinished canonical occurrence; never join a settled peer.
   if (!getMetadataValue(event.metadata, "transcript_occurrence_id") && !pane.tools[toolId]) {
     const active = Object.values(pane.tools).filter(tool => tool.protocolId === toolId &&
-      ["pending", "running", "waiting"].includes(tool.status))
+      ["preparing", "pending", "running", "waiting"].includes(tool.status))
     if (active.length === 1) toolId = active[0].id
   }
   const existing =
@@ -671,7 +675,7 @@ export function buildToolView(
       name: getToolName(event),
       input: "",
       output: "",
-      status: "pending",
+      status: "preparing",
     } satisfies ToolCallView)
 
   const nextTool: ToolCallView = {
@@ -688,22 +692,29 @@ export function buildToolView(
       null,
   }
 
-  if (event.event === "tool.call.started") {
-    nextTool.status = "running"
-  } else if (event.event === "tool.call.delta") {
-    nextTool.status = "running"
+  if (event.event === "tool.call.delta" && nextTool.status === "preparing") {
     nextTool.input = appendChunk(
       nextTool.input,
       getMetadataValue(event.metadata, "arguments_delta") || event.content || ""
     )
   } else if (event.event === "tool.call.completed") {
-    nextTool.status = "running"
+    if (nextTool.status === "preparing") nextTool.status = "pending"
+    if (nextTool.status === "pending" && event.metadata?.dispatch_observed === true) {
+      nextTool.status = "running"
+    }
     nextTool.input =
       getMetadataValue(event.metadata, "full_arguments") || nextTool.input || event.content || ""
+  } else if (event.event === "tool.call.dispatched" && nextTool.status === "pending") {
+    nextTool.status = "running"
   } else if (event.event === "tool.result") {
+    nextTool.workspaceChanges = committedWorkspaceChanges(event.metadata)
     const settlementStatus = toolSettlementStatus(event.metadata)
     nextTool.status = toolCallStatus(settlementStatus, getMetadataBoolean(event.metadata, "success"))
     nextTool.settlementStatus = settlementStatus || existing.settlementStatus
+    const duration = event.metadata?.duration_ms
+    if (settlementStatus !== "not_started" && typeof duration === "number" && Number.isSafeInteger(duration) && duration >= 0) {
+      nextTool.durationMs = duration
+    }
     const operation = event.metadata?.tool_operation
     if (operation && typeof operation === "object" && !Array.isArray(operation)) {
       const value = operation as Record<string, unknown>
@@ -730,22 +741,22 @@ export function upsertToolInPane(
   toolId: string,
   tool: ToolCallView
 ) {
-  const basePane = endThinkSegmentBeforeStructuralBlock(pane)
-  const hasToolBlock = basePane.blockOrder.some((blockId) => {
-    const block = basePane.blocks[blockId]
+  const hasToolBlock = pane.blockOrder.some((blockId) => {
+    const block = pane.blocks[blockId]
     return block?.type === "tool" && block.toolId === toolId
   })
 
   if (hasToolBlock) {
     return {
-      ...basePane,
+      ...pane,
       tools: {
-        ...basePane.tools,
+        ...pane.tools,
         [toolId]: tool,
       },
     }
   }
 
+  const basePane = endThinkSegmentBeforeStructuralBlock(pane)
   // One canonical tool occurrence keeps its React identity across history reads.
   const blockId = `tool:${toolId}`
   return {

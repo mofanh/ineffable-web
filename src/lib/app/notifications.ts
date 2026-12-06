@@ -28,8 +28,8 @@ function createNotification(
   input: AppNotificationInput
 ): AppNotification {
   const id =
-    typeof crypto !== "undefined" && "randomUUID" in crypto
-      ? crypto.randomUUID()
+    typeof globalThis.crypto?.randomUUID === "function"
+      ? globalThis.crypto.randomUUID()
       : `${Date.now()}-${Math.random().toString(36).slice(2)}`
 
   return {

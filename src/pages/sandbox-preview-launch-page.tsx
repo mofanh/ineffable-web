@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next"
 
 import { ErrorState } from "@/components/app/error-state"
 import { useAuthSession } from "@/features/auth/app-session"
-import { createSandboxPreviewSession } from "@/features/sandbox-preview/api/sandbox-preview-api"
+import { createSandboxPreviewLauncher } from "@/features/sandbox-preview/api/sandbox-preview-api"
 import { normalizeAppError, type AppError } from "@/lib/app/api-errors"
 
 const UUID_PATTERN =
@@ -15,9 +15,9 @@ export function SandboxPreviewLaunchPage() {
   const { t } = useTranslation()
   const { exposureId = "" } = useParams()
   const { accessToken, currentSessionId } = useAuthSession()
+  const [launch] = React.useState(createSandboxPreviewLauncher)
   const [attempt, setAttempt] = React.useState(0)
   const [error, setError] = React.useState<AppError | null>(null)
-
 
   React.useEffect(() => {
     if (!accessToken || !currentSessionId) {
@@ -35,7 +35,7 @@ export function SandboxPreviewLaunchPage() {
 
     let current = true
     setError(null)
-    void createSandboxPreviewSession(accessToken, exposureId)
+    void launch(accessToken, exposureId)
       .then((ticket) => {
         if (current) window.location.replace(ticket.launch_url)
       })
@@ -48,42 +48,37 @@ export function SandboxPreviewLaunchPage() {
         )
       })
     return () => { current = false }
-  }, [accessToken, currentSessionId, attempt, exposureId, t])
+  }, [accessToken, currentSessionId, attempt, exposureId, t, launch])
 
   return (
     <main className="flex min-h-svh items-center justify-center bg-background px-6 py-12">
-      <div className="w-full max-w-md rounded-2xl border border-border bg-card p-6 shadow-sm">
-        <div className="flex items-start gap-3">
-          <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
-            <Loader2Icon
-              className={error ? "size-5" : "size-5 animate-spin"}
-              aria-hidden="true"
-            />
-          </div>
-          <div className="min-w-0 space-y-1">
-            <h1 className="text-base font-semibold">
-              {t("sandboxPreview.launch.title")}
-            </h1>
-            <p className="text-sm leading-6 text-muted-foreground">
-              {error
-                ? t("sandboxPreview.launch.errorDescription")
-                : t("sandboxPreview.launch.description")}
-            </p>
-          </div>
-        </div>
-
+      {error ? (
         <ErrorState
           error={error}
           title={t("sandboxPreview.launch.errorTitle")}
           retryLabel={t("common.retry")}
           onRetry={
-            error?.recoverable === false
+            error.recoverable === false
               ? undefined
               : () => setAttempt((current) => current + 1)
           }
-          className="mt-5"
+          className="w-full max-w-md p-5"
         />
-      </div>
+      ) : (
+        <div role="status" className="flex w-full max-w-md items-start gap-3 rounded-2xl border border-border bg-card p-5">
+          <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
+            <Loader2Icon className="size-5 motion-safe:animate-spin" aria-hidden="true" />
+          </div>
+          <div className="min-w-0 space-y-1">
+            <h1 className="text-base leading-6 font-medium">
+              {t("sandboxPreview.launch.title")}
+            </h1>
+            <p className="text-sm leading-6 text-muted-foreground">
+              {t("sandboxPreview.launch.description")}
+            </p>
+          </div>
+        </div>
+      )}
     </main>
   )
 }

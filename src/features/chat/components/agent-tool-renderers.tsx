@@ -1,5 +1,3 @@
-import { WebToolCard } from "./web-tool-card"
-import { parseWebToolResult, type WebToolResult } from "@/features/chat/model/web-tool-result"
 import * as React from "react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -105,10 +103,12 @@ function buildResolutionInput(
 
 function RequestUserInputCard({
   tool,
+  inspect,
   canRespond,
   onSubmit,
 }: {
   tool: ToolCallView
+  inspect?: React.ReactNode
   canRespond: boolean
   onSubmit?: (response: AgentUserInputResponse) => Promise<void>
 }) {
@@ -131,6 +131,7 @@ function RequestUserInputCard({
   return (
     <ToolCallShell
       tool={tool}
+      inspect={inspect}
       title={i18n.t("chat.agent.userInputTitle")}
       statusLabel={isAnswered ? i18n.t("chat.agent.answerSubmitted") : tool.status === "succeeded" ? i18n.t("chat.agent.questionClosed") : undefined}
       icon={
@@ -304,32 +305,20 @@ function RequestUserInputCard({
 
 export type ToolRendererProps = {
   tool: ToolCallView
+  inspect?: React.ReactNode
   canRespondToUserInput: boolean
   onSubmitUserInput?: (response: AgentUserInputResponse) => Promise<void>
 }
 
-type ToolRenderer = (props: ToolRendererProps, webResult?: WebToolResult) => React.ReactNode
-
-const TOOL_RENDERERS: Record<string, ToolRenderer> = {
-  web_result: ({ tool }, result) => {
-    return result ? <WebToolCard tool={tool} result={result} /> : null
-  },
-  request_user_input: ({
-    tool,
-    canRespondToUserInput,
-    onSubmitUserInput,
-  }) => (
+export function renderSpecializedTool({ tool, inspect, canRespondToUserInput, onSubmitUserInput }: ToolRendererProps) {
+  if (tool.name !== "request_user_input") return null
+  return (
     <RequestUserInputCard
       key={JSON.stringify([tool.runId, tool.needId ?? tool.protocolId ?? tool.id])}
       tool={tool}
+      inspect={inspect}
       canRespond={canRespondToUserInput}
       onSubmit={onSubmitUserInput}
     />
-  ),
-}
-
-export function renderSpecializedTool(props: ToolRendererProps) {
-  const webResult = parseWebToolResult(props.tool.output)
-  const key = webResult ? "web_result" : props.tool.name === "request_user_input" ? "request_user_input" : ""
-  return TOOL_RENDERERS[key]?.(props, webResult ?? undefined) ?? null
+  )
 }

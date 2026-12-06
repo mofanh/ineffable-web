@@ -2,6 +2,8 @@ import { FormControl } from "@/components/app/form"
 import * as React from "react";
 import { readPlanAccess, isWriteOutcomeUnknown } from "@/features/admin-management/editor-requests";
 import { useEditorGuard } from "@/features/admin-management/use-editor-guard";
+import { invalidateModelCatalog, invalidatePlanModelAccess } from "@/features/models/api/invalidate-model-catalog";
+import { ModelAvailabilitySelect, modelAvailability, modelAvailabilityFlags } from "@/features/models/model-availability";
 import { useTranslation } from "react-i18next";
 import {
   BotIcon,
@@ -50,7 +52,7 @@ import {
   listAdminModelProfiles,
   listAdminPlanInsights,
   listAdminPlans,
-  upsertAdminPlanModelAccess,
+  setAdminPlanModelAvailability,
   updateAdminPlan,
   type AdminModelProfile,
   type AdminCapabilityFamilyCatalogEntry,
@@ -59,6 +61,7 @@ import {
   type AdminPlanPayload,
   type AdminPlanModelAccess,
 } from "@/lib/api/api-client";
+import { captureAuthSession } from "@/lib/api/auth-session-runtime";
 import { normalizeAppError } from "@/lib/app/api-errors";
 import { confirm } from "@/lib/app/confirm";
 import { notify } from "@/lib/app/notifications";
@@ -210,7 +213,7 @@ export function SystemPlanManagementPage() {
   }, [plans]);
 
   React.useEffect(() => {
-    if (!accessToken || !isAdmin || !selectedPlanId) {
+    if (!accessToken || !isAdmin || !selectedPlanId || !planResource.data) {
       return;
     }
 
@@ -242,7 +245,7 @@ export function SystemPlanManagementPage() {
     return () => {
       cancelled = true;
     };
-  }, [accessToken, currentSessionId, isAdmin, selectedPlanId, t]);
+  }, [accessToken, currentSessionId, isAdmin, planResource.data, selectedPlanId, t]);
 
   const filteredPlans = React.useMemo(() => {
     const keyword = query.trim().toLowerCase();
@@ -352,7 +355,9 @@ export function SystemPlanManagementPage() {
 
   async function savePlan(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!accessToken || !editingPlan || !accessDraft || saveBlocked || !editor.startSave()) return;
+    if (!accessToken || !editingPlan || !accessDraft || saveBlocked) return;
+    const ownsSession = captureAuthSession(accessToken, currentSessionId ?? undefined);
+    if (!ownsSession() || !editor.startSave()) return;
     const isCurrent = editor.capture();
     const payload = editingPlan;
     let planId = editingPlanId;
@@ -368,23 +373,35 @@ export function SystemPlanManagementPage() {
         const result = planId
           ? await updateAdminPlan(accessToken, planId, payload, currentSessionId ?? undefined)
           : await createAdminPlan(accessToken, payload, currentSessionId ?? undefined);
-        if (!isCurrent()) return;
+        if (!ownsSession()) return;
+        invalidateApiResourceCache(["system-users", currentSessionId]);
+        invalidateApiResourceCache(["model-service-plans", currentSessionId]);
+        invalidateApiResourceCache(["platform-model-settings", currentSessionId]);
+        invalidateModelCatalog(currentSessionId, accessToken);
+        if (!isCurrent()) {
+          invalidateApiResourceCache(["system-plans", currentSessionId]);
+          return;
+        }
         creating = false;
         planId = result.plan.id;
         setEditingPlanId(planId);
         planBaseline.current = JSON.stringify(payload);
         saved.push(pendingSection);
         planResource.setData(current => ({ models: current?.models ?? [], plans: [result.plan, ...(current?.plans ?? []).filter(item => item.id !== result.plan.id)], insights: current?.insights ?? [] }));
-        invalidateApiResourceCache(["system-users", currentSessionId]);
       }
       for (const draft of accessDraft) {
         const next = { ...draft, plan_id: planId! };
         const previous = accessBaseline.current.find(row => row.model_profile_id === next.model_profile_id);
-        if (previous && JSON.stringify(previous) === JSON.stringify(next)) continue;
-        if (!previous && !next.visible && !next.usable) continue;
+        if (modelAvailability(previous) === modelAvailability(next)) continue;
         pendingSection = `${t("system.plans.editor.modelAccess")} · ${models.find(model => model.id === next.model_profile_id)?.display_name ?? next.model_profile_id}`;
-        const result = await upsertAdminPlanModelAccess(accessToken, next, currentSessionId ?? undefined);
-        if (!isCurrent()) return;
+        const result = await setAdminPlanModelAvailability(accessToken, next, currentSessionId ?? undefined);
+        if (!ownsSession()) return;
+        invalidatePlanModelAccess(currentSessionId, accessToken, result.access.plan_id);
+        if (!isCurrent()) {
+          invalidateApiResourceCache(["system-plans", currentSessionId]);
+          return;
+        }
+        accessReadGeneration.current += 1;
         const normalized = normalizeAccess(result.access);
         accessBaseline.current = [...accessBaseline.current.filter(row => row.model_profile_id !== normalized.model_profile_id), normalized];
         setAccessDraft(current => current?.map(row => row.model_profile_id === normalized.model_profile_id ? normalized : row) ?? null);
@@ -414,19 +431,19 @@ export function SystemPlanManagementPage() {
 
   async function deletePlan(plan: AdminPlan) {
     if (!accessToken || plan.id === "free" || plan.archived_at) return;
+    const ownsSession = captureAuthSession(accessToken, currentSessionId ?? undefined);
     const confirmed = await confirm({
       title: t("system.plans.deleteTitle", { name: plan.display_name }),
       description: t("system.plans.deleteDescription"),
       confirmLabel: t("system.plans.deleteConfirm"),
       variant: "destructive",
     });
-    if (!confirmed) {
-      return;
-    }
+    if (!confirmed || !ownsSession()) return;
     setState("saving");
     setError("");
     try {
-      const result = await deleteAdminPlan(accessToken, plan.id);
+      const result = await deleteAdminPlan(accessToken, plan.id, currentSessionId ?? undefined);
+      if (!ownsSession()) return;
       planResource.setData((current) => ({
         models: current?.models ?? [],
         plans: [
@@ -438,6 +455,9 @@ export function SystemPlanManagementPage() {
         insights: current?.insights ?? [],
       }));
       invalidateApiResourceCache(["system-users", currentSessionId]);
+      invalidateApiResourceCache(["model-service-plans", currentSessionId]);
+      invalidateApiResourceCache(["platform-model-settings", currentSessionId]);
+      invalidateModelCatalog(currentSessionId, accessToken);
       setSelectedPlanId((current) => (current === plan.id ? "free" : current));
       setMessage(
         t("system.plans.deletedMessage", { name: result.plan.display_name }),
@@ -447,6 +467,7 @@ export function SystemPlanManagementPage() {
         description: result.plan.display_name,
       });
     } catch (deleteError) {
+      if (!ownsSession()) return;
       const appError = normalizeAppError(deleteError, {
         fallbackMessage: t("system.plans.deleteFailed"),
       });
@@ -456,7 +477,7 @@ export function SystemPlanManagementPage() {
         description: appError.message,
       });
     } finally {
-      setState("idle");
+      if (ownsSession()) setState("idle");
     }
   }
 
@@ -973,21 +994,41 @@ function ModelAccessFields({ models, rows, planId, onChange }: {
   onChange?: (next: AdminPlanModelAccess) => void;
 }) {
   const { t } = useTranslation();
-  return <div className="grid gap-3">{models.map(model => {
-    const access = rows.find(row => row.model_profile_id === model.id) ?? { ...modelAccessFor(planId, model.id), visible: false, usable: false };
-    return <div key={model.id} className="flex flex-wrap items-center justify-between gap-3 rounded-md border p-3">
-      <span className="min-w-0 wrap-anywhere font-medium">{model.display_name}</span>
-      <div className="flex flex-wrap gap-x-4 gap-y-2">
-        {onChange ? <>
-          <ToggleField label={t("system.plans.access.visible")} checked={access.visible} onCheckedChange={visible => onChange(normalizeAccess({ ...access, visible }))} />
-          <ToggleField label={t("system.plans.access.usable")} checked={access.usable} disabled={!access.visible} onCheckedChange={usable => onChange({ ...access, usable })} />
-        </> : <>
-          <span className="text-sm text-muted-foreground">{t("system.plans.access.visible")}: {t(access.visible ? "system.common.status.enabled" : "system.common.status.disabled")}</span>
-          <span className="text-sm text-muted-foreground">{t("system.plans.access.usable")}: {t(access.usable ? "system.common.status.enabled" : "system.common.status.disabled")}</span>
-        </>}
-      </div>
-    </div>;
-  })}</div>;
+  const byModel = new Map(rows.map(row => [row.model_profile_id, row]));
+  const groups = new Map<string, { name: string; models: AdminModelProfile[] }>();
+  for (const model of models) {
+    const key = model.service?.id ?? "";
+    const group = groups.get(key) ?? { name: model.service?.name ?? t("modelServices.manualModels"), models: [] };
+    group.models.push(model);
+    groups.set(key, group);
+  }
+  return (
+    <div className="grid gap-4">
+      {[...groups].map(([key, group]) => (
+        <section key={key} aria-label={group.name} className="min-w-0 overflow-hidden rounded-lg border">
+          <h4 className="border-b bg-muted/35 px-3 py-2 text-sm font-medium wrap-anywhere">{group.name}</h4>
+          <div className="divide-y">
+            {group.models.map(model => {
+              const access = byModel.get(model.id);
+              return (
+                <div key={model.id} className="flex flex-wrap items-center justify-between gap-2 p-3">
+                  <span className="min-w-0 text-sm wrap-anywhere">{model.display_name}</span>
+                  <ModelAvailabilitySelect
+                    label={t("modelServices.availabilityFor", { name: model.display_name })}
+                    value={modelAvailability(access)}
+                    onChange={onChange && (mode => onChange({
+                      ...(access ?? modelAccessFor(planId, model.id)),
+                      ...modelAvailabilityFlags(mode),
+                    }))}
+                  />
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      ))}
+    </div>
+  );
 }
 
 function PlanForm({

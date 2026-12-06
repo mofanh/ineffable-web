@@ -74,7 +74,7 @@ export function LineChartPanel({
   return (
     <ChartContainer
       config={config}
-      className={cn("min-w-0 w-full aspect-auto", className)}
+      className={cn("min-w-0 w-full aspect-auto [container-type:inline-size]", className)}
       style={{ height }}
     >
       <LineChart
@@ -99,7 +99,7 @@ export function LineChartPanel({
           content={
             <ChartTooltipContent
               indicator="line"
-              className="max-w-[min(20rem,calc(100vw-4rem))]"
+              className="min-w-0 max-w-[min(20rem,calc(100cqw-78px))]"
               formatter={(value, name) => (
                 <div className="flex min-w-0 items-start justify-between gap-3">
                   <span className="min-w-0 wrap-anywhere text-muted-foreground">

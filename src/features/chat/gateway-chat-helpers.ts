@@ -135,6 +135,7 @@ export function isToolEvent(eventName: string) {
     eventName === "tool.call.started" ||
     eventName === "tool.call.delta" ||
     eventName === "tool.call.completed" ||
+    eventName === "tool.call.dispatched" ||
     eventName === "tool.result"
   )
 }

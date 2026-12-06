@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { existsSync } from "node:fs"
 import { chromium } from "playwright-core"
 import { createServer } from "vite"
-const executablePath=["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome","/usr/bin/chromium"].find(existsSync)
+const executablePath=[process.env.CHROME_PATH,"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome","/usr/bin/google-chrome","/usr/bin/chromium"].find(path => path && existsSync(path))
 let response, ended=false
 const server=await createServer({root:process.cwd(),logLevel:"error",plugins:[{name:"stream-fixture",configureServer(server){server.middlewares.use((req,res,next)=>{
  if(new URL(req.url,"http://localhost").pathname.endsWith("/subscribe")){response=res;res.writeHead(200,{"Content-Type":"text/event-stream"});res.flushHeaders();return} next()
@@ -38,7 +38,9 @@ try {
  await route.fulfill({json:body})
  })
  await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/scripts/image-send-fixture.html`)
- await page.getByTitle("No model selected",{exact:true}).click();await page.getByRole("option",{name:/Vision/}).first().click()
+ await page.getByTitle("No model selected", { exact: true }).click()
+ await page.getByRole("button", { name: /^Model / }).click()
+ await page.getByRole("option", { name: "Vision", exact: true }).click()
  await page.locator('input[type="file"]').setInputFiles({name:"original.png",mimeType:"image/png",buffer:png})
  await page.locator('img').first().waitFor();await page.locator("textarea").fill("READ_IMAGE");await page.locator("textarea").press("Enter")
  const deadline=Date.now()+10000;while(!response && Date.now()<deadline)await page.waitForTimeout(20);assert.ok(response)

@@ -1,17 +1,23 @@
+import { modelChoiceLabel } from "@/features/models/api/model-services"
+import { ConversationReturnContext, NewSessionAction } from "@/app/dsh/frame-seats"
+import { ConversationView } from "@/app/dsh/frame-seats"
+import { ChildDocument } from "./components/session-panel"
 import { pendingInputErrorKey } from "@/features/chat/model/pending-queue-presentation"
-import { acceptsRunLifecycleEvent } from "./runtime/conversation-run-reducer"
+import { acceptsRunLifecycleEvent, selectConversationRunPresentation } from "./runtime/conversation-run-reducer"
 import { removeImageFileReference } from "@/lib/workspace-file-reference"
 import type { ChatRowWindowHandle } from "@/features/chat/components/chat-row-window"
 import { IMAGE_REFERENCE_REQUEST, IMAGE_REFERENCE_TARGET_PROBE, IMAGE_REFERENCE_TARGET_READY, type ImageReferenceRequest } from "@/lib/image-reference-events"
-import { ImageAttachmentActions } from "@/features/chat/components/image-attachment-actions"
 import { canAnalyzeImageInput } from "./model/capability-catalog-selection";
-import { WorkspaceImagePicker } from "@/features/chat/components/workspace-image-picker"
+import { terminalPageKey, terminalRunKey, useSidebarReadReceipt } from "./model/use-sidebar-read-receipt"
+import { captureConversationNavigation, conversationIdFromPath } from "@/routes/conversation-path"
+import { useComposerDraft } from "./model/use-composer-draft"
 import { useImageAttachments } from "@/features/chat/model/use-image-attachments"
 import { ImageAttachments } from "@/features/chat/components/image-attachments"
 import type { ImageReference } from "@/lib/api/images"
 import { useRunObservationAccess } from "@/features/chat/use-run-observation-access"
-import { RunObservationPanel } from "@/features/chat/components/run-observation-panel"
+import { ContextInjectionAccessProvider } from "@/features/chat/components/context-injection-access"
 import { ConversationPageLoader } from "@/features/chat/model/conversation-page-loader"
+import { useConversationStatistics } from "@/features/chat/model/use-conversation-statistics"
 import { useApiResource } from "@/lib/app/use-api-resource"
 import type { ConversationTimelineAction, QueuedInputIdentity } from "@/features/chat/model/conversation-entry-reconciliation"
 import { parseInputProgress } from "@/features/chat/model/input-progress"
@@ -20,7 +26,10 @@ import { useAgentReportTurns } from "@/features/chat/components/chat-process"
 import { matchesConversationOperation } from "@/features/chat/model/conversation-operation-identity"
 import { bindAssistantToHumanBoundary } from "@/features/chat/model/human-input-timeline"
 import * as React from "react"
+import { createPortal } from "react-dom"
 import { useTranslation } from "react-i18next"
+import { useSyncExternalStoreWithSelector } from "use-sync-external-store/shim/with-selector"
+import { shallow } from "zustand/shallow"
 
 import {
   SidebarContent,
@@ -32,14 +41,25 @@ import {
   upsertToolInPane,
 } from "@/features/chat/chat-pane-state"
 import { AgentPlanPanel } from "@/features/chat/components/agent-plan-panel"
+import { ConversationGoalControls, type ConversationGoalHandle } from "@/features/chat/components/conversation-goal"
+import type { GoalRuntime } from "@/features/chat/api/conversation-goal"
+import { GOAL_COMMAND_PREFIX, readGoalCommand } from "@/features/chat/model/goal-command"
+import { splitChatInput } from "@/features/chat/model/chat-input-references"
 import type { AgentUserInputResponse } from "@/features/chat/components/agent-tool-renderers"
 import {
   ChatComposer,
-  type ModelProfileOption,
   type PreInputQueueItem,
 } from "@/features/chat/components/chat-composer"
 import { ChatMessageList } from "@/features/chat/components/chat-message-list"
-import { ChatSidebarHeader } from "@/features/chat/components/chat-sidebar-header"
+import { ChatScrollBody } from "@/features/chat/components/chat-scroll-body"
+import { ConversationStatisticsDock } from "@/features/chat/components/conversation-statistics"
+import { ConversationTurnRail } from "@/features/chat/components/conversation-turn-rail"
+import { indexModelAttempts, unrepresentedModelAttempts } from "@/features/chat/model/conversation-model-measurements"
+import { ConversationHeading, ConversationNavigation } from "@/app/dsh/conversation-header"
+import { useConversationViews } from "@/app/dsh/workbench-profile"
+import { DockActions } from "@/app/dsh/resource-actions"
+import { SessionPanel } from "@/features/chat/components/session-panel"
+import { ConversationTabs } from "@/features/chat/components/conversation-tabs"
 import {
   createEmptySubagent,
   createMessageId,
@@ -53,6 +73,7 @@ import type {
   ChatEntry,
   StreamStatus,
   SubagentView,
+  SystemEntry,
 } from "@/features/chat/gateway-chat-types"
 import {
   createAssistantEntry,
@@ -63,6 +84,8 @@ import {
   reconcilePendingUserInput,
   reconcilePendingApproval,
 } from "@/features/chat/model/chat-history"
+import { contextRecordEntry, readContextRecordEvent } from "@/features/chat/model/context-records"
+import { compactConversation, getContextRecords } from "@/features/chat/api/context-records"
 import {
   hasCanonicalAssistantHandoff,
   projectAcceptedRunStatus,
@@ -92,12 +115,9 @@ import {
   writeConversationResumeState,
 } from "@/features/chat/model/conversation-resume"
 import {
-  findNewlyTerminalConversationIds,
   getConversationRunLifecycle,
   getConversationRuntimeStatus,
   getLiveRunResumeCursor,
-  observeConversationRuns,
-  type ConversationRunObservation,
 } from "@/features/chat/model/conversation-runtime-status"
 import {
   eventBelongsToConversation,
@@ -122,6 +142,7 @@ import {
   resolveConfirmedComposerModelProfileId,
   writeComposerRuntimeSelectionDraft,
   writeRecentComposerRuntimeSelection,
+  type ComposerModelSelection,
 } from "@/features/chat/model/composer-runtime-selection"
 import {
   projectConversationOutputEvent,
@@ -136,6 +157,7 @@ import {
 } from "@/features/chat/runtime/visual-update-scheduler"
 import { mergeAssistantDeltaEvents } from "@/features/chat/runtime/assistant-event-coalescing"
 import { useAppSession } from "@/features/auth/app-session"
+import type { ConversationRunSummary, ConversationWorkingDirectory } from "@/lib/api/api-client"
 import {
   approveSandboxApproval,
   clearPendingInputs,
@@ -193,10 +215,14 @@ import type {
 import { i18n } from "@/lib/i18n/i18n"
 import { modelFailurePresentationFromEvent } from "@/features/chat/model/model-failure-presentation"
 
+const ConversationTrajectory = React.lazy(() => import("./components/conversation-trajectory").then(module => ({ default: module.ConversationTrajectory })))
+
 function formatSendErrorMessage(message: string) {
-  return message.trim() === "no_available_model"
-    ? i18n.t("chat.gateway.noModel")
-    : message
+  switch (message.trim()) {
+    case "no_available_model": return i18n.t("chat.gateway.noModel")
+    case "unsupported_model_reasoning_effort": return i18n.t("chat.composer.reasoningEffortUnavailable")
+    default: return message
+  }
 }
 
 function formatRunFailureMessage(event: GatewayChatStreamEvent) {
@@ -251,6 +277,7 @@ const INITIAL_RENDERED_ENTRY_COUNT = 40
 const RENDERED_ENTRY_INCREMENT = 30
 const CONVERSATION_MESSAGES_PAGE_LIMIT = 40
 const TERMINAL_HANDOFF_RETRY_DELAYS_MS = [0, 120, 350, 900] as const
+const STREAM_RECOVERY_DELAY_MS = 1200
 
 function terminalCanonicalMessageSeqEnd(event: GatewayChatStreamEvent) {
   const raw = event.metadata?.canonical_message_seq_end
@@ -287,9 +314,20 @@ function findToolInEntries(entries: ChatEntry[], toolId: string, runId: string) 
   return null
 }
 
+type DraftInputSubmission = {
+  key: string
+  id: string
+  state: "submitted" | "admitted" | "rejected"
+  clearSubmitted?: () => void
+}
+
 type GatewayChatSidebarProps = {
+  visible?: boolean
+  headerTarget?: HTMLElement | null
+  navigationTarget?: HTMLElement | null
+  onReveal?: (id?: string | null) => void
+  onNewChat?: () => boolean | void | Promise<false | void>
   isFullScreen: boolean
-  onFullScreenChange: (isFullScreen: boolean) => void
 }
 
 type AssistantEntryUpdater = (
@@ -329,30 +367,67 @@ function mergeAssistantVisualUpdate(
 }
 
 export function GatewayChatSidebar({
+  visible = true,
+  headerTarget,
+  navigationTarget,
+  onReveal,
+  onNewChat,
   isFullScreen,
-  onFullScreenChange,
 }: GatewayChatSidebarProps) {
   useTranslation()
-  const { toggleSidebar, setOpen } = useSidebar()
+  const dock = React.useContext(DockActions)
+  const extraViews = useConversationViews()
+  const [viewStack, setViewStack] = React.useState<HTMLDivElement | null>(null)
+  const recordComposerHeight = React.useCallback((height: number) => {
+    viewStack?.style.setProperty("--chat-composer-height", `${height}px`)
+  }, [viewStack])
+  const { setOpen } = useSidebar()
   const {
     accessToken,
     currentSessionId,
     workspaces,
     conversations,
+    workingDirectories,
+    manuallyUnreadRun,
     currentConversationId,
     createConversation,
+    forkConversation,
     getConversationSelectionIdentity,
     selectionVersion: imageReferenceSelectionVersion,
     selectConversation,
     refreshConversations,
     renameConversation,
+    updateSidebar,
   } = useAppSession()
 
   // Storage for uploads is independent of the Agent's user-scoped Workspace access.
   const attachmentWorkspace = workspaces.find(space => space.workspace_type === "personal") ?? null
 
   const [newDraftGeneration, setNewDraftGeneration] = React.useState(0)
+  const [draftWorkingDirectory, setDraftWorkingDirectory] = React.useState<{
+    sessionId: string | null
+    draftGeneration: number
+    directoryId: string | null
+    sandboxOverride: string | null
+    locked?: boolean
+  } | null>(null)
+  const activeDraft = !currentConversationId && draftWorkingDirectory && draftWorkingDirectory.sessionId === currentSessionId &&
+    draftWorkingDirectory.draftGeneration === newDraftGeneration ? draftWorkingDirectory : null
+  const draftDirectory = workingDirectories.find(directory => directory.id === activeDraft?.directoryId)
+  const [composerDomHandoff, setComposerDomHandoff] = React.useState<{ conversationId: string; identity: string } | null>(null)
+  const reservedDraft = React.useRef<{
+    key: string
+    conversation: Promise<{ id: string }>
+    input?: DraftInputSubmission
+  } | null>(null)
   const submissionLifecycleRef = React.useRef(0)
+  const [forkingReply, setForkingReply] = React.useState<{
+    sessionId: string; version: number; messageSeq: number
+  } | null>(null)
+  const forkRequestRef = React.useRef<typeof forkingReply>(null)
+  const manualCompactionRequest = React.useRef<{ conversation: string; session: string; id: string; pending: boolean } | null>(null)
+  const goalControls = React.useRef<ConversationGoalHandle>(null)
+  const [compactingConversation, setCompactingConversation] = React.useState<string | null>(null)
   const runtimePreferenceRevisionRef = React.useRef(0)
   React.useLayoutEffect(() => {
     submissionLifecycleRef.current += 1
@@ -380,7 +455,8 @@ export function GatewayChatSidebar({
           request.detail.version !== imageReferenceSelectionVersion || !ownsSelection()) return
       imageDraft.addReference(request.detail.image)
       request.preventDefault()
-      setOpen(true)
+      if (onReveal) onReveal()
+      else setOpen(true)
     }
     const probe = (event: Event) => { if (ownsSelection()) event.preventDefault() }
     window.addEventListener(IMAGE_REFERENCE_REQUEST, acceptReference)
@@ -390,8 +466,9 @@ export function GatewayChatSidebar({
       window.removeEventListener(IMAGE_REFERENCE_REQUEST, acceptReference)
       window.removeEventListener(IMAGE_REFERENCE_TARGET_PROBE, probe)
     }
-  }, [currentSessionId, getConversationSelectionIdentity, imageReferenceSelectionVersion, imageDraft, setOpen])
-  const [composer, setComposer] = React.useState("")
+  }, [currentSessionId, getConversationSelectionIdentity, imageReferenceSelectionVersion, imageDraft, setOpen, onReveal])
+  const composerDraft = useComposerDraft(currentSessionId, currentConversationId ?? `new:${newDraftGeneration}`)
+  const { text: composer, setText: setComposer } = composerDraft
   const [entries, setEntries] = React.useState<ChatEntry[]>([])
   const [streamStatus, setStreamStatus] = React.useState<StreamStatus>("idle")
   const [isLoadingMessages, setIsLoadingMessages] = React.useState(false)
@@ -403,11 +480,25 @@ export function GatewayChatSidebar({
   const [olderMessagesCursor, setOlderMessagesCursor] = React.useState<string | null>(null)
   const [hasOlderMessages, setHasOlderMessages] = React.useState(false)
   const [hydratedConversationId, setHydratedConversationId] = React.useState<string | null>(null)
+  const [hydratedTranscriptRun, setHydratedTranscriptRun] = React.useState<string | null>(null)
   const [displayedConversationId, setDisplayedConversationId] = React.useState<
     string | null
   >(null)
-  const [selectedModelProfileId, setSelectedModelProfileId] = React.useState("")
-  const [selectedSandboxEnvironmentId, setSelectedSandboxEnvironmentId] = React.useState("")
+  const [modelSelection, setModelSelection] = React.useState<ComposerModelSelection>({ modelProfileId: "" })
+  const { modelProfileId: selectedModelProfileId, reasoningEffort: selectedReasoningEffort } = modelSelection
+  const [configuredSandboxEnvironmentId, setConfiguredSandboxEnvironmentId] = React.useState("")
+  const selectedSandboxEnvironmentId = draftDirectory
+    ? activeDraft?.sandboxOverride ?? draftDirectory.environment_id
+    : configuredSandboxEnvironmentId
+  const awaitingRuntimeSelection = React.useMemo(() => {
+    if (!currentConversationId || currentConversationId === hydratedConversationId) return false
+    if (typeof window === "undefined") return true
+    const cached = readCachedComposerRuntimeSelection(window.localStorage, currentConversationId)
+    return !cached.modelProfileId ||
+      cached.modelProfileId !== selectedModelProfileId ||
+      cached.reasoningEffort !== selectedReasoningEffort ||
+      cached.sandboxEnvironmentId !== selectedSandboxEnvironmentId
+  }, [currentConversationId, hydratedConversationId, selectedModelProfileId, selectedReasoningEffort, selectedSandboxEnvironmentId])
   const [capabilityExposureSelection, setCapabilityExposureSelection] =
     React.useState<CapabilityExposureSelection | null>(null)
   const [capabilityExposurePolicy, setCapabilityExposurePolicy] =
@@ -419,6 +510,8 @@ export function GatewayChatSidebar({
   const [capabilityCatalog, setCapabilityCatalog] = React.useState<
     CapabilityCatalogEntry[]
   >([])
+  const [capabilitySkills, setCapabilitySkills] = React.useState<NonNullable<Awaited<ReturnType<typeof listConversationCapabilityCatalog>>["skills"]>>([])
+  const [catalogOpen, setCatalogOpen] = React.useState(false)
   const [capabilityCatalogStatus, setCapabilityCatalogStatus] = React.useState<
     "idle" | "loading" | "ready" | "error"
   >("idle")
@@ -426,6 +519,11 @@ export function GatewayChatSidebar({
   const capabilityCatalogRequestRef = React.useRef(0)
   const capabilityExposurePolicyRequestRef = React.useRef(0)
   const capabilityExposureDraftDirtyRef = React.useRef(false)
+  const reportConversationDraft = React.useContext(ConversationReturnContext)?.setHasDraft
+  const hasDraftContent = Boolean(composer || imageDraft.items.length || activeDraft)
+  React.useLayoutEffect(() => {
+    reportConversationDraft?.(!currentConversationId && (hasDraftContent || capabilityExposureDraftDirtyRef.current))
+  }, [reportConversationDraft, currentConversationId, hasDraftContent, capabilityExposureSelection])
   const capabilityExposureSelectionRef = React.useRef(
     capabilityExposureSelection
   )
@@ -439,6 +537,69 @@ export function GatewayChatSidebar({
     Promise.resolve()
   )
   const canInspectRun = useRunObservationAccess(accessToken,currentConversationId)
+  type TrajectoryFocus = { row: string; call?: string }
+  const [selectedViews, setSelectedViews] = React.useState(() => {
+    const selected = new Map<string, { view: string; focus?: TrajectoryFocus }>()
+    const requested = conversationIdFromPath(window.location.pathname)
+    if (requested && new URLSearchParams(window.location.search).get("view") === "trajectory") {
+      selected.set(requested, { view: "trajectory" })
+    }
+    return selected
+  })
+  const selectedView = currentConversationId ? selectedViews.get(currentConversationId) : undefined
+  const extensionView = extraViews.find(view => view.id === selectedView?.view)
+  const trajectoryOpen = selectedView?.view === "trajectory"
+  const activeView = trajectoryOpen ? "trajectory" : extensionView?.id ?? "chat"
+  const readingDialogue = activeView === "chat"
+  const selectView = React.useCallback((id: string, view: string, focus?: TrajectoryFocus) => {
+    setSelectedViews(current => {
+      if (!focus && (current.get(id)?.view ?? "chat") === view) return current
+      const next = new Map(current)
+      next.delete(id)
+      if (view !== "chat") next.set(id, { view, focus })
+      if (next.size > 128) {
+        const first = next.keys().next()
+        if (!first.done) next.delete(first.value)
+      }
+      return next
+    })
+  }, [])
+  const openTrajectory = React.useCallback((id: string, focus?: TrajectoryFocus) => {
+    selectView(id, "trajectory", focus)
+  }, [selectView])
+  const openDialogue = React.useCallback(() => {
+    if (currentConversationId) selectView(currentConversationId, "chat")
+  }, [currentConversationId, selectView])
+  const [childView,setChildView]=React.useState<{conversation:string;agent:string}|null>(null)
+  React.useEffect(()=>{
+    const show = (event: Event) => {
+      const target = (event as CustomEvent<{ conversation: string; agent: string }>).detail
+      if (target.conversation !== currentConversationId) return
+      setChildView(target)
+      openTrajectory(target.conversation)
+    }
+    window.addEventListener("ineffable:inspect-child",show);return ()=>window.removeEventListener("ineffable:inspect-child",show)
+  }, [currentConversationId, openTrajectory])
+  const pendingJump = React.useRef<{
+    conversation: string
+    key: string
+    selection: ReturnType<typeof getConversationSelectionIdentity>
+  } | null>(null)
+  React.useLayoutEffect(() => {
+    const jump = pendingJump.current
+    if (!jump) return
+    if (jump.conversation !== currentConversationId) { pendingJump.current = null; return }
+    if (!readingDialogue || !visible) return
+    pendingJump.current = null
+    const raf = requestAnimationFrame(() => {
+      const selection = getConversationSelectionIdentity()
+      if (selection.sessionId === jump.selection.sessionId && selection.version === jump.selection.version) {
+        rowWindowRef.current?.restoreAnchor(jump.key, 0)
+        document.getElementById("workbench-chat-tab")?.focus({ preventScroll: true })
+      }
+    })
+    return () => cancelAnimationFrame(raf)
+  }, [readingDialogue, visible, currentConversationId, getConversationSelectionIdentity])
   const [inspectedRun, setInspectedRun] = React.useState<{ conversationId: string; runId: string } | null>(null)
   if (inspectedRun && inspectedRun.conversationId !== currentConversationId) setInspectedRun(null)
   const [agentEvolution, setAgentEvolution] = React.useState<AgentEvolutionProjection | null>(null)
@@ -475,15 +636,17 @@ export function GatewayChatSidebar({
   )
 
   // Submission ACK ownership is separate from an already admitted run's stream.
-  const pendingSubmissionRef = React.useRef<AbortController | null>(null)
+  const pendingSubmissionRef = React.useRef<{ generation: number } | null>(null)
   const runtimeStoreRef = React.useRef(new ChatRuntimeStore())
   const runtimeControllerRef = React.useRef(
     new ConversationRuntimeController(runtimeStoreRef.current)
   )
-  const selectedRuntime = React.useSyncExternalStore(
+  const selectedRuntime = useSyncExternalStoreWithSelector(
     React.useCallback((listener: () => void) => runtimeStoreRef.current.subscribe(listener), []),
     () => currentConversationId ? runtimeStoreRef.current.get(currentConversationId) : null,
-    () => null
+    () => null,
+    selectConversationRunPresentation,
+    shallow,
   )
   const runProjection = React.useSyncExternalStore(
     React.useCallback((listener: () => void) => runtimeStoreRef.current.subscribe(listener), []),
@@ -564,7 +727,6 @@ export function GatewayChatSidebar({
   const autoStickToBottomRef = React.useRef(true)
   const userScrollDirectionRef = React.useRef<"up" | "down" | null>(null)
   const lastViewportScrollTopRef = React.useRef(0)
-  const pendingInitialBottomScrollRef = React.useRef(false)
   const pendingScrollRestoreRef = React.useRef<
     ConversationWindowSnapshot["scrollAnchor"] | null
   >(null)
@@ -575,10 +737,6 @@ export function GatewayChatSidebar({
   const olderMessagesInFlightCursorRef = React.useRef<string | null>(null)
   const olderLoadResetTimerRef = React.useRef<number | null>(null)
   const backgroundRefreshInFlightRef = React.useRef(false)
-  const previousRunObservationsRef = React.useRef<Record<
-    string,
-    ConversationRunObservation
-  > | null>(null)
   const [showScrollToBottom, setShowScrollToBottom] = React.useState(false)
   const pendingInputProjectionRef = React.useRef<{ conversationId: string; inputs: QueuedInputIdentity[] } | null>(null)
   const pendingInputRequestRef = React.useRef(0)
@@ -597,15 +755,12 @@ export function GatewayChatSidebar({
   >("idle")
   const [isSubmittingInput, setIsSubmittingInput] = React.useState(false)
   React.useEffect(() => { setIsSubmittingInput(false) }, [currentSessionId, attachmentWorkspace?.id])
-  const [unreadConversationIds, setUnreadConversationIds] = React.useState(
-    () => new Set<string>()
-  )
-
   const applyConversationWindow = React.useCallback(
     (
       conversationId: string | null,
       snapshot: ConversationWindowSnapshot | null
     ) => {
+      setHydratedTranscriptRun(null)
       const nextEntries = snapshot?.entries ?? []
       entriesRef.current = nextEntries
       displayedConversationIdRef.current = conversationId
@@ -618,17 +773,25 @@ export function GatewayChatSidebar({
       )
       setOlderMessagesCursor(snapshot?.olderMessagesCursor ?? null)
       setHasOlderMessages(snapshot?.hasOlderMessages ?? false)
-      pendingScrollRestoreRef.current = snapshot?.scrollAnchor ?? null
+      const scrollAnchor = snapshot?.scrollAnchor ?? null
+      pendingScrollRestoreRef.current = scrollAnchor
+      autoStickToBottomRef.current = scrollAnchor?.atBottom ?? true
+      lastViewportScrollTopRef.current = scrollAnchor?.scrollTop ?? 0
+      userScrollDirectionRef.current = null
+      setShowScrollToBottom(scrollAnchor?.atBottom === false)
       setIsLoadingMessages(Boolean(conversationId && !snapshot))
     },
     []
   )
 
   const selectConversationTarget = React.useCallback(
-    (conversationId: string | null) => {
+    (conversationId: string | null, replaceDraft?: boolean) => {
       setIsSubmittingInput(false)
       sendViewRef.current = { ...sendViewRef.current, generation: sendViewRef.current.generation + 1, conversation: conversationId }
-      if (conversationId === null) setNewDraftGeneration((generation) => generation + 1)
+      if (conversationId === null) {
+        setDraftWorkingDirectory(null)
+        setNewDraftGeneration(generation => generation + 1)
+      }
       humanInputSubmissionGenerationRef.current += 1
       pendingInputRequestRef.current += 1
       pendingInputProjectionRef.current = null
@@ -645,7 +808,8 @@ export function GatewayChatSidebar({
         displayedConversationIdRef.current === currentId &&
         entriesRef.current.length > 0
       ) {
-        const viewport = scrollViewportRef.current
+        const pendingAnchor = pendingScrollRestoreRef.current
+        const viewport = pendingAnchor ? null : scrollViewportRef.current
         const distanceToBottom = viewport
           ? viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight
           : 0
@@ -662,7 +826,7 @@ export function GatewayChatSidebar({
           renderedEntryLimit,
           olderMessagesCursor,
           hasOlderMessages,
-          scrollAnchor: {
+          scrollAnchor: pendingAnchor ?? {
             atBottom: !viewport || distanceToBottom < 48,
             scrollTop: viewport?.scrollTop ?? 0,
             rowKey: anchorElement?.dataset.chatRowKey,
@@ -684,7 +848,8 @@ export function GatewayChatSidebar({
       commitConversationSelection(
         currentConversationIdRef,
         selectConversation,
-        conversationId
+        conversationId,
+        replaceDraft,
       )
     },
     [
@@ -1061,12 +1226,14 @@ export function GatewayChatSidebar({
     const requestId = ++capabilityCatalogRequestRef.current
     if (
       !accessToken ||
-      (capabilityExposureSelection?.mode !== "custom" && imageDraft.items.length === 0)
+      (!catalogOpen && capabilityExposureSelection?.mode !== "custom" && imageDraft.items.length === 0)
     ) {
       setCapabilityCatalog([])
       setCapabilityCatalogStatus("idle")
       return
     }
+    setCapabilityCatalog([])
+    setCapabilitySkills([])
     setCapabilityCatalogStatus("loading")
     void listConversationCapabilityCatalog(
       accessToken,
@@ -1083,6 +1250,7 @@ export function GatewayChatSidebar({
           return
         }
         setCapabilityCatalog(response.items)
+        setCapabilitySkills(response.skills ?? [])
         setCapabilityCatalogStatus("ready")
       })
       .catch(() => {
@@ -1099,6 +1267,7 @@ export function GatewayChatSidebar({
     accessToken,
     capabilityExposureSelection?.mode,
     capabilityCatalogRevision,
+    catalogOpen,
     imageDraft.items.length,
     currentConversationId,
     selectedSandboxEnvironmentId,
@@ -1189,9 +1358,9 @@ export function GatewayChatSidebar({
       window.localStorage,
       currentConversationId
     )
-    setSelectedModelProfileId(cachedSelection.modelProfileId)
-    setSelectedSandboxEnvironmentId(cachedSelection.sandboxEnvironmentId)
-  }, [currentConversationId])
+    setModelSelection(cachedSelection)
+    setConfiguredSandboxEnvironmentId(cachedSelection.sandboxEnvironmentId)
+  }, [currentConversationId, currentSessionId])
 
   const loadModelCatalog = React.useCallback(
     () => listModelProfiles(accessToken ?? ""), [accessToken]
@@ -1209,7 +1378,7 @@ export function GatewayChatSidebar({
     cacheKey: ["chat-sandbox-environments", currentSessionId, accessToken],
     load: loadSandboxCatalog,
   })
-  const modelProfiles = React.useMemo(() => modelCatalog.data?.profiles ?? [], [modelCatalog.data])
+  const modelProfiles = React.useMemo(() => modelCatalog.data?.profiles.filter((profile) => profile.usable !== false) ?? [], [modelCatalog.data])
   const isModelCatalogLoaded = modelCatalog.data !== null
   const isSandboxCatalogLoaded = sandboxCatalog.data !== null
   const isRefreshingSandboxOptions = sandboxCatalog.isLoading || sandboxCatalog.isRefreshing
@@ -1224,12 +1393,11 @@ export function GatewayChatSidebar({
       environmentId: environment.environment_id,
       label: sandboxOptionLabel(environment, providersById.get(environment.provider_id)),
       status: environment.status,
-      resultDelivery: providersById.get(environment.provider_id)?.result_delivery,
     }))
   }, [sandboxCatalog.data])
 
   React.useEffect(() => {
-    if (!accessToken) setSelectedModelProfileId("")
+    if (!accessToken) setModelSelection({ modelProfileId: "" })
   }, [accessToken])
 
   // 加载 DB 中的 pending 队列并同步到本地状态
@@ -1264,44 +1432,21 @@ export function GatewayChatSidebar({
     streamStatusRef.current = streamStatus
   }, [streamStatus])
 
-  React.useEffect(() => {
-    const previous = previousRunObservationsRef.current
-    if (previous) {
-      const newlyTerminal = findNewlyTerminalConversationIds(
-        previous,
-        projectedConversations,
-        currentConversationIdRef.current
-      )
-      if (newlyTerminal.length > 0) {
-        setUnreadConversationIds((current) => {
-          const next = new Set(current)
-          newlyTerminal.forEach((conversationId) => next.add(conversationId))
-          return next
-        })
-      }
-    }
-    previousRunObservationsRef.current = observeConversationRuns(projectedConversations)
-  }, [projectedConversations])
-
-  React.useEffect(() => {
-    if (!currentConversationId) {
-      return
-    }
-    setUnreadConversationIds((current) => {
-      if (!current.has(currentConversationId)) {
-        return current
-      }
-      const next = new Set(current)
-      next.delete(currentConversationId)
-      return next
-    })
-  }, [currentConversationId])
-
   const hasUnfinishedConversation = projectedConversations.some(
     (conversation) => ["active", "awaiting_human", "suspended"].includes(getConversationRunLifecycle(conversation)) ||
       hasUnsettledConversationInput(conversation.admission)
   )
   const isPageActive = usePageActive()
+  const readStatisticsRun = React.useCallback((id: string) => runtimeStoreRef.current.get(id).currentRun, [])
+  const observeStatisticsRun = React.useCallback((id: string, run: ConversationRunSummary) => {
+    runtimeStoreRef.current.dispatch(id, { type: "run-snapshot", run })
+  }, [])
+  const { statistics, acceptStatistics, requestStatistics } = useConversationStatistics({
+    accessToken, session: currentSessionId, conversation: currentConversationId, view: sendViewRef,
+    enabled: visible && isPageActive, measurementSeq: selectedRuntime?.measurementSeq ?? 0,
+    currentRun: selectedRuntime?.currentRun ?? null, readRun: readStatisticsRun, observeRun: observeStatisticsRun,
+  })
+  const modelAttempts = React.useMemo(() => indexModelAttempts(statistics?.recent_model_attempts), [statistics?.recent_model_attempts])
 
   React.useEffect(() => {
     if (!accessToken || !isPageActive || !selectedSandboxEnvironmentId) return
@@ -1363,8 +1508,15 @@ export function GatewayChatSidebar({
     const conversationId = currentConversationId
     void getConversationPreferences(accessToken).then(({ defaults_json: defaults }) => {
       if (cancelled || currentConversationIdRef.current !== conversationId || runtimePreferenceRevisionRef.current !== revision) return
-      if (defaults.model_profile_id) setSelectedModelProfileId(defaults.model_profile_id)
-      if (Object.hasOwn(defaults, "sandbox")) setSelectedSandboxEnvironmentId(defaults.sandbox?.environment_id ?? "")
+      const defaultModel = defaults.model_profile_id
+      if (defaultModel) {
+        setModelSelection(current => current.modelProfileId === defaultModel
+          ? current
+          : { modelProfileId: defaultModel })
+      }
+      if (Object.hasOwn(defaults, "sandbox")) {
+        setConfiguredSandboxEnvironmentId(defaults.sandbox?.environment_id ?? "")
+      }
       if (defaults.capability_exposure && !capabilityExposureDraftDirtyRef.current) setCapabilityExposureSelection(defaults.capability_exposure)
     }).catch(() => { /* Existing catalog and explicit choices remain usable. */ })
     return () => { cancelled = true }
@@ -1388,24 +1540,12 @@ export function GatewayChatSidebar({
     }) : null, [selectedConversation])
 
   const auxiliaryVisionAvailable = capabilityCatalogStatus === "ready" && canAnalyzeImageInput(capabilityCatalog, capabilityExposureSelection)
-  const modelOptions = React.useMemo<ModelProfileOption[]>(
-    () =>
-      modelProfiles.map((profile) => ({
-        id: profile.id,
-        displayName: profile.display_name || profile.id,
-        supportsVision: profile.supports_vision,
-        supportsAuxiliaryVision: auxiliaryVisionAvailable,
-        supportsReasoning: profile.supports_reasoning,
-        supportsToolCalls: profile.supports_tool_calls,
-      })),
-    [modelProfiles, auxiliaryVisionAvailable]
-  )
   const modelDisplayNames = React.useMemo(
     () =>
       Object.fromEntries(
         modelProfiles.map((profile) => [
           profile.id,
-          profile.display_name || profile.id,
+          modelChoiceLabel(profile),
         ])
       ),
     [modelProfiles]
@@ -1421,11 +1561,11 @@ export function GatewayChatSidebar({
     [sandboxOptions]
   )
 
-  const bindStatus = currentConversationId
-    ? i18n.t("chat.gateway.bound")
-    : i18n.t("chat.gateway.unbound")
   const isSending = Boolean(selectedLiveRun)
   const canStop = isSending || hasUnsettledConversationInput(selectedRuntime?.admission)
+  const canManuallyCompact = Boolean(accessToken && currentConversationId && hydratedConversationId === currentConversationId &&
+    selectedConversation?.status !== "archived" && !canStop && !isSubmittingInput && !compactingConversation &&
+    !["running", "awaiting_human", "suspended"].includes(selectedRuntime?.lifecycle ?? "idle"))
   // Admission and transport activity never imply that the Agent is executing.
   const isAwaitingVisibleResponse = selectedRuntime?.lifecycle === "running"
   const selectedConversationTitle =
@@ -1436,17 +1576,18 @@ export function GatewayChatSidebar({
         id: conversation.id,
         title: conversation.title || i18n.t("chat.gateway.unnamed"),
         updatedAt: conversation.updated_at ?? conversation.last_message_at ?? null,
-        runtimeStatus: getConversationRuntimeStatus(
-          conversation,
-          unreadConversationIds.has(conversation.id)
-        ),
+        runtimeStatus: getConversationRuntimeStatus(conversation),
+        pinned: conversation.sidebar_pinned === true,
+        archived: conversation.status === "archived",
+        workingDirectoryId: conversation.working_directory_id,
+        hasHistory: !!conversation.last_message_at,
+        runId: conversation.current_run?.id,
+        runStatus: conversation.current_run?.status,
+        epoch: conversation.current_run?.execution_epoch,
+        pendingNeed: conversation.current_run?.pending_need?.kind,
       })),
-    [projectedConversations, unreadConversationIds]
+    [projectedConversations]
   )
-  const handleRefreshConversationList = React.useCallback(() => {
-    void refreshConversations()
-  }, [refreshConversations])
-
   React.useEffect(() => {
     if (
       !selectedPendingUserInput ||
@@ -1486,6 +1627,7 @@ export function GatewayChatSidebar({
           return Boolean(entry.needId || entry.approvalId)
         }
 
+        if (entry.role === "system" && (entry.contextRecord || entry.contextRecordPage?.cursor)) return true
         return Boolean(entry.content.trim() || (entry.role === "user" &&
           (entry.images?.length || entry.inputProgress?.phase === "accepted" || isAgentReportInput(entry))))
       }),
@@ -1521,6 +1663,9 @@ export function GatewayChatSidebar({
   const renderedEntries = React.useMemo(
     () => displayTurns.slice(Math.max(0, displayTurns.length - renderedEntryLimit)),
     [renderedEntryLimit, displayTurns]
+  )
+  const unrepresentedAttempts = React.useMemo(
+    () => unrepresentedModelAttempts(renderedEntries, modelAttempts), [renderedEntries, modelAttempts]
   )
   const currentPlanTool = React.useMemo(
     () => latestPlanTool(conversationEntries),
@@ -1579,9 +1724,22 @@ export function GatewayChatSidebar({
     }
   }, [])
 
+  const returnToChatRow = React.useCallback((key: string) => {
+    if (!currentConversationId || currentConversationIdRef.current !== currentConversationId) return
+    pendingScrollRestoreRef.current = null
+    const viewport = scrollViewportRef.current
+    if (viewport && viewport.scrollHeight > viewport.clientHeight) handleViewportScrollIntent("up")
+    if (readingDialogue) {
+      rowWindowRef.current?.restoreAnchor(key, 0)
+    } else {
+      pendingJump.current = { conversation: currentConversationId, key, selection: getConversationSelectionIdentity() }
+      openDialogue()
+    }
+  }, [currentConversationId, getConversationSelectionIdentity, handleViewportScrollIntent, openDialogue, readingDialogue])
+
   React.useLayoutEffect(() => {
     const viewport = scrollViewportRef.current
-    if (!viewport) {
+    if (!viewport || !readingDialogue || !visible) {
       return
     }
 
@@ -1599,16 +1757,12 @@ export function GatewayChatSidebar({
       }
       lastViewportScrollTopRef.current = viewport.scrollTop
       setShowScrollToBottom(!restore.atBottom)
-      pendingInitialBottomScrollRef.current = false
       return
     }
     if (!autoStickToBottomRef.current) return
 
     scrollToBottom("auto")
-    if (renderedEntryCount > 0) {
-      pendingInitialBottomScrollRef.current = false
-    }
-  }, [currentConversationId, renderedEntryCount, scrollToBottom, streamStatus])
+  }, [currentConversationId, renderedEntryCount, scrollToBottom, streamStatus, readingDialogue, visible])
 
   React.useLayoutEffect(() => {
     const metrics = pendingOlderLoadMetricsRef.current
@@ -1629,56 +1783,8 @@ export function GatewayChatSidebar({
     }
   }, [])
 
-  const persistResumeState = React.useCallback(
-    (overrides?: {
-      conversationId?: string | null
-      runId?: string | null
-      afterSeq?: number | null
-      clear?: boolean
-      force?: boolean
-    }) => {
-      if (overrides?.clear) {
-        const conversationId =
-          overrides.conversationId ??
-          activeStreamConversationIdRef.current ??
-          currentConversationIdRef.current
-        if (conversationId) {
-          clearConversationResumeState(conversationId)
-        }
-        return
-      }
-
-      const conversationId =
-        overrides?.conversationId ?? activeStreamConversationIdRef.current
-      const status = streamStatusRef.current
-      if (!conversationId) {
-        return
-      }
-
-      if (
-        !overrides?.force &&
-        status !== "streaming" &&
-        status !== "recovering"
-      ) {
-        return
-      }
-
-      const afterSeq =
-        overrides?.afterSeq ??
-        conversationSeqRef.current.get(conversationId) ??
-        null
-
-      writeConversationResumeState({
-        conversationId,
-        runId: overrides?.runId ?? activeRunIdRef.current,
-        afterSeq,
-      })
-    },
-    []
-  )
-
   const setConversationLastSeq = React.useCallback(
-    (conversationId: string, seq: number | null | undefined, persist = true) => {
+    (conversationId: string, seq: number | null | undefined) => {
       if (!conversationId || typeof seq !== "number" || !Number.isFinite(seq)) {
         return
       }
@@ -1690,16 +1796,33 @@ export function GatewayChatSidebar({
       } else if (!conversationSeqRef.current.has(conversationId)) {
         conversationSeqRef.current.set(conversationId, current)
       }
-
-      if (persist && conversationId === activeStreamConversationIdRef.current) {
-        persistResumeState({
-          conversationId,
-          afterSeq: conversationSeqRef.current.get(conversationId) ?? normalized,
-        })
-      }
     },
-    [persistResumeState]
+    []
   )
+
+  const loadOlderContextRecords = React.useCallback(async (entry: SystemEntry) => {
+    const cursor = entry.contextRecordPage?.cursor
+    const conversation = currentConversationId
+    if (!cursor || !conversation || !accessToken || displayedConversationIdRef.current !== conversation) return
+    const view = sendViewRef.current
+    const ownsNavigation = captureConversationNavigation()
+    const ownsView = () => ownsNavigation() && currentConversationIdRef.current === conversation &&
+      sendViewRef.current.generation === view.generation && sendViewRef.current.session === view.session
+    try {
+      const page = await getContextRecords(accessToken, conversation, cursor)
+      if (!ownsView()) return
+      const records = page.records.flatMap(record => {
+        const candidate = record.conversation_id === conversation ? contextRecordEntry(record) : null
+        return candidate ? [candidate] : []
+      })
+      setEntries(current => ownsView() ? reduceCurrentTimeline(current, {
+        type: "context-page", id: entry.id, cursor, next: page.next, entries: records,
+      }) : current)
+      setRenderedEntryLimit(current => ownsView() ? current + records.length : current)
+    } catch (error) {
+      if (ownsView()) reportChatError(error, i18n.t("chat.gateway.loadFailed"), i18n.t("chat.gateway.loadHistoryFailed"))
+    }
+  }, [accessToken, currentConversationId, reduceCurrentTimeline, reportChatError])
 
   const loadOlderConversationMessagesPage = React.useCallback(() => {
     if (
@@ -1707,7 +1830,7 @@ export function GatewayChatSidebar({
       pendingOlderLoadMetricsRef.current ||
       olderMessagesInFlightCursorRef.current
     ) {
-      return
+      return false
     }
 
     const view = {conversationId:currentConversationId,generation:sendViewRef.current.generation,session:sendViewRef.current.session}
@@ -1738,17 +1861,17 @@ export function GatewayChatSidebar({
         setIsLoadingOlderEntries(false)
         olderLoadResetTimerRef.current = null
       }, 250)
-      return
+      return true
     }
 
     if (!accessToken || !currentConversationId || !olderMessagesCursor) {
       pendingOlderLoadMetricsRef.current = null
       setIsLoadingOlderEntries(false)
-      return
+      return false
     }
 
     olderMessagesInFlightCursorRef.current = olderMessagesCursor
-    void getConversationMessages(accessToken, currentConversationId, {
+    return getConversationMessages(accessToken, currentConversationId, {
       limit: CONVERSATION_MESSAGES_PAGE_LIMIT,
       before: olderMessagesCursor,
     })
@@ -1757,11 +1880,11 @@ export function GatewayChatSidebar({
           !ownsView() || olderMessagesInFlightCursorRef.current !== olderMessagesCursor ||
           currentConversationIdRef.current !== currentConversationId
         ) {
-          return
+          return false
         }
 
         notifyWorkspaceOutputMessages(response.messages, observedWorkspaceChanges)
-        const olderEntries = mapConversationMessagesToEntries(response.messages)
+        const olderEntries = mapConversationMessagesToEntries(response.messages, response.context_records, response.context_record_cursor)
         setEntries((current) =>
           reduceCurrentTimeline(current, {
             type: "prepend-history",
@@ -1772,9 +1895,10 @@ export function GatewayChatSidebar({
         setOlderMessagesCursor(response.page?.before ?? null)
         setHasOlderMessages(Boolean(response.page?.has_older && response.page.before))
         setOlderMessagesError(null)
+        return true
       })
       .catch((loadError) => {
-        if (!ownsView()) return
+        if (!ownsView()) return false
         pendingOlderLoadMetricsRef.current = null
         setOlderMessagesError(
           reportChatError(
@@ -1788,6 +1912,7 @@ export function GatewayChatSidebar({
             }
           )
         )
+        return false
       })
       .finally(() => {
         if (!ownsView()) return
@@ -1835,7 +1960,7 @@ export function GatewayChatSidebar({
   const [latestPageLoader] = React.useState(() => new ConversationPageLoader<[
     Awaited<ReturnType<typeof getConversationMessages>>,
     Awaited<ReturnType<typeof getConversation>> | null,
-    { revision: number; viewGeneration: number; savesPending: boolean },
+    { revision: number; viewGeneration: number; savesPending: boolean; terminalAtRequest: string | null; retryStatistics: boolean },
   ]>())
 
   const syncLatestConversationMessagesPage = React.useCallback(
@@ -1862,24 +1987,35 @@ export function GatewayChatSidebar({
         setIsLoadingMessages(true)
       }
 
-      const session = sendViewRef.current.session
-      const failureKey = JSON.stringify([session, conversationId, sendViewRef.current.generation])
+      const { session, generation: viewGeneration } = sendViewRef.current
+      const failureKey = JSON.stringify([session, conversationId, viewGeneration])
       try {
         const [response, conversationDetail, exposureSnapshot] = await latestPageLoader.load(
-          JSON.stringify([accessToken, conversationId]),
+          JSON.stringify([accessToken, conversationId, viewGeneration]),
           async () => {
             // Tag the actual shared read, including delayed freshness barriers.
             // A caller joining an older flight must inherit that flight's fence.
             const exposureSnapshot = {
+              terminalAtRequest: terminalRunKey(conversationId, runtimeStoreRef.current.getRunProjection().getRun(conversationId)),
               revision: capabilityExposureSaveRevisionRef.current,
-              viewGeneration: sendViewRef.current.generation,
-              savesPending: Boolean(capabilityExposurePendingSavesRef.current.get(sendViewRef.current.generation)),
+              viewGeneration,
+              savesPending: Boolean(capabilityExposurePendingSavesRef.current.get(viewGeneration)),
+              retryStatistics: false,
             }
             const [messages, detail] = await Promise.all([
               getConversationMessages(accessToken, conversationId, {
                 limit: CONVERSATION_MESSAGES_PAGE_LIMIT,
               }),
-              getConversation(accessToken, conversationId).catch(() => null),
+              getConversation(accessToken, conversationId, { includeStatistics: true }).catch(error => {
+                const { kind, recoverable } = normalizeAppError(error)
+                exposureSnapshot.retryStatistics = recoverable === true
+                const current = sendViewRef.current
+                if ((kind === "forbidden" || kind === "not_found") && current.session === session &&
+                  current.generation === viewGeneration && current.conversation === conversationId) {
+                  window.dispatchEvent(new CustomEvent("ineffable:conversation-denied", { detail: { session, conversation: conversationId } }))
+                }
+                return null
+              }),
             ])
             return [messages, detail, exposureSnapshot]
           },
@@ -1887,15 +2023,14 @@ export function GatewayChatSidebar({
         )
         if (sendViewRef.current.session !== session) return false
         notifyWorkspaceOutputMessages(response.messages, observedWorkspaceChanges)
-        const latestEntries = mapConversationMessagesToEntries(response.messages).map((entry) =>
+        const latestEntries = mapConversationMessagesToEntries(response.messages, response.context_records, response.context_record_cursor).map((entry) =>
           entry.role === "assistant" ? { ...entry, eventCoverage: response.next_seq ?? 0 } : entry
         )
         const latestRuntimeSelection =
-          findLatestConversationRuntimeSelection(response.messages)
+          findLatestConversationRuntimeSelection(response.messages, response.latest_input_runtime_preference)
         const handoffConfirmed = handoff
           ? hasCanonicalAssistantHandoff(latestEntries, handoff)
           : true
-        setConversationLastSeq(conversationId, response.next_seq ?? 0)
         if (
           !shouldApplyConversationProjection({
             conversationId,
@@ -1924,14 +2059,10 @@ export function GatewayChatSidebar({
         }
         if (latestRuntimeSelection) {
           const storage = typeof window !== "undefined" ? window.localStorage : null
-          const reconciliation = {
-            selection: latestRuntimeSelection,
-            shouldApply: !storage || reconcileCanonicalComposerRuntimeSelection(storage, conversationId, latestRuntimeSelection),
-          }
-          if (reconciliation.shouldApply) {
-            setSelectedModelProfileId(reconciliation.selection.modelProfileId)
+          if (!storage || reconcileCanonicalComposerRuntimeSelection(storage, conversationId, latestRuntimeSelection)) {
+            setModelSelection(storage ? readCachedComposerRuntimeSelection(storage, conversationId) : latestRuntimeSelection)
             if (latestRuntimeSelection.sandboxEnvironmentId != null) {
-              setSelectedSandboxEnvironmentId(
+              setConfiguredSandboxEnvironmentId(
                 latestRuntimeSelection.sandboxEnvironmentId
               )
             }
@@ -1950,6 +2081,13 @@ export function GatewayChatSidebar({
         if (conversationDetail) runtimeStoreRef.current.dispatch(conversationId, {
           type: "run-snapshot", run: conversationDetail.current_run ?? null, admission: conversationDetail.admission,
         })
+        const data = conversationDetail?.id === conversationId ? conversationDetail.statistics : null
+        const appliedStatistics = acceptStatistics({ session, conversation: conversationId, generation: viewGeneration }, data)
+        // A restored message page can already cover the last measurement event.
+        const seq = response.next_seq ?? 0
+        if (exposureSnapshot.retryStatistics || (data?.as_of_seq != null && (!appliedStatistics || data.as_of_seq < seq))) {
+          requestStatistics(seq)
+        }
         const activity = response.run_activities?.find(item => item.run_id === conversationDetail?.current_run?.id)
         if (activity && conversationDetail && getConversationRunLifecycle(conversationDetail) === "active") runtimeStoreRef.current.dispatch(conversationId, {
           type: "activity-snapshot", runId: activity.run_id, executionEpoch: activity.execution_epoch,
@@ -1969,6 +2107,8 @@ export function GatewayChatSidebar({
             handoff,
           })
         })
+        // Only the accepted timeline page can acknowledge its event coverage.
+        setConversationLastSeq(conversationId, response.next_seq ?? 0)
         displayedConversationIdRef.current = conversationId
         setDisplayedConversationId(conversationId)
         if (shouldReplaceTranscript) {
@@ -1977,6 +2117,7 @@ export function GatewayChatSidebar({
         }
         hydratedConversationIdRef.current = conversationId
         setHydratedConversationId(conversationId)
+        setHydratedTranscriptRun(handoffConfirmed ? terminalPageKey(conversationDetail, response, exposureSnapshot.terminalAtRequest) : null)
         setOlderMessagesError(null)
         return handoffConfirmed
       } catch (error) {
@@ -2012,7 +2153,14 @@ export function GatewayChatSidebar({
         }
       }
     },
-    [accessToken, setConversationLastSeq, reduceCurrentTimeline, latestPageLoader, reportChatError, observedWorkspaceChanges]
+    [accessToken, setConversationLastSeq, reduceCurrentTimeline, latestPageLoader, reportChatError, observedWorkspaceChanges, acceptStatistics, requestStatistics]
+  )
+
+  useSidebarReadReceipt(
+    selectedConversation, hydratedTranscriptRun, visible && readingDialogue && isPageActive &&
+      (!manuallyUnreadRun || manuallyUnreadRun !== terminalRunKey(currentConversationId ?? "", selectedConversation?.current_run)) &&
+      displayedConversationId === currentConversationId && hydratedConversationId === currentConversationId,
+    updateSidebar, syncLatestConversationMessagesPage,
   )
 
   React.useEffect(() => {
@@ -2044,15 +2192,14 @@ export function GatewayChatSidebar({
     recoveryInFlightRef.current = false
     updateStreamStatus("idle")
     assistantEntryIdRef.current = null
-    setShowScrollToBottom(false)
-    autoStickToBottomRef.current = true
-    lastViewportScrollTopRef.current = 0
-    userScrollDirectionRef.current = null
-    pendingInitialBottomScrollRef.current = true
-    const cachedWindow = currentConversationId
-      ? conversationWindowCacheRef.current.get(currentConversationId)
-      : null
-    applyConversationWindow(currentConversationId, cachedWindow)
+    // An explicit sidebar selection already applied the cached reading window.
+    // Only route-driven selections need to restore it here.
+    if (displayedConversationIdRef.current !== currentConversationId) {
+      const cachedWindow = currentConversationId
+        ? conversationWindowCacheRef.current.get(currentConversationId)
+        : null
+      applyConversationWindow(currentConversationId, cachedWindow)
+    }
     hydratedConversationIdRef.current = null
     if (currentConversationId) {
       capabilityExposureConfirmedRef.current = null
@@ -2633,10 +2780,17 @@ export function GatewayChatSidebar({
       return
     }
 
+    const contextRecord = readContextRecordEvent(event)
+    if (contextRecord) {
+      const entry = contextRecordEntry(contextRecord)
+      if (entry) setEntries(current => reduceCurrentTimeline(current, { type: "context-record", entry }))
+      return
+    }
     if (event.event === "conversation.task_result") {
       void syncLatestConversationMessagesPage(identity.conversationId, null, "coalesce").catch(() => {})
       return
     }
+    if (event.event === "model.attempt.settled") return
     if (event.event === "input.accepted") {
       const receipt = objectValue(event.metadata?.input_progress)
       const progress = parseInputProgress(receipt)
@@ -2806,7 +2960,7 @@ export function GatewayChatSidebar({
   }
 
   const recoverConversationEvents = React.useEffectEvent(
-    async (conversationId: string, keepPolling = true) => {
+    async (conversationId: string) => {
       if (!accessToken || !conversationId || currentConversationIdRef.current !== conversationId ||
           recoveryInFlightRef.current) return
       if (terminalEventSeenRef.current || streamStatusRef.current === "error") {
@@ -2826,7 +2980,14 @@ export function GatewayChatSidebar({
       const requestId = ++recoveryRequestIdRef.current
       const ownsRequest = () => requestId === recoveryRequestIdRef.current
       const isCurrent = () => ownsRequest() && matchesConversationOperation(expected, readIdentity())
+      const canScheduleRecovery = () => ownsRequest() &&
+        currentConversationIdRef.current === conversationId &&
+        humanInputSubmissionGenerationRef.current === expected.generation &&
+        !terminalEventSeenRef.current && activeStreamConversationIdRef.current === conversationId &&
+        !runtimeControllerRef.current.hasConnection(conversationId) &&
+        (streamStatusRef.current === "streaming" || streamStatusRef.current === "recovering")
       recoveryInFlightRef.current = true
+      let replaySucceeded = false
       try {
         const afterSeq = conversationSeqRef.current.get(conversationId)
         const response = await getConversationEvents(accessToken, conversationId, { afterSeq, max: 200 })
@@ -2869,7 +3030,10 @@ export function GatewayChatSidebar({
           expected.executionEpoch = runtime.executionEpoch
           settleConversationRecovery({ ...conversation, current_run: runtime.currentRun ?? conversation.current_run })
         }
-        if (isCurrent()) recoveryFailureNotifiedRef.current = null
+        if (isCurrent()) {
+          replaySucceeded = true
+          recoveryFailureNotifiedRef.current = null
+        }
       } catch (recoveryError) {
         if (isCurrent() && !terminalEventSeenRef.current) {
           updateStreamStatus("recovering")
@@ -2884,12 +3048,19 @@ export function GatewayChatSidebar({
       } finally {
         if (ownsRequest()) {
           recoveryInFlightRef.current = false
-          if (isCurrent() && keepPolling && !terminalEventSeenRef.current &&
-              (streamStatusRef.current === "streaming" || streamStatusRef.current === "recovering")) {
+          if (canScheduleRecovery()) {
             clearRecoveryTimer()
             recoveryTimerRef.current = window.setTimeout(() => {
-              if (isCurrent()) void recoverConversationEvents(conversationId, true)
-            }, 1200)
+              if (!canScheduleRecovery()) return
+              const { currentRun } = runtimeStoreRef.current.get(conversationId)
+              const liveRun = getLiveConversationRun({ current_run: currentRun })
+              if (replaySucceeded && isCurrent() && liveRun && liveRun.id === expected.runId) {
+                // Use the last reduced event, including any HTTP replay, as the SSE cursor.
+                void resumeConversationStream(conversationId, liveRun.id, undefined, "reconnect")
+              } else {
+                void recoverConversationEvents(conversationId)
+              }
+            }, STREAM_RECOVERY_DELAY_MS)
           }
         }
       }
@@ -2901,7 +3072,7 @@ export function GatewayChatSidebar({
       conversationId: string,
       runId?: string | null,
       afterSeq?: number | null,
-      reason: "observe" | "human-resume" = "observe"
+      reason: "observe" | "human-resume" | "reconnect" = "observe"
     ) => {
       if (!accessToken || !conversationId) {
         return
@@ -2910,24 +3081,27 @@ export function GatewayChatSidebar({
       clearRecoveryTimer()
       recoveryRequestIdRef.current += 1
       recoveryInFlightRef.current = false
-      resetTurnState()
+      if (reason !== "reconnect") {
+        resetTurnState()
+        // Human input is a canonical user boundary, even when the run id is unchanged.
+        assistantEntryIdRef.current = reason === "human-resume"
+          ? null
+          : findAssistantEntryIdForRun(entriesRef.current, runId)
+      }
       const generation = humanInputSubmissionGenerationRef.current
       const isCurrentConnection = () => currentConversationIdRef.current === conversationId &&
         humanInputSubmissionGenerationRef.current === generation
 
       activeStreamConversationIdRef.current = conversationId
       activeRunIdRef.current = runId ?? null
-      // Human input is a canonical user boundary, even when the run id is unchanged.
-      assistantEntryIdRef.current = reason === "human-resume"
-        ? null
-        : findAssistantEntryIdForRun(entriesRef.current, runId)
       const cursor = afterSeq ?? conversationSeqRef.current.get(conversationId) ?? null
       updateStreamStatus("streaming")
-      persistResumeState({
+      // A reload first hydrates its own durable event coverage. The live cursor
+      // belongs to the in-memory timeline and is not written on every event.
+      writeConversationResumeState({
         conversationId,
         runId: runId ?? null,
         afterSeq: cursor,
-        force: true,
       })
 
       try {
@@ -2961,14 +3135,14 @@ export function GatewayChatSidebar({
         }
         if (!terminalEventSeenRef.current) {
           updateStreamStatus("recovering")
-          await recoverConversationEvents(conversationId, true)
+          await recoverConversationEvents(conversationId)
         }
       } catch {
         if (!isCurrentConnection()) return
         // The controller retains the transport error; notify only if catch-up
         // also fails, once for this recovery episode.
         updateStreamStatus("recovering")
-        await recoverConversationEvents(conversationId, true)
+        await recoverConversationEvents(conversationId)
       }
     }
   )
@@ -2993,12 +3167,7 @@ export function GatewayChatSidebar({
       if (!nextRuntime || nextRuntime === previousRuntime) {
         return
       }
-      setConversationLastSeq(identity.conversationId, envelope.event.seq, false)
-      persistResumeState({
-        conversationId: identity.conversationId,
-        runId: isConversationScopedEvent(envelope.event) ? nextRuntime.runId : identity.runId,
-        afterSeq: envelope.event.seq,
-      })
+      setConversationLastSeq(identity.conversationId, envelope.event.seq)
       if (!acceptsLifecycle) return
       notifyWorkspaceOutputEvent(envelope.event, observedWorkspaceChanges)
       if (currentConversationIdRef.current !== identity.conversationId) {
@@ -3013,16 +3182,13 @@ export function GatewayChatSidebar({
 
     if (envelope.type === "error") {
       const errorMessage = formatSendErrorMessage(envelope.error)
-      recoveryRequestIdRef.current += 1
-      recoveryInFlightRef.current = false
-      clearRecoveryTimer()
       updateStreamStatus("recovering")
       const conversationId =
         activeStreamConversationIdRef.current ?? currentConversationIdRef.current
       if (conversationId) {
         runtimeStoreRef.current.dispatch(conversationId, { type: "recovering", error: errorMessage })
-        void recoverConversationEvents(conversationId, true)
       }
+      // The error is the stream's last frame. Its close owns the catch-up.
       return
     }
 
@@ -3048,7 +3214,7 @@ export function GatewayChatSidebar({
         conversationId === activeConversationId &&
         (status === "streaming" || status === "recovering")
       ) {
-        void recoverConversationEvents(conversationId, false)
+        void recoverConversationEvents(conversationId)
         return
       }
 
@@ -3263,8 +3429,26 @@ export function GatewayChatSidebar({
     setCapabilityExposureDraftRevision((revision) => revision + 1)
   }
 
-  function startNewChat() {
-    if (currentConversationIdRef.current === null) imageDraft.detach()
+  const newSessionAction = React.useContext(NewSessionAction)
+  React.useLayoutEffect(() => {
+    if (!newSessionAction) return
+    newSessionAction.current = startNewChat
+    return () => { newSessionAction.current = null }
+  })
+
+  async function startNewChat(directory?: ConversationWorkingDirectory | null) {
+    const identity = getConversationSelectionIdentity()
+    const preferredDirectory = directory === undefined
+      ? workingDirectories.find(item => item.id === selectedConversation?.working_directory_id) ?? draftDirectory
+      : directory
+    const result = onNewChat?.()
+    if (result instanceof Promise ? await result === false : result === false) return
+    const current = getConversationSelectionIdentity()
+    if (identity.sessionId !== current.sessionId || identity.version !== current.version) return
+    if (currentConversationIdRef.current === null) {
+      imageDraft.detach()
+      setComposer("")
+    }
     capabilityExposureDraftDirtyRef.current = false
     capabilityExposureConfirmedRef.current = null
     capabilityExposureSelectionRef.current = null
@@ -3276,7 +3460,87 @@ export function GatewayChatSidebar({
     runtimeControllerRef.current.disconnectAll()
     updateStreamStatus("idle")
     clearConversation()
+    if (preferredDirectory) {
+      setDraftWorkingDirectory({ sessionId: identity.sessionId, draftGeneration: newDraftGeneration + 1,
+        directoryId: preferredDirectory.id, sandboxOverride: null })
+    }
   }
+
+  function handleManualCompaction() {
+    const conversation = currentConversationId
+    const selection = getConversationSelectionIdentity()
+    const session = selection.sessionId
+    const previous = manualCompactionRequest.current
+    if (!canManuallyCompact || !conversation || !session || previous?.pending || !accessToken ||
+        session !== currentSessionId || displayedConversationIdRef.current !== conversation) return false
+    const reusable = previous?.conversation === conversation && previous.session === session
+    if (!reusable && !requireRequestIdSupport("chat.contextRecords.failed")) return false
+    const ownsNavigation = captureConversationNavigation()
+    const ownsSelection = () => {
+      const current = getConversationSelectionIdentity()
+      return ownsNavigation() && currentConversationIdRef.current === conversation &&
+        current.sessionId === session && current.version === selection.version
+    }
+    const id = reusable ? previous.id : globalThis.crypto.randomUUID()
+    const request = { conversation, session, id, pending: true }
+    manualCompactionRequest.current = request
+    setCompactingConversation(conversation)
+    async function submit(token: string, target: string, sessionId: string) {
+      let retry = false
+      try {
+        const record = await compactConversation(token, target, id, sessionId)
+        const entry = record.conversation_id === target ? contextRecordEntry(record) : null
+        if (!entry) throw new Error(i18n.t("chat.contextRecords.invalidReceipt"))
+        if (ownsSelection()) setEntries(current => ownsSelection() ? reduceCurrentTimeline(current, { type: "context-record", entry }) : current)
+      } catch (error) {
+        const problem = normalizeAppError(error)
+        retry = Boolean(problem.recoverable)
+        if (ownsSelection()) notify.error({ title: i18n.t("chat.contextRecords.failed"), description: problem.message })
+      } finally {
+        request.pending = false
+        if (!retry) manualCompactionRequest.current = null
+        setCompactingConversation(null)
+      }
+    }
+    void submit(accessToken, conversation, session)
+    return true
+  }
+
+  const handleForkReply = React.useCallback(async (messageSeq: number) => {
+    const source = currentConversationId
+    const selection = getConversationSelectionIdentity()
+    if (!source || !accessToken || !selection.sessionId || selection.sessionId !== currentSessionId ||
+        selection.version !== imageReferenceSelectionVersion || currentConversationIdRef.current !== source ||
+        displayedConversationIdRef.current !== source) return
+
+    const pending = forkRequestRef.current
+    if (pending?.sessionId === selection.sessionId && pending.version === selection.version) return
+    const request = { sessionId: selection.sessionId, version: selection.version, messageSeq }
+    const lifecycle = submissionLifecycleRef.current
+    const ownsNavigation = captureConversationNavigation()
+    forkRequestRef.current = request
+    setForkingReply(request)
+    const ownsSelection = () => {
+      const current = getConversationSelectionIdentity()
+      return ownsNavigation() && current.sessionId === request.sessionId && current.version === request.version &&
+        currentConversationIdRef.current === source && lifecycle === submissionLifecycleRef.current
+    }
+    try {
+      const fork = await forkConversation(source, messageSeq)
+      if (ownsSelection()) {
+        selectConversationTarget(fork.id)
+        onReveal?.(fork.id)
+      }
+    } catch (error) {
+      if (ownsSelection()) notify.error({ title: i18n.t("presentation.forkFailed"), description: normalizeAppError(error).message })
+    } finally {
+      if (forkRequestRef.current === request) {
+        forkRequestRef.current = null
+        if (lifecycle === submissionLifecycleRef.current) setForkingReply(null)
+      }
+    }
+  }, [accessToken, currentConversationId, currentSessionId, forkConversation, getConversationSelectionIdentity,
+    imageReferenceSelectionVersion, onReveal, selectConversationTarget])
 
   async function handleStop() {
     const conversationId =
@@ -3446,30 +3710,38 @@ export function GatewayChatSidebar({
     }
   }
 
+  function requireRequestIdSupport(title: string) {
+    if (typeof globalThis.crypto?.randomUUID === "function") return true
+    notify.error({
+      title: i18n.t(title),
+      description: i18n.t(window.isSecureContext ? "chat.gateway.unsupportedBrowser" : "chat.gateway.httpsRequired"),
+      duration: 6000,
+    })
+    return false
+  }
+
   // 普通输入始终交给后端裁决立即执行或入队；前端不再推断 run 是否活跃。
   async function sendContentToApi(
     content: string,
     mode?: "guided",
-    onAccepted?: (conversationId: string, isCurrentView: boolean) => void,
+    clearSubmitted?: () => void,
     images: ImageReference[] = []
   ) {
     if (!accessToken || (!content.trim() && images.length === 0)) {
       return
     }
-    if (typeof globalThis.crypto?.randomUUID !== "function") {
-      notify.error({
-        title: i18n.t("chat.gateway.sendFailedTitle"),
-        description: i18n.t(window.isSecureContext ? "chat.gateway.unsupportedBrowser" : "chat.gateway.httpsRequired"),
-        duration: 6000,
-      })
-      return false
-    }
+    if (awaitingRuntimeSelection) return false
+    if (!requireRequestIdSupport("chat.gateway.sendFailedTitle")) return false
     if (selectedModelProfileId && !isModelCatalogLoaded) {
       notify.error({ title: i18n.t("chat.gateway.sendFailedTitle"), description: i18n.t(modelCatalog.error ? "chat.composer.modelCatalogFailed" : "chat.composer.catalogLoading") })
       return false
     }
     if (selectedModelProfileId && !modelProfiles.some(model => model.id === selectedModelProfileId)) {
       notify.error({ title: i18n.t("chat.gateway.sendFailedTitle"), description: i18n.t("interaction.unavailableModel") })
+      return false
+    }
+    if (selectedReasoningEffort && !modelProfiles.find(model => model.id === selectedModelProfileId)?.reasoning?.efforts.includes(selectedReasoningEffort)) {
+      notify.error({ title: i18n.t("chat.gateway.sendFailedTitle"), description: i18n.t("chat.composer.reasoningEffortUnavailable") })
       return false
     }
     if (selectedSandboxEnvironmentId && !isSandboxCatalogLoaded) {
@@ -3487,6 +3759,7 @@ export function GatewayChatSidebar({
     )
     const submissionRuntimeSelection = {
       modelProfileId: submissionModelProfileId,
+      reasoningEffort: selectedReasoningEffort,
       sandboxEnvironmentId: selectedSandboxEnvironmentId,
     }
     const sandboxPayload = selectedSandboxEnvironmentId
@@ -3507,7 +3780,10 @@ export function GatewayChatSidebar({
         : undefined
     const submissionAgentEvolutionWorkspaceId =
       undefined
-    const submissionRuntimeOverrides = { workspace: { mode: "disabled" as const } }
+    const submissionRuntimeOverrides = {
+      workspace: { mode: "disabled" as const },
+      reasoning_effort: submissionRuntimeSelection.reasoningEffort,
+    }
 
     if (mode === "guided") {
       const targetConversationId = submissionConversationId
@@ -3587,20 +3863,23 @@ export function GatewayChatSidebar({
       }
     }
 
+    if (pendingSubmissionRef.current?.generation === sendViewRef.current.generation) return false
     const controller = new AbortController()
-    pendingSubmissionRef.current = controller
+    const submission = { generation: sendViewRef.current.generation }
+    pendingSubmissionRef.current = submission
     const releaseSubmission = () => {
-      if (pendingSubmissionRef.current !== controller) return
+      if (pendingSubmissionRef.current !== submission) return
       pendingSubmissionRef.current = null
       setIsSubmittingInput(false)
     }
+    let ownsNavigation = captureConversationNavigation()
     const submissionOwner = { session: currentSessionId, workspace: attachmentWorkspace?.id }
     let submissionViewGeneration = sendViewRef.current.generation
     let submissionSelectionVersion = getConversationSelectionIdentity().version
     const submissionLifecycle = submissionLifecycleRef.current
     const submissionPreferenceRevision = runtimePreferenceRevisionRef.current
     const ownsSession = () => getConversationSelectionIdentity().sessionId === submissionOwner.session
-    const isCurrentSubmission = () => ownsSession()
+    const isCurrentSubmission = () => ownsSession() && ownsNavigation()
       && submissionLifecycleRef.current === submissionLifecycle
       && getConversationSelectionIdentity().version === submissionSelectionVersion
       && sendViewRef.current.workspace === submissionOwner.workspace
@@ -3609,45 +3888,37 @@ export function GatewayChatSidebar({
       && runtimePreferenceRevisionRef.current === submissionPreferenceRevision
     setIsSubmittingInput(true)
 
+    const resourceDraft: { draft?: string } = {}
+    if (!submissionConversationId) window.dispatchEvent(new CustomEvent("ineffable:draft:capture", { detail: resourceDraft }))
     let targetConversationId = submissionConversationId
+    let reservation: typeof reservedDraft.current = null
     if (!targetConversationId) {
+      const key = JSON.stringify([currentSessionId, newDraftGeneration])
+      if (reservedDraft.current?.key !== key) {
+        const workingDirectoryId = draftDirectory?.id
+        setDraftWorkingDirectory({
+          sessionId: submissionOwner.session,
+          draftGeneration: newDraftGeneration,
+          directoryId: workingDirectoryId ?? null,
+          sandboxOverride: activeDraft?.sandboxOverride ?? null,
+          locked: true,
+        })
+        reservedDraft.current = {
+          key,
+          conversation: createConversation(buildConversationTitle(content), { select: false, workingDirectoryId }),
+        }
+      }
+      reservation = reservedDraft.current
       try {
-        const createdConversation = await createConversation(buildConversationTitle(content), { select: false })
+        const created = await reservation.conversation
         if (!ownsSession()) { releaseSubmission(); return false }
-        targetConversationId = createdConversation.id
-        // The hook captures the submitted draft object, never the newer draft.
-        imageDraft.moveTo(`${submissionOwner.session}:${targetConversationId}:${submissionOwner.workspace}`)
-        if (isCurrentSubmission()) {
-          skipNextConversationSyncRef.current = targetConversationId
-          clearConversation()
-          setIsSubmittingInput(true)
-          if (iterationRequestedForSubmission !== undefined) {
-            const handoffTargetKey = agentNodeManagementTargetKey(
-              targetConversationId,
-              submissionAgentEvolutionWorkspaceId
-            )
-            pendingAgentIterationHandoffsRef.current.set(handoffTargetKey, {
-              requested: iterationRequestedForSubmission,
-            })
-            setAgentIterationConversationId(targetConversationId)
-            setAgentIterationRequestedState(iterationRequestedForSubmission)
-            setIsAgentIterationResolved(true)
-            setIsAgentIterationLoading(true)
-          }
-          selectConversationTarget(targetConversationId)
-          submissionViewGeneration = sendViewRef.current.generation
-          submissionSelectionVersion = getConversationSelectionIdentity().version
-          setIsSubmittingInput(true)
-        }
-        if (typeof window !== "undefined") {
-          writeComposerRuntimeSelectionDraft(
-            window.localStorage,
-            targetConversationId,
-            submissionRuntimeSelection,
-            { updateRecent: canUpdateRecentSelection() }
-          )
-        }
+        targetConversationId = created.id
       } catch (createError) {
+        if (reservedDraft.current === reservation) {
+          reservedDraft.current = null
+          setDraftWorkingDirectory(current => current?.sessionId === submissionOwner.session &&
+            current.draftGeneration === newDraftGeneration ? { ...current, locked: false } : current)
+        }
         releaseSubmission()
         if (!isCurrentSubmission()) return false
         reportChatError(
@@ -3677,28 +3948,77 @@ export function GatewayChatSidebar({
     }
 
     if (!ownsSession()) { releaseSubmission(); return false }
-    const inputRequestId = crypto.randomUUID()
+    const previousInput = reservation?.input
+    const priorInput = previousInput?.state === "rejected" ? undefined : previousInput
+    const inputKey = reservation
+      ? JSON.stringify([content, images, mode, submissionModelProfileId, sandboxPayload, iterationRequestedForSubmission, submissionRuntimeOverrides, submissionCapabilityExposure])
+      : ""
+    const input: DraftInputSubmission = priorInput ?? {
+      key: inputKey,
+      id: previousInput?.key === inputKey ? previousInput.id : crypto.randomUUID(),
+      state: "submitted",
+      clearSubmitted,
+    }
+    const inputRequestId = input.id
     let accepted = false
-    const acceptSubmission = (commitSelection = true) => {
-      if (accepted) {
-        return
-      }
-      accepted = true
-      releaseSubmission()
-      if (ownsSession() && typeof window !== "undefined") {
-        if (commitSelection) {
-          commitAcceptedComposerRuntimeSelection(
-            window.localStorage,
-            targetConversationId,
-            submissionRuntimeSelection,
-            { updateRecent: canUpdateRecentSelection() }
-          )
-        } else if (canUpdateRecentSelection()) {
-          writeRecentComposerRuntimeSelection(window.localStorage, submissionRuntimeSelection)
+    const handoffCreatedConversation = (hasStreamReceipt: boolean) => {
+      if (reservation && ownsSession()) {
+        if (isCurrentSubmission() && reservedDraft.current === reservation) {
+          reservedDraft.current = null
+          setDraftWorkingDirectory(null)
+        }
+        if (resourceDraft.draft) window.dispatchEvent(new CustomEvent("ineffable:draft:accepted", {
+          detail: { sessionId: submissionOwner.session, conversationId: targetConversationId, draft: resourceDraft.draft },
+        }))
+        // The hook captures the submitted draft object, never the newer draft.
+        composerDraft.moveTo(targetConversationId)
+        imageDraft.moveTo(`${submissionOwner.session}:${targetConversationId}:${submissionOwner.workspace}`)
+        if (isCurrentSubmission()) {
+          // Preserve only this still-owned draft's DOM during canonical creation.
+          // Menus keep the actual conversation scope; other selections still rekey.
+          setComposerDomHandoff({ conversationId: targetConversationId, identity: `new:${newDraftGeneration}` })
+          if (hasStreamReceipt) skipNextConversationSyncRef.current = targetConversationId
+          clearConversation()
+          setIsSubmittingInput(true)
+          if (hasStreamReceipt && iterationRequestedForSubmission !== undefined) {
+            const handoffTargetKey = agentNodeManagementTargetKey(
+              targetConversationId,
+              submissionAgentEvolutionWorkspaceId
+            )
+            pendingAgentIterationHandoffsRef.current.set(handoffTargetKey, {
+              requested: iterationRequestedForSubmission,
+            })
+            setAgentIterationConversationId(targetConversationId)
+            setAgentIterationRequestedState(iterationRequestedForSubmission)
+            setIsAgentIterationResolved(true)
+            setIsAgentIterationLoading(true)
+          }
+          selectConversationTarget(targetConversationId, true)
+          ownsNavigation = captureConversationNavigation()
+          submissionViewGeneration = sendViewRef.current.generation
+          submissionSelectionVersion = getConversationSelectionIdentity().version
+          setIsSubmittingInput(true)
         }
       }
-      onAccepted?.(targetConversationId, isCurrentSubmission())
-      if (!isCurrentSubmission()) return
+    }
+    const acceptSubmission = (hasStreamReceipt = true, canonicalSeq?: number) => {
+      if (accepted) return
+      accepted = true
+      input.state = "admitted"
+      handoffCreatedConversation(hasStreamReceipt)
+      releaseSubmission()
+      if (!priorInput && ownsSession() && typeof window !== "undefined") {
+        commitAcceptedComposerRuntimeSelection(
+          window.localStorage,
+          targetConversationId,
+          submissionRuntimeSelection,
+          { updateRecent: canUpdateRecentSelection(), canonicalSeq }
+        )
+      }
+      const clearAdmittedDraft = input.clearSubmitted
+      input.clearSubmitted = undefined
+      clearAdmittedDraft?.()
+      if (!isCurrentSubmission() || !hasStreamReceipt) return
       // Ordinary send persists this selection before acknowledging admission.
       // A newly created conversation skips initial history hydration; its ACK
       // must still establish a rollback baseline for later preference saves.
@@ -3720,7 +4040,41 @@ export function GatewayChatSidebar({
       )
     }
 
+    const reconcileFirstInput = async () => {
+      const waiting = input.state === "admitted" ? null : await getPendingInputs(accessToken, targetConversationId).catch(() => null)
+      if (!isCurrentSubmission()) return false
+      // The queue provides the message IDs. Gateway only includes input progress for requested IDs.
+      const messageIds = waiting?.pending_inputs?.slice(0, 128).map(item => item.message_id) ?? []
+      const progress = messageIds.length ? await getPendingInputs(accessToken, targetConversationId, messageIds).catch(() => null) : null
+      if (!isCurrentSubmission()) return false
+      const foundInQueue = progress?.input_progress?.some(value => {
+        const fact = parseInputProgress(value)
+        return fact?.conversation_id === targetConversationId && fact.input_request_id === inputRequestId
+      })
+      const history = foundInQueue || input.state === "admitted" ? null
+        : await getConversationMessages(accessToken, targetConversationId, { limit: 20 }).catch(() => null)
+      if (!isCurrentSubmission()) return false
+      const foundInHistory = history?.messages?.some(message =>
+        message.conversation_id === targetConversationId && message.role === "user" &&
+        message.metadata_json?.input_request_id === inputRequestId
+      )
+      if (input.state === "admitted" || foundInQueue || foundInHistory) {
+        acceptSubmission(false)
+        return true
+      }
+      if (input.state === "rejected") return false
+      handoffCreatedConversation(false)
+      notify.warning({
+        title: i18n.t("chat.gateway.sendReceiptUnknown"),
+        description: i18n.t("chat.gateway.checkOriginalConversation"),
+      })
+      return false
+    }
+
     try {
+      // Navigating away and back can restore this draft while its original request is still in flight.
+      if (priorInput) return await reconcileFirstInput()
+      if (reservation) reservation.input = input
       await streamConversationSend(
         accessToken,
         {
@@ -3747,7 +4101,7 @@ export function GatewayChatSidebar({
             if (ownsSession()) runtimeStoreRef.current.dispatch(targetConversationId, {
               type: "admission-snapshot", admission: envelope.admission ?? null,
             })
-            acceptSubmission()
+            acceptSubmission(true, envelope.canonical_seq ?? undefined)
             if (ownsSession()) void refreshConversations().catch(() => {})
             if (!isCurrentSubmission()) return
             pendingInputRequestRef.current += 1
@@ -3766,7 +4120,14 @@ export function GatewayChatSidebar({
     } catch (sendError) {
       // Once acknowledged, observation errors cannot undo admission or resend it.
       if (accepted) return true
+      const { status } = normalizeAppError(sendError)
+      const rejected = status != null && status >= 400 && status < 500 && status !== 408
+      if (rejected && reservation?.input === input) {
+        input.state = "rejected"
+        input.clearSubmitted = undefined
+      }
       if (!isCurrentSubmission()) return false
+      if (reservation && !controller.signal.aborted && !rejected) return await reconcileFirstInput()
       reconcileAgentIterationHandoff(targetConversationId, submissionAgentEvolutionWorkspaceId)
       if (!controller.signal.aborted) reportChatError(
         sendError,
@@ -3780,8 +4141,104 @@ export function GatewayChatSidebar({
     }
   }
 
+  function captureGoalSelection() {
+    const selection = getConversationSelectionIdentity()
+    const conversation = currentConversationId
+    const ownsNavigation = captureConversationNavigation()
+    return () => {
+      const current = getConversationSelectionIdentity()
+      return ownsNavigation() && currentConversationIdRef.current === conversation &&
+        current.sessionId === selection.sessionId && current.version === selection.version
+    }
+  }
+
+  function goalRuntime(): GoalRuntime {
+    if (awaitingRuntimeSelection) throw new Error(i18n.t("chat.composer.conversationRuntimeUnconfirmed"))
+    const modelId = resolveConfirmedComposerModelProfileId(
+      selectedModelProfileId, isModelCatalogLoaded, modelProfiles.map(profile => profile.id),
+    )
+    if (selectedModelProfileId && !modelId) throw new Error(i18n.t("interaction.unavailableModel"))
+    if (selectedSandboxEnvironmentId && !sandboxOptions.some(option => option.environmentId === selectedSandboxEnvironmentId)) {
+      throw new Error(i18n.t("interaction.unavailableEnvironment"))
+    }
+    return {
+      model_profile_id: modelId || undefined,
+      runtime_overrides: { workspace: { mode: "disabled" }, reasoning_effort: selectedReasoningEffort },
+      sandbox: { environment_id: selectedSandboxEnvironmentId || undefined },
+      agent_iteration_requested: agentIterationConversationId === currentConversationId && isAgentIterationResolved
+        ? agentIterationRequested : undefined,
+      capability_exposure: capabilityExposureForSubmission(
+        capabilityExposureSelectionRef.current, currentConversationId, hydratedConversationIdRef.current,
+      ),
+    }
+  }
+
+  async function reserveGoalConversation(objective: string) {
+    const current = captureGoalSelection()
+    const sessionId = currentSessionId
+    const resourceDraft: { draft?: string } = {}
+    window.dispatchEvent(new CustomEvent("ineffable:draft:capture", { detail: resourceDraft }))
+    const key = JSON.stringify([sessionId, newDraftGeneration])
+    if (reservedDraft.current?.key !== key) {
+      const workingDirectoryId = draftDirectory?.id
+      setDraftWorkingDirectory({
+        sessionId,
+        draftGeneration: newDraftGeneration,
+        directoryId: workingDirectoryId ?? null,
+        sandboxOverride: activeDraft?.sandboxOverride ?? null,
+        locked: true,
+      })
+      reservedDraft.current = {
+        key,
+        conversation: createConversation(buildConversationTitle(objective), { select: false, workingDirectoryId }),
+      }
+    }
+    const reservation = reservedDraft.current
+    let id: string
+    try {
+      id = (await reservation.conversation).id
+    } catch (error) {
+      if (reservedDraft.current === reservation) {
+        reservedDraft.current = null
+        setDraftWorkingDirectory(current => current?.sessionId === sessionId &&
+          current.draftGeneration === newDraftGeneration ? { ...current, locked: false } : current)
+      }
+      throw error
+    }
+    return { id, select: () => {
+      if (!current()) return
+      if (reservedDraft.current === reservation) {
+        reservedDraft.current = null
+        setDraftWorkingDirectory(null)
+      }
+      if (resourceDraft.draft) window.dispatchEvent(new CustomEvent("ineffable:draft:accepted", {
+        detail: { sessionId, conversationId: id, draft: resourceDraft.draft },
+      }))
+      composerDraft.moveTo(id)
+      imageDraft.moveTo(`${sessionId}:${id}:${attachmentWorkspace?.id}`)
+      selectConversationTarget(id, true)
+    } }
+  }
+
   async function handleSend() {
     const content = composer.trim()
+    if (GOAL_COMMAND_PREFIX.test(content)) {
+      const draft = splitChatInput(composer, i18n.t("chat.composer.skillReference"))
+      const goalCommand = readGoalCommand(draft.text)
+      if (goalCommand) {
+        if (imageDraft.items.length || draft.fileReferences.length || draft.skillReferences.length) {
+          notify.error({ title: i18n.t("goal.withAttachments") })
+          return
+        }
+        const revision = composerDraft.revision
+        void goalControls.current?.command(goalCommand, {
+          draft: composerDraft.identity,
+          revision,
+          onAccepted: () => composerDraft.clearSubmitted(revision),
+        })
+        return
+      }
+    }
     if ((!content && imageDraft.images.length === 0) || !imageDraft.ready || !accessToken || isSubmittingInput) {
       return
     }
@@ -3789,19 +4246,35 @@ export function GatewayChatSidebar({
     const submittedImages = imageDraft.images
     const submittedImageIds = imageDraft.items.map((item) => item.id)
     if (submittedImages.length && !modelProfiles.find((model) => model.id === selectedModelProfileId)?.supports_vision && !auxiliaryVisionAvailable) { notify.error({ title: i18n.t("chat.gateway.sendFailedTitle"), description: i18n.t("images.visionRequired") }); return }
-    const submittedComposer = composer
-    await sendContentToApi(content, undefined, (acceptedConversationId, isCurrentView) => {
-      if (isCurrentView && currentConversationIdRef.current === acceptedConversationId) setComposer((current) => (current === submittedComposer ? "" : current))
+    const submittedRevision = composerDraft.revision
+    await sendContentToApi(content, undefined, () => {
+      composerDraft.clearSubmitted(submittedRevision)
       imageDraft.clear(submittedImageIds)
     }, submittedImages)
   }
 
+  function handleDraftWorkingDirectoryChange(directoryId: string) {
+    const identity = getConversationSelectionIdentity()
+    if (identity.sessionId !== currentSessionId || identity.version !== imageReferenceSelectionVersion ||
+        currentConversationIdRef.current !== null ||
+        pendingSubmissionRef.current?.generation === sendViewRef.current.generation || activeDraft?.locked) return
+    if (directoryId && (directoryId === draftDirectory?.id ||
+        !workingDirectories.some(directory => directory.id === directoryId))) return
+    setDraftWorkingDirectory(directoryId ? {
+      sessionId: identity.sessionId,
+      draftGeneration: newDraftGeneration,
+      directoryId,
+      sandboxOverride: null,
+    } : null)
+  }
+
   function handleSandboxEnvironmentChange(value: string) {
     runtimePreferenceRevisionRef.current += 1
-    setSelectedSandboxEnvironmentId(value)
+    setConfiguredSandboxEnvironmentId(value)
+    if (activeDraft && draftDirectory) setDraftWorkingDirectory({ ...activeDraft, sandboxOverride: value })
     if (typeof window !== "undefined") {
       const selection = {
-        modelProfileId: selectedModelProfileId,
+        ...modelSelection,
         sandboxEnvironmentId: value,
       }
       if (currentConversationId) {
@@ -3816,13 +4289,15 @@ export function GatewayChatSidebar({
     }
   }
 
-  function handleModelProfileChange(value: string) {
+  function handleModelProfileChange(value: string, reasoningEffort?: string) {
+    if (value === selectedModelProfileId && reasoningEffort === selectedReasoningEffort) return
+    const next = { modelProfileId: value, reasoningEffort }
     runtimePreferenceRevisionRef.current += 1
-    setSelectedModelProfileId(value)
+    setModelSelection(next)
     if (typeof window !== "undefined") {
       const selection = {
-        modelProfileId: value,
-        sandboxEnvironmentId: selectedSandboxEnvironmentId,
+        ...next,
+        sandboxEnvironmentId: configuredSandboxEnvironmentId,
       }
       if (currentConversationId) {
         writeComposerRuntimeSelectionDraft(
@@ -4095,6 +4570,8 @@ export function GatewayChatSidebar({
 
   function handleComposerKeyDown(event: React.KeyboardEvent<HTMLTextAreaElement>) {
     if (
+      event.defaultPrevented ||
+      event.repeat ||
       event.key !== "Enter" ||
       event.shiftKey ||
       event.nativeEvent.isComposing
@@ -4107,6 +4584,13 @@ export function GatewayChatSidebar({
   }
 
   const trialBinding = agentEvolution?.trial_binding
+  const agentSelection = agentEvolution?.conversation_id === currentConversationId
+    ? agentEvolution.effective_selection : undefined
+  const selectedDefinition = agentSelection?.fingerprint
+    ? agentEvolution?.definitions?.find(definition => definition.fingerprint === agentSelection.fingerprint)
+    : undefined
+  const agentLabel = selectedDefinition?.display_name || selectedDefinition?.agent_profile_id ||
+    (agentSelection?.source === "system" ? i18n.t("workbench.defaultAgent") : null)
   const trialAnswer = findEligibleTrialAnswer(renderedEntries, agentEvolution)
   const canAcceptTrial = Boolean(
     agentEvolution?.actions.some(
@@ -4156,156 +4640,251 @@ export function GatewayChatSidebar({
     }
   }
 
-  return (
-    <div className="relative flex min-h-0 flex-1 flex-col [--chat-header-height:2.75rem]">
-      <ChatSidebarHeader
-        bindStatus={bindStatus}
-        selectedConversationTitle={selectedConversationTitle}
-        selectedConversationId={currentConversationId}
-        conversations={headerConversations}
-        onSelectConversation={selectConversationTarget}
-        onRefreshConversations={handleRefreshConversationList}
-        onRenameConversation={accessToken ? renameConversation : undefined}
-        onStartNewChat={startNewChat}
-        isFullScreen={isFullScreen}
-        onFullScreenChange={onFullScreenChange}
-        onCollapseSidebar={toggleSidebar}
-      />
-
-      <SidebarContent className="overflow-hidden bg-sidebar/50">
-        <ChatMessageList
-          key={currentConversationId ?? "draft"}
-          rowWindowRef={rowWindowRef}
-          onOpenConversation={selectConversationTarget}
-          compactingRunId={compactingRunId}
-          accessToken={accessToken}
-          onImageReference={imageDraft.addReference}
-          onInspectRun={canInspectRun ? (runId) => {
-            if (currentConversationId) setInspectedRun({ conversationId: currentConversationId, runId })
-          } : undefined}
-          entries={renderedEntries}
-          modelDisplayNames={modelDisplayNames}
-          sandboxDisplayNames={sandboxDisplayNames}
+  return <ContextInjectionAccessProvider accessToken={accessToken} sessionId={currentSessionId}
+    conversationId={currentConversationId} visible={visible && (readingDialogue || trajectoryOpen)}>
+    <div className="chat-conversation relative flex min-h-0 flex-1 flex-col">
+      {navigationTarget ? createPortal(
+        <ConversationNavigation
+          selectedConversationId={currentConversationId}
+          conversations={headerConversations}
+          onSelectConversation={(id) => { selectConversationTarget(id); onReveal?.(id) }}
+          onStartDirectory={startNewChat}
+        />,
+        navigationTarget,
+      ) : null}
+      {visible && <ConversationHeading target={headerTarget} conversationId={currentConversationId} title={selectedConversationTitle}
+        agentLabel={agentLabel}
+        activity={dock && <SessionPanel dockTarget={viewStack} active={readingDialogue} openResource={dock.openResource} />}
+        rename={accessToken ? renameConversation : undefined} />}
+      {currentConversationId &&
+        <ConversationTabs active={activeView} extras={extraViews} select={view => selectView(currentConversationId, view)} />}
+      <div ref={setViewStack} className="relative min-h-0 flex-1" data-conversation-views>
+        {currentConversationId && <div id="workbench-trajectory-view" role="tabpanel" aria-labelledby="workbench-trajectory-tab"
+          hidden={!trajectoryOpen} className={trajectoryOpen ? "conversation-secondary-view" : "hidden"}>
+          {trajectoryOpen && <ConversationView id="trajectory">
+            {childView?.conversation === currentConversationId && <div className="max-h-[40%] overflow-auto border-b">
+              <button type="button" className="float-right m-2" aria-label={i18n.t("common.close")} onClick={() => setChildView(null)}>×</button>
+              <ChildDocument conversation={childView.conversation} agent={childView.agent} />
+            </div>}
+            <React.Suspense fallback={<p role="status" className="p-5 text-sm text-muted-foreground">{i18n.t("common.loading")}</p>}>
+              <ConversationTrajectory key={currentConversationId} initialLoading={isLoadingMessages && !renderedEntries.length}
+                attempts={modelAttempts}
+                unrepresented={unrepresentedAttempts}
+                entries={renderedEntries} focus={selectedView?.focus} hasOlder={hasOlderEntries} loading={isLoadingOlderEntries}
+                loadOlder={() => {
+                  if (!hasHiddenLoadedEntries) return loadOlderConversationMessagesPage()
+                  setRenderedEntryLimit(n => n + RENDERED_ENTRY_INCREMENT)
+                  return true
+                }}
+                accessToken={accessToken} conversation={currentConversationId} inspect={canInspectRun} selectedRun={inspectedRun?.runId}
+                selectRun={id => setInspectedRun(id ? { conversationId: currentConversationId, runId: id } : null)}
+                returnTo={returnToChatRow} />
+            </React.Suspense>
+          </ConversationView>}
+        </div>}
+      {extensionView && <section key={extensionView.id} aria-label={extensionView.label} className="conversation-secondary-view overflow-auto">
+        <ConversationView id={extensionView.id} />
+      </section>}
+      <SidebarContent className={`absolute inset-0 flex flex-col overflow-hidden ${readingDialogue ? "bg-background" : "pointer-events-none"}`}>
+        {visible && readingDialogue && currentConversationId && <ConversationTurnRail
+          key={currentConversationId} entries={renderedEntries} viewport={scrollViewportRef}
+          hasEarlier={hasOlderEntries} loading={isLoadingOlderEntries}
+          onEarlier={loadOlderConversationMessagesPage} onJump={returnToChatRow} />}
+        <ChatScrollBody
+          reading={readingDialogue}
+          labelled={!!currentConversationId}
+          onComposerHeight={recordComposerHeight}
+          empty={renderedEntries.length === 0 && !isAwaitingVisibleResponse && !isLoadingMessages}
+          scrollViewportRef={scrollViewportRef}
+          widthContainer={viewStack}
+          onViewportScroll={handleViewportScroll}
+          onViewportScrollIntent={handleViewportScrollIntent}
           hasOlderEntries={hasOlderEntries}
           isLoadingOlderEntries={isLoadingOlderEntries}
           olderEntriesError={olderMessagesError}
-          isAwaitingResponse={isAwaitingVisibleResponse}
-          isLoadingInitial={
-            isLoadingMessages && displayedConversationId === currentConversationId
-          }
-          showScrollToBottom={showScrollToBottom}
-          scrollViewportRef={scrollViewportRef}
-          onViewportScroll={handleViewportScroll}
-          onViewportScrollIntent={handleViewportScrollIntent}
           onLoadOlderConversationMessagesPage={loadOlderConversationMessagesPage}
+          showScrollToBottom={showScrollToBottom}
           onScrollToBottomClick={handleScrollToBottomClick}
           onStreamingContentProgress={handleStreamingContentProgress}
-          onApproveApproval={handleApproveApproval}
-          onRejectApproval={handleRejectApproval}
-          activeHumanRunId={selectedPendingUserInput?.runId ?? selectedPendingApproval?.runId ?? null}
-          activeHumanNeedId={selectedPendingUserInput?.needId ?? selectedPendingApproval?.needId ?? null}
-          activeHumanNeedKind={selectedPendingApproval ? "approval" : selectedPendingUserInput ? "user_input" : null}
-          onSubmitUserInput={handleSubmitUserInput}
-          isFullScreen={isFullScreen}
-          trialVerdict={
-            trialAnswer
-              ? {
-                  entryId: trialAnswer.id,
-                  busyAction: trialVerdictBusy,
-                  canAccept: canAcceptTrial,
-                  canRollback: canRollbackTrial,
-                  onAccept: () => void resolveInlineTrial("accept"),
-                  onRollback: () => void resolveInlineTrial("rollback"),
+          composer={
+            <>
+              <AgentPlanPanel tool={currentPlanTool} isFullScreen={isFullScreen} />
+              <ConversationGoalControls
+                key={JSON.stringify([currentSessionId, currentConversationId, imageReferenceSelectionVersion, newDraftGeneration])}
+                ref={goalControls}
+                sessionId={currentSessionId}
+                accessToken={accessToken}
+                conversationId={currentConversationId}
+                observedRun={selectedRuntime?.currentRun ? `${selectedRuntime.currentRun.id}:${selectedRuntime.currentRun.version}` : null}
+                pageActive={visible && isPageActive}
+                captureSelection={captureGoalSelection}
+                runtime={goalRuntime}
+                reserveConversation={reserveGoalConversation}
+                onRoundChange={id => {
+                  void syncLatestConversationMessagesPage(id, null, "coalesce").catch(() => {})
+                }}
+              />
+              {currentConversationId && compactingConversation === currentConversationId &&
+                <div role="status" className="px-4 pb-1 text-center text-xs text-muted-foreground">
+                  {i18n.t("chat.contextRecords.manualRunning")}
+                </div>}
+
+              <ChatComposer
+                conversations={conversations}
+                draftDirectory={!currentConversationId ? {
+                  value: draftDirectory?.id ?? "",
+                  options: workingDirectories,
+                  locked: activeDraft?.locked,
+                  onChange: handleDraftWorkingDirectoryChange,
+                } : undefined}
+                getConversationSelectionIdentity={getConversationSelectionIdentity}
+                attachedImages={imageDraft.images}
+                imageCount={imageDraft.items.length}
+                imagesReady={imageDraft.ready}
+                onImageFiles={imageDraft.enabled ? imageDraft.addFiles : undefined}
+                onWorkspaceImageSelect={imageDraft.addReference}
+                onOpenTrajectory={currentConversationId ? () => {
+                  if (currentConversationIdRef.current === currentConversationId) openTrajectory(currentConversationId)
+                } : undefined}
+                onCompact={canManuallyCompact ? handleManualCompaction : undefined}
+                imageAttachments={<ImageAttachments items={imageDraft.items} accessToken={accessToken} onRemove={id => {
+                  const image = imageDraft.items.find(item => item.id === id)?.image
+                  if (image) setComposer(removeImageFileReference(composer, image))
+                  imageDraft.remove(id)
+                }} onRetry={(item) => { void imageDraft.retry(item) }} />}
+                isFullScreen={isFullScreen}
+                composer={composer}
+                isSending={isSending}
+                canStop={canStop}
+                isSubmittingInput={isSubmittingInput}
+                sendDisabledReason={awaitingRuntimeSelection ? i18n.t("chat.composer.conversationRuntimeUnconfirmed") : undefined}
+                canPromoteToGuided={
+                  selectedRuntime?.currentRun?.accepts_guided_input === true
                 }
-              : null
+                canResumePreInputQueue={canResumePreInputQueue}
+                pendingQueueHoldReason={pendingQueueHoldReason}
+                blockedPreInputErrorCode={blockedPreInputErrorCode}
+                pendingQueueAction={pendingQueueAction}
+                preInputQueue={displayedPreInputQueue}
+                accessToken={accessToken}
+                workspaces={workspaces}
+                currentWorkspaceId={attachmentWorkspace?.id}
+                fileReferenceScope={currentConversationId ?? "new"}
+                inputIdentity={composerDomHandoff?.conversationId === currentConversationId
+                  ? composerDomHandoff.identity
+                  : currentConversationId ?? `new:${newDraftGeneration}`}
+                modelProfiles={modelProfiles}
+                auxiliaryVisionAvailable={auxiliaryVisionAvailable}
+                isModelCatalogLoaded={isModelCatalogLoaded}
+                isModelCatalogLoading={modelCatalog.isLoading || modelCatalog.isRefreshing}
+                modelCatalogError={modelCatalog.error ? i18n.t("chat.composer.modelCatalogFailed") : null}
+                onModelCatalogRefresh={() => { void modelCatalog.reload() }}
+                isSandboxCatalogLoaded={isSandboxCatalogLoaded}
+                sandboxCatalogError={sandboxCatalog.error ? i18n.t("chat.composer.sandboxCatalogFailed") : null}
+                selectedModelProfileId={selectedModelProfileId}
+                sandboxOptions={sandboxOptions}
+                isRefreshingSandboxOptions={isRefreshingSandboxOptions}
+                selectedSandboxEnvironmentId={selectedSandboxEnvironmentId}
+                capabilityExposureSelection={capabilityExposureSelection}
+                capabilityExposurePolicy={capabilityExposurePolicy}
+                capabilityExposureDraftStatus={capabilityExposureDraftStatus}
+                capabilityCatalog={capabilityCatalog}
+                capabilitySkills={capabilitySkills}
+                onCatalogOpenChange={setCatalogOpen}
+                capabilityCatalogStatus={capabilityCatalogStatus}
+                onCapabilityCatalogRefresh={() =>
+                  setCapabilityCatalogRevision((revision) => revision + 1)
+                }
+                agentIterationRequested={agentIterationRequested}
+                agentIterationMode={agentEvolution?.effective_mode ?? "disabled"}
+                isAgentIterationLoading={isAgentIterationLoading}
+                agentIterationUnavailableReason={agentEvolution?.unavailable_reason}
+                onComposerChange={setComposer}
+                onComposerKeyDown={handleComposerKeyDown}
+                onModelProfileChange={handleModelProfileChange}
+                selectedReasoningEffort={selectedReasoningEffort}
+                onSandboxEnvironmentChange={handleSandboxEnvironmentChange}
+                onSandboxOptionsRefresh={() => {
+                  void refreshSandboxOptions()
+                }}
+                onCapabilityExposureChange={handleCapabilityExposureChange}
+                onCapabilityExposureDraftRefresh={refreshCapabilityExposureDraft}
+                onAgentIterationChange={(requested) => {
+                  void handleAgentIterationChange(requested)
+                }}
+                onSend={() => {
+                  void handleSend()
+                }}
+                onStop={() => {
+                  void handleStop()
+                }}
+                onPromoteToGuided={handlePromoteToGuided}
+                onDeleteFromQueue={handleDeleteFromQueue}
+                onResumePreInputQueue={() => {
+                  void handleResumePreInputQueue()
+                }}
+                onClearPreInputQueue={() => {
+                  void handleClearPreInputQueue()
+                }}
+              />
+              {currentConversationId && <ConversationStatisticsDock
+                key={`${currentConversationId}:${visible}`} statistics={statistics} />}
+            </>
           }
-        />
+        >
+          <ConversationView id="chat"><ChatMessageList
+            key={currentConversationId ?? "draft"}
+            rowWindowRef={rowWindowRef}
+            onOpenConversation={selectConversationTarget}
+            compactingRunId={compactingRunId}
+            accessToken={accessToken}
+            onImageReference={imageDraft.addReference}
+            onInspectRun={currentConversationId ? (_runId, row, call) => {
+              openTrajectory(currentConversationId, { row, call })
+            } : undefined}
+            onForkReply={accessToken && currentConversationId && displayedConversationId === currentConversationId ? handleForkReply : undefined}
+            forkingReplySeq={forkingReply && forkingReply.sessionId === currentSessionId &&
+              forkingReply.version === imageReferenceSelectionVersion ? forkingReply.messageSeq : null}
+            entries={renderedEntries}
+            runUsage={statistics?.recent_runs}
+            modelAttempts={modelAttempts}
+            unrepresentedAttempts={unrepresentedAttempts}
+            modelDisplayNames={modelDisplayNames}
+            sandboxDisplayNames={sandboxDisplayNames}
+            hasOlderEntries={hasOlderEntries}
+            isLoadingOlderEntries={isLoadingOlderEntries}
+            olderEntriesError={olderMessagesError}
+            runningRun={isAwaitingVisibleResponse ? selectedRuntime.currentRun : null}
+            runClockPaused={selectedRuntime?.connection !== "open"}
+            isLoadingInitial={
+              isLoadingMessages && displayedConversationId === currentConversationId
+            }
+            onLoadOlderConversationMessagesPage={loadOlderConversationMessagesPage}
+            onLoadOlderContextRecords={loadOlderContextRecords}
+            onStreamingContentProgress={handleStreamingContentProgress}
+            onApproveApproval={handleApproveApproval}
+            onRejectApproval={handleRejectApproval}
+            activeHumanRunId={selectedPendingUserInput?.runId ?? selectedPendingApproval?.runId ?? null}
+            activeHumanNeedId={selectedPendingUserInput?.needId ?? selectedPendingApproval?.needId ?? null}
+            activeHumanNeedKind={selectedPendingApproval ? "approval" : selectedPendingUserInput ? "user_input" : null}
+            onSubmitUserInput={handleSubmitUserInput}
+            trialVerdict={
+              trialAnswer
+                ? {
+                    entryId: trialAnswer.id,
+                    busyAction: trialVerdictBusy,
+                    canAccept: canAcceptTrial,
+                    canRollback: canRollbackTrial,
+                    onAccept: () => void resolveInlineTrial("accept"),
+                    onRollback: () => void resolveInlineTrial("rollback"),
+                  }
+                : null
+            }
+          /></ConversationView>
+        </ChatScrollBody>
       </SidebarContent>
+      </div>
 
-      {accessToken && inspectedRun && inspectedRun.conversationId === currentConversationId && canInspectRun && (
-        <RunObservationPanel accessToken={accessToken} conversationId={inspectedRun.conversationId} runId={inspectedRun.runId} onClose={() => setInspectedRun(null)} />
-      )}
-
-      <AgentPlanPanel tool={currentPlanTool} isFullScreen={isFullScreen} />
-
-      <ChatComposer
-        attachedImages={imageDraft.images}
-        imageCount={imageDraft.items.length}
-        imagesReady={imageDraft.ready}
-        onImageFiles={imageDraft.enabled ? imageDraft.addFiles : undefined}
-        imageActions={accessToken && attachmentWorkspace ? <WorkspaceImagePicker key={`${accessToken}:${currentConversationId}:${attachmentWorkspace.id}`} accessToken={accessToken} workspaceId={attachmentWorkspace.id} disabled={!imageDraft.enabled || imageDraft.items.length >= 4} onSelect={imageDraft.addReference} renderTrigger={(open) => <ImageAttachmentActions disabled={!imageDraft.enabled || imageDraft.items.length >= 4} onFiles={imageDraft.addFiles} onWorkspace={open} />} /> : <ImageAttachmentActions disabled onFiles={imageDraft.addFiles} />}
-        imageAttachments={<ImageAttachments items={imageDraft.items} accessToken={accessToken} onRemove={id => {
-          const image = imageDraft.items.find(item => item.id === id)?.image
-          if (image) setComposer(removeImageFileReference(composer, image))
-          imageDraft.remove(id)
-        }} onRetry={(item) => { void imageDraft.retry(item) }} />}
-        isFullScreen={isFullScreen}
-        composer={composer}
-        isSending={isSending}
-        canStop={canStop}
-        isSubmittingInput={isSubmittingInput}
-        canPromoteToGuided={
-          selectedConversation?.current_run?.accepts_guided_input === true
-        }
-        canResumePreInputQueue={canResumePreInputQueue}
-        pendingQueueHoldReason={pendingQueueHoldReason}
-        blockedPreInputErrorCode={blockedPreInputErrorCode}
-        pendingQueueAction={pendingQueueAction}
-        preInputQueue={displayedPreInputQueue}
-        accessToken={accessToken}
-        workspaces={workspaces}
-        currentWorkspaceId={attachmentWorkspace?.id}
-        fileReferenceScope={currentConversationId ?? "new"}
-        modelOptions={modelOptions}
-        isModelCatalogLoaded={isModelCatalogLoaded}
-        isModelCatalogLoading={modelCatalog.isLoading || modelCatalog.isRefreshing}
-        modelCatalogError={modelCatalog.error ? i18n.t("chat.composer.modelCatalogFailed") : null}
-        onModelCatalogRefresh={() => { void modelCatalog.reload() }}
-        isSandboxCatalogLoaded={isSandboxCatalogLoaded}
-        sandboxCatalogError={sandboxCatalog.error ? i18n.t("chat.composer.sandboxCatalogFailed") : null}
-        selectedModelProfileId={selectedModelProfileId}
-        sandboxOptions={sandboxOptions}
-        isRefreshingSandboxOptions={isRefreshingSandboxOptions}
-        selectedSandboxEnvironmentId={selectedSandboxEnvironmentId}
-        capabilityExposureSelection={capabilityExposureSelection}
-        capabilityExposurePolicy={capabilityExposurePolicy}
-        capabilityExposureDraftStatus={capabilityExposureDraftStatus}
-        capabilityCatalog={capabilityCatalog}
-        capabilityCatalogStatus={capabilityCatalogStatus}
-        onCapabilityCatalogRefresh={() =>
-          setCapabilityCatalogRevision((revision) => revision + 1)
-        }
-        agentIterationRequested={agentIterationRequested}
-        agentIterationMode={agentEvolution?.effective_mode ?? "disabled"}
-        isAgentIterationLoading={isAgentIterationLoading}
-        agentIterationUnavailableReason={agentEvolution?.unavailable_reason}
-        onComposerChange={setComposer}
-        onComposerKeyDown={handleComposerKeyDown}
-        onModelProfileChange={handleModelProfileChange}
-        onSandboxEnvironmentChange={handleSandboxEnvironmentChange}
-        onSandboxOptionsRefresh={() => {
-          void refreshSandboxOptions()
-        }}
-        onCapabilityExposureChange={handleCapabilityExposureChange}
-        onCapabilityExposureDraftRefresh={refreshCapabilityExposureDraft}
-        onAgentIterationChange={(requested) => {
-          void handleAgentIterationChange(requested)
-        }}
-        onSend={() => {
-          void handleSend()
-        }}
-        onStop={() => {
-          void handleStop()
-        }}
-        onPromoteToGuided={handlePromoteToGuided}
-        onDeleteFromQueue={handleDeleteFromQueue}
-        onResumePreInputQueue={() => {
-          void handleResumePreInputQueue()
-        }}
-        onClearPreInputQueue={() => {
-          void handleClearPreInputQueue()
-        }}
-      />
     </div>
-  )
+  </ContextInjectionAccessProvider>
 }

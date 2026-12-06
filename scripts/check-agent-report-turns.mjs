@@ -1,10 +1,13 @@
 import assert from "node:assert/strict"
+import { trajectoryTurns } from "../src/features/chat/model/trajectory-records.ts"
+import { chatEntryIdentity } from "../src/features/chat/gateway-chat-types.ts"
 import { mapConversationMessagesToEntries } from "../src/features/chat/model/chat-history.ts"
 import { isAgentReportInput, needsReportSource, projectAgentReportTurns } from "../src/features/chat/model/agent-report-turns.ts"
 import { bindAssistantToHumanBoundary } from "../src/features/chat/model/human-input-timeline.ts"
 import { projectConversationOutputEvent } from "../src/features/chat/runtime/conversation-event-projector.ts"
 import { reduceConversationTimeline } from "../src/features/chat/model/conversation-entry-reconciliation.ts"
-import { projectAssistantProcessLayout, assistantAnswerText } from "../src/features/chat/model/assistant-process.ts"
+import { contextRecordEntry, contextRecordPageEntry, projectChatContextInjections } from "../src/features/chat/model/context-records.ts"
+import { projectAssistantProcessItems, projectAssistantProcessLayout, assistantAnswerText } from "../src/features/chat/model/assistant-process.ts"
 import { WebNodeProjectionCache } from "../src/features/chat/runtime/web-node-projection.ts"
 
 const common = { conversation_id:"c", created_at:"2026-11-18T10:00:00Z", updated_at:"2026-11-18T10:00:00Z" }
@@ -33,13 +36,52 @@ assert.equal(human.content,envelope,"identical human wording stays a human messa
 assert.equal(isAgentReportInput(human),false)
 assert.equal(turn.reportTurn.length,5)
 assert.equal(assistantAnswerText(turn),"answer 6")
+const injectionRecord = (seq, runId, anchor, turnNumber) => contextRecordEntry({
+  id: `a0000000-0000-4000-8000-${String(seq).padStart(12,"0")}`, kind: "injection", seq,
+  conversation_id: "a0000000-0000-4000-8000-000000000001", run_id: runId, anchor_message_seq: anchor,
+  execution_epoch: 1, data: { turn: turnNumber, sources: [{ kind: "tool_catalog" }] }, summary_available: false,
+})
+const firstInjection = injectionRecord(7,"r",1,4)
+const lastInjection = injectionRecord(8,"r",3,6)
+const otherRunInjection = injectionRecord(9,"later",3,6)
+const unmatchedAnchor = injectionRecord(10,"r",8,6)
+const projected = projectChatContextInjections([human, firstInjection, lastInjection, otherRunInjection, unmatchedAnchor, turn], null)
+const turnKey = chatEntryIdentity(turn)
+assert.deepEqual(projected.rows, [human, otherRunInjection, unmatchedAnchor, turn], "injection placement requires the exact run and input")
+assert.equal(projected.owners.get(firstInjection.id), turnKey, "trajectory can return to the rendered owner")
+assert.equal(projectChatContextInjections([firstInjection, turn], firstInjection.id).rows[0], firstInjection,
+  "a standalone record currently being inspected retains its row")
+const processItems = projectAssistantProcessItems(turn, new WebNodeProjectionCache().project(turn.pane,
+  {streaming:false, canRespondToUserInput:false}, {order:[],records:{}}, turn.reportTurn), projected.injections.get(turnKey))
+assert.deepEqual(processItems.map(item => item.contextRecord?.id ?? item.renderer),
+  [firstInjection.contextRecord.id, "text", "agent-report", "text", "agent-report", lastInjection.contextRecord.id, "text"],
+  "injections remain next to their own model step inside a joined report turn")
+const trace = list => trajectoryTurns(projectAgentReportTurns(list), String, String)
+const [exchange] = trace(rows)
+const contextPage = contextRecordPageEntry({ from_anchor: 0, before_anchor: 1, before_seq: 3, through_seq: 4 })
+assert.deepEqual(trace([contextPage, ...rows]), [exchange], "chat's context continuation must not create a trajectory record")
+assert.equal(trace(rows).length, 1)
+const cells = exchange.groups.flatMap(group => group.cells)
+assert.deepEqual(cells.map(cell => cell.previewMarkdown), [envelope, "answer 4", "report 2", "answer 5", "report 3", "answer 6"])
+assert.deepEqual(cells.slice(1).map(cell => cell.row), Array(5).fill(chatEntryIdentity(turn)))
+assert.equal(trace(page([question, input(2, false)])).length, 1, "a persisted guided input continues the same human turn")
+for (const [outcome, expected] of Object.entries({ failed: "error", cancelled: "cancelled", awaiting_human: "waiting", suspended: "waiting", streaming: "running" })) {
+  const record = trace(page([question, { ...prefix, run_status: outcome }]))[0].groups.at(-1).cells[0]
+  assert.deepEqual(record.status, { state: expected, label: outcome }, "restored partial answer must show its actual run state")
+  const preceding = trace(page([question, { ...prefix, run_status: outcome }, receipt]))[0].groups.flatMap(group => group.cells)
+  assert.equal(preceding.at(-1).kind, "context")
+  assert.deepEqual(preceding.find(cell => cell.kind === "message").status, record.status, "a later mailbox receipt cannot hide the authoritative run state")
+}
+const timedRows = page([question, { ...prefix, run_duration_ms: 4000 }, input(2, false), { ...mid, run_duration_ms: 4000 }])
+const timed = trace(timedRows)[0].groups.flatMap(group => group.cells).filter(cell => cell.kind === "message")
+assert.deepEqual(timed.map(cell => cell.timeSeconds), [4, null], "a run duration belongs to a single record across human input anchors")
 const cache = new WebNodeProjectionCache()
 const nodes = cache.project(turn.pane,{streaming:false,canRespondToUserInput:false},undefined,turn.reportTurn)
 assert.deepEqual(nodes.map(n=>n.payload.content),["answer 4","report 2","answer 5","report 3","answer 6"])
 assert.deepEqual(Object.keys(turn.pane.tools),[],"report receipt must not fabricate a tool call or settlement")
 const layout = projectAssistantProcessLayout(turn,nodes,()=>true)
 assert.equal(layout.consolidated,true)
-assert.deepEqual([...layout.groups[0].nodeIds],nodes.slice(0,-1).map(n=>n.nodeId))
+assert.deepEqual([...layout.completedGroup.nodeIds],nodes.filter(node=>node.renderer==="agent-report").map(n=>n.nodeId))
 
 const late = page([question,prefix,input(2,true,"pre_input","later"),output(6,2,"final_answer","later")])
 assert.deepEqual(projectAgentReportTurns(late).map(e=>e.runId ?? e.role),["user","r","later"])

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { existsSync } from "node:fs"
+import { existsSync, mkdtempSync, rmSync } from "node:fs"
 import { resolve } from "node:path"
 import { execFileSync } from "node:child_process"
 import { inflateSync } from "node:zlib"
@@ -14,8 +14,9 @@ let status = "streaming"
 const baselineRef = process.env.INEFFABLE_CHAT_STREAM_BASELINE_REF
 const baselinePath = "src/features/chat/components/chat-message-list.tsx"
 const baselineSource = baselineRef ? execFileSync("git", ["show", `${baselineRef}:${baselinePath}`], { encoding: "utf8" }) : null
+const cacheDir = mkdtempSync("node_modules/.vite-chat-stream-layout-")
 const server = await createServer({
-  root: process.cwd(), logLevel: "error",
+  root: process.cwd(), cacheDir, logLevel: "error",
   optimizeDeps: { entries: ["scripts/live-refresh-fixture.html"] },
   plugins: [{
     name: "stream-layout-fixture", enforce: "pre",
@@ -35,12 +36,9 @@ const server = await createServer({
       if (!id.split("?")[0].endsWith("/src/features/chat/components/chat-message-list.tsx")) return
       // Count actual component renders, including memo bailouts, without adding
       // production debug state or replacing the component under test.
-      for (const name of ["RunActivity", "ThinkingPlaceholder"]) {
-        const signature = code.match(new RegExp(`function ${name}\\([\\s\\S]*?\\) \\{`))?.[0]
-        assert.ok(signature, `instrument ${name}`)
-        code = code.replace(signature, `${signature}\nwindow.layoutRenders.${name}++;`)
-      }
-      return code
+      const signature = code.match(/function RunActivity\([\s\S]*?\) \{/)?.[0]
+      assert.ok(signature, "instrument RunActivity")
+      return code.replace(signature, signature + "\nwindow.layoutRenders.RunActivity++;")
     },
     configureServer(server) {
       server.middlewares.use((req, res, next) => {
@@ -57,7 +55,7 @@ const server = await createServer({
       })
     },
   }],
-  server: { host: "127.0.0.1", port: 0, watch: null, hmr: false },
+  server: { host: "127.0.0.1", port: 0, watch: null, hmr: false, ws: false },
 })
 function emit(event, content, metadata = {}) {
   assert.ok(streams.size, "wait for the current page's SSE handshake before emitting")
@@ -128,21 +126,28 @@ try {
       if (/ResizeObserver loop|Maximum update depth|passive event listener/i.test(message.text())) errors.push(message.text())
     })
     await page.addInitScript(() => {
-      window.layoutRenders = { RunActivity: 0, ThinkingPlaceholder: 0 }
+      window.layoutRenders = { RunActivity: 0 }
       window.layoutWrites = 0
+      window.resumeWrites = 0
+      const setItem = Storage.prototype.setItem
+      Storage.prototype.setItem = function(key, value) {
+        if (this === sessionStorage && key === "ineffable:conversation-stream-resume") window.resumeWrites++
+        return setItem.call(this, key, value)
+      }
       const scrollTo = Element.prototype.scrollTo
       Element.prototype.scrollTo = function (...args) {
         if (this.hasAttribute("data-chat-scroll-region")) window.layoutWrites++
         return scrollTo.apply(this, args)
       }
     })
+    const startedAt = new Date(Date.now() - 25000).toISOString()
     await page.route("**/gateway/**", async route => {
       const url = new URL(route.request().url())
       if (url.pathname.endsWith("/subscribe")) return route.continue()
       let body = { items: [], profiles: [], environments: [], pending_inputs: [], events: [], next_seq: seq }
       if (url.pathname.endsWith("/get")) body = {
         id: "refresh-conversation", title: "Stream layout", current_run_id: "refresh-run",
-        current_run: { id: "refresh-run", status, is_streaming: status === "streaming", is_live: status === "streaming", execution_epoch: 1 },
+        current_run: { id: "refresh-run", status, started_at: startedAt, is_streaming: status === "streaming", is_live: status === "streaming", execution_epoch: 1 },
       }
       if (url.pathname.endsWith("/messages")) body = { messages: history, next_seq: seq, page: { has_older: false, before: null } }
       if (url.pathname.endsWith("/observations/access")) body = { allowed: false }
@@ -157,7 +162,7 @@ try {
     const assertTail = async () => {
       await page.waitForFunction(() => {
         const viewport = document.querySelector("[data-chat-scroll-region]")
-        const status = document.querySelector("[data-chat-run-activity], [data-chat-thinking-placeholder]")
+        const status = document.querySelector("[data-chat-run-activity]")
         if (!viewport || !status) return false
         const rect = viewport.getBoundingClientRect(), position = status.getBoundingClientRect()
         return viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= 2 && position.top >= rect.top && position.bottom <= rect.bottom
@@ -183,24 +188,25 @@ try {
       }
       assert.equal(result.after.writes - result.before.writes, 0, "idle content must not repeatedly scroll")
       assert.ok(result.after.renders.RunActivity - result.before.renders.RunActivity <= 2, "only elapsed-time ticks render the activity")
-      assert.equal(result.after.renders.ThinkingPlaceholder - result.before.renders.ThinkingPlaceholder, 0)
     }
     const subscribed = page.waitForResponse(response => new URL(response.url()).pathname.endsWith("/subscribe"))
     await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/scripts/live-refresh-fixture.html`)
-    await page.locator("[data-chat-thinking-placeholder]").waitFor()
+    await activity.waitFor()
+    const originalActivity = await activity.elementHandle()
     await assertTail()
     const initialCount = Number(await page.locator("[data-chat-entry-count]").getAttribute("data-chat-entry-count"))
-    await assertIdle("[data-chat-thinking-placeholder]")
+    await assertIdle("[data-chat-run-activity]")
     assert.equal((await subscribed).status(), 200)
-    await page.waitForFunction(() => window.layoutRenders.ThinkingPlaceholder > 0)
+    await page.waitForFunction(() => window.layoutRenders.RunActivity > 0)
     // The first reasoning delta used to misclassify a virtual row correction as
     // an upward user gesture, leaving the activity below the viewport.
     emit("model.reasoning.delta", "Reasoning begins.\n")
     let reasoning = "Reasoning begins.\n"
     await activity.waitFor()
     await assertTail()
-    const originalActivity = await activity.elementHandle()
+    assert.ok(await originalActivity.evaluate(node => node.isConnected), "first output retains the original running clock")
     const beforeTokens = await page.evaluate(() => window.layoutRenders.RunActivity)
+    const beforeResumeWrites = await page.evaluate(() => window.resumeWrites)
     const tokensStarted = Date.now()
     for (let index = 0; index < 70; index++) {
       const delta = ` ${"streaming evidence ".repeat(20)}${index}`
@@ -209,15 +215,16 @@ try {
       await frames(1)
     }
     await assertTail()
+    assert.equal(await page.evaluate(() => window.resumeWrites), beforeResumeWrites, "high-frequency deltas use the in-memory cursor")
     assert.ok(await page.locator("[data-chat-reasoning-preview]").evaluate(node => node.textContent.length <= 240), "collapsed preview has bounded text")
     assert.ok(await page.evaluate(() => window.layoutRenders.RunActivity) - beforeTokens <= Math.ceil((Date.now() - tokensStarted) / 1000) + 2, "only clock ticks, not tokens, repaint the activity")
     assert.ok(await originalActivity.evaluate(node => node === document.querySelector("[data-chat-run-activity]")), "reasoning deltas preserve activity identity")
-    await page.getByRole("button", { name: /思考过程/ }).evaluate(node => node.focus({ preventScroll: true }))
+    await page.locator("[data-chat-reasoning-row]").evaluate(node => node.focus({ preventScroll: true }))
     await page.keyboard.press("Shift+Space")
     await assertTail()
     await page.getByText(/streaming evidence/).first().waitFor()
     assert.ok(await page.locator("[data-chat-scroll-content]").textContent().then(text => text.replace(/\s+/g, " ").includes(reasoning.replace(/\s+/g, " ").trim())), "expanded reasoning retains complete content")
-    await page.getByRole("button", { name: /思考过程/ }).click()
+    await page.locator("[data-chat-reasoning-row]").click()
     await assertTail()
     assert.ok(await originalActivity.evaluate(node => node === document.querySelector("[data-chat-run-activity]")), "reasoning disclosure preserves activity identity")
     // Cross the inner virtualization threshold while the outer transcript is
@@ -319,10 +326,36 @@ try {
     await latest.click()
     await assertTail()
     await cdp.detach()
+    // Draft overflow is native; its edge hands the gesture to the transcript.
+    const composer = page.locator("textarea")
+    const originalComposer = await composer.elementHandle()
+    const originalViewport = await viewport.elementHandle()
+    await composer.fill(Array.from({ length: 80 }, (_, i) => `Draft line ${i}`).join("\n"))
+    await frames(12)
+    await assertTail()
+    assert.ok(await composer.evaluate(node => node.clientHeight <= 336 && node.scrollHeight > node.clientHeight), "long drafts cap at 14 lines and overflow internally")
+    await composer.evaluate(node => { node.scrollTop = node.scrollHeight })
+    await composer.hover()
+    const beforeInputWheel = await viewport.evaluate(node => node.scrollTop)
+    await page.mouse.wheel(0, -90)
+    await frames(12)
+    assert.equal(await viewport.evaluate(node => node.scrollTop), beforeInputWheel, "input overflow consumes wheel without moving the transcript")
+    assert.equal(await latest.count(), 0, "internal draft scrolling must not suspend following")
+    await composer.evaluate(node => { node.scrollTop = 0 })
+    await page.mouse.wheel(0, -250)
+    await latest.waitFor()
+    await frames(12)
+    assert.ok(await viewport.evaluate(node => node.scrollTop) < beforeInputWheel, "input upper edge hands upward wheel to transcript")
+    await composer.fill("preserved after handoff")
+    await latest.click()
+    await assertTail()
+    assert.ok(await originalComposer.evaluate(node => node === document.querySelector("textarea")), "draft changes retain exact composer DOM")
+    assert.ok(await originalViewport.evaluate(node => node === document.querySelector("[data-chat-scroll-region]")), "composer changes retain exact scrollport DOM")
+    await originalComposer.dispose()
+    await originalViewport.dispose()
     status = "cancelled"
     emit("run.cancelled")
     await activity.waitFor({ state: "hidden" })
-    assert.equal(await page.locator("[data-chat-thinking-placeholder]").count(), 0, "terminal state removes the placeholder")
     assert.deepEqual(errors, [])
     console.log(`${width}px: actual Sidebar HTTP SSE, bounded reasoning, nested window, idle layout, wheel/keyboard/touch follow passed`)
     await originalActivity.dispose()
@@ -332,4 +365,5 @@ try {
   for (const response of streams) response.end()
   await browser?.close()
   await server.close()
+  rmSync(cacheDir, { recursive: true, force: true })
 }

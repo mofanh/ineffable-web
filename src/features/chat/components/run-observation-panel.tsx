@@ -1,3 +1,4 @@
+import { OpenResource } from "@/app/dsh/resource-actions"
 import { RunObservationDetail } from "./run-observation-detail"
 import * as React from "react"
 import { useTranslation } from "react-i18next"
@@ -78,7 +79,7 @@ function RecordDetails({ record, accessToken, conversationId, runId, onAccessDen
   </details>
 }
 
-function RunObservationContent({ accessToken, conversationId, runId }: Props) {
+export function RunObservationContent({ accessToken, conversationId, runId }: Omit<Props, "onClose">) {
   const { t } = useTranslation()
   const [cursors, setCursors] = React.useState<(string | undefined)[]>([undefined])
   const cursor = cursors[cursors.length - 1]
@@ -129,7 +130,7 @@ function RunObservationContent({ accessToken, conversationId, runId }: Props) {
           {page.workspace_rule_status === "selected" && page.workspace_rule && <>
             <p className="break-all font-mono text-xs">{t("chat.rule.boundVersion", { version: page.workspace_rule.version_id })}</p>
             <p className="text-xs text-muted-foreground">{t("chat.rule.bindingHint")}</p>
-            <a className="underline underline-offset-4" target="_blank" rel="noopener noreferrer" href={`/workspace/${page.workspace_rule.workspace_id}/objects/${page.workspace_rule.object_id}`}>{t("chat.rule.edit")}</a>
+            <OpenResource className="underline underline-offset-4" target={{ kind: "document", workspace: page.workspace_rule.workspace_id, object: page.workspace_rule.object_id }}>{t("chat.rule.edit")}</OpenResource>
           </>}
         </div>
         <details className="text-sm"><summary className="cursor-pointer text-muted-foreground">{t("trajectory.identity")}</summary>

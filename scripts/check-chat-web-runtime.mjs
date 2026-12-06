@@ -18,8 +18,7 @@ import {
   splitIncrementalMarkdown,
 } from "../src/features/chat/runtime/incremental-markdown.ts"
 import {
-  extractWorkspaceArtifact,
-  workspaceArtifactHref,
+  extractWorkspaceArtifacts,
 } from "../src/features/chat/runtime/workspace-artifacts.ts"
 import { mergeAssistantDeltaEvents } from "../src/features/chat/runtime/assistant-event-coalescing.ts"
 import {
@@ -324,9 +323,10 @@ const artifactFixtures = [
   ["archive.bin", "application/octet-stream"],
 ]
 for (const [path, expectedMime] of artifactFixtures) {
-  const artifact = extractWorkspaceArtifact({
+  const [artifact] = extractWorkspaceArtifacts({
     id: `tool-${path}`,
     name: "workspace_write_file",
+    workspaceChanges: [{ workspaceId: "workspace-1", objectId: `object-${path}`, versionId: "version-1", path, action: "write_file", writeBase: null }],
     input: "",
     output: JSON.stringify({
       object: { id: `object-${path}`, workspace_id: "workspace-1", path },
@@ -337,25 +337,24 @@ for (const [path, expectedMime] of artifactFixtures) {
   })
   assert.equal(artifact?.mimeType, expectedMime)
   assert.equal(artifact?.path, path)
-  assert.equal(
-    workspaceArtifactHref(artifact),
-    `/workspace/workspace-1/objects/object-${path}`
-  )
+  assert.deepEqual([artifact.workspaceId, artifact.objectId, artifact.versionId], ["workspace-1", "object-" + path, "version-1"])
   assert.equal("content" in artifact, false)
 }
-assert.equal(
-  extractWorkspaceArtifact({
+assert.deepEqual(
+  extractWorkspaceArtifacts({
+    workspaceChanges: [{ workspaceId: "space", objectId: "object", path: "test.md", versionId: "v2", action: "write_file" }],
     id: "failed",
     name: "publish_sandbox_file",
     input: "",
     output: JSON.stringify({ workspace_id: "secret", object_id: "secret" }),
     status: "failed",
   }),
-  null
+  []
 )
 
 const artifactTool = {
   id: "publish-1",
+  workspaceChanges: [{ workspaceId: "workspace-1", objectId: "object-1", versionId: "version-1", path: "results/report.md", action: "write_file", writeBase: { kind: "created" } }],
   name: "publish_sandbox_file",
   input: "",
   output: JSON.stringify({

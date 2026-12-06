@@ -1,0 +1,100 @@
+Ineffable — third-party source notices
+
+DeepSeek Harness
+Version: 0.2.2-rc.5
+Reference source commit: 2e39e70496aa02986ca6a820c5d497e816b69d7e
+Reference checkout remote: https://github.com/mofanh/deepseek-harness
+
+The workbench redesign derives presentation geometry and interaction structure
+from the following upstream source families. Actual adaptation locations are
+recorded with the implementation stages in source comments and this notice.
+The DSH workbench build includes the pinned AppFrame, slot renderer, SidebarRoot,
+SessionNodeItem, trajectory toolbar, timeline and record inspector, resource and
+right-sidebar controllers, dock model, and Typert Host dispatcher. The small
+vendor/trajectory-status.patch adds Gateway run states to the native inspector. The
+source archive and its SHA-256 and per-package inventory are tracked in
+vendor/dsh-source.json. Cordis, Cosmokit and Schemastery in that archive
+are Copyright (c) 2021-present Shigma and licensed under the MIT terms below.
+
+Implemented adaptation inventory:
+- P1: packages/client/ui-layout/src/client/columns.ts
+  -> src/app/shell/workbench-layout.ts: geometry constants and column solver,
+     adapted for Ineffable's independent 768px drawer / 1024px auto-rail,
+     stable routed resource focus, and session-only preferred pixel widths.
+
+- P2: packages/client/ui-conversation/src/client/skeleton/ConversationRoot.module.css,
+      HeroShell.module.css, InputBar.module.css
+  -> src/features/chat/components/chat-scroll-body.css, chat-scroll-body.tsx,
+     chat-message-list.tsx, chat-sidebar-header.tsx, chat-composer.tsx:
+     shared reading axis, persistent empty/active composer seat, 36px fade,
+     header and input geometry, adapted to existing scroll and input commands.
+- P2: packages/client/ui-chat/src/client/chat/AssistantMarkdown.module.css
+  -> src/features/chat/components/agent-pane.tsx: 14px/24px answer baseline only;
+     existing Markdown projector, parser, Shiki and bounded code blocks retained.
+
+- P3: packages/client/ui-chat/src/client/chat/ChatView.module.css
+  -> src/features/chat/components/chat-process-nodes.tsx, chat-conversation-presentation.css:
+     4px process / 12px response / 16px disclosure clearance, kept inside the
+     existing measured row window; Ineffable renderer identities and commands retained.
+
+- Process rows: packages/client/ui-primitives/src/DisclosureRow.module.css,
+  packages/client/ui-chat/src/client/chat/ReasoningRow.module.css and
+  TurnProcessNodeView.module.css, packages/client/ui-tool/src/client/tool/components/ToolRow.module.css
+  -> src/features/chat/components/chat-conversation-presentation.css:
+     24px disclosure rows, leading chevron, inline summaries, and Turn header.
+
+- Tool inspection: packages/client/ui-tool/src/client/tool/components/ToolRow.tsx
+  and ToolRow.module.css
+  -> src/features/chat/components/tool-trajectory-link.tsx, tool-call-shell.tsx
+     and chat-conversation-presentation.css: expanded tool details carry the
+     hover/focus Inspect pill and the existing DSH sprite glyph.
+
+- Composer statistics: packages/client/ui-chat/src/client/chat/StatsPills.module.css
+  and packages/client/ui-conversation/src/client/skeleton/ContextMeter.tsx
+  -> src/features/chat/components/conversation-statistics.tsx and
+     chat-conversation-presentation.css: inline statistic readings and context-meter ring.
+
+- P4: packages/client/ui-settings-general/src/client/SettingsRoot.module.css
+  -> src/app/shell/settings-overlay.css, settings-overlay.tsx:
+     single Shell modal, 800px panel / 188px navigation / 28px radius,
+     24px desktop margins and sub-768px fullscreen horizontal navigation.
+     Radix focus/dismissal, Ineffable auth/router and theme/i18n providers retained.
+
+- Sidebar: packages/client/ui-sidebar/src/client/SidebarRoot.tsx, scroll-handoff.ts;
+           packages/client/ui-workspace/src/client/rows/WorkspaceBrowser.tsx,
+           WorkspaceBrowser.module.css and Rows.module.css
+  -> src/features/workspace/app-sidebar.tsx,
+     src/features/workspace/components/sidebar-navigation-scroll.tsx,
+     src/features/chat/components/chat-sidebar-header.tsx:
+     fixed brand/new-session/footer, inline search, 32px rows and coordinated
+     viewport/browser wheel handoff (including non-cancelable momentum residual).
+     Workspace roots remain Ineffable resources; unbound conversations stay flat.
+     File operations retain the existing Ineffable owner in the resource surface.
+
+- Header: packages/client/ui-conversation/src/client/skeleton/ConversationHeader.tsx
+  and ConversationRoot.module.css
+  -> src/app/app-shell.tsx, src/features/chat/components/chat-sidebar-header.tsx:
+     title-first, grouped actions and aligned resource chrome. A single 48px row
+     provides the title and actions above the conversation and trajectory tabs.
+
+MIT License
+
+Copyright (c) 2026 DeepSeek
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

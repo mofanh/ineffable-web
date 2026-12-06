@@ -17,8 +17,9 @@ const scenarios = wanted.length ? wanted : ["simple:1000", "simple:10000", "mixe
 const results = { environment: { date: (/* @__PURE__ */ new Date()).toISOString(), node: process.version, mode: "Vite development / React development, headless Chrome, unthrottled", viewport: { width: 1280, height: 900 }, backend: "in-memory HTTP fixture; network/SQL excluded", cpu: cpus()[0]?.model, memoryBytes: totalmem(), head: execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim() }, scenarios: [] };
 results.environment.fixtureLayout = "100dvh wrapper / SidebarProvider height 100% minHeight 0";
 const sessionSource = `import { useSyncExternalStore } from 'react';
-let session={accessToken:'fixture',currentWorkspace:null,workspaces:[],conversations:[{id:'a',title:'Baseline A',current_run:null},{id:'b',title:'Baseline B',current_run:null}],currentConversationId:'a',refreshConversations:async()=>{},getConversationSelectionIdentity:()=>({sessionId:undefined,version:0}),createConversation:async()=>({id:'a'}),selectConversation:()=>{},renameConversation:async()=>{}};
+let session={accessToken:'fixture',currentWorkspace:null,workspaces:[],workingDirectories:[],conversations:[{id:'a',title:'Baseline A',current_run:null},{id:'b',title:'Baseline B',current_run:null}],currentConversationId:'a',refreshConversations:async()=>{},getConversationSelectionIdentity:()=>({sessionId:undefined,version:0}),createConversation:async()=>({id:'a'}),selectConversation:()=>{},renameConversation:async()=>{}};
 const listeners=new Set(); window.addEventListener('fixture:select',event=>{session={...session,currentConversationId:event.detail};listeners.forEach(l=>l())});
+export { useAppSession as useAuthSession, useAppSession as useConversationSession };
 export function useAppSession(){return useSyncExternalStore(l=>{listeners.add(l);return()=>listeners.delete(l)},()=>session)};`;
 const server = await createServer({ root, logLevel: "error", plugins: [{ name: "h08-session", enforce: "pre", resolveId(id) {
   if (id === "@/features/auth/app-session" || id.endsWith("/src/features/auth/app-session")) return "\0h08-session";
@@ -55,7 +56,7 @@ ${md}`, {}, unit)];
 }
 async function assertLayout(page) {
   const layout = await page.evaluate(() => {
-    const scroller = document.querySelector("[data-chat-scroll-content]")?.parentElement;
+    const scroller = document.querySelector("[data-chat-scroll-content]")?.closest("[data-chat-scroll-region]");
     const composer = document.querySelector("textarea");
     const rect = composer?.getBoundingClientRect();
     return { viewportHeight: innerHeight, scrollerClientHeight: scroller?.clientHeight, scrollerScrollHeight: scroller?.scrollHeight, bodyScrollHeight: document.body.scrollHeight, composerRect: rect ? { top: rect.top, bottom: rect.bottom, width: rect.width, height: rect.height } : null };
@@ -164,7 +165,7 @@ try {
     while (loaded < size) {
       const expected = Math.min(size, loaded + 40);
       await page.evaluate(() => {
-        const el = document.querySelector("[data-chat-scroll-content]")?.parentElement;
+        const el = document.querySelector("[data-chat-scroll-content]")?.closest("[data-chat-scroll-region]");
         if (!el) throw Error("no scroll viewport");
         // Pagination is user-driven. A layout/virtualizer scroll correction
         // alone must not interrupt tail following and fetch more history.
@@ -176,6 +177,7 @@ try {
       loaded = expected;
       iterations++;
       assert.ok(await page.locator("[data-chat-entry-role]").count() <= 80, `mounted entry budget at ${scenario}/${loaded}`);
+      assert.ok(await page.locator("[data-turn-mark]").count() <= 120, `mounted turn mark budget at ${scenario}/${loaded}`);
       if (iterations % 25 === 0) console.log(JSON.stringify({ progress: scenario, loaded, elapsedMs: performance.now() - expandStart }));
       if (checkpoints.includes(loaded)) {
         stats.snapshots.push(await snapshot(page, cdp, `expanded_${loaded}`));

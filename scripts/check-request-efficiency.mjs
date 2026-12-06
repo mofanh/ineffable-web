@@ -2,6 +2,17 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import ts from "typescript"
 import { ConversationPageLoader } from "../src/features/chat/model/conversation-page-loader.ts"
+import { terminalPageKey, terminalRunKey } from "../src/features/chat/model/use-sidebar-read-receipt.ts"
+const finishedRun = { id: "run-b", execution_epoch: 2, status: "failed", lifecycle_seq: 31 }
+const detailB = { id: "room", current_run: finishedRun }
+const pageB = { next_seq: 31, messages: [{ conversation_id: "room", run_id: "run-b", role: "user" }] }
+assert.equal(terminalPageKey(detailB, { ...pageB, next_seq: 30 }, null), null, "the message page predates the terminal event")
+assert.equal(terminalPageKey(detailB, { ...pageB, messages: [{ ...pageB.messages[0], run_id: "run-a" }] }, null), null, "another run's visible row cannot acknowledge this run")
+assert.equal(terminalPageKey(detailB, pageB, null), "room/run-b/2")
+const legacy = { id: "room", current_run: { ...finishedRun, lifecycle_seq: null } }
+assert.equal(terminalPageKey(legacy, pageB, null), null)
+assert.equal(terminalPageKey(legacy, pageB, "room/run-b/1"), null)
+assert.equal(terminalPageKey(legacy, pageB, "room/run-b/2"), "room/run-b/2")
 const deferred = () => { let resolve, reject; const promise = new Promise((a, b) => { resolve = a; reject = b }); return { promise, resolve, reject } }
 const loader = new ConversationPageLoader()
 let calls = 0
@@ -37,6 +48,7 @@ function callback(name, scope) {
 }
 let messages = 0, details = 0
 const scope = {
+  terminalRunKey, runtimeStoreRef: { current: { getRunProjection: () => ({ getRun: () => null }) } },
   accessToken: "fixture", currentConversationIdRef: { current: "a" }, messageProjectionRequestRef: { current: 0 },
   capabilityExposureSaveRevisionRef: { current: 0 }, sendViewRef: { current: { generation: 0 } },
   capabilityExposurePendingSavesRef: { current: new Map() },
@@ -46,6 +58,8 @@ const scope = {
   getConversation: () => { details++; return new Promise(() => {}) },
   catchupInFlightRef: { current: false }, activeStreamConversationIdRef: { current: null },
   streamStatusRef: { current: "idle" }, conversationSeqRef: { current: new Map() }, hydratedConversationIdRef: { current: null },
+  i18n: { t: key => key },
+  reportChatError(error) { throw error },
 }
 scope.syncLatestConversationMessagesPage = callback("syncLatestConversationMessagesPage", scope)
 void scope.syncLatestConversationMessagesPage("a", null, "coalesce")
@@ -55,26 +69,30 @@ assert.deepEqual({ messages, details }, { messages: 1, details: 1 })
 // A handoff barrier must own the snapshot used by later ordinary projections.
 const beforeTerminal = deferred(), afterTerminal = deferred()
 let pageReads = 0, visibleEntries = [{ id: "old" }]
+const hydratedRuns = []
 const projectionScope = {
   ...scope, latestPageLoader: new ConversationPageLoader(),
   messageProjectionRequestRef: { current: 0 },
   historyFailureNotifiedRef: { current: null },
   getConversationMessages: () => (++pageReads === 1 ? beforeTerminal.promise : afterTerminal.promise),
-  getConversation: async () => ({}),
+  getConversation: async () => ({ id: "a", current_run: { id: "run", status: "completed", execution_epoch: pageReads, lifecycle_seq: pageReads } }),
   notifyWorkspaceOutputMessages() {}, observedWorkspaceChanges: new Set(),
   mapConversationMessagesToEntries: messages => messages,
   findLatestConversationRuntimeSelection: () => null,
   hasCanonicalAssistantHandoff: entries => entries.some(entry => entry.id === "canonical"),
   setConversationLastSeq() {},
+  acceptStatistics: (_scope, data) => Boolean(data),
+  requestStatistics() { throw new Error("unexpected statistics catch-up") },
   shouldApplyConversationProjection: ({ conversationId, selectedConversationId, requestId, latestRequestId }) => conversationId === selectedConversationId && requestId === latestRequestId,
   capabilityExposureSelectionRef: { current: null }, setCapabilityExposureSelection() {}, setCapabilityExposurePolicy() {},
   capabilityExposureConfirmedRef: { current: null }, capabilityExposureConfirmedRevisionRef: { current: 0 },
-  runtimeStoreRef: { current: { dispatch() {} } },
+  runtimeStoreRef: { current: { ...scope.runtimeStoreRef.current, dispatch() {} } },
   hydratedConversationIdRef: { current: "a" }, entriesRef: { current: visibleEntries },
   setEntries: update => { visibleEntries = update(visibleEntries) },
   reduceCurrentTimeline: (_current, action) => action.entries,
   displayedConversationIdRef: { current: "a" }, setDisplayedConversationId() {},
   setHydratedConversationId() {}, setOlderMessagesError() {},
+  terminalPageKey, setHydratedTranscriptRun: key => hydratedRuns.push(key),
 }
 const sync = callback("syncLatestConversationMessagesPage", projectionScope)
 const initial = sync("a", null, "coalesce"), terminal = sync("a", { runId: "run", messageSeqEnd: 2 }), ordinary = sync("a", null, "coalesce")
@@ -82,9 +100,46 @@ beforeTerminal.resolve({ messages: [{ id: "old" }], next_seq: 1 })
 await initial
 for (let i = 0; i < 5; i++) await Promise.resolve()
 assert.equal(pageReads, 2)
-afterTerminal.resolve({ messages: [{ id: "canonical" }], next_seq: 2 })
+const canonicalMessage = {id:"canonical", conversation_id:"a", role:"assistant", run_id:"run"}
+afterTerminal.resolve({ messages: [canonicalMessage], next_seq: 2 })
 assert.equal(await terminal, true); await ordinary
-assert.deepEqual(visibleEntries, [{ id: "canonical" }], "confirmed terminal data must reach the latest projection")
+assert.deepEqual(hydratedRuns, ["a/run/2"], "only the projected page supplies evidence for acknowledging its execution epoch")
+assert.deepEqual(visibleEntries, [{ ...canonicalMessage, eventCoverage: 2 }], "confirmed terminal data must reach the latest projection")
+
+const abandonedPage = deferred()
+let selectionReads = 0
+const appliedWatermarks = [], appliedStatistics = []
+const selectionScope = {
+  ...projectionScope,
+  latestPageLoader: new ConversationPageLoader(),
+  currentConversationIdRef: { current: "a" },
+  messageProjectionRequestRef: { current: 0 },
+  sendViewRef: { current: { session: "fixture", generation: 0 } },
+  getConversationMessages: () => ++selectionReads === 1 ? abandonedPage.promise : Promise.resolve({
+    messages: [{ id: "current" }], next_seq: 10,
+  }),
+  getConversation: async () => ({ id: "a", statistics: { steps: selectionReads } }),
+  setConversationLastSeq: (_conversation, seq) => { appliedWatermarks.push(seq) },
+  acceptStatistics: (_scope, data) => {
+    if (!data) return false
+    appliedStatistics.push(data.steps)
+    return true
+  },
+}
+const syncSelection = callback("syncLatestConversationMessagesPage", selectionScope)
+const abandoned = syncSelection("a", null, "coalesce")
+selectionScope.currentConversationIdRef.current = "b"
+selectionScope.sendViewRef.current.generation++
+selectionScope.currentConversationIdRef.current = "a"
+selectionScope.sendViewRef.current.generation++
+const selected = syncSelection("a", null, "coalesce")
+assert.equal(selectionReads, 2, "reselecting a conversation can load without waiting for its abandoned read")
+await selected
+abandonedPage.resolve({ messages: [{ id: "not-displayed" }], next_seq: 20 })
+await abandoned
+assert.deepEqual(visibleEntries, [{ id: "current" }])
+assert.deepEqual(appliedStatistics, [2])
+assert.deepEqual(appliedWatermarks, [10], "a discarded read must not acknowledge events it never projected")
 
 // All explicit post-transition refreshes require a new snapshot, even without
 // a terminal watermark (AwaitingHuman, failure, resume, queue mutations).
@@ -121,4 +176,4 @@ canonicalQuestion.resolve({ messages: [{ id: "question" }], next_seq: 4 })
 await awaitingRefresh
 assert.deepEqual(visibleEntries, [{ id: "question" }])
 
-console.log("Request efficiency checks passed: production callbacks, handoff freshness, auth isolation and retry")
+console.log("Request efficiency checks passed: production callbacks, handoff freshness, stale coverage, auth isolation and retry")

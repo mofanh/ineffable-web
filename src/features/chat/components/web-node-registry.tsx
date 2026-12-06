@@ -13,6 +13,7 @@ export type WebNodeRenderContext = {
   onImageReference?: (image: ImageReference) => void
   prefersReducedMotion: boolean
   activeHumanNeedId?: string | null
+  toolActivityEnded?: boolean
   onSubmitUserInput?: (response: AgentUserInputResponse) => Promise<void>
 }
 

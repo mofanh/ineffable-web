@@ -1,5 +1,7 @@
 import * as React from "react"
+import { forkConversationHistory, saveSidebarAction, type SidebarAction } from "@/features/chat/api/conversation-sidebar"
 import { renameConversation as persistConversationTitle } from "@/lib/api/api-client"
+import type { ConversationWorkingDirectory } from "@/lib/api/api-client"
 import { Navigate, useLocation } from "react-router-dom"
 
 import { FullPageLoading } from "@/components/app/route-loading"
@@ -14,6 +16,7 @@ import {
 } from "@/features/auth/api/auth-api"
 import {
   createConversation,
+  getConversation,
   listConversations,
   type Conversation,
 } from "@/features/chat/api/chat-api"
@@ -30,7 +33,8 @@ import {
   type ReturnRouteState,
 } from "@/lib/app/return-route"
 import { clearApiResourceCache } from "@/lib/app/use-api-resource"
-import { ApiRequestError } from "@/lib/app/api-errors"
+import { ApiRequestError, normalizeAppError } from "@/lib/app/api-errors"
+import { notify } from "@/lib/app/notifications"
 import {
   captureAuthSession,
   ensureAuthSessionFresh,
@@ -40,6 +44,24 @@ import {
 } from "@/lib/api/auth-session-runtime"
 
 export type SessionStatus = "loading" | "authenticated" | "unauthenticated"
+const CONVERSATION_LIST_PAGE = 100
+type ConversationPageLink = { offset: number; cursor?: string; hasActive: boolean }
+
+function nextConversationPage(response: Awaited<ReturnType<typeof listConversations>>, offset: number): ConversationPageLink | null {
+  const count = response.conversations.length
+  if (!(response.has_more ?? count >= CONVERSATION_LIST_PAGE) || count === 0) return null
+  return {
+    offset: offset + count,
+    cursor: response.next_cursor ?? undefined,
+    // Older Gateways also put all unarchived rows before the first archived row.
+    hasActive: response.has_more_active ?? response.conversations.every(row => row.status !== "archived"),
+  }
+}
+
+function appendUnlistedConversations(current: Conversation[], additional: Conversation[]) {
+  const known = new Set(current.map(item => item.id))
+  return [...current, ...additional.filter(item => !known.has(item.id))]
+}
 
 type AuthSessionContextValue = {
   status: SessionStatus
@@ -68,13 +90,20 @@ type WorkspaceSessionContextValue = {
 
 type ConversationSessionContextValue = {
   conversations: Conversation[]
+  workingDirectories: ConversationWorkingDirectory[]
+  manuallyUnreadRun: string | null
+  hasMoreActiveConversations: boolean
+  loadMoreActiveConversations: () => Promise<boolean>
   currentConversationId: string | null
   selectionVersion: number
   refreshConversations: () => Promise<void>
+  updateSidebar: (conversationId: string, action: SidebarAction) => Promise<void>
   renameConversation: (conversationId: string, title: string) => Promise<void>
-  createConversation: (title: string, options?: { select?: boolean }) => Promise<Conversation>
+  createConversation: (title: string, options?: { select?: boolean; workingDirectoryId?: string }) => Promise<Conversation>
+  forkConversation: (conversationId: string, messageSeq?: number) => Promise<Conversation>
   getConversationSelectionIdentity: () => { sessionId: string | null; version: number }
-  selectConversation: (conversationId: string | null) => void
+  selectConversation: (conversationId: string | null, replaceDraft?: boolean) => void
+  restoreConversation: (id: string | null, verified?: Conversation) => void
 }
 
 type AppSessionContextValue = AuthSessionContextValue &
@@ -173,9 +202,10 @@ function chooseWorkspaceId(
 }
 
 export function AppSessionProvider({
-  children,
+  children, onConversationNavigation,
 }: {
   children: React.ReactNode
+  onConversationNavigation?: (id: string | null, replaceDraft?: boolean) => void
 }) {
   const [status, setStatus] = React.useState<SessionStatus>("loading")
   const [accessToken, setAccessToken] = React.useState<string | null>(
@@ -193,6 +223,16 @@ export function AppSessionProvider({
   const [currentUser, setCurrentUser] = React.useState<AppUser | null>(null)
   const [workspaces, setWorkspaces] = React.useState<Workspace[]>([])
   const [conversations, setConversations] = React.useState<Conversation[]>([])
+  const conversationsRef = React.useRef(conversations)
+  React.useLayoutEffect(() => { conversationsRef.current = conversations }, [conversations])
+  const recentConversationIds = React.useRef(new Set<string>())
+  const observationOffset = React.useRef(0)
+  const [workingDirectories, setWorkingDirectories] = React.useState<ConversationWorkingDirectory[]>([])
+  const [hasMoreActiveConversations, setHasMoreActiveConversations] = React.useState(false)
+  const nextActiveConversationPageRef = React.useRef<ConversationPageLink | null>(null)
+  const hasLoadedEarlierConversations = React.useRef(false)
+  const loadMoreRequest = React.useRef<Promise<boolean> | null>(null)
+  const [manualUnread, setManualUnread] = React.useState<{ key: string; selectionVersion: number } | null>(null)
   const [selection, setSelection] = React.useState(() => ({
     workspaceId: readStorage(STORAGE_KEYS.workspaceId) || null,
     conversationId: readStorage(STORAGE_KEYS.conversationId) || null,
@@ -219,6 +259,7 @@ export function AppSessionProvider({
     setSelection(next)
   }, [])
   const conversationRefreshRequestRef = React.useRef(0)
+  const pendingSidebarActions = React.useRef(new Map<string, Promise<void>>())
   const sessionGenerationRef = React.useRef(0)
   const sessionIdentityRef = React.useRef(currentSessionId)
 
@@ -227,6 +268,7 @@ export function AppSessionProvider({
     identity === (readStorage(STORAGE_KEYS.sessionId) || null), [])
 
   const invalidateSession = React.useCallback((identity: string | null) => {
+    if (sessionIdentityRef.current && identity !== sessionIdentityRef.current) window.dispatchEvent(new CustomEvent("ineffable:session-ended", { detail: sessionIdentityRef.current }))
     sessionGenerationRef.current += 1
     sessionIdentityRef.current = identity
     conversationRefreshRequestRef.current += 1
@@ -238,6 +280,14 @@ export function AppSessionProvider({
     setCurrentUser(null)
     setWorkspaces([])
     setConversations([])
+    setWorkingDirectories([])
+    setManualUnread(null)
+    setHasMoreActiveConversations(false)
+    nextActiveConversationPageRef.current = null
+    hasLoadedEarlierConversations.current = false
+    recentConversationIds.current.clear()
+    observationOffset.current = 0
+    loadMoreRequest.current = null
     writeStorage(STORAGE_KEYS.workspaceId, null)
     writeStorage(STORAGE_KEYS.conversationId, null)
     writeStorage(STORAGE_KEYS.newConversationDraft, null)
@@ -253,6 +303,7 @@ export function AppSessionProvider({
     setCurrentUser(null)
     setWorkspaces([])
     setConversations([])
+    setWorkingDirectories([])
     writeStorage(STORAGE_KEYS.accessToken, null)
     writeStorage(STORAGE_KEYS.refreshToken, null)
     writeStorage(STORAGE_KEYS.accessExpiresAt, null)
@@ -316,14 +367,25 @@ export function AppSessionProvider({
 
       if (!token) {
         setConversations([])
+        setWorkingDirectories([])
+        setHasMoreActiveConversations(false)
+        nextActiveConversationPageRef.current = null
+        loadMoreRequest.current = null
         updateConversationSelection({ conversationId: null })
         writeStorage(STORAGE_KEYS.conversationId, null)
         return false
       }
 
+      const selected = conversationSelectionRef.current.conversationId
+      const earlier = hasLoadedEarlierConversations.current
+        ? conversationsRef.current.filter(row => row.id !== selected && !recentConversationIds.current.has(row.id))
+        : []
+      const start = earlier.length ? observationOffset.current % earlier.length : 0
+      const observedIds = earlier.slice(start, start + CONVERSATION_LIST_PAGE).map(row => row.id)
       const response = await listConversations(token, {
-        limit: 100,
+        limit: CONVERSATION_LIST_PAGE,
         offset: 0,
+        observedIds,
       })
       if (
         !isCurrentSession(generation, identity) ||
@@ -337,10 +399,48 @@ export function AppSessionProvider({
         return false
       }
 
-      setConversations(response.conversations)
+      let items = response.conversations
+      const nextPage = nextConversationPage(response, 0)
+      const nextActivePage = nextPage?.hasActive ? nextPage : null
+      let inaccessible: string | null = null
+      if (selected && (nextPage || hasLoadedEarlierConversations.current) && !items.some(item => item.id === selected)) {
+        try {
+          const detail = await getConversation(token, selected)
+          if (detail.id === selected) items = [...items, detail]
+        } catch (error) {
+          if (!(error instanceof ApiRequestError && (error.status === 403 || error.status === 404))) throw error
+          inaccessible = selected
+        }
+        if (!isCurrentSession(generation, identity) || requestId !== conversationRefreshRequestRef.current ||
+            selectionVersionAtRequest !== conversationSelectionRef.current.version) return false
+      }
+      const keepEarlier = hasLoadedEarlierConversations.current && nextActivePage !== null
+      hasLoadedEarlierConversations.current = keepEarlier
+      // A complete active head supersedes previous pages and any in-flight continuation.
+      if (!nextActivePage) loadMoreRequest.current = null
+      recentConversationIds.current = new Set(response.conversations.map(row => row.id))
+      if (response.observed_conversations) observationOffset.current = start + observedIds.length
+      setConversations(previous => {
+        if (!keepEarlier) return items
+        const headIds = new Set(items.map(row => row.id))
+        const watched = new Set(response.observed_conversations ? observedIds : [])
+        const observed = new Map(response.observed_conversations?.map(row => [row.id, row]))
+        const next = [...items]
+        for (const row of previous) {
+          if (row.id === inaccessible || headIds.has(row.id)) continue
+          const latest = watched.has(row.id) ? observed.get(row.id) : row
+          if (latest) next.push(latest)
+        }
+        return next
+      })
+      setWorkingDirectories(response.working_directories ?? [])
+      if (!keepEarlier && !loadMoreRequest.current) {
+        nextActiveConversationPageRef.current = nextActivePage
+        setHasMoreActiveConversations(nextActivePage !== null)
+      }
       const nextId = reconcileConversationSelection({
         currentConversationId: conversationSelectionRef.current.conversationId,
-        availableConversationIds: response.conversations.map(
+        availableConversationIds: items.map(
           (conversation) => conversation.id,
         ),
         preserveNewConversationDraft:
@@ -600,7 +700,7 @@ export function AppSessionProvider({
   }, [updateConversationSelection])
 
   const createConversationForWorkspace = React.useCallback(
-    async (title: string, options?: { select?: boolean }) => {
+    async (title: string, options?: { select?: boolean; workingDirectoryId?: string }) => {
       if (!accessToken) {
         throw new Error(i18n.t("common.sessionExpired.signedOut"))
       }
@@ -608,7 +708,7 @@ export function AppSessionProvider({
       const generation = sessionGenerationRef.current
       const sessionIdentity = sessionIdentityRef.current
       const selectionVersion = conversationSelectionRef.current.version
-      const conversation = await createConversation(accessToken, { title })
+      const conversation = await createConversation(accessToken, { title, working_directory_id: options?.workingDirectoryId })
 
       if (generation !== sessionGenerationRef.current || sessionIdentity !== sessionIdentityRef.current) {
         throw new Error(i18n.t("common.sessionExpired.signedOut"))
@@ -625,14 +725,16 @@ export function AppSessionProvider({
         updateConversationSelection({ conversationId: conversation.id }, true)
         writeStorage(STORAGE_KEYS.conversationId, conversation.id)
         writeStorage(STORAGE_KEYS.newConversationDraft, null)
+        onConversationNavigation?.(conversation.id, true)
       }
       return conversation
     },
-    [accessToken, updateConversationSelection],
+    [accessToken, updateConversationSelection, onConversationNavigation],
   )
 
-  const selectConversation = React.useCallback(
-    (conversationId: string | null) => {
+  const restoreConversation = React.useCallback(
+    (conversationId: string | null, verified?: Conversation) => {
+      if (verified && verified.id === conversationId) setConversations(items => items.some(item => item.id === conversationId) ? items : [...items, verified])
       updateConversationSelection({ conversationId }, true)
       writeStorage(STORAGE_KEYS.conversationId, conversationId)
       writeStorage(
@@ -643,10 +745,44 @@ export function AppSessionProvider({
     [updateConversationSelection],
   )
 
+  const selectConversation = React.useCallback((id: string | null, replaceDraft?: boolean) => {
+    restoreConversation(id)
+    onConversationNavigation?.(id, replaceDraft)
+  }, [restoreConversation, onConversationNavigation])
+
   const refreshConversationList = React.useCallback(
     async () => { await refreshConversations() },
     [refreshConversations],
   )
+  const loadMoreActiveConversations = React.useCallback(async () => {
+    if (loadMoreRequest.current) return loadMoreRequest.current
+    const page = nextActiveConversationPageRef.current
+    if (!accessToken || !page) return false
+    const generation = sessionGenerationRef.current
+    const identity = sessionIdentityRef.current
+    const ownsPage = () => isCurrentSession(generation, identity) && nextActiveConversationPageRef.current === page
+    const request = listConversations(accessToken, {
+      limit: CONVERSATION_LIST_PAGE,
+      cursor: page.cursor,
+      offset: page.cursor ? undefined : page.offset,
+    }).then(response => {
+      if (!ownsPage()) return false
+      hasLoadedEarlierConversations.current = true
+      const nextPage = nextConversationPage(response, page.offset)
+      const continuation = nextPage?.hasActive && (!nextPage.cursor || nextPage.cursor !== page.cursor) ? nextPage : null
+      nextActiveConversationPageRef.current = continuation
+      setHasMoreActiveConversations(continuation !== null)
+      setConversations(items => appendUnlistedConversations(items, response.conversations))
+      return continuation !== null
+    }, error => {
+      if (ownsPage()) notify.error({ title: normalizeAppError(error).message })
+      return false
+    }).finally(() => {
+      if (loadMoreRequest.current === request) loadMoreRequest.current = null
+    })
+    loadMoreRequest.current = request
+    return request
+  }, [accessToken, isCurrentSession])
 
   const authValue = React.useMemo<AuthSessionContextValue>(
     () => ({
@@ -687,6 +823,53 @@ export function AppSessionProvider({
     [currentWorkspaceId, selectWorkspace, workspaces],
   )
 
+  const updateSidebar = React.useCallback(async (id: string, action: SidebarAction) => {
+    if (!accessToken) throw new Error(i18n.t("error.unauthorized"))
+    const generation = sessionGenerationRef.current
+    const identity = sessionIdentityRef.current
+    const selectionAtRequest = conversationSelectionRef.current
+    const key = generation + "/" + id
+    const previous = pendingSidebarActions.current.get(key)
+    const apply = async () => {
+      if (!isCurrentSession(generation, identity)) return
+      await saveSidebarAction(accessToken, id, action)
+      if (!isCurrentSession(generation, identity)) return
+      // Restore preserves the activity time, so an uncached row can still sort outside the first page.
+      const detail = action.action === "restore" && !conversationsRef.current.some(item => item.id === id)
+        ? await getConversation(accessToken, id)
+        : null
+      if (!isCurrentSession(generation, identity)) return
+      if (action.action === "unread" && selectionAtRequest === conversationSelectionRef.current &&
+          selectionAtRequest.conversationId === id) {
+        setManualUnread({ key: [id, action.run_id, action.execution_epoch].join("/"), selectionVersion: selectionAtRequest.version })
+      }
+      conversationRefreshRequestRef.current += 1
+      if (detail?.id === id) {
+        hasLoadedEarlierConversations.current = true
+        setConversations(items => [...items.filter(item => item.id !== id), detail])
+      } else {
+        setConversations(items => items.map(item => {
+          if (item.id !== id) return item
+          switch (action.action) {
+            case "read": return { ...item, read_run_id: action.run_id, read_execution_epoch: action.execution_epoch }
+            case "unread": return { ...item, read_run_id: null, read_execution_epoch: null }
+            case "pin": return { ...item, sidebar_pinned: action.pinned }
+            case "archive": return { ...item, status: "archived" }
+            case "restore": return { ...item, status: "active" }
+            case "move": return { ...item, working_directory_id: action.working_directory_id }
+          }
+        }))
+      }
+      if (action.action !== "read" && action.action !== "unread") await refreshConversations()
+    }
+    // Preserve mutation order when the visible transcript and a row action both acknowledge a run.
+    const request = previous ? previous.then(apply, apply) : apply()
+    pendingSidebarActions.current.set(key, request)
+    try { await request } finally {
+      if (pendingSidebarActions.current.get(key) === request) pendingSidebarActions.current.delete(key)
+    }
+  }, [accessToken, isCurrentSession, refreshConversations])
+
   const renameConversation = React.useCallback(async (conversationId: string, title: string) => {
     if (!accessToken) throw new Error(i18n.t("chat.header.renameFailed"))
     const generation = sessionGenerationRef.current
@@ -699,6 +882,18 @@ export function AppSessionProvider({
     ))
   }, [accessToken])
 
+  const forkConversation = React.useCallback(async (conversationId: string, messageSeq?: number) => {
+    if (!accessToken) throw new Error(i18n.t("common.sessionExpired.signedOut"))
+    const generation = sessionGenerationRef.current
+    const session = sessionIdentityRef.current
+    const fork = await forkConversationHistory(accessToken, conversationId, messageSeq)
+    if (!isCurrentSession(generation, session)) throw new Error(i18n.t("common.sessionExpired.signedOut"))
+    conversationRefreshRequestRef.current += 1
+    setConversations(current => [fork, ...current.filter(item => item.id !== fork.id)])
+    notify.success({ title: i18n.t("presentation.forkSucceeded"), description: fork.title })
+    return fork
+  }, [accessToken, isCurrentSession])
+
   const getConversationSelectionIdentity = React.useCallback(() => ({
     sessionId: sessionIdentityRef.current,
     version: conversationSelectionRef.current.version,
@@ -707,23 +902,37 @@ export function AppSessionProvider({
   const conversationValue = React.useMemo<ConversationSessionContextValue>(
     () => ({
       conversations,
+      workingDirectories,
+      manuallyUnreadRun: manualUnread?.selectionVersion === selectionVersion ? manualUnread.key : null,
+      hasMoreActiveConversations,
+      loadMoreActiveConversations,
       currentConversationId,
       selectionVersion,
       refreshConversations: refreshConversationList,
       renameConversation,
+      updateSidebar,
       createConversation: createConversationForWorkspace,
+      forkConversation,
       selectConversation,
       getConversationSelectionIdentity,
+      restoreConversation,
     }),
     [
       conversations,
+      workingDirectories,
+      manualUnread,
+      hasMoreActiveConversations,
+      loadMoreActiveConversations,
       createConversationForWorkspace,
+      forkConversation,
       currentConversationId,
       selectionVersion,
       refreshConversationList,
       renameConversation,
+      updateSidebar,
       selectConversation,
       getConversationSelectionIdentity,
+      restoreConversation,
     ],
   )
 

@@ -120,6 +120,7 @@ export type WorkspaceObjectVersion = {
   id: string
   object_id: string
   version_no: number
+  mime_type?: string
   size_bytes: number
   created_by_actor_type: "user" | "agent" | string
   created_by_actor_id: string
@@ -132,7 +133,82 @@ export type WorkspaceObjectContentResponse = {
   content: string
 }
 
+export type ConversationWorkingDirectory = {
+  id: string
+  environment_id: string
+  path: string
+  title: string
+  created_at: string
+}
+
+export type ConversationCacheReading = {
+  read_tokens: number | null
+  input_tokens: number | null
+  partial: boolean
+  write_tokens?: number
+  write_input_tokens?: number
+  uncached_tokens?: number
+}
+
+export type ConversationInputEstimate = {
+  system_tokens: number
+  tool_tokens: number
+  message_tokens: number
+}
+
+export type ConversationModelAttempt = {
+  run_id: string
+  trigger_message_id?: string | null
+  run_epoch?: number
+  run_status?: string
+  epoch: number
+  turn: number | null
+  request_id: string
+  attempt: number
+  status: "completed" | "failed" | "cancelled"
+  latency_ms: number | null
+  output_tokens: number | null
+  error_code: string | null
+  metrics: {
+    turn: number
+    started_at_ms: number
+    elapsed_ms: number
+    first_token_ms: number | null
+    input_estimate?: ConversationInputEstimate
+  } | null
+}
+
+export type ConversationTokenReading = {
+  total_tokens: number
+  estimated: boolean
+  partial: boolean
+  input_tokens?: number
+  output_tokens?: number
+  cache?: ConversationCacheReading | null
+}
+
+export type ConversationUsageStatistics = ConversationTokenReading & {
+  as_of_seq?: number
+  live_execution?: { run_id: string; execution_epoch: number } | null
+  rounds: number
+  steps: number
+  input_tokens: number
+  output_tokens: number
+  average_output_tokens_per_second: number | null
+  model_time_ms?: number | null
+  tool_time_ms?: number | null
+  average_first_token_ms?: number | null
+  average_generation_tokens_per_second?: number | null
+  context: { input_tokens: number; window_tokens: number | null; input_estimate?: ConversationInputEstimate } | null
+  recent_runs: Record<string, ConversationTokenReading>
+  recent_model_attempts?: ConversationModelAttempt[]
+}
+
 export type Conversation = {
+  working_directory_id?: string | null
+  sidebar_pinned?: boolean
+  read_run_id?: string | null
+  read_execution_epoch?: number | null
   admission?: ConversationAdmissionSummary | null
   id: string
   created_by: string
@@ -142,6 +218,7 @@ export type Conversation = {
   last_message_at?: string | null
   current_run_id?: string | null
   current_run?: ConversationRunSummary | null
+  statistics?: ConversationUsageStatistics
   capability_exposure_selection?: CapabilityExposureSelection
   capability_exposure_policy?: ResolvedCapabilityExposurePolicy
   created_at: string
@@ -163,6 +240,14 @@ export type CapabilityCatalogEntry = {
   description: string
   kind: string | Record<string, string>
   family?: string | null
+}
+
+export type CapabilityCatalogSkill = {
+  key: CapabilityExposureKey
+  name: string
+  description: string
+  provider_name: string
+  source: "local" | "remote" | { custom: string }
 }
 
 export type AdminCapabilityFamilyCatalogEntry = {
@@ -232,6 +317,7 @@ export type AutomationRuntimeConfig = {
 }
 
 export type Automation = {
+  revision: number
   pause_reason?: string | null
   updated_at?: string
   runtime_config: AutomationRuntimeConfig | null
@@ -310,7 +396,15 @@ export type ConversationEventsResponse = {
 }
 
 export type ConversationMessagesResponse = {
+  latest_input_runtime_preference?: {
+    canonical_seq: number
+    model_profile_id: string
+    reasoning_effort: string | null
+    sandbox_environment_id: string | null
+  } | null
   run_activities?: Array<{ run_id: string; execution_epoch: number; seq: number; activity_seq: number; compacting: boolean }>
+  context_records?: import("@/features/chat/model/context-records").ContextRecord[]
+  context_record_cursor?: import("@/features/chat/model/context-records").ContextRecordCursor
   messages: ConversationMessageRecord[]
   next_seq?: number | null
   page?: {
@@ -319,13 +413,22 @@ export type ConversationMessagesResponse = {
   }
 }
 
+export type ModelReasoningOptions = {
+  efforts: string[]
+  default_effort?: string | null
+  wire_values?: Record<string, string | null>
+}
+
 export type ModelProfile = {
+  service?: { id: string; name: string; scope: "personal" | "platform" } | null
+  usable?: boolean
   id: string
   display_name: string
   context_window_tokens?: number | null
   max_output_tokens?: number | null
   supports_tool_calls: boolean
   supports_reasoning: boolean
+  reasoning?: ModelReasoningOptions | null
   supports_json_schema: boolean
   supports_vision: boolean
   usage_multiplier: number
@@ -402,13 +505,6 @@ export type SandboxEnvironmentStatus =
   | "error"
   | "revoked"
 
-export type SandboxResultDeliveryHealth = {
-  pending_results: number
-  oldest_pending_seconds: number
-  inspection_failed: boolean
-  scan_truncated?: boolean
-}
-
 export type SandboxProviderStatusView = {
   provider_id: string
   provider_type: "local_daemon" | "cloud_runtime"
@@ -419,7 +515,6 @@ export type SandboxProviderStatusView = {
   environment_id?: string | null
   bound_project_id?: string | null
   last_seen_at?: string | null
-  result_delivery?: SandboxResultDeliveryHealth | null
 }
 
 export type SandboxEnvironmentView = {
@@ -488,9 +583,13 @@ export type SandboxPathGrantListResponse = {
   grants: SandboxPathGrant[]
 }
 
+export type TerminalControlAction = {kind:"acquire";take_over:boolean} | {kind:"release"} | {kind:"resize";rows:number;cols:number} | {kind:"input";chars:string}
 export type SandboxFileOperation =
-  | { operation: "list_dir"; path: string }
-  | { operation: "read_file"; path: string }
+  | { operation:"terminal_read"; session_id:string; cursor?:number; cursor_generation?:number; max_bytes:number; yield_time_ms:number }
+  | { operation:"terminal_stop"; session_id:string }
+  | { operation:"terminal_control"; session_id:string; controller:string; action:TerminalControlAction }
+  | { operation: "list_dir"; path: string; cursor?: string; limit?: number }
+  | { operation: "read_file"; path: string; offset?: number; line_byte_offset?: number; limit?: number }
   | { operation: "write_file"; path: string; content: string }
 
 export type SandboxCommandOperation = {
@@ -852,9 +951,28 @@ export function acceptWorkspaceInvitationById(
   )
 }
 
-export function statWorkspacePath(accessToken: string, workspaceId: string, path: string) {
+export function statWorkspacePath(accessToken: string, workspaceId: string, path: string, signal?: AbortSignal) {
   return requestApiJson<{ object: WorkspaceObject | null }>(
-    `/gateway/v1/workspaces/${workspaceId}/stat?${new URLSearchParams({ path })}`, { accessToken, workspaceId })
+    `/gateway/v1/workspaces/${workspaceId}/stat?${new URLSearchParams({ path })}`, { accessToken, workspaceId, signal })
+}
+
+/** Resolve exactly one authorized live or pinned version before reading any bytes. */
+export async function statWorkspaceObject(
+  accessToken: string,
+  objectId: string,
+  { workspaceId, versionId, signal }: { workspaceId?: string; versionId?: string; signal?: AbortSignal } = {},
+) {
+  const query = versionId !== undefined ? "?" + new URLSearchParams({ version_id: versionId }) : ""
+  const result = await requestApiJson<{ object: WorkspaceObject; version: (WorkspaceObjectVersion & { mime_type: string }) | null }>(
+    "/gateway/v1/workspace-objects/" + encodeURIComponent(objectId) + query,
+    { accessToken, workspaceId, signal },
+  )
+  const expected = versionId ?? result.object?.current_version_id ?? null
+  if (result.object?.id !== objectId || (workspaceId !== undefined && result.object.workspace_id !== workspaceId) ||
+      (result.version?.id ?? null) !== expected || (result.version && result.version.object_id !== objectId)) {
+    throw createApiError("workspace_reference_unavailable", 404)
+  }
+  return result
 }
 
 export function searchWorkspacePaths(accessToken: string, workspaceId: string, path: string, query: string, cursor?: string) {
@@ -954,27 +1072,35 @@ export function updateWorkspaceObjectContent(
 export function listWorkspaceObjectVersions(
   accessToken: string,
   workspaceId: string,
-  objectId: string
+  objectId: string,
+  pagination?: { limit?: number; cursor?: string },
 ) {
+  const params = new URLSearchParams()
+  if (pagination) {
+    params.set("limit", String(pagination.limit ?? 30))
+    if (pagination.cursor) params.set("cursor", pagination.cursor)
+  }
   return requestApiJson<{
     object: WorkspaceObject
     versions: WorkspaceObjectVersion[]
-  }>(`/gateway/v1/workspace-objects/${objectId}/versions`, {
-    accessToken,
-    workspaceId,
+    next_cursor?: string | null
+  }>(`/gateway/v1/workspace-objects/${encodeURIComponent(objectId)}/versions${pagination ? "?" + params : ""}`, {
+    accessToken, workspaceId,
   })
 }
 
 export function getWorkspaceObjectVersionContent(
   accessToken: string,
   workspaceId: string,
-  versionId: string
+  versionId: string,
+  signal?: AbortSignal
 ) {
   return requestApiJson<WorkspaceObjectContentResponse>(
     `/gateway/v1/workspace-object-versions/${versionId}/content`,
     {
       accessToken,
       workspaceId,
+      signal,
     }
   )
 }
@@ -1031,11 +1157,17 @@ export function deleteWorkspaceObject(
   )
 }
 
+export function getAutomation(accessToken: string, automationId: string) {
+  return requestApiJson<{ automation: Automation }>(
+    `/gateway/v1/automations/${encodeURIComponent(automationId)}`, { accessToken }
+  )
+}
+
 export function listAutomations(accessToken: string) {
   return requestApiJson<{
     automations: Automation[]
     runs: AutomationRun[]
-  }>("/gateway/v1/automations", { accessToken })
+  }>("/gateway/v1/automations?recent_run_limit=1", { accessToken })
 }
 
 export function createAutomation(
@@ -1061,6 +1193,7 @@ export function updateAutomation(
   accessToken: string,
   automationId: string,
   payload: {
+    expected_revision?: number
     runtime_config?: AutomationRuntimeConfig
     conversation_id?: string
     name?: string
@@ -1097,6 +1230,7 @@ export type ConversationInputReceipt = {
   input_request_id?: string
   conversation_id: string
   message_id: string
+  canonical_seq?: number
   pending_id: number
   status: ConversationInputStatus
   automation_run_id?: string
@@ -1140,7 +1274,7 @@ export function tickDueAutomations(accessToken: string) {
 
 export function createConversation(
   accessToken: string,
-  payload: { title: string }
+  payload: { title: string; working_directory_id?: string }
 ) {
   return requestApiJson<Conversation>("/gateway/v1/conversations/create", {
     method: "POST",
@@ -1168,7 +1302,7 @@ export function renameConversation(accessToken: string, conversationId: string, 
 
 export function listConversations(
   accessToken: string,
-  options?: { limit?: number; offset?: number }
+  options?: { limit?: number; offset?: number; cursor?: string; observedIds?: string[] }
 ) {
   const params = new URLSearchParams()
   if (options?.limit != null) {
@@ -1177,10 +1311,13 @@ export function listConversations(
   if (options?.offset != null) {
     params.set("offset", String(options.offset))
   }
+  if (options?.cursor) params.set("cursor", options.cursor)
+  if (options?.observedIds?.length) params.set("observed_ids", options.observedIds.join(","))
 
   const suffix = params.toString() ? `?${params.toString()}` : ""
 
-  return requestApiJson<{ conversations: Conversation[] }>(
+  return requestApiJson<{ conversations: Conversation[]; working_directories?: ConversationWorkingDirectory[];
+    has_more?: boolean; has_more_active?: boolean; next_cursor?: string | null; observed_conversations?: Conversation[] }>(
     `/gateway/v1/conversations/list${suffix}`,
     {
       accessToken,
@@ -1190,16 +1327,19 @@ export function listConversations(
 
 export function getConversation(
   accessToken: string,
-  conversationId: string
+  conversationId: string,
+  options?: { includeStatistics?: boolean; signal?: AbortSignal },
 ) {
   const params = new URLSearchParams({
     conversation_id: conversationId,
   })
+  if (options?.includeStatistics) params.set("include_statistics", "true")
 
   return requestApiJson<Conversation>(
     `/gateway/v1/conversations/get?${params.toString()}`,
     {
       accessToken,
+      signal: options?.signal,
     }
   )
 }
@@ -1241,7 +1381,7 @@ export function listConversationCapabilityCatalog(
   if (sandboxEnvironmentId) {
     params.set("sandbox_environment_id", sandboxEnvironmentId)
   }
-  return requestApiJson<{ items: CapabilityCatalogEntry[] }>(
+  return requestApiJson<{ items: CapabilityCatalogEntry[]; skills?: CapabilityCatalogSkill[] }>(
     `/gateway/v1/conversations/capability-catalog?${params.toString()}`,
     { accessToken, workspaceId }
   )
@@ -1294,13 +1434,22 @@ export async function listModelProfiles(accessToken: string) {
   )
   if (!isResponseRecord(response) || !Array.isArray(response.profiles) ||
     response.profiles.some(profile => !isResponseRecord(profile) ||
-      !isResponseIdentity(profile.id) || !isOptionalResponseText(profile.display_name))) {
+      !isResponseIdentity(profile.id) || !isOptionalResponseText(profile.display_name) ||
+      (profile.reasoning != null && (!isResponseRecord(profile.reasoning) ||
+        !Array.isArray(profile.reasoning.efforts) ||
+        profile.reasoning.efforts.some(effort => !isResponseIdentity(effort)) ||
+        (profile.reasoning.default_effort != null &&
+          !profile.reasoning.efforts.includes(profile.reasoning.default_effort)))) ||
+      (profile.service != null && (!isResponseRecord(profile.service) ||
+        !isResponseIdentity(profile.service.id) || typeof profile.service.name !== "string" ||
+        (profile.service.scope !== "personal" && profile.service.scope !== "platform"))))) {
     throw createApiError("Invalid model catalog response")
   }
   return response as { profiles: ModelProfile[] }
 }
 
 export type AdminModelProfile = {
+  service?: ModelProfile["service"]
   id: string
   display_name: string
   endpoint_kind: string
@@ -1388,21 +1537,34 @@ export type AdminLlmSecret = {
   secret_ref: string
   status: string
   has_secret: boolean
-  metadata_json: Record<string, unknown>
+  metadata_json: unknown
   rotated_at?: string | null
+}
+
+export type AdminLlmSecretReference = {
+  secret_ref: string
+  service_id: string | null
+  service_name: string | null
+  model_profile_id: string | null
+  model_name: string | null
+  model_enabled: boolean
 }
 
 export type AdminLlmSecretPayload = {
   secret_ref: string
   secret: string
   status: string
-  metadata_json: Record<string, unknown>
+  metadata_json: unknown
 }
 
 export type AdminUser = AppUser & {
   created_at?: string
   updated_at?: string
   archived_at?: string | null
+}
+
+export type ListedAdminUser = AdminUser & {
+  assigned_plan_id: string | null
 }
 
 export type AdminUserPlanAssignment = {
@@ -1485,29 +1647,36 @@ export type AdminUserUsageTimeseries = {
 
 export type AdminModelProfilePayload = Omit<
   AdminModelProfile,
-  "id" | "archived_at" | "upstream_base_url"
+  "id" | "service" | "archived_at" | "upstream_base_url"
 > & { upstream_base_url: string }
 
 export type AdminPlanPayload = Omit<AdminPlan, "id" | "archived_at">
 
-export type AdminPlanModelAccessPayload = AdminPlanModelAccess
-
-export function listAdminModelProfiles(accessToken: string) {
+export function listAdminModelProfiles(accessToken: string, expectedSessionId?: string) {
   return requestApiJson<{ profiles: AdminModelProfile[] }>(
     "/gateway/v1/admin/models",
-    { accessToken },
+    { accessToken, expectedSessionId },
+  )
+}
+
+export function getAdminModelProfile(accessToken: string, modelId: string, expectedSessionId?: string) {
+  return requestApiJson<{ profile: AdminModelProfile }>(
+    `/gateway/v1/admin/models/${encodeURIComponent(modelId)}`,
+    { accessToken, expectedSessionId },
   )
 }
 
 export function createAdminModelProfile(
   accessToken: string,
   payload: Pick<AdminModelProfilePayload, "upstream_model_name" | "upstream_base_url"> & Partial<AdminModelProfilePayload>,
+  expectedSessionId?: string,
 ) {
   return requestApiJson<{ profile: AdminModelProfile }>(
     "/gateway/v1/admin/models",
     {
       method: "POST",
       accessToken,
+      expectedSessionId,
       body: payload,
     },
   )
@@ -1517,23 +1686,26 @@ export function updateAdminModelProfile(
   accessToken: string,
   modelId: string,
   payload: AdminModelProfilePayload,
+  expectedSessionId?: string,
 ) {
   return requestApiJson<{ profile: AdminModelProfile }>(
     `/gateway/v1/admin/models/${encodeURIComponent(modelId)}`,
     {
       method: "PUT",
       accessToken,
+      expectedSessionId,
       body: payload,
     },
   )
 }
 
-export function deleteAdminModelProfile(accessToken: string, modelId: string) {
+export function deleteAdminModelProfile(accessToken: string, modelId: string, expectedSessionId?: string) {
   return requestApiJson<{ profile: AdminModelProfile }>(
     `/gateway/v1/admin/models/${encodeURIComponent(modelId)}`,
     {
       method: "DELETE",
       accessToken,
+      expectedSessionId,
     },
   )
 }
@@ -1575,22 +1747,24 @@ export function listAdminPlanInsights(accessToken: string) {
   )
 }
 
-export function listAdminLlmSecrets(accessToken: string) {
-  return requestApiJson<{ secrets: AdminLlmSecret[] }>(
+export function listAdminLlmSecrets(accessToken: string, expectedSessionId?: string) {
+  return requestApiJson<{ secrets: AdminLlmSecret[]; references: AdminLlmSecretReference[] }>(
     "/gateway/v1/admin/llm/secrets",
-    { accessToken },
+    { accessToken, expectedSessionId },
   )
 }
 
 export function upsertAdminLlmSecret(
   accessToken: string,
   payload: AdminLlmSecretPayload,
+  expectedSessionId?: string,
 ) {
   return requestApiJson<{ secret: AdminLlmSecret }>(
     "/gateway/v1/admin/llm/secrets",
     {
       method: "PUT",
       accessToken,
+      expectedSessionId,
       body: payload,
     },
   )
@@ -1624,12 +1798,13 @@ export function updateAdminPlan(
   )
 }
 
-export function deleteAdminPlan(accessToken: string, planId: string) {
+export function deleteAdminPlan(accessToken: string, planId: string, sessionId?: string) {
   return requestApiJson<{ plan: AdminPlan }>(
     `/gateway/v1/admin/plans/${encodeURIComponent(planId)}`,
     {
       method: "DELETE",
       accessToken,
+      expectedSessionId: sessionId,
     },
   )
 }
@@ -1645,18 +1820,25 @@ export function listAdminPlanModelAccess(
   )
 }
 
-export function upsertAdminPlanModelAccess(
+export function listAdminPlatformModelAccess(accessToken: string, sessionId?: string) {
+  return requestApiJson<{ access: AdminPlanModelAccess[] }>(
+    "/gateway/v1/admin/plan-model-access",
+    { accessToken, expectedSessionId: sessionId },
+  )
+}
+
+export function setAdminPlanModelAvailability(
   accessToken: string,
-  payload: AdminPlanModelAccessPayload,
+  { plan_id, model_profile_id, visible, usable }: Pick<AdminPlanModelAccess, "plan_id" | "model_profile_id" | "visible" | "usable">,
   sessionId?: string,
 ) {
   return requestApiJson<{ access: AdminPlanModelAccess }>(
     "/gateway/v1/admin/plan-model-access",
     {
-      method: "PUT",
+      method: "PATCH",
       accessToken,
       expectedSessionId: sessionId,
-      body: payload,
+      body: { plan_id, model_profile_id, visible, usable },
     },
   )
 }
@@ -1666,7 +1848,7 @@ export function listAdminUsers(accessToken: string, limit = 100, offset = 0) {
     limit: String(limit),
     offset: String(offset),
   })
-  return requestApiJson<{ users: AdminUser[] }>(
+  return requestApiJson<{ users: ListedAdminUser[] }>(
     `/gateway/v1/admin/users?${params.toString()}`,
     { accessToken },
   )
@@ -1864,7 +2046,8 @@ export function createSandboxFileExecutionRequest(
     project_id?: string
     operation: SandboxFileOperation
     metadata_json?: Record<string, unknown>
-  }
+  },
+  signal?: AbortSignal,
 ) {
   return requestApiJson<SandboxExecutionRequestResponse>(
     "/gateway/v1/sandbox/execution-requests/file",
@@ -1872,6 +2055,7 @@ export function createSandboxFileExecutionRequest(
       method: "POST",
       accessToken,
       workspaceId,
+      signal,
       body: payload,
     }
   )
@@ -1901,13 +2085,15 @@ export function createSandboxCommandExecutionRequest(
 export function getSandboxExecutionSession(
   accessToken: string | null,
   workspaceId: string | null,
-  executionSessionId: string
+  executionSessionId: string,
+  signal?: AbortSignal,
 ) {
   return requestApiJson<SandboxExecutionSession>(
     `/gateway/v1/sandbox/execution-sessions/${encodeURIComponent(executionSessionId)}`,
     {
       accessToken,
       workspaceId,
+      signal,
     }
   )
 }
@@ -2166,7 +2352,10 @@ export async function streamConversationSend(
       environment_id?: string
     }
     agent_iteration_requested?: boolean
-    runtime_overrides?: { workspace: { mode: "selected"; value: string } | { mode: "disabled" } }
+    runtime_overrides?: {
+      workspace: { mode: "selected"; value: string } | { mode: "disabled" }
+      reasoning_effort?: string
+    }
     capability_exposure?: CapabilityExposureSelection
   },
   options: {
@@ -2742,6 +2931,12 @@ export function getRunObservations(accessToken: string, conversationId: string, 
 export type RunObservationDetailItem = {
   id: string; kind: string; source: string; content_hash: string; bytes: number
   body: string; truncated: boolean; redacted: boolean; restricted?: boolean; comparable?: boolean; status?: string | null; duration_ms?: number | null
+  context_update?: {
+    after_message_count: number
+    sections: { id: string; start: number; end: number }[]
+    removed_ids: string[]
+    truncated: boolean
+  }
 }
 export type RunObservationDetail = {
   request_id: string; execution_epoch: number; section: string; attempt: number
@@ -2755,12 +2950,14 @@ export type RunObservationDetailQuery = {
   request_id: string; execution_epoch: number; section: string; attempt: number; item_offset: number
 }
 const observationDetailRequests = new Map<string, Promise<RunObservationDetail>>()
-export function getRunObservationDetail(accessToken: string, conversationId: string, runId: string, selection: RunObservationDetailQuery) {
+export function getRunObservationDetail(accessToken: string, conversationId: string, runId: string, selection: RunObservationDetailQuery, signal?: AbortSignal) {
   const query = new URLSearchParams({ conversation_id: conversationId, run_id: runId, ...Object.fromEntries(Object.entries(selection).map(([key,value]) => [key,String(value)])) })
+  const path = `/gateway/v1/conversations/run-observations?${query}`
+  if (signal) return requestApiJson<RunObservationDetail>(path, { accessToken, signal, cache: "no-store" })
   const key = JSON.stringify([accessToken,query.toString()])
   const existing = observationDetailRequests.get(key)
   if (existing) return existing
-  const promise = requestApiJson<RunObservationDetail>(`/gateway/v1/conversations/run-observations?${query}`,{accessToken})
+  const promise = requestApiJson<RunObservationDetail>(path, { accessToken, cache: "no-store" })
     .finally(() => { if (observationDetailRequests.get(key)===promise) observationDetailRequests.delete(key) })
   observationDetailRequests.set(key,promise)
   return promise
@@ -2771,7 +2968,7 @@ export function getRunObservationAccess(accessToken: string, conversationId: str
   const existing=observationAccessRequests.get(key)
   if (existing) return existing
   const query=new URLSearchParams({conversation_id:conversationId})
-  const promise=requestApiJson<{conversation_id: string; allowed: boolean}>(`/gateway/v1/conversations/run-observations/access?${query}`,{accessToken})
+  const promise=requestApiJson<{conversation_id: string; allowed: boolean}>(`/gateway/v1/conversations/run-observations/access?${query}`,{accessToken,cache:"no-store"})
     .finally(()=>{if(observationAccessRequests.get(key)===promise) observationAccessRequests.delete(key)})
   observationAccessRequests.set(key,promise)
   return promise

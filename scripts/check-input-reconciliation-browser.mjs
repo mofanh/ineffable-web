@@ -56,6 +56,8 @@ try{
   })
   await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/scripts/live-refresh-fixture.html`)
   await page.getByText(/GUIDE_RACE/).waitFor({timeout:10000}).catch(async e=>{console.error(await page.locator("body").innerText(),errors);throw e})
+  const guidedBubble = page.locator(`[data-chat-row-key="message:${messageId}"]`)
+  assert.equal(await guidedBubble.count(), 0, "an unclaimed input is visible only in the queue")
   // A canonical queued message retains its identity throughout promotion.
   await page.getByRole("button",{name:"提升为引导",exact:true}).click()
   await page.waitForFunction(()=>document.querySelector("textarea")!==null)
@@ -65,6 +67,7 @@ try{
   messages=[{id:messageId,timeline_unit_id:`message:${messageId}`,timeline_seq:2,message_seq:2,conversation_id:"refresh-conversation",role:"user",message_type:"input",content:"GUIDE_RACE",metadata_json:{input_progress:progress},created_at:"2026-10-03T00:00:00Z"}]
   for(const stream of streams)stream.write(`data: ${JSON.stringify({type:"event",event:{seq:1,event:"input.accepted",stream:"chat",run_id:"refresh-run",content:"GUIDE_RACE",metadata:{conversation_id:"refresh-conversation",execution_epoch:1,input_progress:progress}}})}\n\n`)
   await page.getByLabel("已接纳，正在处理",{exact:true}).waitFor({timeout:10000}).catch(async e=>{console.error(await page.locator("body").innerText(),errors,streams.size);throw e})
+  assert.equal(await guidedBubble.locator("[data-input-waiting]").count(), 0, "accepted guidance is no longer dimmed")
   assert.equal(await page.getByText("GUIDE_RACE",{exact:true}).count(),1,"before HTTP acknowledgement there is exactly one message")
   const response=page.waitForResponse(r=>new URL(r.url()).pathname.endsWith("/promote"));releasePromotion();await response
   assert.equal(await page.getByText("GUIDE_RACE",{exact:true}).count(),1)
@@ -80,7 +83,10 @@ try{
   const received={...progress,message_id:oldId,message_seq:3,phase:"received"}
   messages.push({...messages[0],id:oldId,timeline_unit_id:`message:${oldId}`,timeline_seq:3,message_seq:3,content:"CANCEL_ELSEWHERE",metadata_json:{input_progress:received}})
   const emit=(seq,event)=>{for(const stream of streams)stream.write(`data: ${JSON.stringify({type:"event",event:{seq,event,stream:"chat",run_id:"refresh-run",metadata:{conversation_id:"refresh-conversation",execution_epoch:1,pending_id:999}}})}\n\n`)}
-  emit(30,"pending_input_guided");await page.getByText("CANCEL_ELSEWHERE",{exact:true}).waitFor()
+  emit(30,"pending_input_guided")
+  const waitingBubble = page.locator(`[data-chat-row-key="message:${oldId}"] [data-input-waiting]`)
+  await waitingBubble.getByText("CANCEL_ELSEWHERE", { exact: true }).waitFor()
+  assert.equal(await waitingBubble.evaluate(node => getComputedStyle(node).opacity), "0.5", "received guidance is visibly waiting for acceptance")
   messages=messages.filter(m=>m.id!==oldId);facts=[{...received,phase:"cancelled"}]
   const reconciled=page.waitForResponse(r=>new URL(r.url()).searchParams.get("message_ids")?.includes(oldId))
   emit(31,"pending_input_cancelled");await reconciled

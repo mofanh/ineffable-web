@@ -49,6 +49,11 @@ jobs:
       - name: Shell loading and sidebar interaction
         run: npm run check:shell-performance
 
+      - name: Session sidebar and visible history
+        run: |
+          npm run check:request-efficiency
+          npm run check:session-sidebar
+
       - name: Workbench geometry and width preferences
         run: npm run check:workbench-layout
 
@@ -56,6 +61,8 @@ jobs:
         run: |
           npm run check:admin-mobile
           npm run check:admin-editor
+          npm run check:model-services
+          npm run check:builtin-plugins
           npm run check:automation-runtime
           npm run check:toast
 
@@ -97,11 +104,26 @@ jobs:
           VITE_GATEWAY_API_BASE_URL: ""
         run: npm run build
 
+      - name: DSH Host identity and stream contracts
+        run: npm run check:dsh-host
+
       - name: Production shell behavior
         run: npm run check:shell-performance -- --production
 
       - name: Production workbench geometry and width preferences
         run: npm run check:workbench-layout -- --production
 
+      - name: Production rightbar continuity and source file previews
+        run: |
+          node scripts/check-dsh-resource-dock.mjs
+          npm run check:code-preview
+          node scripts/check-sandbox-terminal-browser.mjs
+
       - name: Production chunk recovery
         run: npm run check:chunk-recovery -- --production
+
+      - name: Build the DSH workbench profile
+        run: npm run build:workbench
+
+      - name: DSH workbench terminal continuity
+        run: node scripts/check-sandbox-terminal-browser.mjs

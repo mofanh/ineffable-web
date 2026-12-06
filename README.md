@@ -2,19 +2,26 @@
 
 ## 开发访问
 
-`npm run dev` 保持 HTTP 启动。通过局域网 HTTP 地址访问时，若浏览器缺少发送所需的安全上下文功能，点击发送会显示统一 toast，提示使用 HTTPS；本机可通过 localhost 访问。检查失败时保留草稿，不创建会话或进入发送中状态。
+`npm run dev` 和 `npm run build` 使用 DSH 工作台，默认直接连接 Ineffable Gateway。部署 Workbench Host 时使用 `npm run build:workbench`，界面相同。通过局域网 HTTP 地址访问时，若浏览器缺少发送所需的安全上下文功能，点击发送会显示统一 toast，提示使用 HTTPS；本机可通过 localhost 访问。检查失败时保留草稿，不创建会话或进入发送中状态。
 
-当前前端已切换为「仅 Gateway Chat 生效」模式：
+当前前端采用会话优先工作台：
 
-- 控制台各页面保留路由与静态说明。
-- 唯一在线后端交互能力是右侧栏 Chat。
-- Chat 通过 Gateway HTTP + SSE + Poll 接口实现。
+- 从 `/chat` 进入工作台。左栏提供新建、搜索和切换会话，以及插件和自动化入口。
+- 工作台地址为 `/chat/:conversationId`，草稿为 `/chat/new`。点击会话中的文件、版本或右栏「文件」中的个人空间、团队空间、机器，即可在会话自己的资源标签中打开。浏览器前进、后退和刷新按会话定位。
+- 点击自动任务指令卡，在右栏编辑对应规则。切换资源标签或去全局自动化管理页时，草稿留在原会话。两处使用同一编辑器，保存时通过打开规则时的修订号校验并发修改。仅改名称或指令会保留原有触发时间和精度。
+- 会话选择只改变查看对象，不隐式停止后台运行；聊天继续复用 Gateway 的唯一 runtime、reducer 和 store。
+- 浏览器使用 DSH 的布局、侧栏和标签组件。中央「对话」与「轨迹」读取同一次执行，标题栏的会话面板展示环境、子智能体和后台任务。
+- 布局与状态边界见 [工作台开发规范](FRONTEND_DEVELOPMENT_GUIDE.md#36-会话优先工作台)。本地串行门禁：`npm run check:conversation-workbench`；mock HTTP 浏览器结果不能替代真实后端/provider 或移动设备验收。
+
+使用测试账号运行 `npm run check:dsh-workbench-live` 时，还可通过 `WORKBENCH_SMOKE_AUTOMATION_PROFILE` 指定测试模型，触发一条临时规则，验证从会话卡片修改时间、回到管理页、拒绝旧修订以及账号隔离。验收结束后该规则自动归档。
 
 ## 当前生效的数据链路
 
-1. 发送消息：`POST /gateway/v1/chat`（`stream=true`）
-2. 流式接收：SSE `text/event-stream`
-3. 补偿拉取：`GET /gateway/v1/channels/poll`
+1. 通过 `POST /gateway/v1/conversations/send` 提交输入并接收发送回执。
+2. 通过 `GET /gateway/v1/conversations/subscribe` 订阅该会话的 SSE 事件。
+3. 通过 `GET /gateway/v1/conversations/messages` 分页读取会话历史，通过 `GET /gateway/v1/conversations/events` 按游标补拉过程事件。
+
+对话流按顺序展示本轮的上下文注入、工具调用、正文与完成状态。SSE 断开时保留已显示的内容，按会话游标补拉，并从最后接收的位置续接仍在运行的会话。
 
 与 `FRONTEND_DEVELOPMENT_GUIDE.md` 一致，浏览器前端不直接使用 channel 插件进程协议。
 
@@ -35,8 +42,9 @@ VITE_GATEWAY_API_BASE_URL=http://localhost:8080
 
 ## 目录说明（layers）
 
-- 视图组件：`src/components/right-sidebar/chat/`
-- Gateway Chat API：`src/lib/api/chat/gateway-api.ts`
+- 工作台壳层与路由：`src/app/`
+- 会话视图、runtime 与投影：`src/features/chat/`
+- 工作区树与导航：`src/features/workspace/`
 
 ## 已下线能力说明
 

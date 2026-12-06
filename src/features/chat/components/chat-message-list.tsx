@@ -1,26 +1,28 @@
-import { assistantAnswerText } from "../model/assistant-process"
+import { ToolTrajectoryLink } from "./tool-trajectory-link"
+import { assistantAnswerText, assistantCanonicalReply, canAutoCollapseAssistantProcess, hasAssistantReply } from "../model/assistant-process"
 import { ChatProcessDisclosureProvider } from "./chat-process"
-import { splitFileReferences } from "@/lib/workspace-file-reference"
+import { splitChatInput } from "../model/chat-input-references"
+import { ConversationReferenceText } from "./conversation-references"
+import { OpenResource } from "@/app/dsh/resource-actions"
+import { isWorkspaceResourceId } from "@/lib/workspace-file-reference"
 import { WorkspaceFileTags } from "./workspace-file-tags"
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { SkillReferenceText } from "./skill-reference-text"
 import { copyTextToClipboard } from "@/lib/app/clipboard"
-import { getCurrentLocale } from "@/lib/i18n/i18n"
 import { ImageGallery } from "@/components/app/image-gallery"
 import type { ImageReference } from "@/lib/api/images"
 import { inputProgressLabel, isWaitingGuidedInput } from "@/features/chat/model/input-progress"
 import * as React from "react"
 import { ChatRowWindow, type ChatRowWindowHandle } from "./chat-row-window"
 import { useTranslation } from "react-i18next"
+import { IconBranchOutlineRegular } from "@/app/dsh/document-primitives.js"
 
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import { Button } from "@/components/ui/button"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
-import { chatEntryIdentity as entryKey, type ChatEntry } from "@/features/chat/gateway-chat-types"
+import { chatEntryIdentity as entryKey, type AssistantEntry, type ChatEntry } from "@/features/chat/gateway-chat-types"
 import {
-  ListTreeIcon,
-  InfoIcon,
   ListCollapseIcon,
-  ArrowDownIcon,
+  TargetIcon,
   CircleAlertIcon,
   CircleHelpIcon,
   PauseIcon,
@@ -30,7 +32,6 @@ import {
   CheckIcon,
   Clock3Icon,
   CopyIcon,
-  CpuIcon,
   Loader2Icon,
   ShieldAlertIcon,
   SparklesIcon,
@@ -43,8 +44,15 @@ import { WebNodeList } from "@/features/chat/components/agent-pane"
 import { AgentReportStep } from "./agent-report-step"
 import { isAgentReportInput, needsReportSource } from "../model/agent-report-turns"
 import type { AgentUserInputResponse } from "@/features/chat/components/agent-tool-renderers"
-import { useChatScrollBoundary, type ChatScrollDirection } from "@/features/chat/components/chat-scroll-boundary"
 import { cn } from "@/lib/utils"
+import type { ConversationRunSummary, ConversationTokenReading } from "@/lib/api/api-client"
+import { AnswerDetails } from "./conversation-statistics"
+import { CopyAnswerButton, MessageTime, formatCompletionTime, useMessageDay } from "./chat-message-chrome"
+import { formatConversationDuration } from "../model/conversation-duration"
+import { modelRetryGroups, type ModelAttemptGroup, type ModelAttemptsByStep, type ModelAttemptsByAnchor } from "../model/conversation-model-measurements"
+import { ModelAttempts } from "./model-attempts"
+import { ContextRecordPageRow, ContextRecordRow } from "./context-record-row"
+import { projectChatContextInjections, type ContextRecord } from "../model/context-records"
 
 const EMPTY_DISPLAY_NAMES: Record<string, string> = {}
 
@@ -96,22 +104,23 @@ type ChatMessageListProps = {
   compactingRunId?: string | null
   accessToken?: string | null
   onImageReference?: (image: ImageReference) => void
-  onInspectRun?: (runId: string) => void
+  onInspectRun?: (runId: string, rowKey: string, call: string) => void
+  onForkReply?: (messageSeq: number) => void
+  forkingReplySeq?: number | null
   entries: ChatEntry[]
+  runUsage?: Readonly<Record<string, ConversationTokenReading>>
+  modelAttempts?: ModelAttemptsByStep
+  unrepresentedAttempts?: ModelAttemptsByAnchor
   modelDisplayNames?: Record<string, string>
   sandboxDisplayNames?: Record<string, string>
   hasOlderEntries: boolean
   isLoadingOlderEntries: boolean
   olderEntriesError: string | null
-  isAwaitingResponse: boolean
+  runningRun?: Pick<ConversationRunSummary, "id" | "started_at"> | null
+  runClockPaused?: boolean
   isLoadingInitial: boolean
-  showScrollToBottom: boolean
-  scrollViewportRef: React.RefObject<HTMLDivElement | null>
-  /** True while following the tail; layout corrections must not load history. */
-  onViewportScroll: () => boolean | void
-  onViewportScrollIntent?: (direction: ChatScrollDirection) => void
   onLoadOlderConversationMessagesPage: () => void
-  onScrollToBottomClick: () => void
+  onLoadOlderContextRecords?: (entry: import("../gateway-chat-types").SystemEntry) => Promise<void>
   onStreamingContentProgress: () => void
   onApproveApproval: (entryId: string) => void
   onRejectApproval: (entryId: string) => void
@@ -119,7 +128,6 @@ type ChatMessageListProps = {
   activeHumanNeedId?: string | null
   activeHumanNeedKind?: string | null
   onSubmitUserInput: (response: AgentUserInputResponse) => Promise<void>
-  isFullScreen: boolean
   trialVerdict?: {
     entryId: string
     busyAction: "accept" | "rollback" | null
@@ -130,68 +138,39 @@ type ChatMessageListProps = {
   } | null
 }
 
-function formatRunDuration(durationMs: number | null | undefined) {
-  if (!Number.isFinite(durationMs) || durationMs == null || durationMs < 0) {
-    return null
-  }
-  if (durationMs < 1_000) return `${durationMs} ms`
-  if (durationMs < 60_000) {
-    const seconds = durationMs / 1_000
-    return `${seconds >= 10 ? seconds.toFixed(0) : seconds.toFixed(1)} s`
-  }
-  const minutes = Math.floor(durationMs / 60_000)
-  const seconds = Math.floor((durationMs % 60_000) / 1_000)
-  return `${minutes}m ${seconds}s`
-}
-
-function formatCompletionTime(value: string | null | undefined) {
-  if (!value) return null
-  const completedAt = new Date(value)
-  if (!Number.isFinite(completedAt.getTime())) return null
-  return new Intl.DateTimeFormat(getCurrentLocale(), {
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(completedAt)
-}
-
-const RunActivity = React.memo(function RunActivity({ compacting = false }: { compacting?: boolean }) {
+const RunActivity = React.memo(function RunActivity({ runId, startedAt, compacting, paused }: {
+  runId: string
+  startedAt?: string | null
+  compacting: boolean
+  paused: boolean
+}) {
   const { t } = useTranslation()
-  const [startedAt] = React.useState(() => Date.now())
-  const [elapsedSeconds, setElapsedSeconds] = React.useState(0)
-
+  const start = startedAt ? Date.parse(startedAt) : NaN
+  const [now, setNow] = React.useState(Date.now)
   React.useEffect(() => {
-    const timer = window.setInterval(() => {
-      setElapsedSeconds(Math.floor((Date.now() - startedAt) / 1000))
-    }, 1000)
-    return () => window.clearInterval(timer)
-  }, [startedAt])
+    if (paused || !Number.isFinite(start)) return
+    const tick = () => setNow(Date.now())
+    const firstTick = window.setTimeout(tick, 0)
+    const timer = window.setInterval(tick, 1000)
+    return () => {
+      window.clearTimeout(firstTick)
+      window.clearInterval(timer)
+    }
+  }, [paused, start])
+
+  const seconds = Math.floor((now - start) / 1000)
+  const duration = seconds > 0 ? formatConversationDuration(seconds * 1000) : null
+  const label = t(compacting ? "chat.messages.compacting" : "chat.messages.processing")
 
   return (
-    <span data-chat-run-activity className="inline-flex items-center gap-2 text-[11px] text-foreground/48" role="status">
-      {compacting ? <ListCollapseIcon aria-hidden="true" className="size-3.5 motion-safe:animate-pulse" /> : <Loader2Icon className="size-3 animate-spin motion-reduce:animate-none" />}
-      <span>
-        {compacting ? t("chat.messages.compacting") : elapsedSeconds >= 15
-          ? t("chat.messages.generatingFor", { seconds: elapsedSeconds })
-          : t("chat.messages.generating")}
-      </span>
-    </span>
-  )
-})
-
-const ThinkingPlaceholder = React.memo(function ThinkingPlaceholder({ compacting = false }: { compacting?: boolean }) {
-  const { t } = useTranslation()
-
-  return (
-    <div
-      data-chat-thinking-placeholder
-      className="flex items-center gap-2 text-[14px] text-foreground/60"
-      role="status"
-      aria-live="polite"
-    >
-      {compacting ? <ListCollapseIcon aria-hidden="true" className="size-3.5 motion-safe:animate-pulse" /> : <Loader2Icon className="size-3.5 animate-spin" />}
-      <span>{t(compacting ? "chat.messages.compacting" : "chat.messages.processing")}</span>
+    <div data-chat-run-activity data-run-id={runId} className="flex items-center gap-2 pb-1 text-sm text-muted-foreground tabular-nums">
+      {compacting
+        ? <ListCollapseIcon aria-hidden="true" className={cn("size-3.5 shrink-0", !paused && "motion-safe:animate-pulse")} />
+        : <Loader2Icon aria-hidden="true" className={cn("size-3.5 shrink-0", !paused && "motion-safe:animate-spin")} />}
+      <span className={duration ? "sr-only" : undefined} role="status">{label}</span>
+      {duration && <span aria-hidden="true">
+        {t(compacting ? "chat.messages.compactingFor" : "chat.messages.processingFor", { duration })}
+      </span>}
     </div>
   )
 })
@@ -221,19 +200,19 @@ export const ChatMessageList = React.memo(function ChatMessageList({
   compactingRunId,
   accessToken, onImageReference,
   entries,
+  runUsage,
+  modelAttempts,
+  unrepresentedAttempts,
   modelDisplayNames = EMPTY_DISPLAY_NAMES,
   sandboxDisplayNames = EMPTY_DISPLAY_NAMES,
   hasOlderEntries,
   isLoadingOlderEntries,
   olderEntriesError,
-  isAwaitingResponse,
+  runningRun,
+  runClockPaused = false,
   isLoadingInitial,
-  showScrollToBottom,
-  scrollViewportRef,
-  onViewportScroll,
-  onViewportScrollIntent,
   onLoadOlderConversationMessagesPage,
-  onScrollToBottomClick,
+  onLoadOlderContextRecords,
   onStreamingContentProgress,
   onApproveApproval,
   onRejectApproval,
@@ -241,23 +220,43 @@ export const ChatMessageList = React.memo(function ChatMessageList({
   activeHumanNeedId,
   activeHumanNeedKind,
   onSubmitUserInput,
-  isFullScreen,
   trialVerdict,
   onInspectRun,
+  onForkReply,
+  forkingReplySeq,
 }: ChatMessageListProps) {
-  const scrollBoundaryRef = useChatScrollBoundary(scrollViewportRef, onViewportScrollIntent)
   const { t } = useTranslation()
   const prefersReducedMotion = usePrefersReducedMotion()
+  const today = useMessageDay()
   const messageContentRef = React.useRef<HTMLDivElement | null>(null)
-  const hasEntries = entries.length > 0
-  const lastEntry = entries.at(-1)
-  const showThinkingPlaceholder =
-    isAwaitingResponse &&
-    !(lastEntry?.role === "user" && isWaitingGuidedInput(lastEntry)) &&
-    !(
-      lastEntry?.role === "assistant" &&
-      lastEntry.status === "streaming"
-    )
+  const messageWindow = React.useRef<ChatRowWindowHandle>(null)
+  const [focusedInjectionRow, setFocusedInjectionRow] = React.useState<string | null>(null)
+  const { rows, injections, owners } = React.useMemo(() =>
+    projectChatContextInjections(entries, focusedInjectionRow), [entries, focusedInjectionRow])
+  React.useImperativeHandle(rowWindowRef, () => ({
+    restoreAnchor(key, top, child) {
+      messageWindow.current?.restoreAnchor(owners.get(key) ?? key, top, child)
+    },
+  }), [owners])
+  const hasEntries = rows.length > 0
+  const pinnedRows = React.useMemo(() => {
+    const pinned = activeHumanRunId ? rows.filter(entry => entry.role === "assistant" && entry.runId === activeHumanRunId &&
+      Object.values(entry.pane.tools).some(tool => (tool.needId ?? tool.protocolId) === activeHumanNeedId)).map(entryKey) : []
+    if (focusedInjectionRow) pinned.push(focusedInjectionRow)
+    return pinned
+  }, [activeHumanRunId, activeHumanNeedId, focusedInjectionRow, rows])
+  const { runRows, latestAnswer } = React.useMemo(() => {
+    const rows = new Map<string, string>()
+    let answer: AssistantEntry | undefined
+    for (let index = entries.length - 1; index >= 0; index--) {
+      const entry = entries[index]
+      if (entry.role !== "assistant") continue
+      if (entry.runId && !rows.has(entry.runId)) rows.set(entry.runId, entryKey(entry))
+      if (!answer && entry.status === "done" && hasAssistantReply(entry)) answer = entry
+    }
+    return { runRows: rows, latestAnswer: answer }
+  }, [entries])
+  const hasRunningRun = Boolean(runningRun)
 
   React.useLayoutEffect(() => {
     const content = messageContentRef.current
@@ -281,11 +280,11 @@ export const ChatMessageList = React.memo(function ChatMessageList({
     return () => {
       observer.disconnect()
     }
-  }, [hasEntries, onStreamingContentProgress, showThinkingPlaceholder])
+  }, [hasEntries, hasRunningRun, isLoadingInitial, onStreamingContentProgress])
 
   if (!hasEntries && isLoadingInitial) {
     return (
-      <div className="mx-auto flex h-full w-full max-w-[760px] flex-col gap-7 px-5 pt-[calc(var(--chat-header-height,0px)+0.5rem)] pb-8 md:px-8" role="status">
+      <div className="flex w-full flex-col gap-7 pb-8" role="status">
         <span className="sr-only">{t("chat.gateway.syncingHistory")}</span>
         {["w-2/5", "w-full", "w-4/5", "w-full"].map((width, index) => (
           <div key={index} className="space-y-3" aria-hidden="true">
@@ -297,54 +296,17 @@ export const ChatMessageList = React.memo(function ChatMessageList({
     )
   }
 
-  if (!hasEntries && !showThinkingPlaceholder) {
+  if (!hasEntries && !runningRun) {
     return (
-      <div className="flex h-full flex-col items-center justify-center gap-4 px-6 text-center">
-        <div className="bg-sidebar-accent text-sidebar-accent-foreground flex size-12 items-center justify-center rounded-2xl border border-sidebar-border">
-          <SparklesIcon className="size-5" />
-        </div>
-        <div className="space-y-1">
-          <p className="text-sm font-medium">{t("chat.messages.startTitle")}</p>
-          <p className="text-sidebar-foreground/70 text-xs leading-5">
-            {t("chat.messages.startDescription")}
-          </p>
-        </div>
+      <div className="flex flex-col items-center justify-center py-4 text-center">
+        <p className="text-[26px] leading-8 font-medium tracking-tight text-foreground/85">Ineffable</p>
       </div>
     )
   }
 
   return (
-    <div className="relative h-full">
-      <div
-        ref={scrollBoundaryRef}
-        data-chat-scroll-region
-        style={{ overflowAnchor: "none" }}
-        onScroll={(event) => {
-          const followingTail = onViewportScroll() === true
-          if (
-            !followingTail &&
-            hasOlderEntries &&
-            !isLoadingOlderEntries &&
-            !olderEntriesError &&
-            event.currentTarget.scrollTop < 96
-          ) {
-            onLoadOlderConversationMessagesPage()
-          }
-        }}
-        className={cn(
-          "h-full min-h-0 overflow-y-auto overscroll-contain pt-[calc(var(--chat-header-height,0px)+0.5rem)] pb-4 scroll-pt-[calc(var(--chat-header-height,0px)+0.5rem)]",
-          isFullScreen ? "px-5 md:px-8" : "px-3"
-        )}
-      >
-        <div
-          ref={messageContentRef}
-          data-chat-scroll-content
-          data-chat-entry-count={entries.length}
-          className={cn(
-            "mx-auto flex min-h-full w-full flex-col gap-7",
-            isFullScreen && "max-w-[760px]"
-          )}
-        >
+    <div ref={messageContentRef} data-chat-scroll-content data-chat-entry-count={entries.length}
+      className="flex w-full flex-col gap-7">
         {hasOlderEntries ? (
           <div className="flex justify-center">
             <Button
@@ -371,55 +333,52 @@ export const ChatMessageList = React.memo(function ChatMessageList({
         ) : null}
 
         <ChatProcessDisclosureProvider>
-        <ChatRowWindow items={entries} getKey={entryKey} estimateSize={estimateEntry} gap={28} windowRef={rowWindowRef}
-          pinnedKeys={activeHumanRunId ? entries.filter((entry) => entry.role === "assistant" && entry.runId === activeHumanRunId && Object.values(entry.pane.tools).some((tool) => (tool.needId ?? tool.protocolId) === activeHumanNeedId)).map(entryKey) : []}>
-          {(entry, index) => <ChatMessageRow entry={entry} isLast={index === entries.length - 1}
-            trialVerdict={trialVerdict} compactingRunId={compactingRunId} accessToken={accessToken}
+        <ChatRowWindow items={rows} getKey={entryKey} estimateSize={estimateEntry} gap={28} windowRef={messageWindow} pinnedKeys={pinnedRows}>
+          {(entry, index) => <ChatMessageRow entry={entry} isLast={index === rows.length - 1}
+            latestAnswer={entry === latestAnswer} today={today}
+            injections={injections.get(entryKey(entry))} onInjectionFocus={setFocusedInjectionRow}
+            lastInRun={entry.role === "assistant" && (!entry.runId || runRows.get(entry.runId) === entryKey(entry))}
+            usage={entry.role === "assistant" && entry.runId && runRows.get(entry.runId) === entryKey(entry) &&
+              canAutoCollapseAssistantProcess(entry) ? runUsage?.[entry.runId] : undefined}
+            modelAttempts={modelAttempts}
+            missingAttempts={unrepresentedAttempts?.get(entryKey(entry))}
+            trialVerdict={trialVerdict} accessToken={accessToken}
             onImageReference={onImageReference} modelDisplayNames={modelDisplayNames} sandboxDisplayNames={sandboxDisplayNames}
             onOpenConversation={onOpenConversation} onInspectRun={onInspectRun} onApproveApproval={onApproveApproval}
+            onLoadOlderContextRecords={onLoadOlderContextRecords}
+            onForkReply={onForkReply} forkingReplySeq={forkingReplySeq}
             onRejectApproval={onRejectApproval} activeHumanRunId={activeHumanRunId} activeHumanNeedId={activeHumanNeedId} activeHumanNeedKind={activeHumanNeedKind}
             onSubmitUserInput={onSubmitUserInput} prefersReducedMotion={prefersReducedMotion} />}
         </ChatRowWindow>
         </ChatProcessDisclosureProvider>
-        {showThinkingPlaceholder ? <ThinkingPlaceholder compacting={Boolean(compactingRunId)} /> : null}
-        </div>
-      </div>
-
-      {showScrollToBottom ? (
-        <div className="pointer-events-none absolute inset-x-0 bottom-4 z-10 flex justify-center">
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                type="button"
-                size="icon-lg"
-                variant="outline"
-                aria-label={t("chat.messages.latest")}
-                className="pointer-events-auto rounded-full bg-background text-muted-foreground shadow-sm hover:text-foreground dark:bg-background"
-                onClick={onScrollToBottomClick}
-              >
-                <ArrowDownIcon aria-hidden="true" />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent side="top" sideOffset={8}>{t("chat.messages.latest")}</TooltipContent>
-          </Tooltip>
-        </div>
-      ) : null}
+        {runningRun ? <RunActivity key={runningRun.id} runId={runningRun.id}
+          startedAt={runningRun.started_at} compacting={runningRun.id === compactingRunId}
+          paused={runClockPaused} /> : null}
     </div>
   )
 })
 
 const estimateEntry = (entry: ChatEntry) => entry.role === "assistant" ? 320 : 88
 const ChatMessageRow = React.memo(function ChatMessageRow({
-  entry, isLast, trialVerdict, compactingRunId, accessToken, onImageReference,
+  entry, isLast, lastInRun, latestAnswer, today, usage, modelAttempts, missingAttempts, trialVerdict, accessToken, onImageReference,
+  injections, onInjectionFocus,
   modelDisplayNames = EMPTY_DISPLAY_NAMES, sandboxDisplayNames = EMPTY_DISPLAY_NAMES, onOpenConversation, onInspectRun,
+  onForkReply, forkingReplySeq, onLoadOlderContextRecords,
   onApproveApproval, onRejectApproval, activeHumanRunId, activeHumanNeedId, activeHumanNeedKind,
   onSubmitUserInput, prefersReducedMotion,
-}: Pick<ChatMessageListProps, "trialVerdict" | "compactingRunId" | "accessToken" | "onImageReference" |
+}: Pick<ChatMessageListProps, "trialVerdict" | "accessToken" | "onImageReference" |
   "modelDisplayNames" | "sandboxDisplayNames" | "onOpenConversation" | "onInspectRun" |
+  "onForkReply" | "forkingReplySeq" | "onLoadOlderContextRecords" |
   "onApproveApproval" | "onRejectApproval" | "activeHumanRunId" | "activeHumanNeedId" | "activeHumanNeedKind" | "onSubmitUserInput"> & {
-    entry: ChatEntry; isLast: boolean; prefersReducedMotion: boolean
+    entry: ChatEntry; isLast: boolean; lastInRun: boolean; latestAnswer: boolean; today: number; prefersReducedMotion: boolean; usage?: ConversationTokenReading
+    modelAttempts?: ModelAttemptsByStep
+    missingAttempts?: readonly ModelAttemptGroup[]
+    injections?: readonly ContextRecord[]
+    onInjectionFocus: (key: string | null) => void
   }) {
   const { t } = useTranslation()
+  const retries = React.useMemo(() => entry.role === "assistant" && modelAttempts
+    ? [...modelRetryGroups(entry, modelAttempts), ...(missingAttempts ?? [])] : undefined, [entry, modelAttempts, missingAttempts])
           const showStreamingTail =
             entry.role === "assistant" &&
             entry.status === "streaming" &&
@@ -434,7 +393,8 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
           const showAnswerFooter =
             entry.role === "assistant" &&
             entry.status === "done" &&
-            Boolean(answerText)
+            hasAssistantReply(entry, answerText)
+          const duration = entry.role === "assistant" ? formatConversationDuration(entry.runDurationMs) : null
 
           if (needsReportSource(entry)) return null
           if (isAgentReportInput(entry)) {
@@ -442,40 +402,84 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
               <AgentReportStep report={entry.inputProgress.agent_report} />
             </div>
           }
+          if (entry.role === "user" && entry.inputProgress?.goal_source) {
+            return <div data-chat-row-key={entryKey(entry)} data-chat-entry-role="goal"
+              className="flex items-center gap-1.5 text-sm text-muted-foreground">
+              <TargetIcon aria-hidden="true" className="size-4 shrink-0" />
+              {t("goal.roundMarker", { round: entry.inputProgress.goal_source.round })}
+            </div>
+          }
           if (entry.role === "user") {
-            const fileDraft = splitFileReferences(entry.content)
+            const { text, fileReferences, skillReferences } = splitChatInput(entry.content, t("chat.composer.skillReference"))
+            const visibleFiles = fileReferences.filter(ref => !entry.images?.some(image => image.version_id === ref.versionId))
+            const messageBody = <SkillReferenceText text={text} references={skillReferences}
+              renderText={value => <ConversationReferenceText text={value} open={onOpenConversation} />} />
             const progressLabel = inputProgressLabel(entry.inputProgress, entry.deliveryStatus)
             return (
               <div
                 key={entryKey(entry)}
                 data-chat-row-key={entryKey(entry)}
                 data-chat-entry-role="user"
-                className="flex justify-end"
+                className="flex flex-col"
               >
-                <div className="flex min-w-0 max-w-[82%] flex-col items-end">
+                <div className="flex min-w-0 max-w-[82%] flex-col items-end self-end">
                   {entry.inputProgress?.task_source ? <span className="mb-1 text-xs text-muted-foreground">{t("chat.header.taskInstruction")}</span> : null}
                   <div data-input-waiting={isWaitingGuidedInput(entry) || undefined}
                     className={cn("flex min-w-0 max-w-full flex-col items-end gap-2 transition-opacity", isWaitingGuidedInput(entry) && "opacity-50")}>
                     <ImageGallery images={entry.images ?? []} accessToken={accessToken} onReference={onImageReference} userMessage />
-                    {entry.content ? <div data-user-message-text className="min-w-0 max-w-full rounded-2xl rounded-br-md bg-primary/8 px-4 py-3 text-[14px] leading-7 text-foreground">
-                      {entry.inputProgress?.automation_source ? <details className="group" data-automation-instruction>
+                    {entry.content ? <div data-user-message-text className="chat-user-bubble">
+                      {entry.inputProgress?.automation_source ? <><details className="group" data-automation-instruction>
                         <summary className="cursor-pointer list-none space-y-1 rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                           <span className="block text-xs text-muted-foreground">{t("presentation.automation")}</span>
                           <span className="block font-medium">{entry.inputProgress.automation_source.name || t("presentation.automation")}</span>
                           {entry.inputProgress.automation_source.summary && <span className="block line-clamp-2 text-sm text-muted-foreground">{entry.inputProgress.automation_source.summary}</span>}
                           <span className="block text-xs text-muted-foreground group-open:hidden">{t("presentation.instruction")}</span>
                         </summary>
-                        <p className="mt-3 whitespace-pre-wrap wrap-break-word">{fileDraft.text}</p>
-                      </details> : <p className="whitespace-pre-wrap wrap-break-word">{fileDraft.text}</p>}
-                      <WorkspaceFileTags accessToken={accessToken} references={fileDraft.references.filter(ref => !entry.images?.some(image => image.version_id === ref.versionId))} />
+                        <p className="mt-3 whitespace-pre-wrap wrap-break-word">{messageBody}</p>
+                      </details>
+                        {isWorkspaceResourceId(entry.inputProgress.automation_source.automation_id) && <OpenResource
+                          target={{ kind: "automation", id: entry.inputProgress.automation_source.automation_id }}
+                          className="mt-2 text-xs text-muted-foreground underline hover:text-foreground">
+                          {t("automation.form.openRule")}
+                        </OpenResource>}
+                      </> : text && <p className="whitespace-pre-wrap wrap-break-word">{messageBody}</p>}
+                      <WorkspaceFileTags references={visibleFiles} />
                     </div> : null}
                   </div>
-                  {progressLabel ? <InputStatusIcon label={progressLabel} phase={entry.inputProgress?.phase ?? entry.deliveryStatus} /> : null}
+                  <div className="chat-answer-footer flex items-center gap-1.5 pt-1">
+                    <MessageTime value={entry.createdAt} today={today} />
+                    {progressLabel && <InputStatusIcon label={progressLabel} phase={entry.inputProgress?.phase ?? entry.deliveryStatus} />}
+                    {entry.content.trim() && <Button type="button" variant="ghost" size="icon-xs"
+                      aria-label={t("presentation.copyMessage")} title={t("presentation.copyMessage")}
+                      onClick={() => { void copyTextToClipboard(entry.content) }}><CopyIcon aria-hidden="true" className="size-3.5" /></Button>}
+                  </div>
                 </div>
+                {missingAttempts?.map(attempts => {
+                  const attempt = attempts[attempts.length - 1]
+                  return <div key={attempt.request_id} className="mt-3" data-model-attempt-anchor>
+                    <div className="chat-turn-summary" data-chat-turn-state={attempt.run_status}>{t(`chat.turnState.${attempt.run_status}`)}</div>
+                    <ModelAttempts attempts={attempts} />
+                  </div>
+                })}
               </div>
             )
           }
 
+          if (entry.role === "system" && entry.contextRecord) {
+            const injection = entry.contextRecord.kind === "injection"
+            return <div data-chat-row-key={entryKey(entry)} data-chat-entry-role="context"
+              onFocusCapture={injection ? () => onInjectionFocus(entryKey(entry)) : undefined}
+              onBlurCapture={injection ? event => {
+                if (!event.currentTarget.contains(event.relatedTarget)) onInjectionFocus(null)
+              } : undefined}>
+              <ContextRecordRow record={entry.contextRecord} accessToken={accessToken} />
+            </div>
+          }
+          if (entry.role === "system" && entry.contextRecordPage?.cursor && onLoadOlderContextRecords) {
+            return <div data-chat-row-key={entryKey(entry)} data-chat-entry-role="context">
+              <ContextRecordPageRow onLoad={() => onLoadOlderContextRecords(entry)} />
+            </div>
+          }
           if (entry.role === "system" && entry.taskResult) {
             const result = entry.taskResult
             return <div key={entryKey(entry)} data-chat-row-key={entryKey(entry)} data-chat-entry-role="system" className="rounded-xl border border-border/60 px-4 py-3 text-sm">
@@ -509,6 +513,9 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
               entry.status === "approving" || entry.status === "rejecting"
             const isResolved =
               entry.status === "approved" || entry.status === "rejected"
+            const approvalTitle = entry.status === "approved"
+              ? "chat.messages.approvedContinuing"
+              : entry.status === "rejected" ? "chat.messages.rejected" : "chat.messages.approvalWaiting"
 
             return (
               <div
@@ -517,21 +524,17 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
                 data-chat-entry-role="approval"
                 className="flex justify-start gap-3"
               >
-                <Avatar className="mt-1 size-8 border border-amber-200 bg-amber-50">
-                  <AvatarFallback className="bg-amber-50 text-amber-700">
-                    <ShieldAlertIcon className="size-4" />
-                  </AvatarFallback>
-                </Avatar>
-                <div className="max-w-[92%] min-w-0 rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-3 text-sm text-amber-950">
+                <div className="min-w-0 flex-1 rounded-xl border border-border bg-muted/20 px-4 py-3 text-sm text-foreground">
                   <div className="space-y-1.5">
-                    <p className="text-xs font-medium text-amber-800">
-                      {t("chat.messages.approvalWaiting")}
+                    <p className={cn("flex items-center gap-2 text-xs font-medium", isResolved ? "text-muted-foreground" : "text-amber-700 dark:text-amber-400")}>
+                      <ShieldAlertIcon aria-hidden="true" className="size-4 shrink-0" />
+                      {t(approvalTitle)}
                     </p>
                     <p className="whitespace-pre-wrap break-words leading-6">
                       {entry.action}
                     </p>
                     {entry.executionSessionId ? (
-                      <p className="break-all font-mono text-[11px] text-amber-800/80">
+                      <p className="break-all font-mono text-[11px] text-muted-foreground">
                         session {entry.executionSessionId}
                       </p>
                     ) : null}
@@ -544,7 +547,7 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
                     <Button
                       type="button"
                       size="sm"
-                      className="h-8 rounded-md bg-emerald-600 px-3 text-xs text-white hover:bg-emerald-700"
+                      className="h-8 rounded-md px-3 text-xs"
                       disabled={isBusy || isResolved || !canRespond}
                       onClick={() => onApproveApproval(entry.id)}
                     >
@@ -559,7 +562,7 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
                       type="button"
                       size="sm"
                       variant="outline"
-                      className="h-8 rounded-md border-amber-300 px-3 text-xs text-amber-900 hover:bg-amber-100"
+                      className="h-8 rounded-md px-3 text-xs"
                       disabled={isBusy || isResolved || !canRespond}
                       onClick={() => onRejectApproval(entry.id)}
                     >
@@ -570,22 +573,19 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
                       )}
                       {t("chat.messages.reject")}
                     </Button>
-                    {entry.status === "approved" ? (
-                      <span className="text-xs text-emerald-700">
-                        {t("chat.messages.approvedContinuing")}
-                      </span>
-                    ) : null}
-                    {entry.status === "rejected" ? (
-                      <span className="text-xs text-amber-800">
-                        {t("chat.messages.rejected")}
-                      </span>
-                    ) : null}
                   </div>
                 </div>
               </div>
             )
           }
 
+          const completedAt = showAnswerFooter ? formatCompletionTime(entry.runCompletedAt) : null
+          const reply = showAnswerFooter ? assistantCanonicalReply(entry) : undefined
+          const forkMessageSeq = onForkReply && lastInRun ? reply?.messageSeq : undefined
+          const hasAnswerMetadata = Boolean(
+            entry.sandboxEnvironmentId || entry.agentId ||
+            entry.definitionFingerprint || entry.capabilityExposure || duration || completedAt
+          )
           return (
             <div
               key={entryKey(entry)}
@@ -593,11 +593,14 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
               data-chat-entry-role="assistant"
               className="flex w-full justify-start"
             >
-              <div className="w-full min-w-0 space-y-5 pb-1 text-foreground">
+              <div className="w-full min-w-0 space-y-3 pb-1 text-foreground">
+                <ToolTrajectoryLink.Provider value={entry.runId && onInspectRun ? (id) => onInspectRun(entry.runId!, entryKey(entry), id) : null}>
                 <WebNodeList
                       accessToken={accessToken} onImageReference={onImageReference}
                   pane={entry.pane}
-                  process={{ entry, forceOpen: entry.status === "error" || ["failed", "cancelled", "awaiting_human", "suspended"].includes(entry.runStatus ?? "") || Boolean(activeHumanRunId && entry.runId === activeHumanRunId), duration: formatRunDuration(entry.runDurationMs) }}
+                  process={{ entry, retries, lastInRun, injections,
+                    forceOpen: entry.status === "error" || ["failed", "cancelled", "awaiting_human", "suspended"].includes(entry.runStatus ?? "") || Boolean(activeHumanRunId && entry.runId === activeHumanRunId),
+                    duration: lastInRun ? duration : null }}
                   isStreaming={showStreamingTail}
                   prefersReducedMotion={prefersReducedMotion}
                   canRespondToUserInput={
@@ -607,164 +610,143 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
                   onSubmitUserInput={onSubmitUserInput}
                   subagentOrder={entry.subagentOrder}
                   subagents={entry.subagents}
-                />
+                /></ToolTrajectoryLink.Provider>
 
-                {showStreamingTail ? (
-                  <div className="flex items-center pt-1 text-foreground/70">
-                    <RunActivity compacting={Boolean(compactingRunId && compactingRunId === entry.runId)} />
-                  </div>
-                ) : null}
-
-                {!showAnswerFooter && entry.runId && onInspectRun && <div className="pt-1"><Button type="button" size="sm" variant="ghost" className="text-muted-foreground" onClick={() => onInspectRun(entry.runId!)}><ListTreeIcon className="size-4" />{t("trajectory.open")}</Button></div>}
                 {showAnswerFooter ? (
                   <div
-                    className="flex min-w-0 flex-wrap items-center gap-2 pt-1 text-muted-foreground"
+                    className="chat-answer-footer flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 tabular-nums"
                     data-assistant-answer-footer
+                    data-archived-answer={!latestAnswer && !showTrialVerdict || undefined}
                     data-agent-trial-verdict={showTrialVerdict || undefined}
                   >
-                    <div className="flex shrink-0 items-center gap-1">
-                      {entry.runId && onInspectRun && <Button type="button" size="icon-sm" variant="ghost" className="rounded-full" aria-label={t("trajectory.open")} title={t("trajectory.open")} onClick={() => onInspectRun(entry.runId!)}><ListTreeIcon className="size-4" /></Button>}
-                      <Button
-                        type="button"
-                        size="icon-sm"
-                        variant="ghost"
-                        className="rounded-full"
-                        aria-label={t("presentation.copy")}
-                        title={t("presentation.copy")}
-                        onClick={() => {
-                          void copyTextToClipboard(answerText)
-                        }}
-                      >
-                        <CopyIcon className="size-4" />
-                      </Button>
-                      {showTrialVerdict ? (
-                        <>
-                          <Button
-                            type="button"
-                            size="icon-sm"
-                            variant="ghost"
-                            className="rounded-full hover:text-emerald-600"
-                            disabled={!trialVerdict.canAccept || trialVerdict.busyAction !== null}
-                            aria-label={t("presentation.keepAgent")}
-                            title={t("presentation.keepAgentHint")}
-                            onClick={trialVerdict.onAccept}
-                          >
-                            {trialVerdict.busyAction === "accept" ? (
-                              <Loader2Icon className="size-4 animate-spin" />
-                            ) : (
-                              <ThumbsUpIcon className="size-4" />
-                            )}
+                    {(answerText || showTrialVerdict || forkMessageSeq !== undefined) && (
+                      <div className="flex shrink-0 items-center gap-1">
+                        {answerText && <CopyAnswerButton text={answerText} />}
+                        {showTrialVerdict ? (
+                          <>
+                            <Button
+                              type="button"
+                              size="icon-sm"
+                              variant="ghost"
+                              className="chat-answer-action hover:text-emerald-600"
+                              disabled={!trialVerdict.canAccept || trialVerdict.busyAction !== null}
+                              aria-label={t("presentation.keepAgent")}
+                              title={t("presentation.keepAgentHint")}
+                              onClick={trialVerdict.onAccept}
+                            >
+                              {trialVerdict.busyAction === "accept" ? (
+                                <Loader2Icon className="size-4 animate-spin" />
+                              ) : (
+                                <ThumbsUpIcon className="size-4" />
+                              )}
+                            </Button>
+                            <Button
+                              type="button"
+                              size="icon-sm"
+                              variant="ghost"
+                              className="chat-answer-action hover:text-destructive"
+                              disabled={!trialVerdict.canRollback || trialVerdict.busyAction !== null}
+                              aria-label={t("presentation.restoreAgent")}
+                              title={t("presentation.restoreAgentHint")}
+                              onClick={trialVerdict.onRollback}
+                            >
+                              {trialVerdict.busyAction === "rollback" ? (
+                                <Loader2Icon className="size-4 animate-spin" />
+                              ) : (
+                                <ThumbsDownIcon className="size-4" />
+                              )}
+                            </Button>
+                          </>
+                        ) : null}
+                        {forkMessageSeq !== undefined && (
+                          <Button type="button" size="icon-sm" variant="ghost" className="chat-answer-action"
+                            aria-label={t("presentation.forkReply")} title={t("presentation.forkReply")}
+                            aria-busy={forkingReplySeq === forkMessageSeq}
+                            disabled={forkingReplySeq != null} onClick={() => onForkReply?.(forkMessageSeq)}>
+                            {forkingReplySeq === forkMessageSeq
+                              ? <Loader2Icon className="size-4 motion-safe:animate-spin" aria-hidden="true" />
+                              : <IconBranchOutlineRegular className="size-4" />}
                           </Button>
-                          <Button
-                            type="button"
-                            size="icon-sm"
-                            variant="ghost"
-                            className="rounded-full hover:text-destructive"
-                            disabled={!trialVerdict.canRollback || trialVerdict.busyAction !== null}
-                            aria-label={t("presentation.restoreAgent")}
-                            title={t("presentation.restoreAgentHint")}
-                            onClick={trialVerdict.onRollback}
-                          >
-                            {trialVerdict.busyAction === "rollback" ? (
-                              <Loader2Icon className="size-4 animate-spin" />
-                            ) : (
-                              <ThumbsDownIcon className="size-4" />
-                            )}
-                          </Button>
-                        </>
-                      ) : null}
-                    </div>
+                        )}
+                      </div>
+                    )}
 
-                    {entry.modelProfileId && <span className="inline-flex min-w-0 max-w-48 items-center gap-1 text-[11px] text-foreground/45" title={modelDisplayNames[entry.modelProfileId] ?? entry.modelProfileId}><CpuIcon className="size-3 shrink-0" /><span className="truncate">{modelDisplayNames[entry.modelProfileId] ?? entry.modelProfileId}</span></span>}
-                    {entry.modelProfileId ||
-                    entry.sandboxEnvironmentId ||
-                    entry.agentId ||
-                    entry.definitionFingerprint ||
-                    entry.capabilityExposure ||
-                    entry.runDurationMs != null ||
-                    entry.runCompletedAt ? (
-                      <Popover>
-                        <PopoverTrigger asChild><Button variant="ghost" size="icon-sm" className="rounded-full" aria-label={t("presentation.answerDetails")} title={t("presentation.answerDetails")}><InfoIcon className="size-4" /></Button></PopoverTrigger>
-                        <PopoverContent align="end" className="w-80 max-w-[calc(100vw-2rem)] p-3">
-                          <div
-                            className="flex min-w-0 flex-col gap-3 text-xs wrap-anywhere text-muted-foreground"
-                            data-answer-run-metadata
-                          >
-                            {entry.modelProfileId ? (
-                              <span
-                                className="inline-flex items-center gap-1"
-                                title={`${t("presentation.model")}: ${entry.modelProfileId}`}
-                              >
-                                <CpuIcon className="size-3" />
-                                {modelDisplayNames[entry.modelProfileId] ?? entry.modelProfileId}
-                              </span>
-                            ) : null}
-                            {entry.sandboxEnvironmentId ? (
-                              <span
-                                className="inline-flex items-center gap-1"
-                                title={t("chat.answerMetadata.sandboxTitle", {
-                                  id: entry.sandboxEnvironmentId,
-                                })}
-                              >
-                                <BoxIcon className="size-3" />
-                                {sandboxDisplayNames[entry.sandboxEnvironmentId] ??
-                                  entry.sandboxEnvironmentId}
-                              </span>
-                            ) : null}
-                            {entry.agentId || entry.definitionFingerprint ? (
-                              <span
-                                className="inline-flex items-center gap-1"
-                                title={`${t("presentation.agent")}: ${entry.agentId ?? "unknown"}${entry.definitionFingerprint ? ` (${entry.definitionFingerprint})` : ""}`}
-                              >
-                                <BotIcon className="size-3" />
-                                {entry.agentId ?? "Agent"}
-                                {entry.definitionFingerprint
-                                  ? ` · ${entry.definitionFingerprint}`
-                                  : ""}
-                              </span>
-                            ) : null}
-                            {entry.capabilityExposure ? (
-                              <span
-                                className="inline-flex items-center gap-1"
-                                title={t("chat.answerMetadata.capabilityTitle", {
-                                  authorized: entry.capabilityExposure.authorizedCount,
-                                  initial: entry.capabilityExposure.initialExposedCount,
-                                  prefetched: entry.capabilityExposure.prefetchedCount,
-                                  activated: entry.capabilityExposure.activatedCount,
-                                  final: entry.capabilityExposure.finalExposedCount,
-                                  deferred: entry.capabilityExposure.deferredCount,
-                                  stable: entry.capabilityExposure.stableCount,
-                                  dynamic: entry.capabilityExposure.dynamicCount,
-                                  bytes: entry.capabilityExposure.schemaBytes,
-                                  hash: entry.capabilityExposure.planHash,
-                                })}
-                              >
-                                <SparklesIcon className="size-3" />
-                                {t("chat.answerMetadata.capability", {
-                                  mode: ({ clean: t("presentation.modeClean"), smart: t("presentation.modeSmart"), full: t("presentation.modeFull"), custom: t("presentation.modeCustom") } as Record<string, string>)[entry.capabilityExposure.mode] ?? entry.capabilityExposure.mode,
-                                  count: entry.capabilityExposure.finalExposedCount,
-                                })}
-                              </span>
-                            ) : null}
-                            {formatRunDuration(entry.runDurationMs) ? (
-                              <span className="inline-flex items-center gap-1" title={t("presentation.duration")}>
-                                <TimerIcon className="size-3" />
-                                {formatRunDuration(entry.runDurationMs)}
-                              </span>
-                            ) : null}
-                            {formatCompletionTime(entry.runCompletedAt) ? (
-                              <span
-                                className="inline-flex items-center gap-1"
-                                title={`${t("presentation.completedAt")}: ${entry.runCompletedAt}`}
-                              >
-                                <Clock3Icon className="size-3" />
-                                {formatCompletionTime(entry.runCompletedAt)}
-                              </span>
-                            ) : null}
-                          </div>
-                        </PopoverContent>
-                      </Popover>
-                    ) : null}
+                    <AnswerDetails
+                      reading={usage}
+                      model={entry.modelProfileId ? (
+                        <span title={entry.modelProfileId}>{modelDisplayNames[entry.modelProfileId] ?? entry.modelProfileId}</span>
+                      ) : null}
+                      metadata={hasAnswerMetadata ? (
+                        <div
+                          className="flex min-w-0 flex-col gap-2 wrap-anywhere [&_svg]:shrink-0"
+                          data-answer-run-metadata
+                        >
+                          {entry.sandboxEnvironmentId ? (
+                            <span
+                              className="inline-flex items-center gap-1"
+                              title={t("chat.answerMetadata.sandboxTitle", {
+                                id: entry.sandboxEnvironmentId,
+                              })}
+                            >
+                              <BoxIcon className="size-3" />
+                              {sandboxDisplayNames[entry.sandboxEnvironmentId] ??
+                                entry.sandboxEnvironmentId}
+                            </span>
+                          ) : null}
+                          {entry.agentId || entry.definitionFingerprint ? (
+                            <span
+                              className="inline-flex items-center gap-1"
+                              title={`${t("presentation.agent")}: ${entry.agentId ?? "unknown"}${entry.definitionFingerprint ? ` (${entry.definitionFingerprint})` : ""}`}
+                            >
+                              <BotIcon className="size-3" />
+                              {entry.agentId ?? "Agent"}
+                              {entry.definitionFingerprint
+                                ? ` · ${entry.definitionFingerprint}`
+                                : ""}
+                            </span>
+                          ) : null}
+                          {entry.capabilityExposure ? (
+                            <span
+                              className="inline-flex items-center gap-1"
+                              title={t("chat.answerMetadata.capabilityTitle", {
+                                authorized: entry.capabilityExposure.authorizedCount,
+                                initial: entry.capabilityExposure.initialExposedCount,
+                                prefetched: entry.capabilityExposure.prefetchedCount,
+                                activated: entry.capabilityExposure.activatedCount,
+                                final: entry.capabilityExposure.finalExposedCount,
+                                deferred: entry.capabilityExposure.deferredCount,
+                                stable: entry.capabilityExposure.stableCount,
+                                dynamic: entry.capabilityExposure.dynamicCount,
+                                bytes: entry.capabilityExposure.schemaBytes,
+                                hash: entry.capabilityExposure.planHash,
+                              })}
+                            >
+                              <SparklesIcon className="size-3" />
+                              {t("chat.answerMetadata.capability", {
+                                mode: ({ clean: t("presentation.modeClean"), smart: t("presentation.modeSmart"), full: t("presentation.modeFull"), custom: t("presentation.modeCustom") } as Record<string, string>)[entry.capabilityExposure.mode] ?? entry.capabilityExposure.mode,
+                                count: entry.capabilityExposure.finalExposedCount,
+                              })}
+                            </span>
+                          ) : null}
+                          {duration ? (
+                            <span className="inline-flex items-center gap-1" title={t("presentation.duration")}>
+                              <TimerIcon className="size-3" />
+                              {duration}
+                            </span>
+                          ) : null}
+                          {completedAt ? (
+                            <span
+                              className="inline-flex items-center gap-1"
+                              title={`${t("presentation.completedAt")}: ${entry.runCompletedAt}`}
+                            >
+                              <Clock3Icon className="size-3" />
+                              {completedAt}
+                            </span>
+                          ) : null}
+                        </div>
+                      ) : null}
+                    />
+                    <MessageTime value={reply?.createdAt ?? entry.createdAt ?? entry.runCompletedAt} today={today} showDate />
                   </div>
                 ) : null}
               </div>

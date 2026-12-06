@@ -34,6 +34,14 @@ try {
   for (const { entryPath, scenario } of cases) {
     const page = await browser.newPage({ viewport: { width: 1200, height: 900 }, locale: "en-US" })
     const fixture = await installShellFixture(page, false)
+    const goalRequests = () => apiRequests(fixture.requests).filter(request => request.path.endsWith("/goal"))
+    let expectedGoalRequest = null
+    // The conversation-first shell hydrates the selected transcript immediately.
+    await page.route("**/gateway/v1/conversations/get*", route => route.fulfill({ json: { id: new URL(route.request().url()).searchParams.get("conversation_id"), title: "Reconciled conversation", current_run: null } }))
+    await page.route("**/gateway/v1/conversations/messages*", route => route.fulfill({ json: { messages: [], next_seq: 0, page: { has_older: false, before: null } } }))
+    await page.route("**/gateway/v1/conversations/*/pending-inputs*", route => route.fulfill({ json: { pending_inputs: [] } }))
+    await page.route("**/gateway/v1/conversations/events*", route => route.fulfill({ json: { events: [], next_seq: 0, has_more: false } }))
+    await page.route("**/gateway/v1/plugins/agent-evolution*", route => route.fulfill({ status: 404, json: { message: "Unavailable in entry fixture" } }))
     await page.addInitScript(scenario => {
       if (scenario === "draft") localStorage.removeItem("ineffable.chat.conversation_id")
       else localStorage.setItem("ineffable.chat.conversation_id", "old")
@@ -67,7 +75,7 @@ try {
       await page.goto(origin + entryPath)
       await within(meEntered.promise, "auth request did not start")
       assert.equal(moduleRequests, 0, "unverified local token must not preload App")
-      assert.equal(await page.locator('[data-slot="sidebar-trigger"]').count(), 0)
+      assert.equal(await page.locator('[data-slot="dsh-workbench"]').count(), 0)
       meRelease.release()
       if (scenario === "unauthenticated") {
         await page.waitForFunction(() => window.__entryAuth?.status === "unauthenticated")
@@ -78,8 +86,9 @@ try {
         await within(appEntered.promise, "authenticated entry must overlap App module with held list")
         assert.equal(listRequests, 1, "preload does not duplicate bootstrap list")
         assert.equal(await page.evaluate(() => window.__entryAuth.isBootstrapping), true)
-        assert.equal(await page.locator('[data-slot="sidebar-trigger"]').count(), 0, "preload must not mount App before existing bootstrap")
+        assert.equal(await page.locator('[data-slot="dsh-workbench"]').count(), 0, "preload must not mount App before existing bootstrap")
         assert.equal(countPath(apiRequests(fixture.requests), "/messages"), 0, "preloading must not read an unconfirmed stored selection")
+        assert.deepEqual(goalRequests(), [], "preloading must not read the goal for an unconfirmed selection")
         if (scenario === "selection-change") await page.evaluate(() => window.__entrySelect("chosen"))
         if (["session-change", "token-refresh-overlap"].includes(scenario)) {
           await page.evaluate(scenario => {
@@ -95,26 +104,47 @@ try {
           await within(oldResponse.then(response => response.finished()), "old session list did not settle")
           await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
           assert.equal(await page.evaluate(() => window.__entryAuth.isBootstrapping), true, "old session cannot clear new bootstrap")
-          assert.equal(await page.locator('[data-slot="sidebar-trigger"]').count(), 0, "new session cannot mount before its list reconciles")
+          assert.equal(await page.locator('[data-slot="dsh-workbench"]').count(), 0, "new session cannot mount before its list reconciles")
+          assert.deepEqual(goalRequests(), [], "the old list must not start a goal read")
           secondListRelease.release()
         }
         listRelease.release()
         if (scenario === "chunk-failure") {
           await page.getByRole("button", { name: "Refresh page", exact: true }).waitFor()
-          assert.equal(await page.locator('[data-slot="sidebar-trigger"]').count(), 0)
+          assert.equal(await page.locator('[data-slot="dsh-workbench"]').count(), 0)
         } else {
-          await page.locator('[data-slot="sidebar-trigger"]').waitFor()
+          await page.locator('[data-slot="dsh-workbench"]').waitFor()
           await page.waitForFunction(() => !window.__entryAuth.isBootstrapping)
           const expected = scenario === "removed" || scenario === "draft" ? null : scenario === "selection-change" ? "chosen" : scenario === "session-change" ? "new-account" : "old"
           await page.waitForFunction(id => window.__entryConversation === id, expected)
-          assert.equal(countPath(apiRequests(fixture.requests), "/models/profiles"), 0, "closed chat remains unloaded")
+          await page.locator('[data-slot="chat-workbench"] textarea').waitFor({ state: "attached" })
+          await page.waitForLoadState("networkidle")
+          if (expected && (entryPath === "/" || scenario === "selection-change")) {
+            const token = scenario === "session-change" ? "fixture-token-b" : scenario === "token-refresh-overlap" ? "fixture-token-renewed" : "fixture-token"
+            expectedGoalRequest = { path: `/gateway/v1/conversations/${expected}/goal`, method: "GET", auth: `Bearer ${token}` }
+          }
+          assert.equal(countPath(apiRequests(fixture.requests), "/models/profiles"), 1, "central chat initializes once after hydration")
           if (scenario === "session-change") assert.equal(await page.evaluate(() => window.__entryAuth.currentUser.id), "user-b")
         }
         assert.equal(moduleRequests, 1, "preload and route reuse one module request, including rejection")
-        // The existing Automation landing page refreshes the list once after mounting.
-        const expectedLists = scenario === "selection-change" ? 3 : scenario === "chunk-failure" ? 1 : ["session-change", "token-refresh-overlap"].includes(scenario) ? 3 : 2
-        if (scenario !== "chunk-failure") await page.getByRole("heading", { name: /automation/i }).first().waitFor()
-        assert.equal(listRequests, expectedLists, `${scenario}: only bootstrap and existing landing-page refresh`)
+        // Central chat mounts only after selection reconciliation. Explicit
+        // management deep links remain on their resource, root enters /chat.
+        const bootstrapLists = ["selection-change", "session-change", "token-refresh-overlap"].includes(scenario) ? 2 : 1
+        const selectedRuntimeRefresh = ["removed", "draft", "chunk-failure"].includes(scenario) ? 0 : 1
+        const opensAutomation = entryPath === "/automation" && scenario !== "selection-change" && scenario !== "chunk-failure"
+        const expectedLists = bootstrapLists + selectedRuntimeRefresh + (opensAutomation ? 1 : 0)
+        if (scenario !== "chunk-failure") {
+          assert.equal(new URL(page.url()).pathname, ["/", "/chat"].includes(entryPath) || scenario === "selection-change" ? "/chat/" + (await page.evaluate(() => window.__entryConversation) || "new") : entryPath)
+          if (opensAutomation) await page.getByRole("heading", { name: /automation/i }).first().waitFor()
+        }
+        assert.equal(listRequests, expectedLists, `${scenario}: only bootstrap and existing initialization refresh`)
+      }
+      const goals = goalRequests()
+      if (expectedGoalRequest) {
+        assert.ok(goals.length > 0, "opening a reconciled conversation loads its goal")
+        for (const request of goals) assert.deepEqual(request, expectedGoalRequest, "goal reads use the reconciled conversation and session")
+      } else {
+        assert.deepEqual(goals, [], "the goal is only read for a visible, selected conversation")
       }
       assert.deepEqual(fixture.errors, [], scenario)
       assert.deepEqual(fixture.unexpected, [], scenario)

@@ -1,31 +1,61 @@
 import * as React from "react"
-import { Link, useSearchParams } from "react-router-dom"
+import { useAppHeader } from "@/app/shell/app-header-context"
+import { OpenResource } from "@/app/dsh/resource-actions"
 import { useTranslation } from "react-i18next"
-import { File, Folder } from "lucide-react"
-import { DataState, EmptyState } from "@/components/app"
 import { Button } from "@/components/ui/button"
 import { useAuthSession } from "@/features/auth/app-session"
 import { listWorkspaceDirectoryDeduped } from "../api/workspace-resource-api"
 import { useApiResource } from "@/lib/app/use-api-resource"
+import type { BreadcrumbEntry } from "@/routes/navigation"
+import { FileBrowserMessage, FileEntryIcon, FileRefreshButton } from "./file-browser-ui"
+import styles from "./file-browser.module.css"
 
-export function WorkspaceDirectory({ workspaceId, notice }: { workspaceId: string; notice?: React.ReactNode }) {
+export function WorkspaceDirectory({ workspaceId, notice, directoryParams, breadcrumbs }: {
+  workspaceId: string
+  notice?: React.ReactNode
+  directoryParams: URLSearchParams
+  breadcrumbs: BreadcrumbEntry[]
+}) {
   const { t } = useTranslation()
   const { accessToken } = useAuthSession()
-  const [params, setParams] = useSearchParams()
-  const path = params.get("path") ?? "", cursor = params.get("cursor") ?? undefined
-  const resource = useApiResource({
+  const { setHeaderContent } = useAppHeader()
+  const path = directoryParams.get("path") ?? "", cursor = directoryParams.get("cursor") ?? undefined
+  const { data, state, error, reload, isLoading, isRefreshing } = useApiResource({
     load: React.useCallback(() => listWorkspaceDirectoryDeduped(accessToken!, workspaceId, path, cursor), [accessToken, workspaceId, path, cursor]),
   })
-  if (resource.error?.status === 403 || resource.error?.status === 404) {
-    return <EmptyState title={t("error.notFound")} />
+  React.useLayoutEffect(() => {
+    setHeaderContent({ breadcrumbs, trailing: <FileRefreshButton onRefresh={reload} disabled={isLoading || isRefreshing} /> })
+    return () => setHeaderContent(null)
+  }, [breadcrumbs, isLoading, isRefreshing, reload, setHeaderContent])
+
+  if (error?.status === 403 || error?.status === 404) {
+    return <div className={styles.browser}><FileBrowserMessage>{t("error.notFound")}</FileBrowserMessage></div>
   }
-  return <div className="space-y-3">
-    {resource.data && notice}
-    <DataState state={resource.state} error={resource.error} onRetry={resource.reload} empty={resource.data?.objects.length === 0} emptyTitle={t("interaction.emptyDirectory")}>
-      <div className="divide-y rounded-xl border">{resource.data?.objects.map(file => <Link key={file.id} to={file.kind === "folder" ? `?${new URLSearchParams({ path: file.path })}` : `/workspace/${workspaceId}/objects/${file.id}`} className="flex min-h-11 items-center gap-3 px-4 py-2 text-sm hover:bg-accent">
-        {file.kind === "folder" ? <Folder className="size-4 shrink-0" /> : <File className="size-4 shrink-0" />}<span className="min-w-0 break-words">{file.name}</span>
-      </Link>)}</div>
-      <div className="flex gap-2">{cursor && <Button variant="ghost" onClick={() => setParams({ path })}>{t("fileReferences.firstPage")}</Button>}{resource.data?.next_cursor && <Button variant="ghost" onClick={() => setParams({ path, cursor: resource.data!.next_cursor! })}>{t("common.loadMore")}</Button>}</div>
-    </DataState>
+  return <div className={styles.browser}>
+    {data && notice}
+    {error && <FileBrowserMessage error onRetry={reload}>{error.message}</FileBrowserMessage>}
+    {(state === "idle" || isLoading) && <FileBrowserMessage>{t("common.loading")}</FileBrowserMessage>}
+    {data?.objects.length === 0 && <FileBrowserMessage>{t("interaction.emptyDirectory")}</FileBrowserMessage>}
+    <ul className={styles.list} aria-busy={isLoading || isRefreshing}>
+      {data?.objects.map(file => {
+        const directory = file.kind === "folder"
+        return <li className={styles.row} key={file.id}>
+          <OpenResource
+            target={directory
+              ? { kind: "workspace", workspace: workspaceId, path: file.path }
+              : { kind: "document", workspace: workspaceId, object: file.id }}
+            className={styles.action}
+            title={file.name}
+          >
+            <FileEntryIcon name={file.name} directory={directory} />
+            <span className={styles.name}>{file.name}</span>
+          </OpenResource>
+        </li>
+      })}
+    </ul>
+    <div className="flex gap-1">
+      {cursor && <Button variant="ghost" size="sm" asChild><OpenResource target={{ kind: "workspace", workspace: workspaceId, path }}>{t("fileReferences.firstPage")}</OpenResource></Button>}
+      {data?.next_cursor && <Button variant="ghost" size="sm" asChild><OpenResource target={{ kind: "workspace", workspace: workspaceId, path, cursor: data.next_cursor }}>{t("common.loadMore")}</OpenResource></Button>}
+    </div>
   </div>
 }

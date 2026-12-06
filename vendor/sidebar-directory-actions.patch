@@ -1,0 +1,42 @@
+--- packages/client/ui-workspace/src/client/rows/Rows.tsx
++++ packages/client/ui-workspace/src/client/rows/Rows.tsx
+@@ -131,5 +131,7 @@
+   containsCurrentDescendant?: boolean
+   onToggle: () => void
+   onCreate: (workspaceId: WorkspaceId) => void
++  /** The host can open a draft without a backing Workspace. */
++  onCreateUngrouped?: (() => void) | undefined
+   /** Present only for real Workspace rows in the grouped view. */
+   drag?: WorkspaceRowDragProps | undefined
+@@ -148,7 +150,6 @@
+  * Project (workspace) header row: folder + title;
+- * hover reveals the chevron and, on a real Workspace, the create button;
+- * dwelling on a real Workspace shows its hover card. The ungrouped bucket
+- * has neither, because it has no backing Workspace to start a Session in.
++ * hover reveals the chevron and the create button when offered;
++ * dwelling on a real Workspace shows its hover card.
+  * `containsCurrent` arrives on the node (derivation fact, no renderer scan).
+  * Create and drag follow the Workspace access snapshot. Menu providers own
+  * their access checks; the ungrouped bucket has no Workspace menu.
+@@ -171,4 +172,4 @@
+-/** The ungrouped bucket's header: no backing Workspace to start a Session in or reorder. */
++/** The ungrouped bucket can start an unbound session through the host. */
+ function UngroupedProjectRow(props: ProjectRowItemProps) {
+-  return <ProjectRow {...props} actions={{ reorder: false }} />
++  return <ProjectRow {...props} actions={{ create: props.onCreateUngrouped, reorder: false }} />
+ }
+@@ -207,4 +208,5 @@
+       data-row-key={`workspace:${group.key}`}
+       role="treeitem"
++      aria-label={label}
+       aria-expanded={row.expanded}
+       onClick={onToggle}
+--- packages/client/ui-workspace/src/client/rows/Rows.module.css
++++ packages/client/ui-workspace/src/client/rows/Rows.module.css
+@@ -266,5 +266,6 @@
+ @media (hover: hover) {
+   .projectRow:hover .rowActions,
++  .projectRow:focus-within .rowActions,
+   .searchResultRow:hover .rowActions {
+     display: inline-flex;
+   }

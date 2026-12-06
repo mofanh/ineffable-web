@@ -1,5 +1,6 @@
+import { committedWorkspaceChanges } from "./workspace-mutations"
 import { imageReferences } from "@/lib/image-reference"
-import { objectValue, stringValue } from "@/features/chat/model/chat-parsing"
+import { stringValue } from "@/features/chat/model/chat-parsing"
 import { transcriptSegment } from "./assistant-segments"
 import { projectConversationMessageEvents } from "./chat-history"
 import type { ConversationMessageRecord } from "@/features/chat/api/chat-api"
@@ -26,25 +27,18 @@ export function notifyWorkspaceOutputMessages(messages: ConversationMessageRecor
 export function notifyWorkspaceOutputEvent(event: GatewayChatStreamEvent, observed?: Set<string>) {
   if (event.event !== "model.images" && event.event !== "tool.result" &&
       !(event.event === "assistant.snapshot" && event.role === "assistant")) return
-  const changes = event.metadata?.workspace_changes
-  if (event.event === "tool.result" && event.metadata?.settlement_status === "succeeded" && Array.isArray(changes)) {
+  if (event.event === "tool.result") {
     const segment = transcriptSegment(event.metadata)
     const callId = stringValue(event.metadata?.tool_call_id)
-    for (const change of changes) {
-      const value = objectValue(change)
-      const workspaceId = stringValue(value?.workspace_id)
-      const objectId = stringValue(value?.object_id)
-      const action = stringValue(value?.action)
-      const versionId = stringValue(value?.version_id) || null
-      if (!workspaceId || !objectId || !["write_file", "create_folder", "rename_move", "delete"].includes(action)) continue
+    for (const { workspaceId, objectId, action, versionId, path } of committedWorkspaceChanges(event.metadata)) {
       // Tool IDs may repeat across turns. Only the fixed segment + call identity
       // (or an immutable written version) can deduplicate live/canonical handoff.
       const occurrence = segment && callId && event.run_id
         ? [event.run_id, segment.id, callId]
         : action === "write_file" && versionId ? [versionId] : null
       const identity = occurrence ? JSON.stringify([workspaceId, objectId, action, ...occurrence]) : null
-      notifyChange({ workspaceId, objectId, path: stringValue(value?.path) || null,
-        versionId, action: action as WorkspaceObjectsChangedDetail["action"] }, identity, observed)
+      notifyChange({ workspaceId, objectId, path: path || null,
+        versionId, action: action }, identity, observed)
     }
   }
   const images = new Set<string>()

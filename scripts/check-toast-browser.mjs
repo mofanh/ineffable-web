@@ -44,16 +44,13 @@ try {
     }
     try {
       await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/channels`)
-      await page.getByRole("button", { name: "Open AI assistant", exact: true }).waitFor()
+      await page.locator('[data-slot="app-page-header"]').getByRole("heading", { name: "Message channels", exact: true }).waitFor()
       await notify("Before chat")
       await toast("Before chat").waitFor()
-      // The existing toast can cover the header trigger; use the shell's normal
-      // open event, also used by in-app workspace references.
+      // Reveal the composer through the shell event used by workspace references.
       await page.evaluate(() => window.dispatchEvent(new Event("ineffable:right-sidebar:open")))
       const composer = page.locator("textarea")
       await composer.waitFor()
-      if (mobile) await page.locator('[role="dialog"][data-compact="true"]').waitFor()
-      else await page.getByRole("button", { name: "Use AI assistant full screen", exact: true }).click()
       await page.waitForLoadState("networkidle")
       if (output) await page.screenshot({ path: `${output}/${width}-before-chat-toast.png` })
       await measure("Before chat")
@@ -65,7 +62,7 @@ try {
       else await closeToast.click()
       await toast("Before chat").waitFor({ state: "detached" })
       await composer.fill("Keep chat open and this draft intact")
-      if (mobile) assert.equal(await page.locator('[role="dialog"][data-compact="true"]').count(), 1, "dismissing toast does not dismiss mobile chat")
+      assert.equal(await composer.isVisible(), true, "toast does not hide the central conversation")
       await notify("During chat")
       await measure("During chat")
       if (output) await page.screenshot({ path: `${output}/${width}-during-chat-toast.png` })
@@ -73,7 +70,7 @@ try {
       if (mobile) await closeNewToast.tap()
       else await closeNewToast.click()
       await toast("During chat").waitFor({ state: "detached" })
-      if (mobile) assert.equal(await page.locator('[role="dialog"][data-compact="true"]').count(), 1, "closing a new toast does not dismiss mobile chat")
+      assert.equal(await composer.isVisible(), true, "toast does not hide the central conversation")
       await notify("Action during chat", true)
       await measure("Action during chat")
       const action = toast("Action during chat").locator('[data-slot="toast-action"]')
@@ -81,14 +78,29 @@ try {
       else await action.click()
       await toast("Action during chat").waitFor({ state: "detached" })
       assert.equal(await page.evaluate(() => window.__toastActions), 1)
-      if (mobile) assert.equal(await page.locator('[role="dialog"][data-compact="true"]').count(), 1, "toast action does not dismiss mobile chat")
+      assert.equal(await composer.isVisible(), true, "toast does not hide the central conversation")
       await composer.click()
       assert.equal(await composer.inputValue(), "Keep chat open and this draft intact")
-      await page.getByRole("button", { name: "Collapse right sidebar", exact: true }).click()
-      if (mobile) await page.waitForFunction(() => !document.querySelector('[role="dialog"][data-compact="true"]') && getComputedStyle(document.body).pointerEvents !== "none")
-      await page.getByRole("button", { name: "Open AI assistant", exact: true }).click()
-      await composer.waitFor()
-      if (mobile) assert.equal(await page.locator('[role="dialog"][data-compact="true"]').count(), 1, "empty toast viewport does not intercept the reopen trigger")
+      // Portrait uses a modal drawer; landscape touch at 768–1023 uses a
+      // docked navigation rail. Neither presentation may steal the draft.
+      if (mobile) {
+        const drawer = page.getByRole("dialog")
+        await page.locator(width < 768 ? "[data-sidebar-opener]:visible" : "[data-sidebar-toggle]:visible").first().click()
+        if (width < 768) await drawer.waitFor()
+        else {
+          assert.equal(await drawer.count(), 0, "medium touch viewport expands a dock, not a modal drawer")
+          await page.waitForFunction(() => document.querySelector("[data-rightbar-col]").previousElementSibling.getBoundingClientRect().left >= 264)
+        }
+        await notify("Above navigation", true)
+        await measure("Above navigation")
+        await toast("Above navigation").locator('[data-slot="toast-action"]').tap()
+        await toast("Above navigation").waitFor({ state: "detached" })
+        if (width < 768) {
+          await page.keyboard.press("Escape")
+          await drawer.waitFor({ state: "hidden" })
+        } else await page.locator(width < 768 ? "[data-sidebar-opener]:visible" : "[data-sidebar-toggle]:visible").first().click()
+      }
+      await composer.fill("Still editable after toast and drawer")
       assert.deepEqual(fixture.errors, [])
       assert.deepEqual(fixture.unexpected, [])
       console.log(`toast overlay, close and draft checks passed at ${width}x${height}`)

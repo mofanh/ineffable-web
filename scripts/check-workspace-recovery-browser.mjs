@@ -34,7 +34,8 @@ try {
   await server.listen()
   browser = await chromium.launch({ executablePath, headless: true })
   const origin = `http://127.0.0.1:${server.httpServer.address().port}`
-  for (const scenario of ["recovery", "sse-handoff", "older-page", "old-delete", "draft-same-version", "draft-changed-version", "canonical-image", "late-history-session", "late-file-selection", "saved-before-revalidation-error"]) {
+  for (const scenario of ["recovery", "sse-handoff", "older-page", "old-delete", "draft-same-version", "draft-changed-version", "canonical-image", "late-history-session", "late-file-selection", "saved-before-revalidation-error", "saved-before-head-purge"]) {
+    const saveDuringRead = ["saved-before-revalidation-error", "saved-before-head-purge"].includes(scenario)
     const page = await browser.newPage({ viewport: { width: 1600, height: 950 } })
     page.setDefaultTimeout(10000)
     const errors = [], requests = []
@@ -49,7 +50,7 @@ try {
       window.addEventListener("ineffable:workspace-objects-changed", event => window.workspaceChanges.push(event.detail))
     })
     const file = () => ({ id: "file", workspace_id: workspace, parent_id: null, name: revision > 1 ? "fresh.txt" : "old.txt", path: revision > 1 ? "fresh.txt" : "old.txt", kind: "file", mime_type: "text/plain", current_version_id: `v${revision}`, created_at: now, updated_at: now })
-    const version = () => ({ id: `v${revision}`, version_no: revision, created_at: now, size_bytes: 20 })
+    const version = () => ({ id: `v${revision}`, object_id: "file", mime_type: "text/plain", version_no: revision, created_at: now, size_bytes: 20 })
     const change = () => ({ workspace_id: workspace, object_id: "file", path: file().path, version_id: version().id, action: "write_file" })
     const run = { id: "run-a", status: "streaming", execution_epoch: 1, is_streaming: true, is_live: true }
     const conversation = id => ({ id, title: id, current_run_id: scenario === "sse-handoff" && id === "first" ? run.id : null, current_run: scenario === "sse-handoff" && id === "first" ? run : null })
@@ -67,8 +68,16 @@ try {
         body = { messages: url.searchParams.get("conversation_id") === "first" ? url.searchParams.has("before") ? older : canonical : [], next_seq: coverage, page: { has_older: older.length > 0 && !url.searchParams.has("before"), before: older.length ? "older-page" : null } }
       } else if (path.endsWith("/access")) body = { workspace: { id: workspace, name: "Workspace", workspace_type: "personal", status: "active" }, membership: { role: "owner", status: "active" }, can_write: true }
       else if (path.endsWith("/directory")) body = { objects: [file(), ...(scenario === "canonical-image" && revision > 1 ? [{ id: imageId, workspace_id: workspace, parent_id: null, name: "generated.png", path: "generated.png", kind: "file", mime_type: "image/png", current_version_id: imageVersion }] : [])], next_cursor: null }
-      else if (path.includes("/second/") && path.endsWith("/versions")) body = { object: { ...file(), id: "second", path: "second.txt", name: "second.txt" }, versions: [version()] }
-      else if (path.includes("/second/") && path.endsWith("/content")) body = { object: { ...file(), id: "second", path: "second.txt", name: "second.txt" }, version: version(), content: "SECOND FILE CONTENT" }
+      else if (path.endsWith("/workspace-objects/second") || path.endsWith("/second-version/content")) {
+        body = { object: { ...file(), id: "second", current_version_id: "second-version", path: "second.txt", name: "second.txt" }, version: { ...version(), id: "second-version", object_id: "second", mime_type: "text/plain" }, content: "SECOND FILE CONTENT" }
+      }
+      else if (path.endsWith("/workspace-objects/file")) {
+        if (holdRead && scenario === "saved-before-head-purge") {
+          await new Promise(resolve => { releaseRead = resolve })
+          return route.fulfill({ status: 410, json: { error: "Previous head purged" } })
+        }
+        body = { object: file(), version: version() }
+      }
       else if (path.endsWith("/content") && route.request().method() === "PATCH") {
         assert.equal(route.request().postDataJSON().expected_version_id, "v1")
         revision = 2
@@ -76,7 +85,10 @@ try {
       }
       else if (path.endsWith("/versions")) body = { object: file(), versions: [version()] }
       else if (path.endsWith("/content")) {
-        body = { object: file(), version: version(), content: revision > 1 ? "NEW CONTENT" : "OLD CONTENT" }
+        const object = scenario === "recovery" && revision === 1
+          ? { ...file(), current_version_id: "later-image", mime_type: "image/png" }
+          : file()
+        body = { object, version: version(), content: revision > 1 ? "NEW CONTENT" : "OLD CONTENT" }
         if (holdRead) {
           await new Promise(resolve => { releaseRead = resolve })
           if (scenario === "saved-before-revalidation-error") return route.fulfill({ status: 500, json: { error: "STALE_REVALIDATION_FAILURE" } })
@@ -85,9 +97,13 @@ try {
       await route.fulfill({ json: body })
     })
     await page.goto(`${origin}/scripts/workspace-recovery-fixture.html`)
-    await page.getByText("OLD CONTENT", { exact: true }).waitFor()
+    await page.getByText("OLD CONTENT", { exact: true }).waitFor().catch(async error => {
+      throw new Error(JSON.stringify({ scenario, errors, requests: requests.slice(-15), view: (await page.locator("body").innerText()).slice(0, 600) }), { cause: error })
+    })
     await page.getByRole("button", { name: "old.txt", exact: true }).waitFor()
     const reads = suffix => requests.filter(request => request.path.endsWith(suffix)).length
+    assert.equal(reads("/versions"), 0, "opening the current file uses object metadata without enumerating its history")
+    assert.ok(requests.some(req => req.path.endsWith("/workspace-object-versions/v1/content")), "read the version selected by metadata")
     const before = { directory: reads("/directory"), content: reads("/content") }
     if (scenario === "sse-handoff") {
       await page.getByRole("button", { name: "Select first", exact: true }).click()
@@ -100,7 +116,7 @@ try {
     } else {
       await page.getByRole("button", { name: "Select other", exact: true }).click()
       await page.waitForTimeout(100)
-      if (!["draft-same-version", "saved-before-revalidation-error"].includes(scenario)) revision = 2
+      if (scenario !== "draft-same-version" && !saveDuringRead) revision = 2
     }
     if (scenario === "old-delete") canonical = history({ ...change(), object_id: "deleted-prior-file", path: "old.txt", version_id: null, action: "delete" })
     else if (scenario === "canonical-image") canonical = [message("image-answer", "output", 1, "CANONICAL RESULT", { assistant_phase: "final_answer", images: [{ workspace_id: workspace, object_id: imageId, version_id: imageVersion, mime_type: "image/png", width: 1, height: 1, size_bytes: 100 }] })]
@@ -112,7 +128,7 @@ try {
       await page.getByRole("button", { name: "Select other", exact: true }).click()
       await page.waitForTimeout(100)
     }
-    if (scenario.startsWith("draft-") || ["late-file-selection", "saved-before-revalidation-error"].includes(scenario)) holdRead = true
+    if (scenario.startsWith("draft-") || scenario === "late-file-selection" || saveDuringRead) holdRead = true
     if (scenario === "late-history-session") holdHistory = true
     await page.getByRole("button", { name: "Select first", exact: true }).click()
     if (scenario === "late-history-session") {
@@ -141,7 +157,7 @@ try {
       await page.waitForTimeout(200)
       assert.equal(await page.getByText("SECOND FILE CONTENT", { exact: true }).count(), 1, "old file revalidation cannot overwrite a new route")
       assert.equal(await page.getByText("NEW CONTENT", { exact: true }).count(), 0)
-    } else if (scenario === "saved-before-revalidation-error") {
+    } else if (saveDuringRead) {
       await waitUntil(() => Boolean(releaseRead))
       await page.getByRole("button", { name: "Edit file", exact: true }).click()
       const editor = page.locator(".cm-content[contenteditable=true]")

@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { capabilityCatalogFamilies, capabilityKeysEqual, filterCapabilityCatalog, groupCapabilityCatalog, updateSelectedCapabilityKeys } from "@/features/chat/model/capability-catalog-selection"
-import type { CapabilityExposureMode, CapabilityExposurePolicy, CapabilityExposureSelection, CapabilityCatalogEntry } from "@/lib/api/api-client"
+import type { CapabilityExposureMode, CapabilityExposurePolicy, CapabilityExposureSelection, CapabilityCatalogEntry, CapabilityCatalogSkill } from "@/lib/api/api-client"
 import { cn } from "@/lib/utils"
 
 type Props = {
@@ -15,13 +15,15 @@ type Props = {
   capabilityExposurePolicy: CapabilityExposurePolicy | null
   capabilityExposureDraftStatus: "idle" | "loading" | "ready" | "error"
   capabilityCatalog: CapabilityCatalogEntry[]
+  capabilitySkills?: CapabilityCatalogSkill[]
+  onCatalogOpenChange?: (open: boolean) => void
   capabilityCatalogStatus: "idle" | "loading" | "ready" | "error"
   onCapabilityCatalogRefresh: () => void
   onCapabilityExposureChange: (selection: CapabilityExposureSelection) => void
   onCapabilityExposureDraftRefresh: () => void
 }
 
-export function CapabilityExposurePicker({className, capabilityExposureSelection, capabilityExposurePolicy, capabilityExposureDraftStatus, capabilityCatalog, capabilityCatalogStatus, onCapabilityCatalogRefresh, onCapabilityExposureChange, onCapabilityExposureDraftRefresh}: Props) {
+export function CapabilityExposurePicker({className, capabilityExposureSelection, capabilityExposurePolicy, capabilityExposureDraftStatus, capabilityCatalog, capabilitySkills = [], onCatalogOpenChange, capabilityCatalogStatus, onCapabilityCatalogRefresh, onCapabilityExposureChange, onCapabilityExposureDraftRefresh}: Props) {
   const { t } = useTranslation()
   const [capabilitySearch, setCapabilitySearch] = React.useState("")
   const allowedCapabilityModes = capabilityExposurePolicy?.allowed_modes ?? []
@@ -101,7 +103,7 @@ export function CapabilityExposurePicker({className, capabilityExposureSelection
   }
 
   return (
-              <DropdownMenu>
+              <DropdownMenu onOpenChange={onCatalogOpenChange}>
                 <DropdownMenuTrigger asChild><FormControl>
                   <Button
                     type="button"
@@ -264,6 +266,18 @@ export function CapabilityExposurePicker({className, capabilityExposureSelection
                       </div>
                     </>
                   ) : null}
+                  {capabilityCatalogStatus === "ready" && capabilitySkills.length > 0 && <>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuLabel>{t("chat.composer.readableSkills")}</DropdownMenuLabel>
+                    <ul className="max-h-40 overflow-y-auto overscroll-contain px-2.5 text-xs">
+                      {capabilitySkills.filter(skill => capabilityExposureSelection?.mode !== "custom" || (skill.name + " " + skill.provider_name + " " + skill.description).toLowerCase().includes(capabilitySearch.trim().toLowerCase())).map(skill => (
+                        <li key={JSON.stringify(skill.key)} className="py-1" title={skill.description}>
+                          <span className="block truncate">{skill.name}</span>
+                          <span className="text-muted-foreground">{skill.provider_name}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </>}
                   {capabilityExposurePolicy &&
                   (capabilityExposureSelection?.mode === "smart" ||
                     capabilityExposureSelection?.mode === "clean") ? (

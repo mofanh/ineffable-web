@@ -85,6 +85,11 @@ export function getLatestAccessToken(fallback?: string | null) {
     : fallback
 }
 
+export function getSessionAccessToken(expectedSessionId: string | null) {
+  const snapshot = adapter?.getSnapshot()
+  return expectedSessionId && snapshot?.sessionId === expectedSessionId ? snapshot.accessToken : null
+}
+
 export function getCurrentAuthSessionId() {
   return adapter?.getSnapshot().sessionId ?? null
 }

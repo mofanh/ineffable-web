@@ -1,15 +1,17 @@
-import { Suspense, lazy, useEffect, useState } from "react"
-import { Navigate, createBrowserRouter } from "react-router-dom"
+import { Suspense, lazy, useCallback, useEffect, useState } from "react"
+import { Navigate, Outlet, createBrowserRouter, useLocation, useNavigate } from "react-router-dom"
 
 import { FullPageLoading } from "@/components/app/route-loading"
 import { RouteErrorPage } from "@/components/app/route-error-page"
 import {
+  AppSessionProvider,
   RedirectIfAuthenticated,
   RequireAdmin,
   RequireAuth,
   useAuthSession,
 } from "@/features/auth/app-session"
 import { AuthLayout } from "@/layouts/auth-layout"
+import { chatEntry, conversationPath, draftPath, isConversationPath } from "./conversation-path"
 import { defaultPath } from "@/routes/navigation"
 import { createDeferredModule } from "@/lib/app/deferred-module"
 
@@ -54,6 +56,7 @@ const AccountPage = lazy(async () => ({
   default: (await import("@/pages/account-pages")).AccountPage,
 }))
 const ChannelsPage = lazy(async () => ({ default: (await import("@/pages/agent-products/channels-page")).ChannelsPage }))
+const PluginsPage = lazy(async () => ({default:(await import("@/pages/builtin-plugins-page")).BuiltinPluginsPage}))
 const AutomationPage = lazy(async () => ({
   default: (await import("@/pages/agent-products/automation-page")).AutomationPage,
 }))
@@ -87,42 +90,38 @@ const TeamWorkspaceMembersPage = lazy(async () => ({
 const WorkspaceNotificationsPage = lazy(async () => ({
   default: (await import("@/pages/team-workspace-pages")).WorkspaceNotificationsPage,
 }))
-const WorkspaceObjectEditorPage = lazy(async () => ({
-  default: (await import("@/pages/workspace-object-editor-page"))
-    .WorkspaceObjectEditorPage,
-}))
-const AdminLlmSettingsPage = lazy(async () => ({
-  default: (await import("@/pages/system-management/models-page"))
-    .AdminLlmSettingsPage,
-}))
-const SystemModelManagementPage = lazy(async () => ({
-  default: (await import("@/pages/system-management/models-page"))
-    .SystemModelManagementPage,
+const SystemModelUsagePage = lazy(async () => ({
+  default: (await import("@/pages/system-management/model-usage-page"))
+    .SystemModelUsagePage,
 }))
 const SystemPlanManagementPage = lazy(async () => ({
   default: (await import("@/pages/system-management/plans-page"))
     .SystemPlanManagementPage,
-}))
-const SystemSecretManagementPage = lazy(async () => ({
-  default: (await import("@/pages/system-management/secrets-page"))
-    .SystemSecretManagementPage,
 }))
 const SystemUserManagementPage = lazy(async () => ({
   default: (await import("@/pages/system-management/users-page"))
     .SystemUserManagementPage,
 }))
 
+function PlatformModelSettingsRedirect() {
+  const { search } = useLocation()
+  const model = new URLSearchParams(search).get("model")
+  const query = new URLSearchParams({ section: "platform" })
+  if (model) query.set("model", model)
+  return <Navigate to={`/settings?${query}`} replace />
+}
+
+const platformModelSettings = <RequireAdmin><PlatformModelSettingsRedirect /></RequireAdmin>
+
 const routeElements: Record<string, React.ReactElement> = {
   "/account": <AccountPage />,
   "/channels": <ChannelsPage />,
-  "/admin/llm": (
+  "/admin/llm": platformModelSettings,
+  "/system/models": platformModelSettings,
+  "/system/secrets": platformModelSettings,
+  "/system/model-usage": (
     <RequireAdmin>
-      <AdminLlmSettingsPage />
-    </RequireAdmin>
-  ),
-  "/system/models": (
-    <RequireAdmin>
-      <SystemModelManagementPage />
+      <SystemModelUsagePage />
     </RequireAdmin>
   ),
   "/system/plans": (
@@ -130,17 +129,14 @@ const routeElements: Record<string, React.ReactElement> = {
       <SystemPlanManagementPage />
     </RequireAdmin>
   ),
-  "/system/secrets": (
-    <RequireAdmin>
-      <SystemSecretManagementPage />
-    </RequireAdmin>
-  ),
   "/system/users": (
     <RequireAdmin>
       <SystemUserManagementPage />
     </RequireAdmin>
   ),
+  "/chat": <></>,
   "/automation": <AutomationPage />,
+  "/plugins": <PluginsPage />,
   "/agent-nodes": <AgentNodeManagementPage />,
   "/models": <ModelCenterPage />,
   "/models/genesis": <Navigate to="/models" replace />,
@@ -165,7 +161,24 @@ const routeElements: Record<string, React.ReactElement> = {
   "/feedback": <Navigate to="/account" replace />,
 }
 
-export const router = createBrowserRouter([
+function SessionLayout() {
+  const navigate = useNavigate()
+  useEffect(() => {
+    const leavePreviousConversation = () => {
+      const path = window.location.pathname
+      if (path !== chatEntry && isConversationPath(path)) void navigate(chatEntry, { replace: true })
+    }
+    window.addEventListener("ineffable:session-ended", leavePreviousConversation)
+    return () => window.removeEventListener("ineffable:session-ended", leavePreviousConversation)
+  }, [navigate])
+  const open = useCallback((id: string | null, replaceDraft?: boolean) => {
+    const path = conversationPath(id)
+    if (window.location.pathname !== path) void navigate(path, { replace: replaceDraft && window.location.pathname === draftPath, flushSync: true })
+  }, [navigate])
+  return <AppSessionProvider onConversationNavigation={open}><Outlet /></AppSessionProvider>
+}
+
+export const router = createBrowserRouter([{ element: <SessionLayout />, children: [
   {
     path: "/",
     errorElement: <RouteErrorPage />,
@@ -213,10 +226,7 @@ export const router = createBrowserRouter([
         path: path.replace(/^\//, ""),
         element,
       })),
-      {
-        path: "workspace/:workspaceId/objects/:objectId?",
-        element: <WorkspaceObjectEditorPage />,
-      },
+      { path: "chat/:conversationId", element: null },
       { path: "team-spaces", element: <TeamWorkspaceDirectoryPage /> },
       { path: "team-spaces/archived", element: <Navigate to="/team-spaces?status=archived" replace /> },
       {
@@ -241,4 +251,4 @@ export const router = createBrowserRouter([
       },
     ],
   },
-])
+] }])

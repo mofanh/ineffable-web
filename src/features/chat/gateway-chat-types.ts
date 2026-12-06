@@ -4,6 +4,7 @@ import type { AgentPaneState } from "@/features/chat/chat-pane-state"
 export type StreamStatus = "idle" | "streaming" | "recovering" | "completed" | "error"
 
 export type UserEntry = {
+  createdAt?: string | null
   awaitingReportSource?: boolean
   inputRequestId?: string
   images?: import("@/lib/api/images").ImageReference[]
@@ -20,6 +21,8 @@ export type UserEntry = {
 
 export type SystemEntry = {
   taskResult?: { conversationId: string; runId: string; outcome: string; title: string }
+  contextRecord?: import("./model/context-records").ContextRecord
+  contextRecordPage?: { cursor: import("./model/context-records").ContextRecordCursor | null }
   id: string
   role: "system"
   content: string
@@ -96,6 +99,7 @@ export type AssistantEntry = {
   capabilityExposure?: CapabilityExposureSummary | null
   createdAt?: string | null
   canonicalMessageSeqEnd?: number | null
+  canonicalReplyMessageSeq?: number
   timelineSeq?: number | null
   timelineUnitId?: string | null
   status: "streaming" | "done" | "error"
@@ -108,4 +112,12 @@ export type ChatEntry = UserEntry | SystemEntry | ApprovalEntry | AssistantEntry
 
 export function chatEntryIdentity(entry: ChatEntry) {
   return entry.role === "approval" ? entry.id : entry.timelineUnitId?.trim() || entry.id
+}
+
+export function subagentNodeId(id: string) {
+  return `subagent-${id}`
+}
+
+export function subagentToolNodeId(subagent: string, tool: string) {
+  return JSON.stringify([subagent, tool])
 }

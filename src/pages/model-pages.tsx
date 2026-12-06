@@ -1,3 +1,5 @@
+import { useSettingsOverlay } from "@/app/shell/settings-overlay-context";
+import { modelChoiceLabel } from "@/features/models/api/model-services";
 import * as React from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -5,19 +7,19 @@ import {
   BrainCircuitIcon,
   BracesIcon,
   EyeIcon,
-  GaugeIcon,
-  SparklesIcon,
+  Settings2Icon,
   WrenchIcon,
 } from "lucide-react";
 
 import {
   AppListToolbar,
-  AppMetricPage,
+  AppPage,
   AppSearchBar,
   DataState,
   StatusBadge,
 } from "@/components/app";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import {
   Card,
   CardContent,
@@ -70,6 +72,7 @@ function capabilityItems(profile: ModelProfile) {
 function ModelProfileCard({ profile }: { profile: ModelProfile }) {
   const { t } = useTranslation();
   const capabilities = capabilityItems(profile);
+  const catalogOnly = profile.usable === false;
 
   return (
     <Card className="gap-0 border-border/80 bg-card py-0 shadow-none">
@@ -80,13 +83,18 @@ function ModelProfileCard({ profile }: { profile: ModelProfile }) {
               <BotIcon className="size-4 text-muted-foreground" />
             </div>
             <div className="min-w-0">
-              <CardTitle className="truncate" title={profile.display_name}>{profile.display_name}</CardTitle>
+              <CardTitle className="truncate text-sm leading-5 font-medium" title={modelChoiceLabel(profile)}>{modelChoiceLabel(profile)}</CardTitle>
               <CardDescription className="mt-1 truncate font-mono text-xs">
                 {profile.id}
               </CardDescription>
             </div>
           </div>
-          <StatusBadge status="usable" label={t("modelCenter.usable")} className="shrink-0" />
+          <StatusBadge
+            status={catalogOnly ? "disabled" : "usable"}
+            label={t(catalogOnly ? "modelServices.availability.catalogOnly"
+              : profile.service?.scope === "personal" ? "modelServices.personalTitle" : "modelCenter.usable")}
+            className="shrink-0"
+          />
         </div>
       </CardHeader>
 
@@ -168,6 +176,7 @@ function ModelProfileCard({ profile }: { profile: ModelProfile }) {
 
 export function ModelCenterPage() {
   const { t } = useTranslation();
+  const { openSettings } = useSettingsOverlay();
   const { accessToken, currentSessionId } = useAuthSession();
   const [query, setQuery] = React.useState("");
   const loadProfiles = React.useCallback(
@@ -180,57 +189,29 @@ export function ModelCenterPage() {
     load: loadProfiles,
     errorMessage: t("modelCenter.loadFailed"),
   });
-  const profiles = React.useMemo(
-    () => resource.data?.profiles ?? [],
-    [resource.data?.profiles],
-  );
-  const metricValue = React.useCallback(
-    (value: number) => (resource.state === "success" ? String(value) : "—"),
-    [resource.state],
-  );
+  const profiles = React.useMemo(() => resource.data?.profiles ?? [], [resource.data?.profiles]);
   const filteredProfiles = React.useMemo(() => {
     const normalizedQuery = query.trim().toLowerCase();
     if (!normalizedQuery) return profiles;
     return profiles.filter((profile) =>
-      `${profile.display_name} ${profile.id}`
+      `${modelChoiceLabel(profile)} ${profile.id}`
         .toLowerCase()
         .includes(normalizedQuery),
     );
   }, [profiles, query]);
   return (
-    <AppMetricPage
+    <AppPage
       title={t("modelCenter.title")}
-      subtitle={t("modelCenter.subtitle")}
-      metrics={[
-        {
-          label: t("modelCenter.availableModels"),
-          value: metricValue(profiles.length),
-          detail: t("modelCenter.visibleInPlan"),
-          icon: BotIcon,
-          tone: "blue",
-        },
-        {
-          label: t("modelCenter.capabilities.tools"),
-          value: metricValue(
-            profiles.filter((profile) => profile.supports_tool_calls).length,
-          ),
-          detail: t("modelCenter.workspaceTasks"),
-          icon: WrenchIcon,
-          tone: "green",
-        },
-        {
-          label: t("modelCenter.reasoningModels"),
-          value: metricValue(
-            profiles.filter((profile) => profile.supports_reasoning).length,
-          ),
-          detail: t("modelCenter.reasoningSupported"),
-          icon: BrainCircuitIcon,
-          tone: "indigo",
-        },
-      ]}
+      description={t("modelCenter.subtitle")}
+      actions={
+        <Button type="button" variant="outline" size="toolbar" onClick={event => openSettings(event.currentTarget, "personal")}>
+          <Settings2Icon />{t("modelServices.configure")}
+        </Button>
+      }
     >
-      <section className="overflow-hidden rounded-xl border border-border/80 bg-muted/15">
+      <section className="@container/model-catalog min-w-0 space-y-3">
         <AppListToolbar
+          className="border-0 bg-transparent p-0"
           search={
             <AppSearchBar
               value={query}
@@ -239,42 +220,27 @@ export function ModelCenterPage() {
             />
           }
           filters={
-            <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-              <GaugeIcon className="size-3.5" />
+            <span className="text-xs text-muted-foreground">
               {t("modelCenter.results", { count: filteredProfiles.length })}
             </span>
           }
         />
 
-        <div className="p-4">
-          <DataState
-            state={resource.state}
-            error={resource.error}
-            empty={profiles.length === 0}
-            emptyTitle={t("modelCenter.empty")}
-            emptyDescription={t("modelCenter.emptyDescription")}
-            onRetry={resource.reload}
-          >
-            {filteredProfiles.length ? (
-              <div data-slot="model-profile-grid" className="grid gap-4 @min-[48rem]/metric-page:grid-cols-2">
-                {filteredProfiles.map((profile) => (
-                  <ModelProfileCard key={profile.id} profile={profile} />
-                ))}
-              </div>
-            ) : (
-              <div className="rounded-lg border border-dashed p-8 text-center">
-                <SparklesIcon className="mx-auto size-5 text-muted-foreground" />
-                <p className="mt-3 text-sm font-medium">
-                  {t("modelCenter.noMatches")}
-                </p>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  {t("modelCenter.noMatchesDescription")}
-                </p>
-              </div>
-            )}
-          </DataState>
-        </div>
+        <DataState
+          state={resource.state}
+          error={resource.error}
+          empty={filteredProfiles.length === 0}
+          emptyTitle={t(profiles.length ? "modelCenter.noMatches" : "modelCenter.empty")}
+          emptyDescription={t(profiles.length ? "modelCenter.noMatchesDescription" : "modelCenter.emptyDescription")}
+          onRetry={resource.reload}
+        >
+          <div data-slot="model-profile-grid" className="grid gap-4 @min-[48rem]/model-catalog:grid-cols-2">
+            {filteredProfiles.map((profile) => (
+              <ModelProfileCard key={profile.id} profile={profile} />
+            ))}
+          </div>
+        </DataState>
       </section>
-    </AppMetricPage>
+    </AppPage>
   );
 }

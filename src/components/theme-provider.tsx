@@ -28,6 +28,7 @@ function ThemeRuntimeEffects() {
       return
     }
 
+    document.body.toggleAttribute("data-ds-dark-theme", resolvedTheme === "dark")
     document
       .querySelector<HTMLMetaElement>('meta[name="theme-color"]')
       ?.setAttribute("content", THEME_COLORS[resolvedTheme])

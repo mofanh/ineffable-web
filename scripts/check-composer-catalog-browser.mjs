@@ -9,8 +9,23 @@ let browser
 try {
   await server.listen()
   browser = await chromium.launch({ executablePath, headless: true })
-  for (const scenario of ["model-failure", "sandbox-refresh", "selection-during-load", "session-during-load", "model-malformed", "sandbox-malformed"]) {
-    const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
+  for (const scenario of ["reasoning-desktop", "reasoning-mobile", "service-ownership", "model-failure",
+    "sandbox-refresh", "selection-during-load", "session-during-load", "model-malformed", "sandbox-malformed",
+    "skill-reference", "goal-command", "goal-start-recovery", "goal-start-fast-completion", "goal-start-retry",
+    "goal-start-existing", "goal-start-existing-retry"]) {
+    const reasoning = scenario.startsWith("reasoning-")
+    const skillReference = scenario === "skill-reference"
+    const goalCommand = scenario === "goal-command"
+    const goalStartRecovery = scenario.startsWith("goal-start-")
+    const existingConversation = scenario.startsWith("goal-start-existing")
+    const fastGoal = goalStartRecovery && scenario !== "goal-start-recovery"
+    const retryGoalStart = goalStartRecovery && scenario.endsWith("-retry")
+    let loseGoalRead = retryGoalStart
+    let releaseGoalStart
+    const delayedGoalStart = scenario === "goal-start-recovery" ? new Promise(resolve => { releaseGoalStart = resolve }) : null
+    const newConversation = skillReference || (goalStartRecovery && !existingConversation)
+    const mobile = scenario === "reasoning-mobile"
+    const page = await browser.newPage({ viewport: { width: scenario === "reasoning-desktop" || goalCommand ? 1280 : 390, height: 844 }, hasTouch: mobile })
     const errors = [], sends = []
     page.on("pageerror", error => errors.push(error.message))
     await page.addInitScript(scenario => {
@@ -19,29 +34,130 @@ try {
       localStorage.setItem("ineffable.auth.access_expires_at", String(Date.now() / 1000 + 3600))
       localStorage.setItem("ineffable.auth.workspace_id", "personal")
       localStorage.setItem("ineffable.chat.new_conversation_draft", "true")
-      localStorage.setItem("ineffable.chat.model.first", "model-one")
+      if (!sessionStorage.getItem("cold-reasoning-reload")) {
+        localStorage.setItem("ineffable.chat.model.first", "model-one")
+      }
       localStorage.setItem("ineffable.chat.model.other", "model-two")
-      if (scenario.startsWith("sandbox-")) localStorage.setItem("ineffable.chat.sandbox.first", "environment")
+      if (scenario.startsWith("sandbox-") || scenario === "skill-reference") localStorage.setItem("ineffable.chat.sandbox.first", "environment")
+      if (scenario === "skill-reference" || scenario.startsWith("goal-start-")) {
+        localStorage.setItem("ineffable.chat.model.new", "model-one")
+      }
+      if (scenario === "skill-reference") {
+        localStorage.setItem("ineffable.chat.sandbox.new", "environment")
+      }
     }, scenario)
     let failModels = scenario === "model-failure", missingModels = false, modelReads = 0, releaseModels
+    let movedPreference = false, coldHistoryGate, coldHistoryStarted = false
     let nextModels = scenario === "model-malformed" ? { body: { profiles: {} } } : null
     let nextSandbox = scenario === "sandbox-malformed" ? { body: { environments: [] } } : null
-    const profiles = { profiles: [{ id: "model-one", display_name: "Model One", enabled: true }, { id: "model-two", display_name: "Model Two", enabled: true }] }
-    const sandbox = { providers: [{ provider_id: "provider", display_name: "Device", status: "online" }], environments: [{ environment_id: "environment", provider_id: "provider", status: "ready" }] }
-    const conversation = id => ({ id, title: id, current_run: null })
+    const scoped = (id, scope) => ({ id, display_name: "Shared model", usable: true, service: { id: scope + "-service", name: "Connection", scope } })
+    const profiles = scenario === "service-ownership" ? { profiles: [scoped("model-one", "platform"), scoped("model-two", "personal")] } : { profiles: [{ id: "model-one", display_name: "Model One", enabled: true }, { id: "model-two", display_name: "Model Two", enabled: true }] }
+    if (reasoning) {
+      profiles.profiles[0].reasoning = { efforts: ["off", "none", "low", "high"], default_effort: "low" }
+      for (const index of [3, 4, 5]) profiles.profiles.push({ id: `model-${index}`, display_name: `Model ${index}`, enabled: true })
+    }
+    const sandbox = {
+      providers: [{
+        provider_id: "provider", display_name: "Device", status: "online",
+        ...(scenario === "sandbox-refresh" ? {
+          result_delivery: { pending_results: 2, oldest_pending_seconds: 60, inspection_failed: false },
+        } : {}),
+      }],
+      environments: [{ environment_id: "environment", provider_id: "provider", status: "ready" }],
+    }
+    const previousGoal = scenario === "goal-start-existing-retry" ? {
+      id: "prior-goal", revision: 7, conversation_id: "first", objective: "Verify the report",
+      state: "completed", armed: false, rounds_started: 3, round_limit: 8,
+      active_run_id: null, reason: null, reason_code: null,
+    } : null
+    let createdTitle, goal = previousGoal
+    const goalUpdates = []
+    const conversation = id => ({ id, title: id === "first" ? createdTitle ?? id : id, current_run: null })
     await page.route("**/gateway/v1/**", async route => {
-      const path = new URL(route.request().url()).pathname
+      const { pathname: path, searchParams } = new URL(route.request().url())
       let body = { items: [], profiles: [], environments: [], providers: [], pending_inputs: [], events: [], next_seq: 0 }
       if (path.endsWith("/send")) {
         const payload = route.request().postDataJSON(); sends.push(payload)
-        return route.fulfill({ contentType: "text/event-stream", body: `data: ${JSON.stringify({ status: "queued", pending_id: sends.length, queue_len: sends.length, conversation_id: payload.conversation_id, message_id: `input-${Date.now()}`, input_request_id: payload.input_request_id })}\n\n` })
+        return route.fulfill({ contentType: "text/event-stream", body: `data: ${JSON.stringify({ status: "queued", pending_id: sends.length, queue_len: sends.length, conversation_id: payload.conversation_id, message_id: `input-${sends.length}`, input_request_id: payload.input_request_id, ...(reasoning || skillReference ? { canonical_seq: sends.length + 3 } : {}) })}\n\n` })
       }
       if (path.endsWith("/subscribe")) return route.fulfill({ contentType: "text/event-stream", body: ": heartbeat\n\n" })
       if (path.endsWith("auth/me")) body = { user: { id: "owner", status: "active", role: "user" }, workspaces: [{ id: "personal", name: "Personal", workspace_type: "personal" }] }
-      else if (path.endsWith("conversations/list")) body = { conversations: [conversation("first"), conversation("other")] }
-      else if (path.endsWith("conversations/preferences")) body = { timezone: "Asia/Shanghai", version: 0, defaults_json: {} }
-      else if (path.endsWith("conversations/get")) body = conversation(new URL(route.request().url()).searchParams.get("conversation_id"))
-      else if (path.endsWith("/messages")) body = { messages: [], next_seq: 0, page: { has_older: false, before: null } }
+      else if (path.endsWith("conversations/list")) {
+        const ids = newConversation && createdTitle === undefined ? ["other"] : ["first", "other"]
+        body = { conversations: ids.map(conversation) }
+      } else if (path.endsWith("conversations/create") && newConversation) {
+        createdTitle = route.request().postDataJSON().title
+        body = conversation("first")
+      } else if (path.endsWith("conversations/preferences")) body = { timezone: "Asia/Shanghai", version: 0, defaults_json: {} }
+      else if (path.endsWith("conversations/get")) body = conversation(searchParams.get("conversation_id"))
+      else if (path.endsWith("/goal") && (goalCommand || goalStartRecovery)) {
+        if (!path.endsWith("/first/goal")) return route.fulfill({ json: null })
+        if (route.request().method() === "PUT") {
+          const request = route.request().postDataJSON()
+          goalUpdates.push(request)
+          const expected = goal ? { id: goal.id, revision: goal.revision } : null
+          if (JSON.stringify(request.expected) !== JSON.stringify(expected)) {
+            return route.fulfill({ status: 409, json: { error: "conversation_goal_changed" } })
+          }
+          goal = {
+            id: "goal", revision: 1, conversation_id: "first", objective: request.change.objective,
+            state: fastGoal ? "completed" : "active", armed: !fastGoal, rounds_started: fastGoal ? 1 : 0, round_limit: 8,
+            active_run_id: null, reason: null, reason_code: null,
+          }
+          if (goalStartRecovery && goalUpdates.length === 1) {
+            await delayedGoalStart
+            return route.abort("failed")
+          }
+        } else if (goalUpdates.length > 0 && loseGoalRead) {
+          loseGoalRead = false
+          return route.abort("failed")
+        }
+        body = goal ?? null
+      }
+      else if (path.endsWith("/messages")) {
+        const forConversation = searchParams.get("conversation_id")
+        const reasoningConversation = reasoning && forConversation === "first"
+        const messages = reasoningConversation ? [{
+          id: "reasoning-answer", conversation_id: "first", canonical_seq: 2,
+          timeline_seq: 2, timeline_unit_id: "message:reasoning-answer", role: "assistant",
+          model_profile_id: "model-one", message_type: "text",
+          content: "Earlier answer", created_at: "2026-12-02T11:00:00Z",
+        }] : []
+        if (skillReference && forConversation === "first") {
+          messages.push(...sends.map((payload, index) => ({
+            id: `input-${index + 1}`, conversation_id: forConversation, canonical_seq: index + 4,
+            timeline_seq: index + 4, timeline_unit_id: `message:input-${index + 1}`,
+            role: "user", message_type: "text", content: payload.content, created_at: "2026-12-02T11:00:00Z",
+            metadata_json: { input_request_id: payload.input_request_id },
+          })))
+        }
+        body = { messages, next_seq: 0, page: { has_older: false, before: null } }
+        if (reasoningConversation) {
+          if (coldHistoryGate) {
+            coldHistoryStarted = true
+            await coldHistoryGate
+          }
+          if (sends.length > 0 && !movedPreference) {
+            messages.push({
+              ...messages[0],
+              id: "previous-history-update", timeline_unit_id: "message:previous-history-update",
+              canonical_seq: 3, timeline_seq: 3, content: "Previous reply loaded",
+            })
+          }
+          body.latest_input_runtime_preference = {
+            canonical_seq: movedPreference ? 5 : 1,
+            model_profile_id: "model-one",
+            reasoning_effort: movedPreference ? "high" : null,
+            sandbox_environment_id: null,
+          }
+        }
+      }
+      else if (path.endsWith("conversations/capability-catalog") && skillReference) {
+        body = { items: [], skills: searchParams.get("sandbox_environment_id") === "environment" ? [{
+          key: { provider_id: "remote-sandbox", capability_id: "sandbox:environment:filesystem:fixture" },
+          name: "directory-overview", description: "Inspect a directory", provider_name: "Device", source: "remote",
+        }] : [] }
+      }
       else if (path.endsWith("models/profiles")) {
         modelReads++
         if (["selection-during-load", "session-during-load"].includes(scenario) && modelReads === 1) await new Promise(resolve => { releaseModels = resolve })
@@ -67,35 +183,244 @@ try {
       await page.waitForFunction(() => document.querySelector("textarea")?.getAttribute("aria-busy") === "false")
     }
     await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/scripts/image-send-fixture.html`)
-    await page.getByRole("button", { name: "Select first", exact: true }).click()
-    await page.waitForFunction(() => document.querySelector("[data-selection]")?.textContent === "first")
+    if (!newConversation) {
+      await page.getByRole("button", { name: "Select first", exact: true }).click()
+      await page.waitForFunction(() => document.querySelector("[data-selection]")?.textContent === "first")
+    }
     const modelPicker = page.getByRole("button", { name: /Choose a model:/ })
+    const modelRow = page.getByRole("button", { name: /^Model / })
+    const openModelList = async () => {
+      await modelPicker.click()
+      await modelRow.click()
+    }
     const sandboxPicker = page.getByRole("button", { name: /Choose a Sandbox environment:/ })
-    if (scenario === "model-failure") {
+    if (reasoning) {
+      const effortRow = page.getByRole("button", { name: /^Reasoning effort/ })
+      const current = modelPicker.filter({ hasText: "Model One" })
+      await current.click()
+      await effortRow.click()
+      const effortList = page.getByRole("listbox", { name: "Reasoning effort" })
+      await effortList.waitFor()
+      assert.deepEqual(await effortList.getByRole("option").allTextContents(), ["Default (Low)", "Off", "Off (none)", "Low", "High"])
+      await page.keyboard.press("Escape")
+      assert.equal(await effortRow.evaluate(row => row === document.activeElement), true)
+      await page.keyboard.press("Escape")
+      await page.waitForFunction(button => button === document.activeElement, await current.elementHandle())
+      await page.locator("textarea").fill("/model")
+      await page.locator("textarea").press("Enter")
+      const search = page.getByRole("combobox", { name: "Search models…" })
+      await search.waitFor()
+      await page.waitForFunction(expectFocus => {
+        const active = document.activeElement
+        return (active?.getAttribute("aria-label") === "Search models…") === expectFocus
+      }, !mobile)
+      assert.equal(sends.length, 0)
+      await page.keyboard.press("Escape")
+      await effortRow.click()
+      await effortList.getByRole("option", { name: "High", exact: true }).click()
+      await current.filter({ has: page.getByText("High", { exact: true }) }).waitFor()
+      await send("selected high")
+      await wait(() => sends.length === 1, "reasoning level reaches send request")
+      assert.equal(sends[0].model_profile_id, "model-one")
+      assert.equal(sends[0].runtime_overrides.reasoning_effort, "high")
+      await page.getByText("Previous reply loaded", { exact: true }).waitFor()
+      await send("still high while the first input is queued")
+      await wait(() => sends.length === 2, "another message can queue")
+      assert.equal(sends[1].runtime_overrides.reasoning_effort, "high", "earlier history cannot undo an accepted effort")
+      movedPreference = true
+      await page.getByRole("button", { name: "Select other", exact: true }).click()
+      await modelPicker.filter({ hasText: "Model Two" }).waitFor()
+      await page.evaluate(() => {
+        localStorage.removeItem("ineffable.chat.model.first")
+        localStorage.removeItem("ineffable.chat.runtime-selection-draft.first")
+        sessionStorage.setItem("cold-reasoning-reload", "true")
+      })
+      let releaseColdHistory
+      coldHistoryGate = new Promise(resolve => { releaseColdHistory = resolve })
+      await page.reload()
+      await page.getByRole("button", { name: "Select first", exact: true }).click()
+      await wait(() => coldHistoryStarted, "cold conversation requests its latest preferences")
+      const textarea = page.locator("textarea")
+      await textarea.fill("restore high before sending")
+      const sendButton = page.locator("button.chat-composer-send")
+      assert.equal(await sendButton.isDisabled(), true, "a cold conversation waits for its stored selection")
+      await textarea.press("Enter")
+      assert.equal(sends.length, 2, "keyboard submission also waits for restoration")
+      assert.equal(await textarea.inputValue(), "restore high before sending")
+      coldHistoryGate = null
+      releaseColdHistory()
+      await page.getByRole("button", { name: /Choose a model: Model One · Reasoning effort High/ }).waitFor()
+      assert.equal(await sendButton.isEnabled(), true)
+      await send("restore high before sending")
+      await wait(() => sends.length === 3, "restored conversation sends normally")
+      assert.equal(sends[2].runtime_overrides.reasoning_effort, "high")
+      await openModelList()
+      await page.getByRole("option", { name: "Model Two", exact: true }).click()
+      await modelPicker.filter({ hasText: "Model Two" }).click()
+      assert.equal(await effortRow.count(), 0, "a model without levels omits the effort menu")
+      await modelRow.click()
+      await page.getByRole("option", { name: "Model Two", exact: true }).waitFor()
+      await page.keyboard.press("Escape")
+      await page.keyboard.press("Escape")
+      await send("new model, provider default")
+      await wait(() => sends.length === 4, "another model submits")
+      assert.equal(sends[3].model_profile_id, "model-two")
+      assert.equal(sends[3].runtime_overrides.reasoning_effort, undefined, "changing model cannot reuse its prior effort")
+    } else if (goalCommand) {
+      await modelPicker.filter({ hasText: "Model One" }).waitFor()
+      const input = page.getByRole("textbox", { name: "Conversation message" })
+      const goalOption = page.getByRole("option", { name: /^Goal/ })
+      const goalToken = page.locator('[data-chat-composer-command="goal"]')
+      await page.getByRole("button", { name: "Add attachments or run commands" }).click()
+      await goalOption.click()
+      await goalToken.waitFor()
+      assert.equal(await input.inputValue(), "/goal ")
+      assert.equal(await goalToken.textContent(), "/goal")
+      assert.equal(await page.getByRole("dialog").count(), 0)
+      assert.deepEqual(goalUpdates, [])
+      await input.press("Enter")
+      await page.getByText("This conversation has no goal yet.", { exact: true }).waitFor()
+      assert.equal(sends.length, 0)
+      await input.fill("/go")
+      await goalOption.waitFor()
+      assert.equal(await goalToken.count(), 0, "partial commands are plain text")
+      await input.press("Tab")
+      assert.equal(await input.inputValue(), "/goal ")
+      await goalToken.waitFor()
+      for (const text of ["/goalpost", "mention /goal"]) {
+        await input.fill(text)
+        assert.equal(await goalToken.count(), 0, "ordinary text does not highlight a command")
+      }
+      await input.fill("")
+      await input.pressSequentially("/goal Verify the report")
+      await goalToken.waitFor()
+      assert.equal(await goalToken.textContent(), "/goal", "the objective stays outside the highlight")
+      assert.equal(await input.inputValue(), "/goal Verify the report")
+      await input.press("Enter")
+      await page.locator("[data-conversation-goal]").getByText("Verify the report", { exact: true }).waitFor()
+      assert.equal(goalUpdates.length, 1)
+      assert.equal(goalUpdates[0].change.objective, "Verify the report")
+      assert.equal(goalUpdates[0].change.action, "start")
+      assert.equal(goalUpdates[0].change.round_limit, undefined, "the service owns the start limit")
+      assert.equal(sends.length, 0)
+    } else if (goalStartRecovery) {
+      await modelPicker.filter({ hasText: "Model One" }).waitFor()
+      const input = page.getByRole("textbox", { name: "Conversation message" })
+      const command = "/goal Verify the report"
+      const nextDraft = delayedGoalStart ? "Add a follow-up" : ""
+      await input.fill(command)
+      await input.press("Enter")
+      if (delayedGoalStart) {
+        await wait(() => goalUpdates.length === 1, "the goal was submitted")
+        await input.fill(nextDraft)
+        releaseGoalStart()
+      }
+      if (retryGoalStart) {
+        await page.locator("[data-slot=toast-title]").filter({ hasText: /^Goal action failed$/ }).waitFor()
+        assert.equal(await page.locator("[data-selection]").textContent(), existingConversation ? "first" : "new")
+        if (existingConversation) {
+          await page.getByRole("button", { name: "Select other", exact: true }).click()
+          await page.waitForFunction(() => document.querySelector("[data-selection]")?.textContent === "other")
+          await page.getByRole("button", { name: "Select first", exact: true }).click()
+          await page.waitForFunction(() => document.querySelector("[data-selection]")?.textContent === "first")
+          await modelPicker.filter({ hasText: "Model One" }).waitFor()
+        }
+        assert.equal(await input.inputValue(), command, "the unconfirmed draft can be retried")
+        await input.press("Enter")
+      }
+      await page.waitForFunction(() => document.querySelector("[data-selection]")?.textContent === "first")
+      if (existingConversation) await page.waitForFunction(() => document.querySelector("textarea")?.value === "")
+      assert.equal(await input.inputValue(), nextDraft, "confirmation removes only the submitted draft")
+      if (fastGoal) {
+        await input.fill("/goal ")
+        await input.press("Enter")
+        await page.getByText("Completed · 1 / 8 rounds", { exact: true }).waitFor()
+      } else {
+        await page.locator("[data-conversation-goal]").getByText("Verify the report", { exact: true }).waitFor()
+      }
+      assert.equal(goalUpdates.length, scenario === "goal-start-retry" ? 2 : 1)
+      const expected = previousGoal ? { id: previousGoal.id, revision: previousGoal.revision } : null
+      assert.deepEqual(goalUpdates.map(request => request.expected), Array(goalUpdates.length).fill(expected),
+        "recovery preserves the first-start precondition, including when replacing a completed goal")
+      assert.equal(goal.rounds_started, fastGoal ? 1 : 0)
+      assert.equal(sends.length, 0)
+    } else if (skillReference) {
+      await modelPicker.filter({ hasText: "Model One" }).waitFor()
+      await sandboxPicker.filter({ hasText: "Device" }).waitFor()
+      const input = page.locator("textarea")
+      const visible = page.locator(".chat-composer-editor [data-chat-skill-reference]")
+      await input.fill("/directory")
+      await page.getByRole("option", { name: "directory-overview" }).waitFor()
+      await input.press("Enter")
+      await visible.waitFor()
+      assert.equal(await input.inputValue(), "/directory-overview ")
+      await input.press("End")
+      await page.keyboard.insertText("查看当前目录")
+      assert.equal(await input.inputValue(), "/directory-overview 查看当前目录")
+      await input.press("Enter")
+      await wait(() => sends.length === 1, "the inline skill draft sends through normal conversation input")
+      assert.equal(createdTitle, "/directory-overview 查看当前目录", "the conversation title uses the visible skill name")
+      assert.equal(sends[0].conversation_id, "first")
+      assert.equal(sends[0].content, "[directory-overview]($<remote-sandbox::sandbox:environment:filesystem:fixture>) 查看当前目录")
+      assert.equal(sends[0].sandbox.environment_id, "environment")
+      const message = page.locator("[data-user-message-text]").filter({ hasText: "查看当前目录" })
+      await message.locator("[data-chat-skill-reference]").waitFor()
+      assert.equal(await message.textContent(), "/directory-overview 查看当前目录")
+      await page.reload()
+      await page.getByRole("button", { name: "Select first", exact: true }).click()
+      await message.locator("[data-chat-skill-reference]").waitFor()
+      assert.equal(await message.textContent(), "/directory-overview 查看当前目录", "restored history uses the same display name")
+    } else if (scenario === "service-ownership") {
+      await openModelList()
+      const platform = page.getByRole("group", { name: "Connection · Platform", exact: true })
+      const personal = page.getByRole("group", { name: "Connection · Personal", exact: true })
+      assert.equal(await platform.getByRole("option", { name: "Shared model · Platform · Connection" }).textContent(), "Shared model")
+      await personal.getByRole("option", { name: "Shared model · Personal · Connection" }).click()
+      await send("use my own model")
+      await wait(() => sends.length === 1, "personal model selected")
+      assert.equal(sends[0].model_profile_id, "model-two")
+    } else if (scenario === "model-failure") {
       await modelPicker.filter({ hasText: "Selected model not yet confirmed" }).waitFor()
       await wait(() => modelReads > 0, "initial model directory request")
       await send("keep my draft")
       await page.getByText("Could not load models. Try again.", { exact: true }).waitFor()
       assert.equal(sends.length, 0)
       assert.equal(await page.locator("textarea").inputValue(), "keep my draft")
-      await modelPicker.click()
+      await openModelList()
       const alert = page.getByRole("alert").filter({ hasText: "Could not load models" })
       await alert.waitFor()
       failModels = false
       await alert.getByRole("button", { name: "Retry", exact: true }).click()
       await page.getByRole("option", { name: /Model One/ }).waitFor()
       await page.keyboard.press("Escape")
+      await page.keyboard.press("Escape")
       await send("recovered")
       await wait(() => sends.length === 1, "recovered model can send")
       assert.equal(sends[0].model_profile_id, "model-one")
       missingModels = true
-      await modelPicker.click()
-      await page.getByRole("option", { name: /The selected model is unavailable/ }).waitFor()
+      await openModelList()
+      const unavailable = page.getByRole("option", { name: /The selected model is unavailable/ })
+      await unavailable.waitFor()
+      assert.equal(await unavailable.isDisabled(), true)
+      await page.keyboard.press("Escape")
       await page.keyboard.press("Escape")
       await send("confirmed missing model")
       assert.equal(sends.length, 1, "a successful empty directory must reject the removed selection")
     } else if (scenario === "sandbox-refresh") {
       await sandboxPicker.filter({ hasText: "Device" }).waitFor()
+      const deliveryWarning = /Delivering Sandbox results|Sandbox result delivery|Result pending confirmation/i
+      const composerWarnings = await page.getByText(deliveryWarning).count()
+      await Promise.all([
+        page.waitForResponse(response => response.url().endsWith("/sandbox/environments")),
+        sandboxPicker.click(),
+      ])
+      const environmentOption = page.getByRole("option", { name: /Device/ })
+      await environmentOption.waitFor()
+      assert.deepEqual({
+        composer: composerWarnings,
+        environment: await environmentOption.getByText(deliveryWarning).count(),
+      }, { composer: 0, environment: 0 }, "device-wide result delivery metrics do not appear in the conversation")
+      await page.keyboard.press("Escape")
       let release, started
       const gate = new Promise(resolve => { release = resolve })
       const pending = new Promise(resolve => { started = resolve })
@@ -132,14 +457,17 @@ try {
       assert.equal(sends.length, 0, "a malformed initial catalog is unknown, not confirmed empty")
       assert.equal(await page.locator("textarea").inputValue(), "draft survives invalid initial catalog")
       // Opening the menu retries the initial malformed response using the same resource.
-      await picker.click()
+      await (model ? openModelList() : picker.click())
       await page.getByRole("option", { name: new RegExp(label) }).waitFor()
       await page.keyboard.press("Escape")
+      if (model) await page.keyboard.press("Escape")
       await page.locator("textarea").fill("draft survives malformed refresh")
       const invalidBodies = model ? [
         {}, null, { profiles: {} }, { profiles: [null] },
         { profiles: [{ id: {}, display_name: "Broken" }] },
         { profiles: [{ id: "model-one", display_name: {} }] },
+        { profiles: [{ id: "model-one", display_name: "Model One", service: { id: {}, name: "Broken", scope: "personal" } }] },
+        { profiles: [{ id: "model-one", display_name: "Model One", reasoning: { efforts: {} } }] },
       ] : [
         { environments: [] }, null, { providers: {}, environments: [] },
         { providers: [], environments: {} }, { providers: [null], environments: [] },
@@ -152,11 +480,12 @@ try {
         else nextSandbox = { body }
         await Promise.all([
           page.waitForResponse(response => response.url().includes(model ? "/models/profiles" : "/sandbox/environments")),
-          picker.click(),
+          model ? openModelList() : picker.click(),
         ])
         await page.getByRole("alert").filter({ hasText: failure }).waitFor()
         await page.getByRole("option", { name: new RegExp(label) }).waitFor()
         await page.keyboard.press("Escape")
+        if (model) await page.keyboard.press("Escape")
         assert.equal(await page.locator("textarea").inputValue(), "draft survives malformed refresh")
         await picker.filter({ hasText: label }).waitFor()
         assert.equal(await page.getByText("Unable to open this page", { exact: true }).count(), 0)
@@ -173,7 +502,7 @@ try {
         window.dispatchEvent(new StorageEvent("storage", { key: "ineffable.auth.access_token" }))
       })
       await page.waitForFunction(() => document.querySelector("[data-session]")?.textContent === "new-catalog-session")
-      await modelPicker.click()
+      await openModelList()
       await page.getByRole("option", { name: /New Session Model/ }).waitFor()
       releaseModels()
       await page.waitForTimeout(100)

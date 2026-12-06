@@ -7,13 +7,16 @@ export const image = { workspace_id: workspace, object_id: imageId, version_id: 
 const workspaces = [{ id: workspace, name: "Personal", workspace_type: "personal" }, { id: team, name: "Team", workspace_type: "team" }]
 const object = { id: imageId, workspace_id: workspace, kind: "file", parent_id: null, name: "sample.png", path: "sample.png", mime_type: "image/png", current_version_id: version, updated_at: "2026-09-23T00:00:00Z" }
 
-export async function installShellFixture(page, open, { leftOpen = true } = {}) {
+export async function installShellFixture(page, open, { leftOpen = true, role = "user" } = {}) {
   const requests = [], errors = [], unexpected = []
   page.on("request", request => requests.push({ path: new URL(request.url()).pathname, method: request.method(), auth: request.headers().authorization }))
   page.on("pageerror", error => errors.push(error.message))
   await page.addInitScript(({ open, leftOpen }) => {
-    if (typeof leftOpen === "boolean") document.cookie = `sidebar_state=${leftOpen}; path=/`
-    window.__shellRenders = { shell: 0, navigation: 0, chat: 0 }
+    if (typeof leftOpen === "boolean") {
+      document.cookie = `sidebar_state=${leftOpen}; path=/`
+      localStorage.setItem("ineffable.ui.navigation.user.open", String(leftOpen))
+    }
+    window.__shellRenders = { shell: 0, navigation: 0, files: 0, chat: 0 }
     window.__shellFocusReturnReads = 0
     window.__shellLongTasks = []
     window.__shellNotifications = []
@@ -31,19 +34,21 @@ export async function installShellFixture(page, open, { leftOpen = true } = {}) 
     const second = request.headers().authorization === "Bearer fixture-token-b"
     let body
     if (request.method() !== "GET") unexpected.push(`${request.method()} ${p}`)
-    if (p.endsWith("/auth/me")) body = { user: { id: second ? "user-b" : "user", email: "fixture@example.test", display_name: second ? "Second owner" : "Fixture owner", role: "user", status: "active" }, workspaces, current_workspace_id: workspace }
+    if (p.endsWith("/auth/me")) body = { user: { id: second ? "user-b" : "user", email: "fixture@example.test", display_name: second ? "Second owner" : "Fixture owner", role, status: "active" }, workspaces, current_workspace_id: workspace }
     else if (p.endsWith("/conversations/list")) body = { conversations: [] }
     else if (p.endsWith("/channel-connections")) body = []
     else if (p.endsWith("/access")) body = { workspace: workspaces.find(item => item.id === p.split("/").at(-2)), membership: { role: "owner" }, can_write: true }
     else if (p.endsWith("/directory")) {
       const id = p.split("/").at(-2)
-      body = { workspace_id: id, next_cursor: null, objects: Array.from({ length: 100 }, (_, i) => ({ id: `${id}-${i}`, workspace_id: id, kind: "file", parent_id: null, name: `File ${i}.md`, path: `File ${i}.md`, created_at: "2026-09-23T00:00:00Z", updated_at: "2026-09-23T00:00:00Z" })) }
+      body = { workspace_id: id, next_cursor: null, objects: [object, ...Array.from({ length: 100 }, (_, i) => ({ id: "20000000-0000-4000-8000-" + String(i + 2).padStart(12, "0"), workspace_id: id, kind: "file", parent_id: null, name: `File ${i}.md`, path: `File ${i}.md`, created_at: "2026-09-23T00:00:00Z", updated_at: "2026-09-23T00:00:00Z" }))] }
     } else if (p.endsWith("/workspace-invitations/incoming")) body = { invitations: [] }
     else if (p.endsWith("/models/profiles")) body = { profiles: [{ id: "model", display_name: "Fixture model", input_modalities: ["text", "image"] }] }
     else if (p.endsWith("/sandbox/environments")) body = { providers: [], environments: [] }
     else if (p.endsWith("/conversations/capability-catalog")) body = { items: [] }
     else if (p.endsWith("/capability-exposure/policy")) body = { selection: { mode: "smart" }, capability_exposure_policy: { policy: { allowed_modes: ["smart"], exposure_budget: { max_count: 24 } } } }
     else if (p.endsWith("/conversations/preferences")) body = { timezone: "UTC", version: 1, defaults_json: {} }
+    else if (request.method() === "GET" && /^\/gateway\/v1\/conversations\/[^/]+\/goal$/.test(p)) body = null
+    else if (p === "/gateway/v1/workspace-objects/" + imageId) body = { object, version: { id: version, object_id: imageId, version_no: 1, size_bytes: png.length, mime_type: "image/png" } }
     else if (p.endsWith("/versions")) body = { object, versions: [{ id: version, version_no: 1 }] }
     else if (p.endsWith("/image")) body = { image }
     else if (p.endsWith("/image-preview") || p.endsWith("/raw")) return route.fulfill({ contentType: "image/png", body: png })
@@ -59,14 +64,37 @@ export const apiRequests = requests => requests.filter(r => r.path.startsWith("/
 export const countPath = (requests, suffix) => requests.filter(r => r.path.endsWith(suffix)).length
 
 export async function waitForShell(page) {
-  await page.locator('[data-slot="sidebar-trigger"]').waitFor()
-  await page.getByRole("button", { name: "File 99.md", exact: true }).first().waitFor()
+  await page.locator("[data-sidebar-toggle]").waitFor({ state: "attached" })
+  await page.locator('[data-slot="workbench-conversation-header"]').waitFor({ state: "attached" })
   await page.waitForLoadState("networkidle")
+}
+
+export async function openWorkspaceRoot(page, name = "Personal") {
+  const dock = page.locator('[data-slot="resource-dock"]')
+  const opener = page.locator('[data-slot="workbench-conversation-header"]').getByRole("button", { name: /^(Workspace|Resources|工作区|资源)$/ })
+  // An already-open dock can be restored directly after a reload.
+  await dock.or(opener).filter({ visible: true }).first().waitFor()
+  if (!await dock.isVisible()) {
+    await opener.click()
+    await dock.waitFor()
+  }
+  const locations = dock.getByRole("button", { name, exact: true })
+  if (!await locations.isVisible()) {
+    const startFiles = dock.locator('[data-sidebar-right-guide-entry="files"]').filter({ visible: true }).first()
+    const files = dock.locator('[data-dockkit-tab]').filter({ hasText: "Files" }).first()
+    if (await startFiles.isVisible()) await startFiles.click()
+    else if (await files.isVisible()) await files.click()
+    if (!await locations.isVisible()) {
+      const back = dock.getByRole("button", { name: /^(Files|文件)$/ })
+      if (await back.count()) await back.first().click()
+    }
+  }
+  await locations.click()
 }
 
 export async function measureToggle(page) {
   return page.evaluate(async () => {
-    window.__shellRenders = { shell: 0, navigation: 0, chat: 0 }
+    window.__shellRenders = { shell: 0, navigation: 0, files: 0, chat: 0 }
     window.__shellFocusReturnReads = 0
     window.__shellLongTasks = []
     const samples = []
@@ -82,10 +110,10 @@ export async function measureToggle(page) {
       }
       requestAnimationFrame(frame)
     })
-    document.querySelector('[data-slot="sidebar-trigger"]').click()
+    document.querySelector("[data-sidebar-toggle]").click()
     await done
     const values = samples.slice(1).sort((a, b) => a - b)
     return { renders: window.__shellRenders, focusReturnReads: window.__shellFocusReturnReads, firstFrameMs, frames: samples.length, p95: values[Math.ceil(values.length * .95) - 1], max: Math.max(...values), longTasks: window.__shellLongTasks,
-      gap: document.querySelector('[data-side="left"] [data-slot="sidebar-gap"]').getBoundingClientRect().width }
+      gap: document.querySelector("[data-rightbar-col]").previousElementSibling.getBoundingClientRect().left }
   })
 }

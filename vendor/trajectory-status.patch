@@ -1,0 +1,65 @@
+--- packages/client/ui-trajectory/src/client/TrajectoryTable.tsx
++++ packages/client/ui-trajectory/src/client/TrajectoryTable.tsx
+@@ -189,4 +189,4 @@
+   | 'usage'
+   | 'timing'
+   | 'diff'
+-type RecordState = 'complete' | 'running' | 'error'
++type RecordState = 'complete' | 'running' | 'error' | 'waiting' | 'cancelled' | 'not_started'
+@@ -746,4 +746,5 @@
+ function stateOf(record: TableRecord): RecordState {
++  if (record.cell.status) return record.cell.status.state
+   if (record.cell.isError) return 'error'
+   if (record.cell.kind === 'compacted' && record.cell.timeSeconds === null) return 'running'
+   if (record.cell.assistantMetrics?.completedTime === null) return 'running'
+@@ -1012,6 +1013,9 @@
+       ...(record.cell.messageSource === undefined
+         ? []
+         : [{ id: 'source', labelKey: 'tab.source' } as const]),
++      ...(record.cell.assistantMetrics === undefined
++        ? []
++        : [{ id: 'timing', labelKey: 'tab.timing' } as const]),
+     ]
+   }
+   return [
+@@ -3339,7 +3343,7 @@
+                   <div>
+                     <dt>{t('details.status')}</dt>
+                     <dd className={selectedState === 'error' ? css.error : undefined}>
+-                      {statusLabel(selectedState, t)}
++                      {selected.cell.status?.label ?? statusLabel(selectedState, t)}
+                     </dd>
+                   </div>
+                   <div>
+@@ -3456,7 +3460,7 @@
+                   <div>
+                     <dt>{t('details.status')}</dt>
+                     <dd className={selectedState === 'error' ? css.error : undefined}>
+-                      {statusLabel(selectedState, t)}
++                      {selected.cell.status?.label ?? statusLabel(selectedState, t)}
+                     </dd>
+                   </div>
+                   {selected.cell.kind === 'message' && (
+@@ -3524,7 +3528,10 @@
+                       <RecordTiming record={selected} preview t={t} />
+                     </OverviewSection>
+                   )}
+-                  {(selected.cell.kind === 'tool' || selected.cell.kind === 'subtool') && (
++                  {(selected.cell.kind === 'tool' || selected.cell.kind === 'subtool' || (
++                    selectedAssistantRequestTarget === undefined && selected.cell.kind === 'message'
++                    && selected.cell.assistantMetrics !== undefined
++                  )) && (
+                     <OverviewSection label={t('tab.timing')} onOpen={() => { activateTab('timing') }}>
+                       <RecordTiming record={selected} preview t={t} />
+                     </OverviewSection>
+--- packages/client/ui-trajectory/src/client/trajectory-record.ts
++++ packages/client/ui-trajectory/src/client/trajectory-record.ts
+@@ -82,6 +82,8 @@
+   result?: string
+   /** Raw Markdown source converted into the tool-result summary at its consumer. */
+   resultPreviewMarkdown?: string
++  /** Status recorded by the session owner, including human waits and cancellation. */
++  status?: { state: 'complete' | 'running' | 'error' | 'waiting' | 'cancelled' | 'not_started'; label: string }
+   /** Tool call id used to link message source blocks to tool records. */
+   callId?: string
+   /** Recorded tool name; independent of the display summary. */

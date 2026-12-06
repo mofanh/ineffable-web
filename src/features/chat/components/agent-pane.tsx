@@ -1,4 +1,8 @@
+import { InspectToolCall, ToolTrajectoryLink } from "./tool-trajectory-link"
+import { documentTarget } from "@/app/dsh/resource-address"
+import { OpenResource, DockActions } from "@/app/dsh/resource-actions"
 import { ChatProcessNodes } from "./chat-process-nodes"
+import type { ContextRecord } from "../model/context-records"
 import { AgentReportStep } from "./agent-report-step"
 import type { AgentReport } from "../model/input-progress"
 import { ChatRowWindow } from "./chat-row-window"
@@ -8,9 +12,9 @@ import { copyTextToClipboard } from "@/lib/app/clipboard"
 import { ImageGallery } from "@/components/app/image-gallery"
 import type { ImageReference } from "@/lib/image-reference"
 import * as React from "react"
+import type { ConversationModelAttempt } from "@/lib/api/api-client"
 import { useTranslation } from "react-i18next"
 import MarkdownIt from "markdown-it"
-import { Link } from "react-router-dom"
 
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -28,25 +32,27 @@ import {
   type ThinkBlock,
   type ToolCallView,
 } from "@/features/chat/chat-pane-state"
-import type { AssistantEntry, SubagentView } from "@/features/chat/gateway-chat-types"
+import { subagentToolNodeId, type AssistantEntry, type SubagentView } from "@/features/chat/gateway-chat-types"
 import {
   renderSpecializedTool,
   type AgentUserInputResponse,
 } from "@/features/chat/components/agent-tool-renderers"
 import { ToolCallShell } from "@/features/chat/components/tool-call-shell"
 import { ToolActionIcon, ToolActionLabel } from "./tool-action-label"
+import { ToolDetailSections } from "./tool-detail-sections"
+import { WebToolResultDetails } from "./web-tool-result-details"
+import { ChatProcessRowIcon } from "./chat-process-row-icon"
 import {
   registerDefaultWebNodeRenderer,
   WebNodeRendererRegistry,
   WebNodeSeat,
   type WebNodeRenderer,
 } from "@/features/chat/components/web-node-registry"
-import { getToolCallPresentation } from "@/features/chat/model/tool-call-presentation"
+import { getToolCallPresentation, type TerminalCommandView } from "@/features/chat/model/tool-call-presentation"
 import { parseLeadingJsonObject } from "@/features/chat/model/leading-json-object"
 import { IncrementalMarkdownProjector } from "@/features/chat/runtime/incremental-markdown"
 import {
   WORKSPACE_WEB_PLUGIN_ID,
-  workspaceArtifactHref,
   type WorkspaceArtifactReference,
 } from "@/features/chat/runtime/workspace-artifacts"
 import {
@@ -67,6 +73,7 @@ import {
 import {
   BrainCircuitIcon,
   ChevronDownIcon,
+  CopyIcon,
   ExternalLinkIcon,
   FileIcon,
   Globe2Icon,
@@ -91,6 +98,10 @@ const SubagentNodeRenderer: WebNodeRenderer<SubagentWebNodePayload> = ({
 }) => {
   const { subagent } = node.payload
   const [open, setOpen] = React.useState(false)
+  const inspect = React.useContext(ToolTrajectoryLink)
+  const inspectTool = React.useMemo(() => inspect
+    ? (id: string) => inspect(subagentToolNodeId(node.nodeId, id))
+    : null, [inspect, node.nodeId])
   const summary = subagentSummary(subagent)
   return (
     <Collapsible open={open} onOpenChange={setOpen}>
@@ -114,11 +125,13 @@ const SubagentNodeRenderer: WebNodeRenderer<SubagentWebNodePayload> = ({
         </button>
       </CollapsibleTrigger>
       <CollapsibleContent className="animated-collapsible-content mt-2 border-l border-sidebar-border/70 pl-3">
-        <WebNodeList
-          pane={subagent}
-          isStreaming={subagent.status === "streaming"}
-          prefersReducedMotion={context.prefersReducedMotion}
-        />
+        <ToolTrajectoryLink.Provider value={inspectTool}>
+          <WebNodeList
+            pane={subagent}
+            isStreaming={subagent.status === "streaming"}
+            prefersReducedMotion={context.prefersReducedMotion}
+          />
+        </ToolTrajectoryLink.Provider>
       </CollapsibleContent>
     </Collapsible>
   )
@@ -137,28 +150,41 @@ const WorkspaceArtifactCard = React.memo(function WorkspaceArtifactCard({
   artifact: WorkspaceArtifactReference
 }) {
   useTranslation()
+  const actions=React.useContext(DockActions)
   const title = artifact.path.split("/").filter(Boolean).at(-1) ?? artifact.path
   const size = formatArtifactSize(artifact.sizeBytes)
   return (
-    <div className="flex min-w-0 items-center gap-1">
-      <Link
-        to={workspaceArtifactHref(artifact)}
-        className="group flex flex-1 min-w-0 items-center gap-2.5 rounded-lg border border-border/65 bg-muted/20 px-2.5 py-2 transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+    <div data-workspace-artifact={artifact.objectId} data-workspace-version={artifact.versionId} className="chat-artifact-card flex min-w-0 items-center">
+      <OpenResource
+        target={documentTarget(artifact)}
+        className="group flex flex-1 min-w-0 items-center gap-2.5 rounded-lg px-2.5 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
-        <FileIcon className="size-4 flex-none text-foreground/45" />
+        <span className="chat-artifact-icon"><FileIcon className="size-4" /></span>
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-xs font-medium text-foreground/80">{title}</span>
-          <span className="block truncate text-[10px] text-foreground/45">
+          <span className="block truncate text-sm font-medium" title={artifact.path}>{title}</span>
+          <span className="block truncate text-xs text-muted-foreground">
             {artifact.mimeType === "text/markdown" ? i18n.t("presentation.markdown") : artifact.mimeType?.startsWith("text/") ? i18n.t("presentation.text") : title.includes(".") ? title.split(".").at(-1)?.toUpperCase() : i18n.t("presentation.file")}
             {size ? ` · ${size}` : ""}
+            {!artifact.versionId && ` · ${i18n.t("chat.agent.openCurrentVersion")}`}
           </span>
         </span>
         <ExternalLinkIcon className="size-3.5 flex-none text-foreground/35 group-hover:text-foreground/60" />
-      </Link>
-      <Popover><PopoverTrigger asChild><Button variant="ghost" size="icon-sm" aria-label={`${i18n.t("presentation.fileDetails")}: ${title}`}><InfoIcon className="size-3.5" /></Button></PopoverTrigger>
+      </OpenResource>
+      <Popover><PopoverTrigger asChild><Button variant="ghost" size="icon-sm" className="mr-2 shrink-0" aria-label={`${i18n.t("presentation.fileDetails")}: ${title}`}><InfoIcon className="size-3.5" /></Button></PopoverTrigger>
         <PopoverContent align="end" className="w-72 max-w-[calc(100vw-2rem)] space-y-2 p-3 text-xs wrap-anywhere">
           <p>{i18n.t("presentation.fileType")}: {artifact.mimeType}</p>
           <p>{i18n.t("presentation.fileVersion")}: {artifact.versionId ?? i18n.t("chat.agent.currentVersion")}</p>
+          {artifact.writeBase?.kind === "created" && <p>{i18n.t("chat.agent.fileCreated")}</p>}
+          {actions && artifact.versionId && artifact.writeBase?.kind === "version" && <Button variant="link" size="sm" onClick={()=>{
+            if(!artifact.versionId || artifact.writeBase?.kind!=="version")return
+            const doc={kind:"document" as const,workspace:artifact.workspaceId,object:artifact.objectId}
+            actions.compare({...doc,version:artifact.writeBase.versionId},{...doc,version:artifact.versionId})
+          }}>{i18n.t("workbench.compare")}</Button>}
+          {artifact.writeBase?.kind === "version" && (
+            <OpenResource className="underline" target={documentTarget({ ...artifact, versionId: artifact.writeBase.versionId })}>
+              {i18n.t("chat.agent.openPreviousVersion")}
+            </OpenResource>
+          )}
         </PopoverContent>
       </Popover>
     </div>
@@ -193,11 +219,14 @@ const WorkspaceArtifactOverflow = React.memo(function WorkspaceArtifactOverflow(
 const WorkspaceArtifactsRenderer: WebNodeRenderer<WorkspaceArtifactsWebNodePayload> = ({
   node,
 }) => {
+  const { t } = useTranslation()
   const visible = node.payload.artifacts.slice(0, 4)
   const overflow = node.payload.artifacts.slice(4)
+  const changes = node.payload.changes ?? []
+  const [showChanges, setShowChanges] = React.useState(false)
   return (
-    <section className="space-y-1.5" aria-label={node.fallback.title}>
-      <div className="grid min-w-0 gap-1.5 sm:grid-cols-2">
+    <section className="space-y-1.5" aria-label={t("chat.agent.workspaceArtifacts")}>
+      <div className={cn("grid min-w-0 gap-1.5", visible.length > 1 && "@[640px]/chat-conversation:grid-cols-2")}>
         {visible.map((artifact) => (
           <WorkspaceArtifactCard key={artifact.artifactId} artifact={artifact} />
         ))}
@@ -205,6 +234,15 @@ const WorkspaceArtifactsRenderer: WebNodeRenderer<WorkspaceArtifactsWebNodePaylo
       {overflow.length ? (
         <WorkspaceArtifactOverflow artifacts={overflow} />
       ) : null}
+      {changes.length > 0 && <details className="chat-model-attempts" onToggle={event => setShowChanges(event.currentTarget.open)}>
+        <summary>{t("chat.agent.workspaceChanges", { count: changes.length })}</summary>
+        {showChanges && <ul className="space-y-1.5 py-2">
+          {changes.map(change => <li key={JSON.stringify([change.workspaceId, change.objectId, change.action, change.path])}
+            className="flex flex-wrap gap-x-2">
+            <span>{t(`chat.agent.workspaceChange.${change.action}`)}</span><span className="wrap-anywhere font-mono">{change.path}</span>
+          </li>)}
+        </ul>}
+      </details>}
     </section>
   )
 }
@@ -219,6 +257,7 @@ markdownIt.renderer.rules.link_open = (tokens, index, options, _env, self) => {
   const href = tokens[index].attrGet("href")
   const exposureId = href ? sandboxPreviewExposureIdFromUrl(href) : null
   if (exposureId) {
+    tokens[index].attrSet("data-preview-exposure", exposureId)
     tokens[index].attrSet("href", sandboxPreviewLaunchPath(exposureId))
     tokens[index].attrSet("target", "_blank")
     tokens[index].attrSet("rel", "noopener noreferrer")
@@ -329,24 +368,31 @@ function ProjectedMarkdownContent({
     () => projector.project(content, !streaming),
     [content, projector, streaming]
   )
-  const handleCodeCopy = React.useCallback(
+  const actions = React.useContext(DockActions)
+  const handleMarkdownClick = React.useCallback(
     (event: React.MouseEvent<HTMLDivElement>) => {
       const target = event.target
       if (!(target instanceof Element)) return
+      const preview = target.closest<HTMLElement>("[data-preview-exposure]")?.dataset.previewExposure
+      if (actions && preview && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+        event.preventDefault()
+        actions.openResource({ kind: "preview", exposure: preview })
+        return
+      }
       const button = target.closest<HTMLButtonElement>("[data-copy-code]")
       if (!button) return
       const code = button.closest(".chat-code-block")?.querySelector("code")
       if (!code?.textContent) return
       void copyTextToClipboard(code.textContent)
     },
-    []
+    [actions]
   )
 
   return (
     <div
       className={cn("chat-markdown", className)}
       data-streaming={streaming || undefined}
-      onClick={handleCodeCopy}
+      onClick={handleMarkdownClick}
     >
       {segments.map((segment) => (
         <MarkdownFragment
@@ -437,11 +483,12 @@ const AgentTextBlock = React.memo(function AgentTextBlock({
   streaming: boolean
 }) {
   return (
-    <div className="text-[15px] leading-8 text-foreground">
+    // DSH AssistantMarkdown.module.css: 14/24 body; renderer/projector unchanged.
+    <div className="text-sm leading-6 text-foreground">
       <MarkdownContent
         content={content}
         streaming={streaming}
-        className={cn(MARKDOWN_BASE_CLASS, "text-[15px] leading-8")}
+        className={cn(MARKDOWN_BASE_CLASS, "text-sm leading-6")}
       />
     </div>
   )
@@ -461,10 +508,6 @@ function stringValue(value: unknown) {
 
 function numberValue(value: unknown) {
   return typeof value === "number" && Number.isFinite(value) ? value : null
-}
-
-function booleanValue(value: unknown) {
-  return typeof value === "boolean" ? value : null
 }
 
 function terminalStatusTone(status: string) {
@@ -534,76 +577,58 @@ function TerminalOutputBlock({ label, content }: { label: string; content: strin
   )
 }
 
-function TerminalSessionResult({ result }: { result: JsonObject }) {
-  const sessionId = stringValue(result.session_id)
-  const command = stringValue(result.command)
-  const cwd = stringValue(result.cwd)
-  const status = stringValue(result.status)
-  const tty = booleanValue(result.tty)
-  const cursor = numberValue(result.next_cursor ?? result.cursor)
-  const exitCode = numberValue(result.exit_code)
-  const lineRange =
-    numberValue(result.start_line) || numberValue(result.end_line)
-      ? `${numberValue(result.start_line) ?? "?"}-${numberValue(result.end_line) ?? "?"} / ${
-          numberValue(result.total_lines) ?? "?"
-        }`
-      : ""
-  const stdout = stringValue(result.stdout)
-  const stderr = stringValue(result.stderr)
-  const outputTail = stringValue(result.output_tail)
-  const failureReason = stringValue(result.failure_reason)
-  const nextAction = stringValue(result.next_action) || stringValue(result.recovery_action)
-  const output = stdout || outputTail
+function TerminalCommandResult({ view, failed }: { view: TerminalCommandView; failed: boolean }) {
+  const { command, cwd, result } = view
+  const status = stringValue(result?.status)
+  const exitCode = numberValue(result?.exit_code)
+  const exitLabel = exitCode === null ? "" : `${i18n.t("chat.agent.exitCode")} ${exitCode}`
+  const state = status === "exited"
+    ? exitLabel || i18n.t("chat.agent.toolResults.missingExitCode")
+    : [terminalStatusLabel(status), exitLabel].filter(Boolean).join(" · ")
+  const stdout = stringValue(result?.stdout) || stringValue(result?.output_tail)
+    || stringValue(result?.output) || view.legacyOutput
+  const stderr = stringValue(result?.stderr)
+  const output = [stdout, stderr].filter(Boolean).join(stdout.endsWith("\n") ? "" : "\n")
+  const message = view.error || stringValue(result?.failure_reason) || stringValue(result?.message)
+  const hasNotice = Boolean(message) || result?.cursor_gap === true || result?.truncated === true
+  const copyLabel = i18n.t("chat.agent.toolResults.copyOutput")
+  const outputClass = "max-h-64 overflow-auto whitespace-pre-wrap wrap-anywhere px-3 py-2 font-mono text-xs leading-5"
+
+  if (!command && !cwd && !state && !output && !hasNotice) return null
 
   return (
-    <div className="space-y-2 rounded-md border border-border/60 bg-muted/20 p-2.5">
-      <div className="flex min-w-0 flex-wrap items-center gap-2">
-        <span className="inline-flex min-w-0 items-center gap-1.5 text-[12px] font-medium text-foreground/75">
-          <TerminalIcon className="size-3.5 flex-none" />
-          <span className="truncate">
-            {command || sessionId || i18n.t("chat.agent.terminalSession")}
-          </span>
-        </span>
-        {status ? (
-          <Badge
-            variant="outline"
-            className={cn(
-              "h-5 rounded-full bg-transparent px-1.5 text-[10px]",
-              terminalStatusTone(status)
-            )}
-          >
-            {terminalStatusLabel(status)}
-          </Badge>
-        ) : null}
-        {tty ? (
-          <Badge
-            variant="outline"
-            className="h-5 rounded-full border-border bg-transparent px-1.5 text-[10px] text-foreground/65"
-          >
-            TTY
-          </Badge>
-        ) : null}
-      </div>
-
-      <div className="grid gap-2 sm:grid-cols-2">
-        {sessionId ? <TerminalMetaItem label={i18n.t("chat.agent.session")} value={sessionId} /> : null}
-        {cwd ? <TerminalMetaItem label={i18n.t("chat.agent.cwd")} value={cwd} /> : null}
-        {cursor !== null ? <TerminalMetaItem label={i18n.t("chat.agent.cursor")} value={cursor} /> : null}
-        {lineRange ? <TerminalMetaItem label={i18n.t("chat.agent.lineRange")} value={lineRange} /> : null}
-        {exitCode !== null ? <TerminalMetaItem label={i18n.t("chat.agent.exitCode")} value={exitCode} /> : null}
-      </div>
-
-      <TerminalOutputBlock label={i18n.t("chat.agent.output")} content={output} />
-      {result.cursor_gap === true ? (
-        <p className="text-[11px] text-amber-700 dark:text-amber-400">{i18n.t("chat.agent.toolResults.outputGap")}</p>
-      ) : null}
-      {result.truncated === true ? (
-        <p className="text-[11px] text-foreground/60">{i18n.t("chat.agent.toolResults.truncated")}</p>
-      ) : null}
-      <TerminalOutputBlock label={i18n.t("chat.agent.stderr")} content={stderr} />
-      <TerminalOutputBlock label={i18n.t("chat.agent.failureReason")} content={failureReason} />
-      <TerminalOutputBlock label={i18n.t("chat.agent.toolResults.observationMessage")} content={stringValue(result.message)} />
-      <TerminalOutputBlock label={i18n.t("chat.agent.nextAction")} content={nextAction} />
+    <div data-terminal-command className="min-w-0 rounded-xl border border-border/70 bg-muted/25 text-muted-foreground">
+      {(cwd || state || output) && (
+        <div className="flex min-w-0 items-center gap-2 px-3 py-2 text-xs leading-5">
+          <div className="flex min-w-0 grow flex-wrap gap-x-2">
+            {cwd && <span className="min-w-0 truncate font-mono" title={cwd}>{cwd}</span>}
+            {state && <span className={cn(failed && "text-destructive")}>{state}</span>}
+          </div>
+          {output && <Button type="button" variant="ghost" size="icon-xs" aria-label={copyLabel} title={copyLabel}
+            onClick={() => { void copyTextToClipboard(output) }}>
+            <CopyIcon aria-hidden="true" />
+          </Button>}
+        </div>
+      )}
+      {command && <pre className="max-h-28 overflow-auto whitespace-pre-wrap wrap-anywhere px-3 py-2 font-mono text-xs leading-5 text-foreground">
+        <code>{command}</code>
+      </pre>}
+      {(stdout || stderr) && (
+        <div className="border-t border-border/70">
+          {stdout && <pre className={outputClass}>{stdout}</pre>}
+          {stderr && <div>
+            <p className="px-3 pt-2 text-xs">{i18n.t("chat.agent.stderr")}</p>
+            <pre className={outputClass}>{stderr}</pre>
+          </div>}
+        </div>
+      )}
+      {hasNotice && (
+        <div className="space-y-1 border-t border-border/70 px-3 py-2 text-xs">
+          {message && <p className={cn("max-h-24 overflow-auto whitespace-pre-wrap wrap-anywhere", failed && "text-destructive")}>{message}</p>}
+          {result?.cursor_gap === true && <p>{i18n.t("chat.agent.toolResults.outputGap")}</p>}
+          {result?.truncated === true && <p>{i18n.t("chat.agent.toolResults.truncated")}</p>}
+        </div>
+      )}
     </div>
   )
 }
@@ -661,18 +686,6 @@ function TerminalListResult({ result }: { result: JsonObject }) {
       })}
     </div>
   )
-}
-
-function renderTerminalToolResult(result: JsonObject) {
-  if (Array.isArray(result.sessions)) {
-    return <TerminalListResult result={result} />
-  }
-
-  if (stringValue(result.session_id) || stringValue(result.status)) {
-    return <TerminalSessionResult result={result} />
-  }
-
-  return null
 }
 
 type SandboxPreviewResult = {
@@ -753,12 +766,13 @@ function formatSandboxPreviewExpiry(value: string) {
   }).format(date)
 }
 
-function SandboxPreviewResultCard({ result }: { result: SandboxPreviewResult }) {
+function SandboxPreviewResultCard({ result, inspect }: { result: SandboxPreviewResult; inspect?: React.ReactNode }) {
+  const actions = React.useContext(DockActions)
   const expiresAt = formatSandboxPreviewExpiry(result.expiresAt)
   const isActive = result.status.toLowerCase() === "active"
 
   return (
-    <div className="rounded-xl border border-border/70 bg-muted/20 p-3.5 text-foreground">
+    <div className="chat-tool-shell rounded-xl border border-border/70 bg-muted/20 p-3.5 text-foreground">
       <div className="flex min-w-0 items-start gap-3">
         <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-foreground/5 text-sky-700 dark:text-sky-400">
           <Globe2Icon className="size-4.5" />
@@ -793,6 +807,12 @@ function SandboxPreviewResultCard({ result }: { result: SandboxPreviewResult }) 
         {isActive ? (
           <Button asChild size="sm">
             <a
+              onClick={event => {
+                if (actions && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+                  event.preventDefault()
+                  actions.openResource({ kind: "preview", exposure: result.exposureId })
+                }
+              }}
               href={sandboxPreviewLaunchPath(result.exposureId)}
               target="_blank"
               rel="noopener noreferrer"
@@ -807,8 +827,23 @@ function SandboxPreviewResultCard({ result }: { result: SandboxPreviewResult }) 
           </p>
         )}
       </div>
+      {inspect}
     </div>
   )
+}
+
+function reasoningPreview(content: string, streaming: boolean) {
+  const firstLine = (paragraph: string) => paragraph.slice(0, 240).split("\n", 1)[0].trim().replaceAll("**", "")
+  if (!streaming) return firstLine(content)
+  const paragraphs = content.slice(-4096).split(/\r?\n(?:[\t ]*\r?\n)+/)
+  const firstCompleteStart = content.length > 4096 ? 1 : 0
+  for (let index = paragraphs.length - 1; index >= firstCompleteStart; index--) {
+    const paragraph = paragraphs[index]
+    if (index === paragraphs.length - 1 && !paragraph.includes("\n")) continue
+    const line = firstLine(paragraph)
+    if (line) return line
+  }
+  return content.slice(0, 4096).includes("\n") ? firstLine(content) : ""
 }
 
 const ThinkBlockView = React.memo(function ThinkBlockView({
@@ -818,39 +853,29 @@ const ThinkBlockView = React.memo(function ThinkBlockView({
   block: ThinkBlock
   streaming: boolean
 }) {
+  const { t } = useTranslation()
   const [open, setOpen] = React.useState(false)
-  const latestLine = React.useMemo(
-    () => {
-      const tail = block.content.slice(-240).trimEnd()
-      if (!tail) return ""
-      const newline = tail.lastIndexOf("\n")
-      if (newline >= 0) return tail.slice(newline + 1).trimStart()
-      return block.content.length > 240 ? `…${tail.slice(1).trimStart()}` : tail.trimStart()
-    },
-    [block.content]
+  const preview = React.useMemo(
+    () => reasoningPreview(block.content, streaming),
+    [block.content, streaming]
   )
 
   return (
     <Collapsible open={open} onOpenChange={setOpen} className="flex flex-col">
       <CollapsibleTrigger asChild>
-        <button
-          type="button"
-          className="group flex min-h-6 min-w-0 items-center gap-2 text-left text-[12px] text-foreground/60 select-none transition-colors hover:text-foreground/85 focus-visible:rounded-md focus-visible:outline-2 focus-visible:outline-ring"
-        >
-          <span className="inline-flex items-center gap-1.5">
-            <BrainCircuitIcon className="size-3.5" />
-            <span>{i18n.t("chat.agent.thinking")}</span>
-          </span>
-          {!open && latestLine ? (
-            <span data-chat-reasoning-preview className="min-w-0 flex-1 truncate text-[11px] text-foreground/45">
-              {latestLine}
+        <button type="button" className="chat-process-disclosure" data-chat-reasoning-row>
+          <ChatProcessRowIcon><BrainCircuitIcon /></ChatProcessRowIcon>
+          <span className="chat-reasoning-label">{t("workbench.reasoning")}</span>
+          {!open && preview ? (
+            <span className="chat-process-meta">
+              {" "}
+              <span data-chat-reasoning-preview className="chat-process-ellipsis">{preview}</span>
             </span>
           ) : null}
-          <ChevronDownIcon className="ml-auto size-3.5 flex-none -rotate-90 transition-transform group-data-[state=open]:rotate-0" />
         </button>
       </CollapsibleTrigger>
 
-      <CollapsibleContent className="animated-collapsible-content relative ml-[6.5px] border-l-[0.5px] border-border/50 pt-2 pl-3.5 text-xs text-foreground/65 [&_code]:text-xs">
+      <CollapsibleContent className="animated-collapsible-content chat-process-detail [&_code]:text-xs">
         <MarkdownContent
           content={block.content}
           streaming={streaming}
@@ -861,22 +886,29 @@ const ThinkBlockView = React.memo(function ThinkBlockView({
   )
 })
 
-const ToolCallCard = React.memo(function ToolCallCard({
+export const ToolCallCard = React.memo(function ToolCallCard({
   tool,
+  nodeId,
+  activityEnded,
   canRespondToUserInput,
   onSubmitUserInput,
 }: {
   tool: ToolCallView
+  nodeId?: string
+  activityEnded?: boolean
   canRespondToUserInput: boolean
   onSubmitUserInput?: (response: AgentUserInputResponse) => Promise<void>
 }) {
-  useTranslation()
+  const { t } = useTranslation()
+  const dock = React.useContext(DockActions)
   if (tool.name === "update_plan") {
     return null
   }
 
+  const inspect = nodeId ? <InspectToolCall id={nodeId} /> : null
   const specialized = renderSpecializedTool({
     tool,
+    inspect,
     canRespondToUserInput,
     onSubmitUserInput,
   })
@@ -886,52 +918,77 @@ const ToolCallCard = React.memo(function ToolCallCard({
 
   const previewResult = sandboxPreviewResult(tool)
   const presentation = getToolCallPresentation(tool)
-  const terminalResult = presentation.terminalResult
-    ? renderTerminalToolResult(presentation.terminalResult) : null
-
+  const fileReference = presentation.workspaceFile
+  const publishedFile = presentation.publishedFile
+  const openFileLabel = fileReference && t(fileReference.pinned ? "chat.agent.openReferencedVersion" : "chat.agent.openCurrentVersion")
   if (previewResult) {
-    return <SandboxPreviewResultCard result={previewResult} />
+    return <SandboxPreviewResultCard result={previewResult} inspect={inspect} />
   }
 
   return (
     <ToolCallShell
       tool={tool}
+      activityEnded={activityEnded}
+      inspect={inspect}
       title={presentation.action ? <ToolActionLabel action={presentation.action} /> : presentation.title}
       icon={presentation.action ? <ToolActionIcon kind={presentation.action.kind} /> : undefined}
       summary={presentation.summary}
       summaryTone={presentation.summaryTone}
       statusLabel={presentation.statusLabel}
+      successLabel={presentation.successLabel}
+      resourceAction={dock && fileReference ? <OpenResource
+        target={documentTarget(fileReference)}
+        aria-label={openFileLabel ?? undefined}
+        title={openFileLabel ?? undefined}
+        className="grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-1 focus-visible:outline-ring"
+      >
+        <ExternalLinkIcon className="size-3.5" aria-hidden="true" />
+      </OpenResource> : undefined}
       autoOpenActive={false}
+      className={presentation.terminalCommand ? "chat-tool-shell-command" : undefined}
     >
-      {tool.input.trim() ? (
-        <div className="space-y-1">
-          <p className="text-[10px] font-medium tracking-wide opacity-55">
-            {i18n.t("chat.agent.input")}
-          </p>
-          <pre className="overflow-x-auto whitespace-pre-wrap wrap-anywhere rounded-lg bg-background/50 px-2.5 py-1.5 text-[11px] leading-5">
-            {tool.input}
-          </pre>
-        </div>
-      ) : null}
-
-      {tool.output.trim() ? (
-        <div className={cn("space-y-1", tool.input.trim() ? "mt-2" : "")}>
-          <p className="text-[10px] font-medium tracking-wide opacity-55">
-            {i18n.t("chat.agent.output")}
-          </p>
-          {terminalResult || (
+      {presentation.terminalCommand ? <TerminalCommandResult
+        view={presentation.terminalCommand} failed={presentation.summaryTone === "error"}
+      /> : presentation.webResult ? <>
+        {presentation.details.length ? <ToolDetailSections details={presentation.details} /> : null}
+        <WebToolResultDetails result={presentation.webResult} />
+      </>
+        : presentation.details.length ? <ToolDetailSections details={presentation.details} /> : <>
+        {tool.input.trim() ? (
+          <div className="space-y-1">
+            <p className="text-[10px] font-medium tracking-wide opacity-55">
+              {i18n.t("chat.agent.input")}
+            </p>
             <pre className="overflow-x-auto whitespace-pre-wrap wrap-anywhere rounded-lg bg-background/50 px-2.5 py-1.5 text-[11px] leading-5">
-              {tool.output}
+              {tool.input}
             </pre>
-          )}
-          {terminalResult ? (
-            <details className="mt-2 min-w-0">
-              <summary className="cursor-pointer text-[11px] text-foreground/65">{i18n.t("chat.agent.toolResults.rawResult")}</summary>
-              <pre className="mt-1 max-h-72 overflow-auto whitespace-pre-wrap wrap-anywhere rounded-lg bg-background/50 px-2.5 py-1.5 text-[11px] leading-5">{tool.output}</pre>
-            </details>
-          ) : null}
-        </div>
-      ) : null}
+          </div>
+        ) : null}
+
+        {tool.output.trim() ? (
+          <div className={cn("space-y-1", tool.input.trim() ? "mt-2" : "")}>
+            <p className="text-[10px] font-medium tracking-wide opacity-55">
+              {i18n.t("chat.agent.output")}
+            </p>
+            {presentation.terminalList ? (
+              <>
+                <TerminalListResult result={presentation.terminalList} />
+                <details className="mt-2 min-w-0">
+                  <summary className="cursor-pointer text-[11px] text-foreground/65">{i18n.t("chat.agent.toolResults.rawResult")}</summary>
+                  <pre className="mt-1 max-h-72 overflow-auto whitespace-pre-wrap wrap-anywhere rounded-lg bg-background/50 px-2.5 py-1.5 text-[11px] leading-5">{tool.output}</pre>
+                </details>
+              </>
+            ) : (
+              <pre className="overflow-x-auto whitespace-pre-wrap wrap-anywhere rounded-lg bg-background/50 px-2.5 py-1.5 text-[11px] leading-5">
+                {tool.output}
+              </pre>
+            )}
+          </div>
+        ) : null}
+      </>}
+      {publishedFile && <OpenResource className="text-xs underline" target={documentTarget(publishedFile)}>
+        {i18n.t(publishedFile.pinned ? "chat.agent.openReferencedVersion" : "chat.agent.openCurrentVersion")}
+      </OpenResource>}
     </ToolCallShell>
   )
 })
@@ -964,6 +1021,8 @@ const ToolNodeRenderer: WebNodeRenderer<ToolWebNodePayload | null> = ({
     <div className="space-y-2">
     <ToolCallCard
       tool={node.payload.tool}
+      nodeId={node.nodeId}
+      activityEnded={context.toolActivityEnded}
       canRespondToUserInput={node.payload.canRespondToUserInput && Boolean(context.activeHumanNeedId) &&
         (node.payload.tool.needId ?? node.payload.tool.protocolId) === context.activeHumanNeedId}
       onSubmitUserInput={context.onSubmitUserInput}
@@ -1044,6 +1103,11 @@ DEFAULT_WEB_NODE_REGISTRY.register<WorkspaceArtifactsWebNodePayload>(
     return Boolean(
       value &&
         Array.isArray(value.artifacts) &&
+        (value.changes == null || (Array.isArray(value.changes) && value.changes.every(item => {
+          const change = objectValue(item)
+          return typeof change?.path === "string" && typeof change.workspaceId === "string" &&
+            typeof change.objectId === "string" && ["create_folder", "rename_move", "delete"].includes(String(change.action))
+        }))) &&
         value.artifacts.every((item) => {
           const artifact = objectValue(item)
           return Boolean(
@@ -1111,7 +1175,14 @@ export const WebNodeList = React.memo(function WebNodeList({
   onSubmitUserInput?: (response: AgentUserInputResponse) => Promise<void>
   subagentOrder?: string[]
   subagents?: Record<string, SubagentView>
-  process?: { entry: AssistantEntry; forceOpen: boolean; duration: string | null }
+  process?: {
+    entry: AssistantEntry
+    forceOpen: boolean
+    duration: string | null
+    lastInRun: boolean
+    retries?: readonly (readonly ConversationModelAttempt[])[]
+    injections?: readonly ContextRecord[]
+  }
 }) {
   const [projectionCache] = React.useState(() => new WebNodeProjectionCache())
   const nodes = React.useMemo(
@@ -1124,9 +1195,11 @@ export const WebNodeList = React.memo(function WebNodeList({
       ),
     [canRespondToUserInput, isStreaming, pane, projectionCache, subagentOrder, subagents, process?.entry.reportTurn]
   )
+  const toolActivityEnded = process?.entry.status === "error" ||
+    ["completed", "failed", "cancelled", "suspended"].includes(process?.entry.runStatus ?? "")
   const context = React.useMemo(
-    () => ({ prefersReducedMotion, onSubmitUserInput, activeHumanNeedId, accessToken, onImageReference }),
-    [onSubmitUserInput, prefersReducedMotion, activeHumanNeedId, accessToken, onImageReference]
+    () => ({ prefersReducedMotion, onSubmitUserInput, activeHumanNeedId, accessToken, onImageReference, toolActivityEnded }),
+    [onSubmitUserInput, prefersReducedMotion, activeHumanNeedId, accessToken, onImageReference, toolActivityEnded]
   )
   const pinnedKeys = React.useMemo(() => activeHumanNeedId ? nodes.filter((node) => {
     // Declared plugin envelopes pass the common gate without promising the
@@ -1142,8 +1215,9 @@ export const WebNodeList = React.memo(function WebNodeList({
   }).map(webNodeKey) : [], [activeHumanNeedId, nodes])
   const eligible = React.useCallback((node: (typeof nodes)[number]) =>
     !projectionCache.isDeclaredNode(pane, node) && DEFAULT_WEB_NODE_REGISTRY.resolve(node) !== null, [pane, projectionCache])
-  if (process) return <ChatProcessNodes entry={process.entry} nodes={nodes} eligible={eligible}
-    forceOpen={process.forceOpen} duration={process.duration} pinnedKeys={pinnedKeys} activeNeedId={activeHumanNeedId}>
+  if (process) return <ChatProcessNodes entry={process.entry} nodes={nodes} injections={process.injections} accessToken={accessToken} eligible={eligible}
+    forceOpen={process.forceOpen} duration={process.duration} lastInRun={process.lastInRun} retries={process.retries}
+    pinnedKeys={pinnedKeys} activeNeedId={activeHumanNeedId}>
     {node => <WebNodeItem node={node} context={context} />}
   </ChatProcessNodes>
   return <div className="text-sm"><ChatRowWindow nested items={nodes} getKey={webNodeKey} estimateSize={estimateWebNode} gap={12} pinnedKeys={pinnedKeys}>
