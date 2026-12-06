@@ -654,8 +654,9 @@ try {
   await page.setViewportSize({ width: 1512, height: 914 })
   await page.reload()
   const anchored = page.locator("[data-model-attempt-anchor]")
-  await anchored.getByText("Run failed", { exact: true }).waitFor()
+  await anchored.locator("summary").filter({ hasText: "Model request retried (1)" }).waitFor()
   assert.equal(await anchored.count(), 1, "only the accepted run epoch appears at the authenticated input anchor")
+  assert.equal(await anchored.locator('[data-chat-turn-state="failed"]').count(), 0, "retry details do not repeat the legacy failure heading")
   await anchored.locator("summary").click()
   await anchored.getByText("Attempt 2", { exact: true }).waitFor()
   assert.equal(await page.locator('[data-chat-entry-role="assistant"]').count(), 0)
@@ -665,6 +666,31 @@ try {
   await failedStep.locator("summary").click()
   await failedStep.getByText("Attempt 2", { exact: true }).waitFor()
   assert.deepEqual(observedWrites, [])
+
+  messages.push({ ...row(2, "assistant", "output", "Partial response before failure.", segment(1)), run_status: "failed" })
+  statistics.recent_model_attempts = statistics.recent_model_attempts.slice(1).map(attempt => ({
+    ...attempt, epoch: 1, run_epoch: 1, request_id: run + ":1:model:1",
+  }))
+  await page.reload()
+  await chatTab.click()
+  const failedAssistant = page.locator('[data-chat-entry-role="assistant"]').filter({ hasText: "Partial response before failure." })
+  await failedAssistant.locator("[data-model-attempts] summary").filter({ hasText: "Model request retried (1)" }).waitFor()
+  assert.equal(await failedAssistant.locator('[data-chat-turn-state="failed"]').count(), 0, "an assistant response does not repeat the legacy failure heading")
+  await failedAssistant.locator("[data-model-attempts] summary").click()
+  await failedAssistant.getByText("Attempt 2", { exact: true }).waitFor()
+
+  statistics.recent_model_attempts = statistics.recent_model_attempts.map(attempt => ({ ...attempt, run_epoch: 2 }))
+  await page.reload()
+  await chatTab.click()
+  await failedAssistant.getByRole("img", { name: "Run failed" }).waitFor()
+  assert.equal(await failedAssistant.locator('summary[data-chat-turn-state="failed"]').count(), 0,
+    "a prior epoch's retries cannot take over the current failure status")
+
+  statistics.recent_model_attempts = []
+  await page.reload()
+  await chatTab.click()
+  await failedAssistant.getByRole("img", { name: "Run failed" }).waitFor()
+  assert.equal(await failedAssistant.locator("[data-model-attempts]").count(), 0, "a failure without attempts keeps its status")
 
   const commandCall = "inspect-command"
   const commandInput = { command: "pwd", description: "Check the report directory", cwd: "/reports", profile: "fixture-profile" }

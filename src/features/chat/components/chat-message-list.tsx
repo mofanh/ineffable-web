@@ -457,7 +457,7 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
                 {missingAttempts?.map(attempts => {
                   const attempt = attempts[attempts.length - 1]
                   return <div key={attempt.request_id} className="mt-3" data-model-attempt-anchor>
-                    <div className="chat-turn-summary" data-chat-turn-state={attempt.run_status}>{t(`chat.turnState.${attempt.run_status}`)}</div>
+                    {attempt.run_status !== "failed" && <div className="chat-turn-summary" data-chat-turn-state={attempt.run_status}>{t(`chat.turnState.${attempt.run_status}`)}</div>}
                     <ModelAttempts attempts={attempts} />
                   </div>
                 })}
