@@ -411,6 +411,7 @@ export function BuiltinPluginsPage() {
           key={currentSessionId}
           token={accessToken}
           session={currentSessionId}
+          canConfigureProxy={currentUser?.role === "admin"}
           data={managed.data}
           error={managed.error}
           loading={managed.isLoading}
