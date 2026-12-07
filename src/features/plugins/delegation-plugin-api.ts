@@ -42,18 +42,21 @@ export function readDelegationPlugins(accessToken: string | null) {
   return requestApiJson<DelegationPluginList>(delegationPluginsPath, { accessToken })
 }
 
-export function inspectDelegationRelease(accessToken: string, source: string) {
+export function inspectDelegationRelease(accessToken: string, source: string, proxyUrl?: string) {
   return requestApiJson<DelegationPluginRelease>(`${delegationPluginsPath}/inspect`, {
-    method: "POST", accessToken, body: { source },
+    method: "POST", accessToken, body: { source, proxy_url: proxyUrl },
   })
 }
 
-export function installDelegationPlugin(accessToken: string, providerId: string, release: DelegationPluginRelease) {
+export function installDelegationPlugin(
+  accessToken: string, providerId: string, release: DelegationPluginRelease, proxyUrl?: string,
+) {
   return requestApiJson<DelegationPluginInstallation>(delegationPluginsPath, {
     method: "POST", accessToken, body: {
       provider_id: providerId,
       release_url: release.release_url,
       manifest_digest: release.manifest_digest,
+      proxy_url: proxyUrl,
     },
   })
 }

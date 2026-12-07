@@ -25,6 +25,17 @@ const errorLabels = {
   plugin_invalid_release_url: "delegationPlugins.invalidUrl",
   plugin_invalid_release_package: "delegationPlugins.invalidPackage",
   plugin_release_unavailable: "delegationPlugins.releaseUnavailable",
+  plugin_release_connection_failed: "delegationPlugins.connectionFailed",
+  plugin_release_connection_timeout: "delegationPlugins.connectionTimeout",
+  plugin_release_check_timeout: "delegationPlugins.checkTimeout",
+  plugin_release_download_timeout: "delegationPlugins.downloadTimeout",
+  plugin_release_download_unavailable: "delegationPlugins.downloadUnavailable",
+  plugin_release_not_found: "delegationPlugins.releaseNotFound",
+  plugin_release_rate_limited: "delegationPlugins.releaseRateLimited",
+  plugin_release_proxy_invalid: "delegationPlugins.proxyInvalid",
+  plugin_release_proxy_url_invalid: "delegationPlugins.proxyUrlInvalid",
+  plugin_release_proxy_forbidden: "delegationPlugins.proxyForbidden",
+  plugin_release_busy: "delegationPlugins.releaseBusy",
   plugin_release_changed: "delegationPlugins.releaseChanged",
   plugin_target_unavailable: "delegationPlugins.targetUnavailable",
   plugin_install_conflict: "delegationPlugins.conflict",
@@ -40,6 +51,8 @@ function errorKey(error: AppError) {
 type ManagerProps = {
   token: string
   session: string
+  canConfigureProxy: boolean
+  onProxyPermissionDenied: () => void
   data: DelegationPluginList | null
   error: AppError | null
   loading: boolean
@@ -56,6 +69,7 @@ export function DelegationPluginManager(props: ManagerProps) {
   const targets = data?.targets ?? []
   const plugins = data?.plugins ?? []
   const [working, setWorking] = useState<string | null>(null)
+  const [proxyPermissionDenied, setProxyPermissionDenied] = useState(false)
   const activeWrite = useRef(false)
   const captureScope = useActionScope(session)
   const pending = plugins.some((plugin) => plugin.state === "installing" || plugin.state === "removing")
@@ -157,8 +171,14 @@ export function DelegationPluginManager(props: ManagerProps) {
       )}
       {props.installerOpen && (
         <AddPluginDialog
+          key={props.canConfigureProxy || proxyPermissionDenied ? "admin" : "user"}
           token={token}
           session={session}
+          canConfigureProxy={props.canConfigureProxy && !proxyPermissionDenied}
+          onProxyPermissionDenied={() => {
+            setProxyPermissionDenied(true)
+            props.onProxyPermissionDenied()
+          }}
           targets={targets}
           listError={error}
           loading={loading}
@@ -177,10 +197,13 @@ function installationKey(plugin: DelegationPluginInstallation) {
 }
 
 function AddPluginDialog({
-  token, session, targets, listError, loading, addButton, close, reload, onInstalled,
+  token, session, canConfigureProxy, onProxyPermissionDenied,
+  targets, listError, loading, addButton, close, reload, onInstalled,
 }: {
   token: string
   session: string
+  canConfigureProxy: boolean
+  onProxyPermissionDenied: () => void
   targets: DelegationPluginTarget[]
   listError: AppError | null
   loading: boolean
@@ -191,6 +214,7 @@ function AddPluginDialog({
 }) {
   const { t } = useTranslation()
   const [source, setSource] = useState("")
+  const [proxyUrl, setProxyUrl] = useState("")
   const [preview, setPreview] = useState<DelegationPluginRelease | null>(null)
   const [selection, setSelection] = useState("")
   const [busy, setBusy] = useState(false)
@@ -208,19 +232,20 @@ function AddPluginDialog({
     if (pending.current || !source.trim() || (preview && !selectedTarget)) return
     const isCurrent = captureScope()
     const ownsSession = captureAuthSession(token, session)
+    const proxy = canConfigureProxy ? proxyUrl.trim() || undefined : undefined
     pending.current = true
     setBusy(true)
     setError(null)
     try {
       if (!preview) {
-        const release = await inspectDelegationRelease(token, source.trim())
+        const release = await inspectDelegationRelease(token, source.trim(), proxy)
         if (isCurrent() && ownsSession()) {
           setPreview(release)
           setSelection(defaultTarget)
         }
         return
       }
-      const installed = await installDelegationPlugin(token, providerId, preview)
+      const installed = await installDelegationPlugin(token, providerId, preview, proxy)
       if (!ownsSession()) return
       if (isCurrent()) {
         onInstalled(installed)
@@ -233,7 +258,13 @@ function AddPluginDialog({
       if (!ownsSession() || !isCurrent()) return
       const failure = normalizeAppError(caught)
       setError(failure)
-      if (failure.message === "plugin_release_changed") setPreview(null)
+      if (failure.message === "plugin_release_proxy_forbidden") {
+        setProxyUrl("")
+        setPreview(null)
+        onProxyPermissionDenied()
+      } else if (failure.message === "plugin_release_changed" || failure.message === "plugin_release_not_found") {
+        setPreview(null)
+      }
       if (failure.status === 409) void reload()
     } finally {
       pending.current = false
@@ -272,6 +303,15 @@ function AddPluginDialog({
               onChange={(event) => { setSource(event.target.value); setPreview(null); setError(null) }} />
           </FormControl>
         </FormField>
+        {canConfigureProxy && (
+          <FormField label={t("delegationPlugins.downloadProxy")} description={t("delegationPlugins.downloadProxyHint")}>
+            <FormControl>
+              <Input type="url" inputMode="url" placeholder="http://proxy.example:3128" maxLength={2048}
+                autoComplete="off" spellCheck={false} disabled={busy} value={proxyUrl}
+                onChange={(event) => { setProxyUrl(event.target.value); setPreview(null); setError(null) }} />
+            </FormControl>
+          </FormField>
+        )}
         {preview && (
           <>
             <div className="space-y-1 rounded-lg border border-border bg-muted/30 px-3 py-3">

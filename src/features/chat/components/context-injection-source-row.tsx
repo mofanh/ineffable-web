@@ -23,11 +23,12 @@ type BodyLocation = {
   itemId: string
   offset: number
   runtimeUpdate: boolean
+  sourceVersion?: string
 }
 
 type BodyAccess = NonNullable<ContextType<typeof ContextInjectionAccess>>
 
-function InjectionBodyContent({ accessToken, conversationId, runId, epoch, requestId, itemId, offset, runtimeUpdate, access }: BodyLocation & { access: BodyAccess }) {
+function InjectionBodyContent({ accessToken, conversationId, runId, epoch, requestId, itemId, offset, runtimeUpdate, sourceVersion, access }: BodyLocation & { access: BodyAccess }) {
   const { t } = useTranslation()
   const inFlight = useRef<AbortController | null>(null)
   const load = useCallback(async () => {
@@ -68,7 +69,12 @@ function InjectionBodyContent({ accessToken, conversationId, runId, epoch, reque
     </p>
   }
   if (!snapshot) return <p role="status">{t("common.loading")}</p>
-  if (snapshot.item) return <RunObservationBody item={snapshot.item} />
+  if (snapshot.item) return <>
+    {sourceVersion && !snapshot.item.restricted && <p className="mb-1.5 break-all">
+      {t("chat.contextRecords.sourceVersion", { version: sourceVersion })}
+    </p>}
+    <RunObservationBody item={snapshot.item} />
+  </>
   return <p role="status">{t(snapshot.expired ? "chat.contextRecords.bodyExpired" : "chat.contextRecords.bodyNotRecorded")}</p>
 }
 
@@ -91,8 +97,12 @@ export function ContextInjectionSourceRow({ record, source, index, accessToken }
   const access = useContext(ContextInjectionAccess)
   const [open, setOpen] = useState(false)
   const id = useId()
-  const label = source.kind === "workspace_rule" && typeof source.source_name === "string" && source.source_name.trim()
+  const sandboxRule = source.kind === "sandbox_project_rule"
+  const label = (sandboxRule || source.kind === "workspace_rule") && typeof source.source_name === "string" && source.source_name.trim()
     ? source.source_name : t(`chat.contextRecords.sources.${source.kind}`, { defaultValue: t("chat.contextRecords.sources.runtime_instruction") })
+  const sourceVersion = sandboxRule && typeof source.source_version === "string" ? source.source_version : undefined
+  const sourceTitle = sourceVersion
+    ? `${label} · ${t("chat.contextRecords.sourceVersion", { version: sourceVersion.slice(0, 12) })}` : label
   const title = t("chat.contextRecords.injection")
   const file = source.workspace_file
   const runId = record.run_id
@@ -125,18 +135,18 @@ export function ContextInjectionSourceRow({ record, source, index, accessToken }
             <IconContextInjectionOutlineRegular size={14} />
           </ChatProcessRowIcon>
           <span className="shrink-0">{title}</span>
-          <span className="chat-process-meta"><span className="chat-process-ellipsis" title={label}>{label}</span></span>
+          <span className="chat-process-meta"><span className="chat-process-ellipsis" title={sourceTitle}>{label}</span></span>
         </button>
         {versionLink && <span className="ms-1.5 inline-flex shrink-0">{versionLink}</span>}
       </> : <>
         <IconContextInjectionOutlineRegular size={14} className="me-1.5 shrink-0" />
         <span className="shrink-0">{title}</span>
-        <span className="chat-process-meta">{versionLink || <span className="chat-process-ellipsis">{label}</span>}</span>
+        <span className="chat-process-meta">{versionLink || <span className="chat-process-ellipsis" title={sourceTitle}>{label}</span>}</span>
       </>}
     </div>
     {inspectable && open && <InjectionBody key={JSON.stringify([record.id, runId, epoch, requestId, itemId, offset])}
       id={id} access={access} accessToken={accessToken} conversationId={record.conversation_id} runId={runId} epoch={epoch}
-      requestId={requestId} itemId={itemId} offset={offset} runtimeUpdate={runtimeUpdate} />}
+      requestId={requestId} itemId={itemId} offset={offset} runtimeUpdate={runtimeUpdate} sourceVersion={sourceVersion} />}
     {runtimeUpdate && recordedRequest && !itemId && <p className="chat-context-source-body text-xs text-muted-foreground">
       {t("chat.contextRecords.bodyNotRecorded")}
     </p>}

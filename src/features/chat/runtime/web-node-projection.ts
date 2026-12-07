@@ -58,6 +58,13 @@ export type SubagentProjection = {
 export type ProjectPaneOptions = {
   streaming: boolean
   canRespondToUserInput: boolean
+  showWorkspaceArtifacts?: boolean
+}
+
+export function showWorkspaceArtifactsForEntry(entry: AssistantEntry) {
+  return entry.runId
+    ? ["completed", "failed", "cancelled"].includes(entry.runStatus ?? "")
+    : entry.status !== "streaming"
 }
 
 type CachedProjection = {
@@ -69,7 +76,7 @@ type CachedProjection = {
 }
 
 export class WebNodeProjectionCache {
-  private readonly previousSections = new WeakMap<AssistantEntry, { first: boolean; canRespond: boolean; nodes: WebNodeView[] }>()
+  private readonly previousSections = new WeakMap<AssistantEntry, { first: boolean; canRespond: boolean; showArtifacts: boolean; nodes: WebNodeView[] }>()
   private readonly sectionDeclaration = new WeakMap<WebNodeView, boolean>()
 
   isDeclaredNode(pane: AgentPaneState, node: WebNodeView) {
@@ -183,7 +190,7 @@ export class WebNodeProjectionCache {
     const current = [
       ...nodes,
       ...projectedSubagents,
-      ...(this.artifactNode ? [this.artifactNode] : []),
+      ...(options.showWorkspaceArtifacts !== false && this.artifactNode ? [this.artifactNode] : []),
     ]
     if (!reportTurn) return current
     let answerIndex = reportTurn.length - 1
@@ -194,9 +201,10 @@ export class WebNodeProjectionCache {
         payload: part.report, fallback: { title: part.report.name },
       })]
       const cached = index === answerIndex ? undefined : this.previousSections.get(part)
-      if (cached?.canRespond === options.canRespondToUserInput && cached.first === (index === 0)) return cached.nodes
+      const showArtifacts = options.showWorkspaceArtifacts !== false
+      if (cached?.canRespond === options.canRespondToUserInput && cached.first === (index === 0) && cached.showArtifacts === showArtifacts) return cached.nodes
       const projected = index === answerIndex ? current : new WebNodeProjectionCache().project(part.pane,
-        { streaming: false, canRespondToUserInput: options.canRespondToUserInput },
+        { streaming: false, canRespondToUserInput: options.canRespondToUserInput, showWorkspaceArtifacts: showArtifacts },
         { order: part.subagentOrder, records: part.subagents })
       const nodes = projected.map(node => {
         // Tool IDs may be reused under different input anchors. Scope display
@@ -206,7 +214,7 @@ export class WebNodeProjectionCache {
         this.sectionDeclaration.set(scoped, part.pane.blocks[node.nodeId]?.type === "plugin")
         return scoped
       })
-      if (index !== answerIndex) this.previousSections.set(part, { first: index === 0, canRespond: options.canRespondToUserInput, nodes })
+      if (index !== answerIndex) this.previousSections.set(part, { first: index === 0, canRespond: options.canRespondToUserInput, showArtifacts, nodes })
       return nodes
     })
   }

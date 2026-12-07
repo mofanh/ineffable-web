@@ -174,7 +174,6 @@
 }
 
 button.chat-turn-summary:not(:disabled) { cursor: pointer; }
-.chat-turn-summary[data-chat-turn-state="failed"] { color: var(--destructive); }
 
 .chat-process-disclosure {
   --chat-process-icon-size: calc(16px + var(--dsh-content-font-delta, 0px));

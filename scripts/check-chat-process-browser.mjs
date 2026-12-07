@@ -37,6 +37,16 @@ try {
   assert.equal(await page.getByText("FINAL ANSWER",{exact:true}).isVisible(),true)
   assert.equal(await page.locator("table").isVisible(),true,"the full final response stays visible")
   const artifact = page.getByRole("button", { name: /^result\.md/i })
+  for (const status of ["streaming", "awaiting_human", "suspended"]) {
+    await button(status).click()
+    await scroller.evaluate(n => n.scrollTop = n.scrollHeight)
+    assert.equal(await artifact.count(), 0, `artifact stays hidden while run is ${status}`)
+    await page.locator('[data-tool-call-id="artifact"]').waitFor({ state: "attached" })
+  }
+  for (const status of ["failed", "cancelled", "completed"]) {
+    await button(status).click()
+    await artifact.waitFor()
+  }
   await artifact.click()
   assert.deepEqual(await page.evaluate(() => JSON.parse(document.body.dataset.openedResource)), {
     kind: "document", workspace: "10000000-0000-4000-8000-000000000001",

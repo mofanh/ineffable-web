@@ -14,6 +14,7 @@ export type WebNodeRenderContext = {
   prefersReducedMotion: boolean
   activeHumanNeedId?: string | null
   toolActivityEnded?: boolean
+  showWorkspaceArtifacts?: boolean
   onSubmitUserInput?: (response: AgentUserInputResponse) => Promise<void>
 }
 

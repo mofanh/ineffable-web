@@ -37,8 +37,11 @@ async function setup(page, role = "user") {
   const catalogScopes = []
   const writes = []
   const pluginActions = []
+  const pluginInspections = []
+  const pluginInstalls = []
   let installation
   let installPolls = 0
+  let installError
   let unavailable = false
   let preference = { revision: 3, max_concurrency: null }
   let web = {
@@ -99,7 +102,10 @@ async function setup(page, role = "user") {
   })
   await page.route(`**${delegationPath}/inspect`, (route) => {
     assert.equal(route.request().method(), "POST")
-    assert.deepEqual(route.request().postDataJSON(), { source })
+    const body = route.request().postDataJSON()
+    assert.equal(body.source, source)
+    if (role === "user") assert.deepEqual(body, { source })
+    pluginInspections.push(body)
     return route.fulfill({ json: release })
   })
   await page.route(`**${delegationPath}`, (route) => {
@@ -120,7 +126,13 @@ async function setup(page, role = "user") {
     }
     const body = request.postDataJSON()
     if (request.method() === "POST") {
-      assert.deepEqual(body, { provider_id: "home", release_url: release.release_url, manifest_digest: release.manifest_digest })
+      const proxyUrl = pluginInspections.at(-1)?.proxy_url
+      assert.deepEqual(body, {
+        provider_id: "home", release_url: release.release_url, manifest_digest: release.manifest_digest,
+        ...(proxyUrl ? { proxy_url: proxyUrl } : {}),
+      })
+      pluginInstalls.push(body)
+      if (installError) return route.fulfill(installError)
       installation = {
         provider_id: "home", plugin_id: release.manifest.package.id, manifest_json: release.manifest,
         release_url: release.release_url, revision: "pending", enabled: true, state: "installing",
@@ -159,9 +171,10 @@ async function setup(page, role = "user") {
     } })
   })
   return {
-    ...fixture, writes, catalogScopes, pluginActions, webSaves, webProbes,
+    ...fixture, writes, catalogScopes, pluginActions, pluginInspections, pluginInstalls, webSaves, webProbes,
     bumpWebRevision: () => { web = { ...web, revision: web.revision + 1 } },
     changePreference: (next) => { preference = next },
+    setInstallError: (error) => { installError = error },
     setUnavailable: (next) => { unavailable = next },
     markPluginMissing: () => { installation = { ...installation, installed_on_sandbox: false } },
   }
@@ -211,12 +224,24 @@ try {
   const add = settings.getByRole("button", { name: "Add plugin", exact: true })
   await add.click()
   const installer = page.getByRole("dialog", { name: "Add plugin", exact: true })
+  assert.equal(await installer.getByRole("textbox", { name: "Download proxy (optional)" }).count(), 0)
   await installer.getByRole("textbox", { name: "Plugin link" }).fill(source)
   await installer.getByRole("button", { name: "Check link" }).click()
   await installer.getByText("Codex · v1.0.0", { exact: true }).waitFor()
   const target = installer.getByRole("combobox", { name: "Personal Sandbox" })
   assert.equal(await target.inputValue(), "home")
   assert.equal(await target.getByRole("option", { name: "Offline machine" }).count(), 0)
+  fixture.setInstallError({ status: 404, json: { error: "plugin_release_not_found" } })
+  await installer.getByRole("button", { name: "Install and enable" }).click()
+  await installer.getByText("GitHub release not found. Check the link, version, and whether it is public.", { exact: true }).waitFor()
+  assert.equal(await installer.getByRole("textbox", { name: "Plugin link" }).inputValue(), source)
+  await installer.getByRole("button", { name: "Check link" }).click()
+  await installer.getByText("Codex · v1.0.0", { exact: true }).waitFor()
+  fixture.setInstallError({ status: 504, json: { error: "plugin_release_download_timeout" } })
+  await installer.getByRole("button", { name: "Install and enable" }).click()
+  await installer.getByText("Downloading the plugin timed out. Try again.", { exact: true }).waitFor()
+  assert.equal(await target.inputValue(), "home")
+  fixture.setInstallError(undefined)
   await installer.getByRole("button", { name: "Install and enable" }).click()
   await installer.waitFor({ state: "hidden" })
   await settings.getByRole("status").getByText("Installing", { exact: true }).waitFor()
@@ -291,6 +316,43 @@ try {
   const admin = await browser.newPage({ viewport: { width: 390, height: 760 }, isMobile: true, hasTouch: true })
   const managedWeb = await setup(admin, "admin")
   await admin.goto(base + "/plugins")
+  const adminAdd = admin.getByRole("button", { name: "Add plugin", exact: true })
+  await adminAdd.click()
+  const adminInstaller = admin.getByRole("dialog", { name: "Add plugin", exact: true })
+  const proxy = adminInstaller.getByRole("textbox", { name: "Download proxy (optional)" })
+  const checkLink = adminInstaller.getByRole("button", { name: "Check link", exact: true })
+  const checkedRelease = adminInstaller.getByText("Codex · v1.0.0", { exact: true })
+  await adminInstaller.getByRole("textbox", { name: "Plugin link" }).fill(source)
+  await proxy.fill("http://first-proxy.example:3128")
+  await checkLink.click()
+  await checkedRelease.waitFor()
+  const installProxy = "https://second-proxy.example:8443"
+  await proxy.fill(installProxy)
+  await checkedRelease.waitFor({ state: "hidden" })
+  await checkLink.click()
+  await checkedRelease.waitFor()
+  await adminInstaller.getByRole("button", { name: "Install and enable" }).click()
+  await adminInstaller.waitFor({ state: "hidden" })
+  assert.deepEqual(managedWeb.pluginInspections, [
+    { source, proxy_url: "http://first-proxy.example:3128" },
+    { source, proxy_url: installProxy },
+  ])
+  assert.equal(managedWeb.pluginInstalls.at(-1).proxy_url, installProxy)
+  await adminAdd.click()
+  assert.equal(await proxy.inputValue(), "")
+  await adminInstaller.getByRole("textbox", { name: "Plugin link" }).fill(source)
+  await proxy.fill(installProxy)
+  await checkLink.click()
+  await checkedRelease.waitFor()
+  managedWeb.setInstallError({ status: 403, json: { error: "plugin_release_proxy_forbidden" } })
+  await adminInstaller.getByRole("button", { name: "Install and enable" }).click()
+  await adminInstaller.getByText("Only platform administrators can specify a download proxy.", { exact: true }).waitFor()
+  await proxy.waitFor({ state: "hidden" })
+  await checkLink.click()
+  await checkedRelease.waitFor()
+  assert.deepEqual(managedWeb.pluginInspections.at(-1), { source })
+  managedWeb.setInstallError(undefined)
+  await adminInstaller.getByRole("button", { name: "Cancel" }).click()
   await admin.getByRole("link", { name: "Web search and fetch", exact: true }).click()
   const searchProvider = admin.getByRole("combobox", { name: "Web search provider" })
   const fetchProvider = admin.getByRole("combobox", { name: "Web fetch provider" })
