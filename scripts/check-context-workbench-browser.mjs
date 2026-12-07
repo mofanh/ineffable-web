@@ -369,6 +369,7 @@ try {
   await injectionBody.getByText("Workspace rule snapshot", { exact: true }).waitFor()
   await sandboxRuleSource.getByTitle(`${sandboxRulePath} · Version ${sandboxRuleVersion.slice(0, 12)}`).waitFor()
   await sandboxRuleSource.click()
+  await injectionBody.getByText(`Version ${sandboxRuleVersion}`, { exact: true }).waitFor()
   await injectionBody.getByText(sandboxRuleBody, { exact: true }).waitFor()
   await runtimeSource.click()
   const runtime = injected.locator("[data-runtime-context-update]")
