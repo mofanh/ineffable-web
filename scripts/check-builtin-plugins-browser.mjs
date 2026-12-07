@@ -39,6 +39,8 @@ async function setup(page, role = "user") {
   const pluginActions = []
   let installation
   let installPolls = 0
+  let inspectError
+  let installError
   let unavailable = false
   let preference = { revision: 3, max_concurrency: null }
   let web = {
@@ -100,7 +102,7 @@ async function setup(page, role = "user") {
   await page.route(`**${delegationPath}/inspect`, (route) => {
     assert.equal(route.request().method(), "POST")
     assert.deepEqual(route.request().postDataJSON(), { source })
-    return route.fulfill({ json: release })
+    return route.fulfill(inspectError ?? { json: release })
   })
   await page.route(`**${delegationPath}`, (route) => {
     const request = route.request()
@@ -121,6 +123,7 @@ async function setup(page, role = "user") {
     const body = request.postDataJSON()
     if (request.method() === "POST") {
       assert.deepEqual(body, { provider_id: "home", release_url: release.release_url, manifest_digest: release.manifest_digest })
+      if (installError) return route.fulfill(installError)
       installation = {
         provider_id: "home", plugin_id: release.manifest.package.id, manifest_json: release.manifest,
         release_url: release.release_url, revision: "pending", enabled: true, state: "installing",
@@ -162,6 +165,8 @@ async function setup(page, role = "user") {
     ...fixture, writes, catalogScopes, pluginActions, webSaves, webProbes,
     bumpWebRevision: () => { web = { ...web, revision: web.revision + 1 } },
     changePreference: (next) => { preference = next },
+    setInspectError: (error) => { inspectError = error },
+    setInstallError: (error) => { installError = error },
     setUnavailable: (next) => { unavailable = next },
     markPluginMissing: () => { installation = { ...installation, installed_on_sandbox: false } },
   }
@@ -212,11 +217,21 @@ try {
   await add.click()
   const installer = page.getByRole("dialog", { name: "Add plugin", exact: true })
   await installer.getByRole("textbox", { name: "Plugin link" }).fill(source)
+  fixture.setInspectError({ status: 404, json: { error: "plugin_release_not_found" } })
+  await installer.getByRole("button", { name: "Check link" }).click()
+  await installer.getByText("GitHub release not found. Check the link, version, and whether it is public.", { exact: true }).waitFor()
+  assert.equal(await installer.getByRole("textbox", { name: "Plugin link" }).inputValue(), source)
+  fixture.setInspectError(undefined)
   await installer.getByRole("button", { name: "Check link" }).click()
   await installer.getByText("Codex · v1.0.0", { exact: true }).waitFor()
   const target = installer.getByRole("combobox", { name: "Personal Sandbox" })
   assert.equal(await target.inputValue(), "home")
   assert.equal(await target.getByRole("option", { name: "Offline machine" }).count(), 0)
+  fixture.setInstallError({ status: 504, json: { error: "plugin_release_download_timeout" } })
+  await installer.getByRole("button", { name: "Install and enable" }).click()
+  await installer.getByText("Downloading the plugin timed out. Try again.", { exact: true }).waitFor()
+  assert.equal(await target.inputValue(), "home")
+  fixture.setInstallError(undefined)
   await installer.getByRole("button", { name: "Install and enable" }).click()
   await installer.waitFor({ state: "hidden" })
   await settings.getByRole("status").getByText("Installing", { exact: true }).waitFor()
