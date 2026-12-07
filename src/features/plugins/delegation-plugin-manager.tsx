@@ -52,6 +52,7 @@ type ManagerProps = {
   token: string
   session: string
   canConfigureProxy: boolean
+  onProxyPermissionDenied: () => void
   data: DelegationPluginList | null
   error: AppError | null
   loading: boolean
@@ -68,6 +69,7 @@ export function DelegationPluginManager(props: ManagerProps) {
   const targets = data?.targets ?? []
   const plugins = data?.plugins ?? []
   const [working, setWorking] = useState<string | null>(null)
+  const [proxyPermissionDenied, setProxyPermissionDenied] = useState(false)
   const activeWrite = useRef(false)
   const captureScope = useActionScope(session)
   const pending = plugins.some((plugin) => plugin.state === "installing" || plugin.state === "removing")
@@ -169,10 +171,14 @@ export function DelegationPluginManager(props: ManagerProps) {
       )}
       {props.installerOpen && (
         <AddPluginDialog
-          key={props.canConfigureProxy ? "admin" : "user"}
+          key={props.canConfigureProxy || proxyPermissionDenied ? "admin" : "user"}
           token={token}
           session={session}
-          canConfigureProxy={props.canConfigureProxy}
+          canConfigureProxy={props.canConfigureProxy && !proxyPermissionDenied}
+          onProxyPermissionDenied={() => {
+            setProxyPermissionDenied(true)
+            props.onProxyPermissionDenied()
+          }}
           targets={targets}
           listError={error}
           loading={loading}
@@ -191,11 +197,13 @@ function installationKey(plugin: DelegationPluginInstallation) {
 }
 
 function AddPluginDialog({
-  token, session, canConfigureProxy, targets, listError, loading, addButton, close, reload, onInstalled,
+  token, session, canConfigureProxy, onProxyPermissionDenied,
+  targets, listError, loading, addButton, close, reload, onInstalled,
 }: {
   token: string
   session: string
   canConfigureProxy: boolean
+  onProxyPermissionDenied: () => void
   targets: DelegationPluginTarget[]
   listError: AppError | null
   loading: boolean
@@ -250,7 +258,11 @@ function AddPluginDialog({
       if (!ownsSession() || !isCurrent()) return
       const failure = normalizeAppError(caught)
       setError(failure)
-      if (failure.message === "plugin_release_changed" || failure.message === "plugin_release_not_found") {
+      if (failure.message === "plugin_release_proxy_forbidden") {
+        setProxyUrl("")
+        setPreview(null)
+        onProxyPermissionDenied()
+      } else if (failure.message === "plugin_release_changed" || failure.message === "plugin_release_not_found") {
         setPreview(null)
       }
       if (failure.status === 409) void reload()

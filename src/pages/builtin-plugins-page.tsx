@@ -288,7 +288,7 @@ function PluginSettings({ id, data, token, session, onSaved, reload }: {
 
 export function BuiltinPluginsPage() {
   const { t } = useTranslation()
-  const { accessToken, currentSessionId, currentUser } = useAuthSession()
+  const { accessToken, currentSessionId, currentUser, refreshAppData } = useAuthSession()
   const [params] = useSearchParams()
   const location = useLocation()
   const navigate = useNavigate()
@@ -412,6 +412,7 @@ export function BuiltinPluginsPage() {
           token={accessToken}
           session={currentSessionId}
           canConfigureProxy={currentUser?.role === "admin"}
+          onProxyPermissionDenied={() => { void refreshAppData({ fresh: true }) }}
           data={managed.data}
           error={managed.error}
           loading={managed.isLoading}
