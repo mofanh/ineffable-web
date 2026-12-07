@@ -25,6 +25,7 @@ const errorLabels = {
   plugin_invalid_release_url: "delegationPlugins.invalidUrl",
   plugin_invalid_release_package: "delegationPlugins.invalidPackage",
   plugin_release_unavailable: "delegationPlugins.releaseUnavailable",
+  plugin_release_connection_failed: "delegationPlugins.connectionFailed",
   plugin_release_connection_timeout: "delegationPlugins.connectionTimeout",
   plugin_release_check_timeout: "delegationPlugins.checkTimeout",
   plugin_release_download_timeout: "delegationPlugins.downloadTimeout",
@@ -241,7 +242,9 @@ function AddPluginDialog({
       if (!ownsSession() || !isCurrent()) return
       const failure = normalizeAppError(caught)
       setError(failure)
-      if (failure.message === "plugin_release_changed") setPreview(null)
+      if (failure.message === "plugin_release_changed" || failure.message === "plugin_release_not_found") {
+        setPreview(null)
+      }
       if (failure.status === 409) void reload()
     } finally {
       pending.current = false
