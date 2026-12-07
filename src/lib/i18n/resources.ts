@@ -1069,6 +1069,7 @@ export const resources = {
         turnRail: { label: "轮次导航", earlier: "加载更早的轮次", jump: "跳到已加载的第 {{number}} 轮" },
         contextRecords: {
           injected: "已注入上下文", injection: "上下文注入", omittedSources: "另有 {{count}} 项来源", openVersion: "查看使用的版本",
+          sourceVersion: "版本 {{version}}",
           bodyNotRecorded: "暂无可用的注入正文。", bodyExpired: "注入正文已超过保留期限。",
           bodyForbidden: "你没有查看此注入正文的权限。", bodyUnavailable: "暂时无法读取注入正文。",
           updatedSections: "按段更新", removedSections: "已移除的段",
@@ -1079,7 +1080,7 @@ export const resources = {
           summaryTruncated: "摘要较长，此处展示开头部分。",
           nodes: "节点执行", noNodes: "暂无节点执行记录", loadOlder: "展开更早的上下文记录",
           sources: {
-            workspace_rule: "工作区规则", workspace_notes: "笔记目录", system_policy: "系统指令",
+            workspace_rule: "工作区规则", sandbox_project_rule: "Sandbox 项目规则", workspace_notes: "笔记目录", system_policy: "系统指令",
             tool_catalog: "工具目录", skill_catalog: "技能目录", skill_content: "技能内容",
             mcp_catalog: "MCP 目录", capability_catalog: "能力目录", compact_summary: "压缩摘要", runtime_instruction: "运行时指令",
             runtime_context_update: "运行时上下文",
@@ -3479,6 +3480,7 @@ export const resources = {
         turnRail: { label: "Turn navigation", earlier: "Load earlier turns", jump: "Jump to loaded turn {{number}}" },
         contextRecords: {
           injected: "Context injected", injection: "Context injection", omittedSources: "More sources ({{count}})", openVersion: "Open exact version",
+          sourceVersion: "Version {{version}}",
           bodyNotRecorded: "No injection content is available.", bodyExpired: "The injection content has expired.",
           bodyForbidden: "You don't have access to this injection content.", bodyUnavailable: "Could not load the injection content.",
           updatedSections: "Updated sections", removedSections: "Removed sections",
@@ -3489,7 +3491,7 @@ export const resources = {
           summaryTruncated: "This preview shows the beginning of a longer summary.",
           nodes: "Node execution", noNodes: "No node executions recorded", loadOlder: "Show earlier context records",
           sources: {
-            workspace_rule: "Workspace rule", workspace_notes: "Notes directory", system_policy: "System instructions",
+            workspace_rule: "Workspace rule", sandbox_project_rule: "Sandbox project rules", workspace_notes: "Notes directory", system_policy: "System instructions",
             tool_catalog: "Tool catalog", skill_catalog: "Skill catalog", skill_content: "Skill content",
             mcp_catalog: "MCP catalog", capability_catalog: "Capability catalog", compact_summary: "Compaction summary", runtime_instruction: "Runtime instructions",
             runtime_context_update: "Runtime context",

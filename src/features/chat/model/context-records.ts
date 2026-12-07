@@ -5,6 +5,7 @@ import { isWorkspaceResourceId } from "@/lib/workspace-file-reference"
 export type ContextSource = {
   kind: string
   source_name?: string | null
+  source_version?: string | null
   workspace_file?: { workspace_id: string; object_id: string; version_id: string } | null
   observation_item_id?: string | null
   observation_item_offset?: number | null

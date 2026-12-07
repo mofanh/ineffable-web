@@ -27,8 +27,12 @@ const systemItem = "stable_prefix:sha256:system"
 const toolItem = "dynamic_tail:sha256:tools"
 const ruleItem = "dynamic_tail:sha256:rule"
 const ruleName = "工作区约定.md"
+const sandboxRuleItem = "dynamic_tail:sha256:sandbox-project-rule"
+const sandboxRulePath = "/home/fixture/project/crates/agentic/AGENTS.md"
+const sandboxRuleVersion = "d1".repeat(32)
+const sandboxRuleBody = "Sandbox project rule snapshot"
 const runtimeItem = "prompt_history:2"
-const runtimeOffset = 5
+const runtimeOffset = 6
 const workdirText = "Current working directory: /示例/项目📁"
 const sandboxText = "Writes are available within the workspace."
 const removedSection = "sandbox:previous"
@@ -216,6 +220,7 @@ try {
       { id: systemItem, body: actualBody, redacted: true, truncated: true, comparable: true },
       { id: "dynamic_tail:sha256:neighbor", body: adjacentBody, comparable: true },
       { id: ruleItem, body: "Workspace rule snapshot", comparable: true },
+      { id: sandboxRuleItem, body: sandboxRuleBody, comparable: true },
       { id: "prompt_history:0", body: "Old snapshot", kind: "RuntimePromptUpdate", comparable: false },
       { id: "prompt_history:1", body: "Previous snapshot", kind: "RuntimePromptUpdate", comparable: false },
       { id: runtimeItem, kind: "RuntimePromptUpdate", comparable: false, body: runtimeBody, truncated: true,
@@ -295,13 +300,15 @@ try {
   const systemSource = injected.getByRole("button", { name: "Context injection · System instructions" })
   const toolSource = injected.getByRole("button", { name: "Context injection · Tool catalog" })
   const ruleSource = injected.getByRole("button", { name: `Context injection · ${ruleName}`, exact: true })
+  const sandboxRuleSource = injected.getByRole("button", { name: `Context injection · ${sandboxRulePath}`, exact: true })
   const runtimeSource = injected.getByRole("button", { name: "Context injection · Runtime context", exact: true })
   const injectionBody = injected.locator("[data-context-injection-body]")
   publish(injection, "injection", { turn: 1, model_request_id: requestId, sources: [
     { kind: "system_policy", observation_item_id: systemItem }, { kind: "tool_catalog", observation_item_id: toolItem }, {
     kind: "workspace_rule", source_name: ruleName, observation_item_id: ruleItem,
     workspace_file: { workspace_id: workspace, object_id: ruleObject, version_id: ruleVersion },
-  }, { kind: "runtime_context_update", observation_item_id: runtimeItem, observation_item_offset: runtimeOffset }], source_count: 4 })
+  }, { kind: "sandbox_project_rule", source_name: sandboxRulePath, source_version: sandboxRuleVersion, observation_item_id: sandboxRuleItem },
+  { kind: "runtime_context_update", observation_item_id: runtimeItem, observation_item_offset: runtimeOffset }], source_count: 5 })
   await injected.getByText("Context injected", { exact: true }).waitFor()
   assert.equal(await injected.getByText("Tool catalog", { exact: true }).isVisible(), false)
   await openInjection.focus()
@@ -349,7 +356,7 @@ try {
   assert.equal(await injected.getByText("Tool catalog", { exact: true }).isVisible(), false)
   await openInjection.press("Enter")
   await injected.getByText("Tool catalog", { exact: true }).waitFor()
-  assert.equal(await injected.getByText("Context injection", { exact: true }).count(), 4)
+  assert.equal(await injected.getByText("Context injection", { exact: true }).count(), 5)
   assert.equal(bodyReads.length, 0, "refresh and opening the source list do not read private bodies")
   await systemSource.press("Enter")
   await injectionBody.getByText(actualBody, { exact: true }).waitFor()
@@ -360,6 +367,9 @@ try {
   await systemSource.click()
   await ruleSource.click()
   await injectionBody.getByText("Workspace rule snapshot", { exact: true }).waitFor()
+  await sandboxRuleSource.getByTitle(`${sandboxRulePath} · Version ${sandboxRuleVersion.slice(0, 12)}`).waitFor()
+  await sandboxRuleSource.click()
+  await injectionBody.getByText(sandboxRuleBody, { exact: true }).waitFor()
   await runtimeSource.click()
   const runtime = injected.locator("[data-runtime-context-update]")
   await runtime.locator('[data-context-section="working-directory:current"]').getByText(workdirText, { exact: true }).waitFor()
@@ -367,7 +377,7 @@ try {
   await runtime.locator('[data-context-section="approval:policy"]').getByText("This section's text was not retained.").waitFor()
   await runtime.locator("[data-removed-context-sections]").getByText(removedSection, { exact: true }).waitFor()
   assert.equal(await injectionBody.getByText("Workspace rule snapshot", { exact: true }).isVisible(), true)
-  assert.deepEqual(bodyReads, [0, 2, runtimeOffset], "runtime updates use the request-local observation offset")
+  assert.deepEqual(bodyReads, [0, 2, 3, runtimeOffset], "each source opens its own request-local snapshot")
   const file = injected.getByRole("button", { name: `${ruleName} · Open exact version`, exact: true })
   await page.setViewportSize({ width: 390, height: 850 })
   const navigationDrawer = page.getByRole("dialog").filter({ has: page.locator("[data-sidebar-toggle]") })

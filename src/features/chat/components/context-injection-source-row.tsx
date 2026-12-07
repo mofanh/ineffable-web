@@ -91,8 +91,11 @@ export function ContextInjectionSourceRow({ record, source, index, accessToken }
   const access = useContext(ContextInjectionAccess)
   const [open, setOpen] = useState(false)
   const id = useId()
-  const label = source.kind === "workspace_rule" && typeof source.source_name === "string" && source.source_name.trim()
+  const sandboxRule = source.kind === "sandbox_project_rule"
+  const label = (sandboxRule || source.kind === "workspace_rule") && typeof source.source_name === "string" && source.source_name.trim()
     ? source.source_name : t(`chat.contextRecords.sources.${source.kind}`, { defaultValue: t("chat.contextRecords.sources.runtime_instruction") })
+  const sourceTitle = sandboxRule && typeof source.source_version === "string" && source.source_version
+    ? `${label} · ${t("chat.contextRecords.sourceVersion", { version: source.source_version.slice(0, 12) })}` : label
   const title = t("chat.contextRecords.injection")
   const file = source.workspace_file
   const runId = record.run_id
@@ -125,13 +128,13 @@ export function ContextInjectionSourceRow({ record, source, index, accessToken }
             <IconContextInjectionOutlineRegular size={14} />
           </ChatProcessRowIcon>
           <span className="shrink-0">{title}</span>
-          <span className="chat-process-meta"><span className="chat-process-ellipsis" title={label}>{label}</span></span>
+          <span className="chat-process-meta"><span className="chat-process-ellipsis" title={sourceTitle}>{label}</span></span>
         </button>
         {versionLink && <span className="ms-1.5 inline-flex shrink-0">{versionLink}</span>}
       </> : <>
         <IconContextInjectionOutlineRegular size={14} className="me-1.5 shrink-0" />
         <span className="shrink-0">{title}</span>
-        <span className="chat-process-meta">{versionLink || <span className="chat-process-ellipsis">{label}</span>}</span>
+        <span className="chat-process-meta">{versionLink || <span className="chat-process-ellipsis" title={sourceTitle}>{label}</span>}</span>
       </>}
     </div>
     {inspectable && open && <InjectionBody key={JSON.stringify([record.id, runId, epoch, requestId, itemId, offset])}
