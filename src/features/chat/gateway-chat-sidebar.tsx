@@ -213,7 +213,6 @@ import type {
   GatewayChatStreamEvent,
 } from "@/lib/api/chat/gateway-events"
 import { i18n } from "@/lib/i18n/i18n"
-import { modelFailurePresentationFromEvent } from "@/features/chat/model/model-failure-presentation"
 
 const ConversationTrajectory = React.lazy(() => import("./components/conversation-trajectory").then(module => ({ default: module.ConversationTrajectory })))
 
@@ -223,47 +222,6 @@ function formatSendErrorMessage(message: string) {
     case "unsupported_model_reasoning_effort": return i18n.t("chat.composer.reasoningEffortUnavailable")
     default: return message
   }
-}
-
-function formatRunFailureMessage(event: GatewayChatStreamEvent) {
-  const failure = modelFailurePresentationFromEvent(event)
-  if (!failure) {
-    return formatSendErrorMessage((event.content ?? "Gateway stream failed").trim())
-  }
-  const lines = [
-    failure.translationKey
-      ? i18n.t(`chat.gateway.modelFailure.${failure.translationKey}`)
-      : formatSendErrorMessage(failure.fallbackMessage),
-  ]
-  if (failure.retryAfterMs != null) {
-    lines.push(
-      i18n.t("chat.gateway.modelFailure.retryAfter", {
-        seconds: Math.max(1, Math.ceil(failure.retryAfterMs / 1000)),
-      })
-    )
-  }
-  if (failure.providerMessage) {
-    lines.push(
-      i18n.t("chat.gateway.modelFailure.providerMessage", {
-        message: failure.providerMessage,
-      })
-    )
-  }
-  if (failure.providerCode) {
-    lines.push(
-      i18n.t("chat.gateway.modelFailure.providerCode", {
-        code: failure.providerCode,
-      })
-    )
-  }
-  if (failure.providerRequestId) {
-    lines.push(
-      i18n.t("chat.gateway.modelFailure.requestId", {
-        requestId: failure.providerRequestId,
-      })
-    )
-  }
-  return lines.join("\n\n")
 }
 
 function sandboxOptionLabel(
@@ -2390,21 +2348,6 @@ export function GatewayChatSidebar({
     )
   }
 
-  function appendSystemMessage(content: string) {
-    if (!content.trim()) {
-      return
-    }
-
-    setEntries((current) => [
-      ...current,
-      {
-        id: createMessageId("system"),
-        role: "system",
-        content,
-      },
-    ])
-  }
-
   function upsertApprovalEntry(approval: ApprovalEntry) {
     setEntries(current => reconcilePendingApproval(current, approval))
   }
@@ -2705,10 +2648,7 @@ export function GatewayChatSidebar({
       void refreshConversations().catch(() => {})
       return
     }
-    if (resumedRunState === "failed" || resumedRunState === "busy_rejected") {
-      const errorMessage = formatSendErrorMessage(
-        response.output?.trim() || i18n.t("chat.gateway.sendFailed")
-      )
+    if (resumedRunState === "failed") {
       terminalEventSeenRef.current = true
       activeRunIdRef.current = null
       updateStreamStatus("error")
@@ -2721,13 +2661,7 @@ export function GatewayChatSidebar({
             }
           : null
       )
-      appendSystemMessage(
-        i18n.t("chat.gateway.sendFailedWithMessage", { message: errorMessage })
-      )
-      void Promise.all([
-        refreshConversations(),
-        refreshPendingInputsForConversation(conversationId),
-      ]).catch(() => {})
+      refreshFailedConversationProjection(conversationId)
       return
     }
     if (resumedRunState === "awaiting_human") {
@@ -2880,7 +2814,6 @@ export function GatewayChatSidebar({
     if (event.event === "run.failed") {
       humanInputSubmissionGenerationRef.current += 1
       const conversationId = identity.conversationId
-      const errorMessage = formatRunFailureMessage(event)
       recoveryRequestIdRef.current += 1
       recoveryInFlightRef.current = false
       clearRecoveryTimer()
@@ -2895,9 +2828,6 @@ export function GatewayChatSidebar({
       }
       updateStreamStatus("error")
       refreshFailedConversationProjection(conversationId)
-      appendSystemMessage(
-        i18n.t("chat.gateway.sendFailedWithMessage", { message: errorMessage })
-      )
       updateAssistantEntry((entry) =>
         entry
           ? {

@@ -34,6 +34,7 @@ try {
   const workspace = "00000000-0000-0000-0000-000000000001"
   const root = { id: "today", title: "2026-09-15", last_message_at: "2026-09-15T10:00:00Z", current_run_id: "failed-root-run", current_run: {id:"failed-root-run",status:"failed",is_streaming:false,is_live:false} }
   const old = { ...root, id: "old", title: "2026-09-14", current_run_id:null, current_run:null }
+  const failedInputId = "failed-input"
   const task = { id: "task", title: "Independent task", current_run: null }
   const directory = { id: "weekly", environment_id: "machine-one", path: "projects/weekly", title: "Weekly reports", created_at: "2026-09-14T10:00:00Z" }
   const machines = [
@@ -79,8 +80,28 @@ try {
       const id = url.searchParams.get("conversation_id")
       body = project(createdConversations.get(id) ?? [old, task].find(conversation => conversation.id === id) ?? root)
     }
-    else if (path.endsWith("/messages")) body = { messages: [{ id: "history", conversation_id: url.searchParams.get("conversation_id"), message_seq: 1, role: "user", message_type: "input", content: "EXISTING_DAILY_HISTORY", metadata_json: { input_progress: { message_id: "history", conversation_id: url.searchParams.get("conversation_id"), phase: "accepted", kind: "pre_input", task_source: { conversation_id: "old", run_id: "source-run" } } }, created_at: "2026-09-15T10:00:00Z" }, { id: "result", conversation_id: url.searchParams.get("conversation_id"), message_seq: 2, role: "system", message_type: "system", content: "Task run status data", metadata_json: { task_result: { conversation_id: "task", run_id: "task-run", outcome: "completed", title: "Task result card" } }, created_at: "2026-09-15T10:00:01Z" }], next_seq: 0, page: { has_older: false, before: null } }
-
+    else if (path.endsWith("/messages")) {
+      const conversationId = url.searchParams.get("conversation_id")
+      const messages = [
+        { id: "history", conversation_id: conversationId, message_seq: 1, role: "user", message_type: "input", content: "EXISTING_DAILY_HISTORY", metadata_json: { input_progress: { message_id: "history", conversation_id: conversationId, phase: "accepted", kind: "pre_input", task_source: { conversation_id: "old", run_id: "source-run" } } }, created_at: "2026-09-15T10:00:00Z" },
+        { id: "result", conversation_id: conversationId, message_seq: 2, role: "system", message_type: "system", content: "Task run status data", metadata_json: { task_result: { conversation_id: "task", run_id: "task-run", outcome: "completed", title: "Task result card" } }, created_at: "2026-09-15T10:00:01Z" },
+      ]
+      const run = runs.get(conversationId)
+      const submission = conversationId === old.id && sends.find(send => send.conversation_id === old.id)
+      if (run && submission) {
+        messages.push({
+          id: failedInputId, conversation_id: conversationId, message_seq: 3, timeline_seq: 3,
+          timeline_unit_id: "message:" + failedInputId, role: "user", message_type: "input",
+          content: submission.content, created_at: "2026-09-15T10:00:02Z",
+          metadata_json: { input_progress: {
+            message_id: failedInputId, conversation_id: conversationId, message_seq: 3,
+            input_request_id: submission.input_request_id, phase: "accepted", kind: "pre_input",
+            run_id: run.id, run_state: run.status, execution_epoch: run.execution_epoch, run_version: run.version,
+          } },
+        })
+      }
+      body = { messages, next_seq: 0, page: { has_older: false, before: null } }
+    }
     else if (path.endsWith("models/profiles")) body = { profiles: [{ id: "model", display_name: "Model", supports_tool_calls: true, enabled: true }] }
     else if (path.endsWith("sandbox/environments")) body = {
       providers: machines.map(([id, name]) => ({ provider_id: id, display_name: name, status: "online" })),
@@ -98,7 +119,8 @@ try {
         await firstSendGate
         return route.fulfill({ contentType: "text/event-stream", body: ": receipt lost\n\n" })
       }
-      return route.fulfill({json:{status:"queued",pending_id:sends.length,message_id:`input-${sends.length}`,conversation_id:payload.conversation_id,input_request_id:payload.input_request_id}})
+      const messageId = payload.conversation_id === old.id ? failedInputId : `input-${sends.length}`
+      return route.fulfill({json:{status:"queued",pending_id:sends.length,message_id:messageId,conversation_id:payload.conversation_id,input_request_id:payload.input_request_id}})
     }
     else if (path.endsWith("/created-1/pending-inputs") && admittedInput) {
       const ids = url.searchParams.get("message_ids")?.split(",") ?? []
@@ -150,7 +172,10 @@ try {
   assert.equal(await directoryPicker.count(), 0, "the picker belongs to the new draft")
   await composer.fill("Continue this old conversation")
   await composer.press("Enter")
-  await page.getByText(/ROOT_FAILURE_FIXTURE/).first().waitFor()
+  const failedInput = page.locator(`[data-chat-row-key="message:${failedInputId}"]`)
+  await failedInput.getByRole("button", { name: "Accepted; execution failed", exact: true }).waitFor()
+  assert.equal(await page.getByText(/ROOT_FAILURE_FIXTURE/).count(), 0, "the failure status belongs to the accepted input")
+  assert.equal(await page.locator('[data-chat-entry-role="system"]').count(), 1, "the real task result is the only system row")
   assert.equal(sends[0].conversation_id,"old")
   await page.getByRole("button",{name:"New conversation",exact:true}).click()
   await page.waitForFunction(() => document.querySelector("[data-selection]")?.textContent === "new")
