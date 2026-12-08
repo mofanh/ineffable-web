@@ -120,6 +120,8 @@ try {
     await activity.waitFor({state:"hidden"})
     assert.equal(await page.getByText("LIVE PROCESS CONTENT",{exact:true}).isVisible(),true)
     assert.equal(await page.getByText("LIVE THINKING",{exact:true}).isVisible(),true)
+    assert.equal(await page.locator('[data-chat-entry-role="system"]').count(), 0,
+      "a terminal run event does not add a system message to the transcript")
     if (outcome !== "suspended") assert.ok(terminalMessages > 0,"history failure did not determine process visibility")
   }
   // The real Sidebar must consolidate inline canonical handoff without a page
