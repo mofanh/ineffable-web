@@ -2,7 +2,7 @@ export type GoalCommand =
   | { action: "show" | "pause" | "resume" | "clear" }
   | { action: "start" | "edit"; objective: string }
 
-export const MAX_GOAL_ROUNDS = 32
+export const MAX_GOAL_ROUNDS = 1024
 export const GOAL_COMMAND_PREFIX = /^\s*(\/goal)(?=\s|$)/iu
 
 export function readGoalCommand(text: string): GoalCommand | null {

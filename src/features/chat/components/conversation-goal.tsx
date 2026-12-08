@@ -156,7 +156,7 @@ export const ConversationGoalControls = React.forwardRef<ConversationGoalHandle,
             if (!current) throw new Error(t("goal.noGoal"))
             const limit = roundLimit ?? current.round_limit
             if (!Number.isInteger(limit) || limit < Math.max(1, current.rounds_started) ||
-                limit > MAX_GOAL_ROUNDS) throw new Error(t("goal.invalidLimit"))
+                limit > MAX_GOAL_ROUNDS) throw new Error(t("goal.invalidLimit", { max: MAX_GOAL_ROUNDS }))
             change = { action: "edit", objective, round_limit: limit }
           }
           break

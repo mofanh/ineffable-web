@@ -11,11 +11,12 @@ try {
   browser = await chromium.launch({ executablePath, headless: true })
   for (const scenario of ["reasoning-desktop", "reasoning-mobile", "service-ownership", "model-failure",
     "sandbox-refresh", "selection-during-load", "session-during-load", "model-malformed", "sandbox-malformed",
-    "skill-reference", "goal-command", "goal-start-recovery", "goal-start-fast-completion", "goal-start-retry",
+    "skill-reference", "goal-command", "goal-limit-edit", "goal-start-recovery", "goal-start-fast-completion", "goal-start-retry",
     "goal-start-existing", "goal-start-existing-retry"]) {
     const reasoning = scenario.startsWith("reasoning-")
     const skillReference = scenario === "skill-reference"
     const goalCommand = scenario === "goal-command"
+    const goalLimitEdit = scenario === "goal-limit-edit"
     const goalStartRecovery = scenario.startsWith("goal-start-")
     const existingConversation = scenario.startsWith("goal-start-existing")
     const fastGoal = goalStartRecovery && scenario !== "goal-start-recovery"
@@ -65,10 +66,10 @@ try {
       }],
       environments: [{ environment_id: "environment", provider_id: "provider", status: "ready" }],
     }
-    const previousGoal = scenario === "goal-start-existing-retry" ? {
+    const previousGoal = scenario === "goal-start-existing-retry" || goalLimitEdit ? {
       id: "prior-goal", revision: 7, conversation_id: "first", objective: "Verify the report",
-      state: "completed", armed: false, rounds_started: 3, round_limit: 8,
-      active_run_id: null, reason: null, reason_code: null,
+      state: goalLimitEdit ? "blocked" : "completed", armed: false, rounds_started: goalLimitEdit ? 8 : 3, round_limit: 8,
+      active_run_id: null, reason: null, reason_code: goalLimitEdit ? "round_limit" : null,
     } : null
     let createdTitle, goal = previousGoal
     const goalUpdates = []
@@ -90,7 +91,7 @@ try {
         body = conversation("first")
       } else if (path.endsWith("conversations/preferences")) body = { timezone: "Asia/Shanghai", version: 0, defaults_json: {} }
       else if (path.endsWith("conversations/get")) body = conversation(searchParams.get("conversation_id"))
-      else if (path.endsWith("/goal") && (goalCommand || goalStartRecovery)) {
+      else if (path.endsWith("/goal") && (goalCommand || goalLimitEdit || goalStartRecovery)) {
         if (!path.endsWith("/first/goal")) return route.fulfill({ json: null })
         if (route.request().method() === "PUT") {
           const request = route.request().postDataJSON()
@@ -99,10 +100,15 @@ try {
           if (JSON.stringify(request.expected) !== JSON.stringify(expected)) {
             return route.fulfill({ status: 409, json: { error: "conversation_goal_changed" } })
           }
-          goal = {
-            id: "goal", revision: 1, conversation_id: "first", objective: request.change.objective,
-            state: fastGoal ? "completed" : "active", armed: !fastGoal, rounds_started: fastGoal ? 1 : 0, round_limit: 8,
-            active_run_id: null, reason: null, reason_code: null,
+          if (request.change.action === "edit" && goal) {
+            goal = { ...goal, revision: goal.revision + 1,
+              objective: request.change.objective, round_limit: request.change.round_limit }
+          } else {
+            goal = {
+              id: "goal", revision: 1, conversation_id: "first", objective: request.change.objective,
+              state: fastGoal ? "completed" : "active", armed: !fastGoal, rounds_started: fastGoal ? 1 : 0, round_limit: 256,
+              active_run_id: null, reason: null, reason_code: null,
+            }
           }
           if (goalStartRecovery && goalUpdates.length === 1) {
             await delayedGoalStart
@@ -302,7 +308,28 @@ try {
       assert.equal(goalUpdates[0].change.objective, "Verify the report")
       assert.equal(goalUpdates[0].change.action, "start")
       assert.equal(goalUpdates[0].change.round_limit, undefined, "the service owns the start limit")
+      await page.locator("[data-conversation-goal]").getByText("0 / 256 rounds", { exact: true }).waitFor()
       assert.equal(sends.length, 0)
+    } else if (goalLimitEdit) {
+      const goalCard = page.locator("[data-conversation-goal]")
+      const resume = goalCard.getByRole("button", { name: "Resume goal" })
+      await resume.waitFor()
+      assert.equal(await resume.isDisabled(), true)
+      await goalCard.getByRole("button", { name: "Edit goal" }).click()
+      const limit = goalCard.getByRole("spinbutton", { name: "Round limit" })
+      assert.equal(await limit.inputValue(), "8")
+      assert.equal(await limit.getAttribute("max"), "1024")
+      await limit.fill("1025")
+      assert.equal(await limit.evaluate(input => input.validity.rangeOverflow), true)
+      await goalCard.getByRole("button", { name: "Save", exact: true }).click()
+      assert.equal(goalUpdates.length, 0, "values above the cap are not submitted")
+      await limit.fill("1024")
+      await goalCard.getByRole("button", { name: "Save", exact: true }).click()
+      await resume.waitFor()
+      assert.equal(await resume.isEnabled(), true)
+      assert.deepEqual(goalUpdates.map(request => request.change), [
+        { action: "edit", objective: previousGoal.objective, round_limit: 1024 },
+      ])
     } else if (goalStartRecovery) {
       await modelPicker.filter({ hasText: "Model One" }).waitFor()
       const input = page.getByRole("textbox", { name: "Conversation message" })
@@ -334,7 +361,7 @@ try {
       if (fastGoal) {
         await input.fill("/goal ")
         await input.press("Enter")
-        await page.getByText("Completed · 1 / 8 rounds", { exact: true }).waitFor()
+        await page.getByText("Completed · 1 / 256 rounds", { exact: true }).waitFor()
       } else {
         await page.locator("[data-conversation-goal]").getByText("Verify the report", { exact: true }).waitFor()
       }
