@@ -21,6 +21,8 @@ const record = (id, order, role, message_type, content, metadata_json) => ({ id,
 let stage = 0, epoch = 1, currentRun = run, status = "awaiting_human", dismissedReview, mode = { active: true, pending: null, entered: true, revision: 1 }
 const emitted = [], streams = new Set(), decisions = [], sends = [], switches = []
 const need = () => ({ kind: "approval", action: "plan_review", need_id: `plan-review:${proposals[stage].id}`, payload: proposals[stage] })
+let releaseInitialHistory
+const initialHistory = new Promise(resolve => { releaseInitialHistory = resolve })
 const view = () => ({ id: conversation, title: "Plan and execute", last_message_at: date, current_run_id: currentRun,
   current_run: { id: currentRun, status, version: epoch, execution_epoch: epoch, lifecycle_seq: epoch,
     is_live: status === "streaming", is_streaming: status === "streaming", accepts_guided_input: false,
@@ -45,10 +47,13 @@ try {
   const route = (suffix, handler) => page.route(`**${suffix}`, handler)
   await route("/conversations/list?*", r => r.fulfill({ json: { conversations: [view()] } }))
   await route("/conversations/get?*", r => r.fulfill({ json: view() }))
-  await route("/conversations/messages?*", r => r.fulfill({ json: { next_seq: emitted.at(-1)?.event.seq ?? 0, page: { has_older: false }, messages: [
-    record("input", 1, "user", "input", "Plan the report", {}),
-    ...proposals.slice(0, stage + 1).map((plan, index) => record(plan.id, index + 2, "system", "plan_review", "", { plan_review: plan, plan_review_dismissed: plan.id === dismissedReview })),
-  ] } }))
+  await route("/conversations/messages?*", async r => {
+    await initialHistory
+    return r.fulfill({ json: { next_seq: emitted.at(-1)?.event.seq ?? 0, page: { has_older: false }, messages: [
+      record("input", 1, "user", "input", "Plan the report", {}),
+      ...proposals.slice(0, stage + 1).map((plan, index) => record(plan.id, index + 2, "system", "plan_review", "", { plan_review: plan, plan_review_dismissed: plan.id === dismissedReview })),
+    ] } })
+  })
   await route("/conversations/subscribe?*", r => r.continue())
   await route("/conversations/events?*", r => {
     const after = Number(new URL(r.request().url()).searchParams.get("after_seq") ?? 0)
@@ -108,6 +113,7 @@ try {
   await Promise.all([page.waitForResponse(r => r.url().endsWith("/runs/resume")), revise.click()])
   assert.equal(decisions[0].kind, "plan_feedback")
   assert.equal(decisions[0].feedback, "Include evidence")
+  releaseInitialHistory()
   await page.reload()
   const approve = card(1).getByRole("button", { name: "Approve and execute" })
   await approve.waitFor()

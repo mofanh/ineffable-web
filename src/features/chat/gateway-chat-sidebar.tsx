@@ -2377,16 +2377,17 @@ export function GatewayChatSidebar({
   }
 
   function updateApprovalEntry(
-    entryId: string,
+    approval: ApprovalEntry,
     updater: (entry: ApprovalEntry) => ApprovalEntry
   ) {
-    setEntries((current) =>
-      current.map((entry) =>
-        entry.role === "approval" && entry.id === entryId
+    setEntries((current) => {
+      const reconciled = approval.planReview ? reconcilePendingApproval(current, approval) : current
+      return reconciled.map((entry) =>
+        entry.role === "approval" && entry.runId === approval.runId && entry.needId === approval.needId
           ? updater(entry)
           : entry
       )
-    )
+    })
   }
 
   function markAwaitingHuman(runId?: string | null) {
@@ -3547,17 +3548,20 @@ export function GatewayChatSidebar({
     }
   }
 
-  async function handleResolveApproval(entryId: string, approved: boolean, feedback?: string) {
-    if (!accessToken) {
-      return
-    }
-
-    const entry = entries.find(
+  function currentApproval(entryId: string) {
+    const pending = selectedPendingApproval
+    if (!pending?.runId) return null
+    const entry = conversationEntries.find(
       (item): item is ApprovalEntry =>
-        item.role === "approval" && item.id === entryId
+        item.role === "approval" && item.id === entryId && item.runId === pending.runId && item.needId === pending.needId
     )
-    if (!entry || !entry.runId || !selectedPendingApproval ||
-        selectedPendingApproval.runId !== entry.runId || selectedPendingApproval.needId !== entry.needId) return
+    return entry ?? (pending.planReview && pending.id === entryId ? pending : null)
+  }
+
+  async function handleResolveApproval(entryId: string, approved: boolean, feedback?: string) {
+    if (!accessToken) return
+    const entry = currentApproval(entryId)
+    if (!entry?.runId) return
     const targetConversationId = currentConversationIdRef.current
     if (!targetConversationId) return
     const generation = ++humanInputSubmissionGenerationRef.current
@@ -3565,7 +3569,7 @@ export function GatewayChatSidebar({
     const isCurrentSubmission = () => currentConversationIdRef.current === targetConversationId &&
       humanInputSubmissionGenerationRef.current === generation && sendViewRef.current.generation === viewGeneration
 
-    updateApprovalEntry(entryId, (current) => ({
+    updateApprovalEntry(entry, (current) => ({
       ...current,
       status: approved ? "approving" : "rejecting",
       error: null,
@@ -3591,7 +3595,7 @@ export function GatewayChatSidebar({
         throw new Error(i18n.t("chat.gateway.approvalFailed"))
       }
       if (isCurrentSubmission()) {
-        updateApprovalEntry(entryId, current => ({...current,status:approved ? "approved" : "rejected",error:null}))
+        updateApprovalEntry(entry, current => ({...current,status:approved ? "approved" : "rejected",error:null}))
         applyResumeResponse(resumed, targetConversationId)
         if (entry.planReview) planning.refresh()
       }
@@ -3604,7 +3608,7 @@ export function GatewayChatSidebar({
         i18n.t("chat.gateway.approvalFailed"),
         { toast: false }
       )
-      updateApprovalEntry(entryId, (current) => ({
+      updateApprovalEntry(entry, (current) => ({
         ...current,
         status: "error",
         error: message,
@@ -3614,21 +3618,20 @@ export function GatewayChatSidebar({
 
   async function handleDismissPlan(entryId: string) {
     const conversation = currentConversationIdRef.current
-    const entry = entries.find((item): item is ApprovalEntry => item.role === "approval" && item.id === entryId)
-    if (!conversation || !accessToken || !currentSessionId || !entry?.planReview ||
-      !selectedPendingApproval || entry.runId !== selectedPendingApproval.runId || entry.needId !== selectedPendingApproval.needId) return
+    const entry = currentApproval(entryId)
+    if (!conversation || !accessToken || !currentSessionId || !entry?.planReview) return
     const owns = captureGoalSelection()
-    updateApprovalEntry(entryId, current => ({ ...current, status: "rejecting", error: null }))
+    updateApprovalEntry(entry, current => ({ ...current, status: "rejecting", error: null }))
     try {
       await dismissPlanReview(accessToken, currentSessionId, conversation, entry.planReview.id)
       if (!owns()) return
-      updateApprovalEntry(entryId, current => ({ ...current, status: "dismissed", error: null }))
+      updateApprovalEntry(entry, current => ({ ...current, status: "dismissed", error: null }))
       planning.refresh()
       void refreshConversations().catch(() => {})
     } catch (error) {
       if (!owns()) return
       const message = reportChatError(error, i18n.t("chat.gateway.approvalFailed"), i18n.t("chat.gateway.approvalFailed"), { toast: false })
-      updateApprovalEntry(entryId, current => ({ ...current, status: "error", error: message }))
+      updateApprovalEntry(entry, current => ({ ...current, status: "error", error: message }))
     }
   }
 
