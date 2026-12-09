@@ -1,6 +1,18 @@
 export const resources = {
   "zh-CN": {
     translation: {
+      planning: {
+        mode: "计划模式", entering: "下一步进入规划", leaving: "下一步退出规划",
+        description: "先探索并提交方案，确认后执行",
+        review: "方案审阅", open: "打开方案", waiting: "等待审阅", approved: "方案已批准",
+        revisionRequested: "已要求修改", approve: "批准并执行", revise: "继续规划",
+        dismiss: "收回并回复", dismissed: "已收回审阅",
+        feedback: "修改意见（可选）", modeFailed: "切换计划模式失败",
+        exitWithAttachments: "退出计划模式时请先移除附件", inProgress: "正在执行 {{count}} 项",
+        todoUpdate: "更新执行清单", todoCleared: "已清空执行清单",
+        todoChanges: "新增 {{added}} 项 · 更新 {{updated}} 项 · 移除 {{removed}} 项",
+        todoStatus: { pending: "待做", in_progress: "进行中", completed: "已完成" },
+      },
       goal: {
         title: "目标", description: "设置或查看会话目标",
         objective: "目标内容", limit: "轮次上限", pause: "暂停目标",
@@ -2403,6 +2415,18 @@ export const resources = {
   },
   "en-US": {
     translation: {
+      planning: {
+        mode: "Plan mode", entering: "Planning from the next step", leaving: "Leaving planning at the next step",
+        description: "Explore and submit a plan for review before execution",
+        review: "Plan review", open: "Open plan", waiting: "Awaiting review", approved: "Plan approved",
+        revisionRequested: "Revision requested", approve: "Approve and execute", revise: "Keep planning",
+        dismiss: "Dismiss and reply", dismissed: "Review dismissed",
+        feedback: "Revision feedback (optional)", modeFailed: "Could not switch plan mode",
+        exitWithAttachments: "Remove attachments before leaving plan mode", inProgress: "{{count}} in progress",
+        todoUpdate: "Update checklist", todoCleared: "Checklist cleared",
+        todoChanges: "{{added}} added · {{updated}} updated · {{removed}} removed",
+        todoStatus: { pending: "Pending", in_progress: "In progress", completed: "Completed" },
+      },
       goal: {
         title: "Goal", description: "Set or view the conversation goal",
         objective: "Objective", limit: "Round limit", pause: "Pause goal",

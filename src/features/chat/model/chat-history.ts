@@ -42,6 +42,7 @@ import type {
 import {
   approvalNeedFromMessage,
   type UserInputNeed,
+  readPlanReviewRecord,
 } from "@/features/chat/model/chat-parsing"
 import type {
   Conversation,
@@ -303,6 +304,9 @@ function hasRenderableConversationMessageContent(
 ) {
   if (message.message_type === "goal_control") {
     return Boolean(readGoalCommandRecord(message.metadata_json))
+  }
+  if (message.message_type === "plan_review") {
+    return Boolean(readPlanReviewRecord(message.metadata_json?.plan_review))
   }
   if (
     message.message_type === "tool_call" ||
@@ -654,12 +658,16 @@ export function mapConversationMessagesToEntries(
         ? readGoalCommandRecord(message.metadata_json)
         : undefined
       if (message.message_type === "goal_control" && !goalCommand) return
+      if (message.message_type === "plan_control") return
+      const planReview = message.message_type === "plan_review"
+        ? readPlanReviewRecord(message.metadata_json?.plan_review) : undefined
 
       flushAssistantMessages()
       entries.push({
         id: message.timeline_unit_id || message.id,
         role: "system",
         goalCommand,
+        planReview,
         taskResult: parseTaskResult(message.metadata_json?.task_result),
         content: goalCommand?.text ?? message.content,
         timelineSeq: message.timeline_seq,

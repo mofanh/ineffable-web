@@ -1,4 +1,5 @@
 import { ToolTrajectoryLink } from "./tool-trajectory-link"
+import { PlanReviewCard } from "./plan-review-card"
 import { assistantAnswerText, assistantCanonicalReply, canAutoCollapseAssistantProcess, hasAssistantReply } from "../model/assistant-process"
 import { ChatProcessDisclosureProvider } from "./chat-process"
 import { splitChatInput } from "../model/chat-input-references"
@@ -99,6 +100,7 @@ function InputStatusIcon({ label, phase }: { label: string; phase?: string }) {
 }
 
 type ChatMessageListProps = {
+  planningConversationId?: string | null
   rowWindowRef?: React.Ref<ChatRowWindowHandle>
   onOpenConversation?: (conversationId: string) => void
   compactingRunId?: string | null
@@ -123,7 +125,8 @@ type ChatMessageListProps = {
   onLoadOlderContextRecords?: (entry: import("../gateway-chat-types").SystemEntry) => Promise<void>
   onStreamingContentProgress: () => void
   onApproveApproval: (entryId: string) => void
-  onRejectApproval: (entryId: string) => void
+  onRejectApproval: (entryId: string, feedback?: string) => void
+  onDismissPlan?: (entryId: string) => void
   activeHumanRunId: string | null
   activeHumanNeedId?: string | null
   activeHumanNeedKind?: string | null
@@ -195,6 +198,7 @@ function usePrefersReducedMotion() {
 }
 
 export const ChatMessageList = React.memo(function ChatMessageList({
+  planningConversationId,
   rowWindowRef,
   onOpenConversation,
   compactingRunId,
@@ -216,6 +220,7 @@ export const ChatMessageList = React.memo(function ChatMessageList({
   onStreamingContentProgress,
   onApproveApproval,
   onRejectApproval,
+  onDismissPlan,
   activeHumanRunId,
   activeHumanNeedId,
   activeHumanNeedKind,
@@ -231,8 +236,11 @@ export const ChatMessageList = React.memo(function ChatMessageList({
   const messageContentRef = React.useRef<HTMLDivElement | null>(null)
   const messageWindow = React.useRef<ChatRowWindowHandle>(null)
   const [focusedInjectionRow, setFocusedInjectionRow] = React.useState<string | null>(null)
-  const { rows, injections, owners } = React.useMemo(() =>
-    projectChatContextInjections(entries, focusedInjectionRow), [entries, focusedInjectionRow])
+  const { rows, injections, owners } = React.useMemo(() => {
+    const reviews = new Set(entries.flatMap(entry => entry.role === "approval" && entry.planReview ? [entry.planReview.id] : []))
+    const projected = reviews.size ? entries.filter(entry => entry.role !== "system" || !entry.planReview || !reviews.has(entry.planReview.id)) : entries
+    return projectChatContextInjections(projected, focusedInjectionRow)
+  }, [entries, focusedInjectionRow])
   React.useImperativeHandle(rowWindowRef, () => ({
     restoreAnchor(key, top, child) {
       messageWindow.current?.restoreAnchor(owners.get(key) ?? key, top, child)
@@ -335,6 +343,7 @@ export const ChatMessageList = React.memo(function ChatMessageList({
         <ChatProcessDisclosureProvider>
         <ChatRowWindow items={rows} getKey={entryKey} estimateSize={estimateEntry} gap={28} windowRef={messageWindow} pinnedKeys={pinnedRows}>
           {(entry, index) => <ChatMessageRow entry={entry} isLast={index === rows.length - 1}
+            planningConversationId={planningConversationId}
             latestAnswer={entry === latestAnswer} today={today}
             injections={injections.get(entryKey(entry))} onInjectionFocus={setFocusedInjectionRow}
             lastInRun={entry.role === "assistant" && (!entry.runId || runRows.get(entry.runId) === entryKey(entry))}
@@ -348,6 +357,7 @@ export const ChatMessageList = React.memo(function ChatMessageList({
             onLoadOlderContextRecords={onLoadOlderContextRecords}
             onForkReply={onForkReply} forkingReplySeq={forkingReplySeq}
             onRejectApproval={onRejectApproval} activeHumanRunId={activeHumanRunId} activeHumanNeedId={activeHumanNeedId} activeHumanNeedKind={activeHumanNeedKind}
+            onDismissPlan={onDismissPlan}
             onSubmitUserInput={onSubmitUserInput} prefersReducedMotion={prefersReducedMotion} />}
         </ChatRowWindow>
         </ChatProcessDisclosureProvider>
@@ -360,16 +370,17 @@ export const ChatMessageList = React.memo(function ChatMessageList({
 
 const estimateEntry = (entry: ChatEntry) => entry.role === "assistant" ? 320 : 88
 const ChatMessageRow = React.memo(function ChatMessageRow({
+  planningConversationId,
   entry, isLast, lastInRun, latestAnswer, today, usage, modelAttempts, missingAttempts, trialVerdict, accessToken, onImageReference,
   injections, onInjectionFocus,
   modelDisplayNames = EMPTY_DISPLAY_NAMES, sandboxDisplayNames = EMPTY_DISPLAY_NAMES, onOpenConversation, onInspectRun,
   onForkReply, forkingReplySeq, onLoadOlderContextRecords,
-  onApproveApproval, onRejectApproval, activeHumanRunId, activeHumanNeedId, activeHumanNeedKind,
+  onApproveApproval, onRejectApproval, onDismissPlan, activeHumanRunId, activeHumanNeedId, activeHumanNeedKind,
   onSubmitUserInput, prefersReducedMotion,
-}: Pick<ChatMessageListProps, "trialVerdict" | "accessToken" | "onImageReference" |
+}: Pick<ChatMessageListProps, "planningConversationId" | "trialVerdict" | "accessToken" | "onImageReference" |
   "modelDisplayNames" | "sandboxDisplayNames" | "onOpenConversation" | "onInspectRun" |
   "onForkReply" | "forkingReplySeq" | "onLoadOlderContextRecords" |
-  "onApproveApproval" | "onRejectApproval" | "activeHumanRunId" | "activeHumanNeedId" | "activeHumanNeedKind" | "onSubmitUserInput"> & {
+  "onApproveApproval" | "onRejectApproval" | "onDismissPlan" | "activeHumanRunId" | "activeHumanNeedId" | "activeHumanNeedKind" | "onSubmitUserInput"> & {
     entry: ChatEntry; isLast: boolean; lastInRun: boolean; latestAnswer: boolean; today: number; prefersReducedMotion: boolean; usage?: ConversationTokenReading
     modelAttempts?: ModelAttemptsByStep
     missingAttempts?: readonly ModelAttemptGroup[]
@@ -480,6 +491,11 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
               <ContextRecordPageRow onLoad={() => onLoadOlderContextRecords(entry)} />
             </div>
           }
+          if (entry.role === "system" && entry.planReview && planningConversationId) {
+            return <div data-chat-row-key={entryKey(entry)} data-chat-entry-role="plan-review">
+              <PlanReviewCard plan={entry.planReview} conversation={planningConversationId} />
+            </div>
+          }
           if (entry.role === "system" && entry.goalCommand) {
             const { text, goal } = entry.goalCommand
             const state = goal?.state === "active" && goal.armed === false ? "suspended" : goal?.state
@@ -529,7 +545,19 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
             const isBusy =
               entry.status === "approving" || entry.status === "rejecting"
             const isResolved =
-              entry.status === "approved" || entry.status === "rejected"
+              entry.status === "approved" || entry.status === "rejected" || entry.status === "dismissed"
+            if (entry.planReview && planningConversationId) {
+              const status = entry.status === "approved" ? t("planning.approved")
+                : entry.status === "rejected" ? t("planning.revisionRequested")
+                : entry.status === "dismissed" ? t("planning.dismissed") : t("planning.waiting")
+              return <div data-chat-row-key={entryKey(entry)} data-chat-entry-role="plan-approval">
+                <PlanReviewCard plan={entry.planReview} conversation={planningConversationId} status={status} error={entry.error}
+                  actions={canRespond && !isResolved ? { disabled: isBusy,
+                    approve: () => onApproveApproval(entry.id), revise: feedback => onRejectApproval(entry.id, feedback),
+                    dismiss: onDismissPlan ? () => onDismissPlan(entry.id) : undefined,
+                  } : undefined} />
+              </div>
+            }
             const approvalTitle = entry.status === "approved"
               ? "chat.messages.approvedContinuing"
               : entry.status === "rejected" ? "chat.messages.rejected" : "chat.messages.approvalWaiting"

@@ -15,10 +15,11 @@ export function installWorkspaceTabs(ctx) {
   const start = () => i18n.t("resourceGuide.start")
   types.register(guideDefinition(start))
   types.register({ id: "ineffable.files", kind: "files", priority: "builtin", patterns: ["dsh-resource://files/**"], title: files })
-  for (const protocol of ["workspace-file", "sandbox-file", "terminal", "child", "preview", "automation", "compaction"]) {
+  for (const protocol of ["workspace-file", "sandbox-file", "terminal", "child", "preview", "automation", "compaction", "plan"]) {
     types.register({ id: "ineffable." + protocol, kind: protocol, priority: "builtin", patterns: ["dsh-resource://" + protocol + "/**"], title: address => {
       const target = targetOf(address)
       if (target.kind === "compaction") return i18n.t("chat.contextRecords.summary")
+      if (target.kind === "plan") return i18n.t("planning.review")
       if (target.kind === "automation") return i18n.t("presentation.automation")
       if (target.kind === "preview") return i18n.t("sandboxPreview.card.title")
       if (target.kind === "terminal" || target.kind === "child") return i18n.t(target.kind === "terminal" ? "sessionPanel.terminal" : "sessionPanel.children")

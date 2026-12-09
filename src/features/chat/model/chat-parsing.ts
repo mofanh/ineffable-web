@@ -1,6 +1,7 @@
 import type { ConversationMessageRecord } from "@/features/chat/api/chat-api"
 import type { GatewayChatStreamEvent } from "@/lib/api/chat/gateway-events"
 import type { ApprovalEntry } from "@/features/chat/gateway-chat-types"
+import type { PlanReview } from "../api/conversation-planning"
 import { i18n } from "@/lib/i18n/i18n"
 import { chatInputPreview } from "./chat-input-references"
 
@@ -24,6 +25,13 @@ export function parseJsonObject(value: string | null | undefined) {
   } catch {
     return null
   }
+}
+
+export function readPlanReviewRecord(value: unknown): PlanReview | undefined {
+  const record = objectValue(value)
+  if (typeof record?.id !== "string" || typeof record.markdown !== "string" ||
+    typeof record.plan_revision !== "number" || !Number.isSafeInteger(record.plan_revision)) return
+  return { id: record.id, markdown: record.markdown, plan_revision: record.plan_revision }
 }
 
 export function approvalNeedFromRaw(
@@ -56,6 +64,7 @@ export function approvalNeedFromRaw(
     role: "approval",
     needId: needId || approvalId || executionSessionId,
     action,
+    planReview: action === "plan_review" ? readPlanReviewRecord(payload) : undefined,
     approvalId: approvalId || null,
     executionSessionId: executionSessionId || null,
     environmentId: stringValue(payload?.environment_id) || null,

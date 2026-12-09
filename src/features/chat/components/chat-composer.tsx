@@ -290,6 +290,15 @@ export function ChatComposer({
     } : undefined },
     { id: "goal", group: "add", icon: TargetIcon, label: t("goal.title"), description: t("goal.description"),
       run: accessToken ? insertGoalCommand : undefined },
+    { id: "plan", group: "add", icon: FileTextIcon, label: t("planning.mode"), description: t("planning.description"),
+      run: accessToken ? fromSlash => {
+        const replaceQuery = fromSlash || (slash !== undefined && "plan".startsWith(slash))
+        const next = replaceChatInputRange(draft, 0, replaceQuery ? draft.text.length : 0, "/plan ")
+        onComposerChange(joinChatInput(next))
+        setMenuScope(null)
+        setCursor(next.text.length)
+        focusComposer(next.text.length)
+      } : undefined },
     { id: "upload", group: "add", icon: ImagePlusIcon, label: t("images.upload"), description: t("images.uploadHint"),
       run: canAttachImage ? () => imageInputRef.current?.click() : undefined },
     { id: "image", group: "add", icon: FolderOpenIcon, label: t("images.fromWorkspace"), description: t("images.workspaceHint"),

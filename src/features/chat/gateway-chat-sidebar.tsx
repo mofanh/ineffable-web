@@ -41,6 +41,8 @@ import {
   upsertToolInPane,
 } from "@/features/chat/chat-pane-state"
 import { AgentPlanPanel } from "@/features/chat/components/agent-plan-panel"
+import { dismissPlanReview, selectPlanMode } from "@/features/chat/api/conversation-planning"
+import { useConversationPlanning } from "@/features/chat/runtime/use-conversation-planning"
 import { ConversationGoalControls, type ConversationGoalHandle } from "@/features/chat/components/conversation-goal"
 import type { GoalRuntime } from "@/features/chat/api/conversation-goal"
 import { GOAL_COMMAND_PREFIX, readGoalCommand } from "@/features/chat/model/goal-command"
@@ -248,10 +250,10 @@ function terminalCanonicalMessageSeqEnd(event: GatewayChatStreamEvent) {
   return Number.isSafeInteger(sequence) ? sequence : null
 }
 
-function latestPlanTool(entries: ChatEntry[]) {
+function latestPlanTool(entries: ChatEntry[], runId: string | null) {
   for (let index = entries.length - 1; index >= 0; index -= 1) {
     const entry = entries[index]
-    if (entry.role !== "assistant") continue
+    if (entry.role !== "assistant" || (entry.runId ?? null) !== runId) continue
     const tool = getLatestToolByName(entry.pane, "update_plan")
     if (tool) return tool
   }
@@ -386,6 +388,8 @@ export function GatewayChatSidebar({
   const manualCompactionRequest = React.useRef<{ conversation: string; session: string; id: string; pending: boolean } | null>(null)
   const goalControls = React.useRef<ConversationGoalHandle>(null)
   const [goalChangeVersion, refreshGoal] = React.useReducer((version: number) => version + 1, 0)
+  const planSelectionBusy = React.useRef(false)
+  const [selectingPlanMode, setSelectingPlanMode] = React.useState(false)
   const [compactingConversation, setCompactingConversation] = React.useState<string | null>(null)
   const runtimePreferenceRevisionRef = React.useRef(0)
   React.useLayoutEffect(() => {
@@ -607,6 +611,8 @@ export function GatewayChatSidebar({
     selectConversationRunPresentation,
     shallow,
   )
+  const planning = useConversationPlanning({ sessionId: currentSessionId, accessToken,
+    conversation: currentConversationId, runId: selectedRuntime?.currentRun?.id ?? null, visible })
   const runProjection = React.useSyncExternalStore(
     React.useCallback((listener: () => void) => runtimeStoreRef.current.subscribe(listener), []),
     () => runtimeStoreRef.current.getRunProjection(),
@@ -1586,7 +1592,7 @@ export function GatewayChatSidebar({
           return Boolean(entry.needId || entry.approvalId)
         }
 
-        if (entry.role === "system" && (entry.contextRecord || entry.contextRecordPage?.cursor)) return true
+        if (entry.role === "system" && (entry.planReview || entry.contextRecord || entry.contextRecordPage?.cursor)) return true
         return Boolean(entry.content.trim() || (entry.role === "user" &&
           (entry.images?.length || entry.inputProgress?.phase === "accepted" || isAgentReportInput(entry))))
       }),
@@ -1626,10 +1632,8 @@ export function GatewayChatSidebar({
   const unrepresentedAttempts = React.useMemo(
     () => unrepresentedModelAttempts(renderedEntries, modelAttempts), [renderedEntries, modelAttempts]
   )
-  const currentPlanTool = React.useMemo(
-    () => latestPlanTool(conversationEntries),
-    [conversationEntries]
-  )
+  const currentRunId = selectedRuntime?.currentRun?.id ?? null
+  const currentPlanTool = React.useMemo(() => latestPlanTool(conversationEntries, currentRunId), [conversationEntries, currentRunId])
   const renderedEntryCount = renderedEntries.length
   const hasHiddenLoadedEntries = renderedEntries.length < displayTurns.length
   const hasOlderEntries = hasHiddenLoadedEntries || hasOlderMessages
@@ -2722,6 +2726,14 @@ export function GatewayChatSidebar({
       return
     }
     if (event.event === "conversation.goal_changed") refreshGoal()
+    if (event.event === "conversation.plan_changed" || (event.event === "conversation.todo_changed" && !event.metadata?.child_id)) {
+      planning.refresh()
+      return
+    }
+    if (event.event === "conversation.plan_review_submitted") {
+      void syncLatestConversationMessagesPage(identity.conversationId, null, "coalesce").catch(() => {})
+      return
+    }
     if (event.event === "conversation.task_result" || event.event === "conversation.goal_changed") {
       void syncLatestConversationMessagesPage(identity.conversationId, null, "coalesce").catch(() => {})
       return
@@ -3516,7 +3528,7 @@ export function GatewayChatSidebar({
     }
   }
 
-  async function handleResolveApproval(entryId: string, approved: boolean) {
+  async function handleResolveApproval(entryId: string, approved: boolean, feedback?: string) {
     if (!accessToken) {
       return
     }
@@ -3553,6 +3565,7 @@ export function GatewayChatSidebar({
           session_key: entry.sessionKey,
           need_id: entry.needId,
           approved,
+          plan_feedback: !approved && entry.planReview ? feedback ?? "" : undefined,
         }
       )
       if (resumed.run_id !== entry.runId || resumed.need_id !== entry.needId || resumed.conversation_id !== targetConversationId) {
@@ -3561,6 +3574,7 @@ export function GatewayChatSidebar({
       if (isCurrentSubmission()) {
         updateApprovalEntry(entryId, current => ({...current,status:approved ? "approved" : "rejected",error:null}))
         applyResumeResponse(resumed, targetConversationId)
+        if (entry.planReview) planning.refresh()
       }
       else void refreshConversations().catch(() => {})
     } catch (approvalError) {
@@ -3576,6 +3590,26 @@ export function GatewayChatSidebar({
         status: "error",
         error: message,
       }))
+    }
+  }
+
+  async function handleDismissPlan(entryId: string) {
+    const conversation = currentConversationIdRef.current
+    const entry = entries.find((item): item is ApprovalEntry => item.role === "approval" && item.id === entryId)
+    if (!conversation || !accessToken || !currentSessionId || !entry?.planReview ||
+      !selectedPendingApproval || entry.runId !== selectedPendingApproval.runId || entry.needId !== selectedPendingApproval.needId) return
+    const owns = captureGoalSelection()
+    updateApprovalEntry(entryId, current => ({ ...current, status: "rejecting", error: null }))
+    try {
+      await dismissPlanReview(accessToken, currentSessionId, conversation, entry.planReview.id)
+      if (!owns()) return
+      updateApprovalEntry(entryId, current => ({ ...current, status: "dismissed", error: null }))
+      planning.refresh()
+      void refreshConversations().catch(() => {})
+    } catch (error) {
+      if (!owns()) return
+      const message = reportChatError(error, i18n.t("chat.gateway.approvalFailed"), i18n.t("chat.gateway.approvalFailed"), { toast: false })
+      updateApprovalEntry(entryId, current => ({ ...current, status: "error", error: message }))
     }
   }
 
@@ -4153,8 +4187,47 @@ export function GatewayChatSidebar({
     } }
   }
 
+  async function changePlanMode(active: boolean) {
+    if (!accessToken || !currentSessionId || planSelectionBusy.current) return false
+    if (!active && !currentConversationId) return true
+    const owns = captureGoalSelection()
+    planSelectionBusy.current = true
+    setSelectingPlanMode(true)
+    try {
+      const reserved = !currentConversationId ? await reserveGoalConversation(i18n.t("planning.mode")) : null
+      const id = currentConversationId ?? reserved?.id
+      if (!id || !owns()) return false
+      await selectPlanMode(accessToken, currentSessionId, id, active)
+      if (!owns()) return false
+      reserved?.select()
+      planning.refresh()
+      return true
+    } catch (error) {
+      if (owns()) reportChatError(error, i18n.t("planning.modeFailed"), i18n.t("planning.modeFailed"))
+      return false
+    } finally {
+      planSelectionBusy.current = false
+      setSelectingPlanMode(false)
+    }
+  }
+
   async function handleSend() {
     const content = composer.trim()
+    if (/^\/plan(?:\s|$)/.test(content)) {
+      const draft = splitChatInput(composer, i18n.t("chat.composer.skillReference"))
+      const command = draft.text.trim()
+      const hasAttachments = imageDraft.items.length > 0 || draft.fileReferences.length > 0 || draft.skillReferences.length > 0
+      const off = /^\/plan\s+off$/.test(command)
+      if (off && hasAttachments) {
+        notify.error({ title: i18n.t("planning.exitWithAttachments") })
+        return
+      }
+      if (off || (command === "/plan" && !hasAttachments)) {
+        const revision = composerDraft.revision
+        if (await changePlanMode(!off)) composerDraft.clearSubmitted(revision)
+        return
+      }
+    }
     if (GOAL_COMMAND_PREFIX.test(content)) {
       const draft = splitChatInput(composer, i18n.t("chat.composer.skillReference"))
       const goalCommand = readGoalCommand(draft.text)
@@ -4491,8 +4564,8 @@ export function GatewayChatSidebar({
   }
 
   const resolveApproval = React.useEffectEvent(
-    async (entryId: string, approved: boolean) => {
-      await handleResolveApproval(entryId, approved)
+    async (entryId: string, approved: boolean, feedback?: string) => {
+      await handleResolveApproval(entryId, approved, feedback)
     }
   )
 
@@ -4504,11 +4577,13 @@ export function GatewayChatSidebar({
   )
 
   const handleRejectApproval = React.useCallback(
-    (entryId: string) => {
-      void resolveApproval(entryId, false)
+    (entryId: string, feedback?: string) => {
+      void resolveApproval(entryId, false, feedback)
     },
     []
   )
+  const dismissPlan = React.useEffectEvent(handleDismissPlan)
+  const onDismissPlan = React.useCallback((entryId: string) => { void dismissPlan(entryId) }, [])
 
   function handleComposerKeyDown(event: React.KeyboardEvent<HTMLTextAreaElement>) {
     if (
@@ -4650,7 +4725,18 @@ export function GatewayChatSidebar({
           onStreamingContentProgress={handleStreamingContentProgress}
           composer={
             <>
-              <AgentPlanPanel tool={currentPlanTool} isFullScreen={isFullScreen} />
+              <AgentPlanPanel tool={currentPlanTool} todo={planning.todo} isFullScreen={isFullScreen} />
+              <div className="flex items-center gap-2 px-3 pb-1 text-xs">
+                <button type="button" data-plan-mode aria-pressed={planning.mode?.pending ?? planning.mode?.active ?? false}
+                  disabled={!accessToken || selectingPlanMode || isSubmittingInput}
+                  className="rounded-md px-2 py-1 text-muted-foreground hover:bg-muted aria-pressed:bg-primary/10 aria-pressed:text-primary disabled:opacity-50"
+                  onClick={() => void changePlanMode(!(planning.mode?.pending ?? planning.mode?.active))}>
+                  {i18n.t("planning.mode")}
+                </button>
+                {planning.mode?.pending != null && <span className="text-muted-foreground" role="status">
+                  {i18n.t(planning.mode.pending ? "planning.entering" : "planning.leaving")}
+                </span>}
+              </div>
               <ConversationGoalControls
                 key={JSON.stringify([currentSessionId, currentConversationId, imageReferenceSelectionVersion, newDraftGeneration])}
                 ref={goalControls}
@@ -4777,6 +4863,7 @@ export function GatewayChatSidebar({
         >
           <ConversationView id="chat"><ChatMessageList
             key={currentConversationId ?? "draft"}
+            planningConversationId={currentConversationId}
             rowWindowRef={rowWindowRef}
             onOpenConversation={selectConversationTarget}
             compactingRunId={compactingRunId}
@@ -4807,6 +4894,7 @@ export function GatewayChatSidebar({
             onStreamingContentProgress={handleStreamingContentProgress}
             onApproveApproval={handleApproveApproval}
             onRejectApproval={handleRejectApproval}
+            onDismissPlan={onDismissPlan}
             activeHumanRunId={selectedPendingUserInput?.runId ?? selectedPendingApproval?.runId ?? null}
             activeHumanNeedId={selectedPendingUserInput?.needId ?? selectedPendingApproval?.needId ?? null}
             activeHumanNeedKind={selectedPendingApproval ? "approval" : selectedPendingUserInput ? "user_input" : null}

@@ -25,6 +25,7 @@ const AutomationDocument = lazy(async () => ({ default: (await import("@/feature
 const TerminalDocument = lazy(async () => ({default:(await import("@/features/workspace/components/sandbox-terminal")).SandboxTerminal}))
 const ChildDocument = lazy(async () => ({default:(await import("@/features/chat/components/session-panel")).ChildDocument}))
 const CompactionDocument = lazy(async () => ({default:(await import("@/features/chat/components/compaction-document")).CompactionDocument}))
+const PlanReviewDocument = lazy(async () => ({default:(await import("@/features/chat/components/plan-review-document")).PlanReviewDocument}))
 const LiveDocument = lazy(async () => ({ default: (await import("@/pages/workspace-object-editor-page")).LiveWorkspaceObjectEditor }))
 
 const DockPresentation = createContext<LayoutState | null>(null)
@@ -204,6 +205,9 @@ function DocumentPane({ tab, scope, navigationAnchor, consumeAnchor, registerRea
   else if (target.kind === "automation") body = <AutomationDocument key={tab.contentId} id={target.id} />
   else if (target.kind === "preview") body = <PreviewDocument key={tab.contentId} exposure={target.exposure} />
   else if (target.kind === "child") body = <ChildDocument key={tab.contentId} conversation={target.conversation} agent={target.agent} />
+  else if (target.kind === "plan") body = scope.endsWith(".conversation." + target.conversation)
+    ? <PlanReviewDocument key={tab.contentId} conversation={target.conversation} review={target.review} />
+    : <p role="status" className="p-4">{t("fileReferences.unavailable")}</p>
   else if (target.kind === "compaction") body = scope.endsWith(".conversation." + target.conversation)
     ? <CompactionDocument key={tab.contentId} conversation={target.conversation} record={target.record} />
     : <p role="status" className="p-4">{t("fileReferences.unavailable")}</p>

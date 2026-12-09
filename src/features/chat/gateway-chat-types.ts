@@ -20,6 +20,7 @@ export type UserEntry = {
 }
 
 export type SystemEntry = {
+  planReview?: import("./api/conversation-planning").PlanReview
   goalCommand?: import("./api/conversation-goal").GoalCommandRecord
   taskResult?: { conversationId: string; runId: string; outcome: string; title: string }
   contextRecord?: import("./model/context-records").ContextRecord
@@ -37,6 +38,7 @@ export type ApprovalEntryStatus =
   | "rejecting"
   | "approved"
   | "rejected"
+  | "dismissed"
   | "error"
 
 export type ApprovalEntry = {
@@ -44,6 +46,7 @@ export type ApprovalEntry = {
   role: "approval"
   needId: string
   action: string
+  planReview?: import("./api/conversation-planning").PlanReview
   approvalId?: string | null
   executionSessionId?: string | null
   environmentId?: string | null

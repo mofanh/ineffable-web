@@ -311,6 +311,33 @@ export type ToolRendererProps = {
 }
 
 export function renderSpecializedTool({ tool, inspect, canRespondToUserInput, onSubmitUserInput }: ToolRendererProps) {
+  if (tool.name === "todo_write" && tool.status === "succeeded") {
+    const result = parseJsonObject(tool.output)
+    const todo = objectValue(result?.todo)
+    const counts = objectValue(result?.counts)
+    const changes = objectValue(result?.changes)
+    if (Array.isArray(todo?.items) && typeof counts?.completed === "number" && typeof counts.in_progress === "number") {
+      return <ToolCallShell tool={tool} inspect={inspect} title={i18n.t("planning.todoUpdate")}
+        summary={i18n.t("chat.plan.progress", { completed: counts.completed, total: todo.items.length })}>
+        <div className="space-y-1.5 px-2 py-1 text-xs text-muted-foreground" data-todo-receipt={todo.seq}>
+          {changes && <p>{i18n.t("planning.todoChanges", {
+            added: changes.added, updated: changes.updated, removed: changes.removed,
+          })}</p>}
+          {todo.items.length === 0 ? <p>{i18n.t("planning.todoCleared")}</p> : <ul className="space-y-1">
+            {todo.items.map((value: unknown) => {
+              const item = objectValue(value)
+              if (typeof item?.content !== "string") return null
+              const status = item.status === "completed" ? "completed" : item.status === "in_progress" ? "in_progress" : "pending"
+              return <li key={item.content} className="flex gap-2">
+                <span className="shrink-0">{i18n.t(`planning.todoStatus.${status}`)}</span>
+                <span className="min-w-0 break-words text-foreground">{item.content}</span>
+              </li>
+            })}
+          </ul>}
+        </div>
+      </ToolCallShell>
+    }
+  }
   if (tool.name !== "request_user_input") return null
   return (
     <RequestUserInputCard
