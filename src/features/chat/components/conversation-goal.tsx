@@ -52,6 +52,13 @@ function displayGoalState(goal: ConversationGoal) {
   return goal.state === "active" && !goal.armed ? "suspended" : goal.state
 }
 
+function sameGoalImages(previous: ImageReference[] = [], current: ImageReference[] = []) {
+  return previous.length === current.length && previous.every((image, index) =>
+    image.workspace_id === current[index].workspace_id &&
+    image.object_id === current[index].object_id &&
+    image.version_id === current[index].version_id)
+}
+
 export const ConversationGoalControls = React.forwardRef<ConversationGoalHandle, GoalProps>(function ConversationGoalControls({
   accessToken, sessionId, conversationId, observedRun, goalChangeVersion, pageActive, captureSelection, runtime, reserveConversation, onRoundChange,
 }, handle) {
@@ -121,6 +128,7 @@ export const ConversationGoalControls = React.forwardRef<ConversationGoalHandle,
     const commandId = submission ? crypto.randomUUID() : undefined
     const previous = submission ? goalAttempts.get(submission.draft) : undefined
     const retry = previous?.sessionId === sessionId && previous.revision === submission?.revision &&
+      sameGoalImages(previous.images, submission?.images) &&
       (previous.conversationId === conversationId || (!conversationId && previous.change.action === "start")) ? previous : undefined
     let target = conversationId
     let reservation: GoalConversationReservation | null = null

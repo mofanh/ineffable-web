@@ -12,11 +12,12 @@ try {
   for (const scenario of ["reasoning-desktop", "reasoning-mobile", "service-ownership", "model-failure",
     "sandbox-refresh", "selection-during-load", "session-during-load", "model-malformed", "sandbox-malformed",
     "skill-reference", "goal-command", "goal-limit-edit", "goal-start-recovery", "goal-start-fast-completion", "goal-start-retry",
-    "goal-start-existing", "goal-start-existing-retry"]) {
+    "goal-start-existing", "goal-start-existing-retry", "goal-edit-image-retry"]) {
     if (process.env.GOAL_TEST_SCENARIO && scenario !== process.env.GOAL_TEST_SCENARIO) continue
     const reasoning = scenario.startsWith("reasoning-")
     const skillReference = scenario === "skill-reference"
     const goalCommand = scenario === "goal-command"
+    const goalImageRetry = scenario === "goal-edit-image-retry"
     const goalLimitEdit = scenario === "goal-limit-edit"
     const goalStartRecovery = scenario.startsWith("goal-start-")
     const existingConversation = scenario.startsWith("goal-start-existing")
@@ -34,7 +35,7 @@ try {
       localStorage.setItem("ineffable.auth.access_token", "catalog-token")
       localStorage.setItem("ineffable.auth.session_id", "catalog-session")
       localStorage.setItem("ineffable.auth.access_expires_at", String(Date.now() / 1000 + 3600))
-      localStorage.setItem("ineffable.auth.workspace_id", scenario === "goal-command" ? "00000000-0000-0000-0000-000000000010" : "personal")
+      localStorage.setItem("ineffable.auth.workspace_id", ["goal-command", "goal-edit-image-retry"].includes(scenario) ? "00000000-0000-0000-0000-000000000010" : "personal")
       localStorage.setItem("ineffable.chat.new_conversation_draft", "true")
       if (!sessionStorage.getItem("cold-reasoning-reload")) {
         localStorage.setItem("ineffable.chat.model.first", "model-one")
@@ -60,7 +61,9 @@ try {
       version_id: "00000000-0000-0000-0000-000000000002", mime_type: "image/png",
       width: 1, height: 1, size_bytes: png.length,
     }
-    if (goalCommand) profiles.profiles[0].supports_vision = true
+    const secondImage = { ...image, version_id: "00000000-0000-0000-0000-000000000003" }
+    let uploads = 0
+    if (goalCommand || goalImageRetry) profiles.profiles[0].supports_vision = true
     if (reasoning) {
       profiles.profiles[0].reasoning = { efforts: ["off", "none", "low", "high"], default_effort: "low" }
       for (const index of [3, 4, 5]) profiles.profiles.push({ id: `model-${index}`, display_name: `Model ${index}`, enabled: true })
@@ -74,9 +77,9 @@ try {
       }],
       environments: [{ environment_id: "environment", provider_id: "provider", status: "ready" }],
     }
-    const previousGoal = scenario === "goal-start-existing-retry" || goalLimitEdit ? {
+    const previousGoal = scenario === "goal-start-existing-retry" || goalLimitEdit || goalImageRetry ? {
       id: "prior-goal", revision: 7, conversation_id: "first", objective: "Verify the report",
-      state: goalLimitEdit ? "blocked" : "completed", armed: false, rounds_started: goalLimitEdit ? 8 : 3, round_limit: 8,
+      state: goalLimitEdit ? "blocked" : goalImageRetry ? "active" : "completed", armed: false, rounds_started: goalLimitEdit ? 8 : 3, round_limit: 8,
       active_run_id: null, reason: null, reason_code: goalLimitEdit ? "round_limit" : null,
     } : null
     let createdTitle, goal = previousGoal
@@ -106,7 +109,7 @@ try {
         return route.fulfill({ contentType: "text/event-stream", body: `data: ${JSON.stringify({ status: "queued", pending_id: sends.length, queue_len: sends.length, conversation_id: payload.conversation_id, message_id: `input-${sends.length}`, input_request_id: payload.input_request_id, ...(reasoning || skillReference ? { canonical_seq: sends.length + 3 } : {}) })}\n\n` })
       }
       if (path.endsWith("/subscribe")) return route.fulfill({ contentType: "text/event-stream", body: ": heartbeat\n\n" })
-      if (path.endsWith("auth/me")) body = { user: { id: "owner", status: "active", role: "user" }, workspaces: [{ id: goalCommand ? image.workspace_id : "personal", name: "Personal", workspace_type: "personal" }] }
+      if (path.endsWith("auth/me")) body = { user: { id: "owner", status: "active", role: "user" }, workspaces: [{ id: goalCommand || goalImageRetry ? image.workspace_id : "personal", name: "Personal", workspace_type: "personal" }] }
       else if (path.endsWith("conversations/list")) {
         const ids = newConversation && createdTitle === undefined ? ["other"] : ["first", "other"]
         body = { conversations: ids.map(conversation) }
@@ -115,8 +118,8 @@ try {
         body = conversation("first")
       } else if (path.endsWith("conversations/preferences")) body = { timezone: "Asia/Shanghai", version: 0, defaults_json: {} }
       else if (path.endsWith("conversations/get")) body = conversation(searchParams.get("conversation_id"))
-      else if (path.endsWith("/images") && goalCommand) body = { image }
-      else if (path.endsWith("/image-preview") && goalCommand) return route.fulfill({ contentType: "image/png", body: png })
+      else if (path.endsWith("/images") && (goalCommand || goalImageRetry)) body = { image: ++uploads === 1 ? image : secondImage }
+      else if (path.endsWith("/image-preview") && (goalCommand || goalImageRetry)) return route.fulfill({ contentType: "image/png", body: png })
       else if (path.includes("/first/goal/commands/")) {
         if (loseReceiptReads > 0) {
           loseReceiptReads--
@@ -124,7 +127,7 @@ try {
         }
         body = goalReceipts.has(path.split("/").at(-1)) ? { goal } : null
       }
-      else if (path.endsWith("/goal") && (goalCommand || goalLimitEdit || goalStartRecovery)) {
+      else if (path.endsWith("/goal") && (goalCommand || goalLimitEdit || goalStartRecovery || goalImageRetry)) {
         if (!path.endsWith("/first/goal")) return route.fulfill({ json: null })
         if (route.request().method() === "PUT") {
           const request = route.request().postDataJSON()
@@ -133,6 +136,7 @@ try {
             return route.fulfill({ json: goal })
           }
           goalUpdates.push(request)
+          if (goalImageRetry && goalUpdates.length === 1) return route.abort("failed")
           const receipt = goalReceipts.get(request.command_id)
           if (receipt) {
             assert.deepEqual(request, receipt, "a lost reply replays the exact operation")
@@ -361,6 +365,27 @@ try {
       await page.getByRole("button", { name: "Select first", exact: true }).click()
       await goalRows.filter({ hasText: "Verify the report" }).getByText("In progress · 0 / 256 rounds").waitFor()
       await goalRows.filter({ hasText: "This conversation has no goal yet." }).waitFor()
+      assert.equal(sends.length, 0)
+    } else if (goalImageRetry) {
+      await modelPicker.filter({ hasText: "Model One" }).waitFor()
+      const input = page.locator("textarea")
+      await input.fill("/goal edit Review the attached version")
+      const attach = async name => {
+        const upload = page.waitForResponse(response => response.url().endsWith("/images") && response.ok())
+        await page.locator('input[type="file"]').setInputFiles({ name, mimeType: "image/png", buffer: png })
+        await upload
+        await page.waitForFunction(() => document.querySelector("button.chat-composer-send")?.disabled === false)
+      }
+      await attach("prior.png")
+      await input.press("Enter")
+      await page.locator("[data-slot=toast-title]").filter({ hasText: /^Goal action failed$/ }).waitFor()
+      await page.getByRole("button", { name: "Remove attachment" }).click()
+      await attach("replacement.png")
+      await input.press("Enter")
+      await wait(() => goalUpdates.length === 2, "the changed attachment submits a new request")
+      assert.deepEqual(goalUpdates.map(update => update.images), [[image], [secondImage]])
+      assert.notEqual(goalUpdates[0].command_id, goalUpdates[1].command_id)
+      await page.locator("[data-conversation-goal]").getByText("Review the attached version", { exact: true }).waitFor()
       assert.equal(sends.length, 0)
     } else if (goalLimitEdit) {
       const goalCard = page.locator("[data-conversation-goal]")

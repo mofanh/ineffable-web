@@ -58,7 +58,7 @@ export function updateGoal(token: string, sessionId: string, conversationId: str
 export type GoalCommandRecord = {
   text: string
   goal: (Pick<ConversationGoal, "objective" | "rounds_started" | "round_limit" | "reason" | "reason_code">
-    & { state: ConversationGoal["state"] | "cleared" }) | null
+    & { state: ConversationGoal["state"] | "cleared"; armed?: boolean }) | null
 }
 
 export function readGoalCommandRecord(metadata: Record<string, unknown> | null | undefined): GoalCommandRecord | undefined {

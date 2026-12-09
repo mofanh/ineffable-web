@@ -482,8 +482,9 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
           }
           if (entry.role === "system" && entry.goalCommand) {
             const { text, goal } = entry.goalCommand
+            const state = goal?.state === "active" && goal.armed === false ? "suspended" : goal?.state
             const description = goal?.state === "cleared" ? t("goal.cleared") : goal
-              ? `${t(`goal.state.${goal.state}`)} · ${t("goal.progress", { count: goal.rounds_started, limit: goal.round_limit })}`
+              ? `${t(`goal.state.${state}`)} · ${t("goal.progress", { count: goal.rounds_started, limit: goal.round_limit })}`
               : t("goal.noGoal")
             return <div data-chat-row-key={entryKey(entry)} data-chat-entry-role="goal-command" className="flex flex-col items-end gap-1.5">
               <p className="max-w-[82%] whitespace-pre-wrap break-words rounded-xl bg-muted px-3 py-2 text-sm">
@@ -491,6 +492,7 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
               </p>
               <div className="max-w-[82%] text-end text-xs text-muted-foreground">
                 <span>{description}</span>
+                {text === "/goal" && goal?.objective && <p className="whitespace-pre-wrap break-words">{goal.objective}</p>}
                 {goal?.reason && <p>{goal.reason}</p>}
               </div>
             </div>
