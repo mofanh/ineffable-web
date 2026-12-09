@@ -480,6 +480,21 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
               <ContextRecordPageRow onLoad={() => onLoadOlderContextRecords(entry)} />
             </div>
           }
+          if (entry.role === "system" && entry.goalCommand) {
+            const { text, goal } = entry.goalCommand
+            const description = goal?.state === "cleared" ? t("goal.cleared") : goal
+              ? `${t(`goal.state.${goal.state}`)} · ${t("goal.progress", { count: goal.rounds_started, limit: goal.round_limit })}`
+              : t("goal.noGoal")
+            return <div data-chat-row-key={entryKey(entry)} data-chat-entry-role="goal-command" className="flex flex-col items-end gap-1.5">
+              <p className="max-w-[82%] whitespace-pre-wrap break-words rounded-xl bg-muted px-3 py-2 text-sm">
+                <code className="mr-1 text-primary">/goal</code>{text.slice(5)}
+              </p>
+              <div className="max-w-[82%] text-end text-xs text-muted-foreground">
+                <span>{description}</span>
+                {goal?.reason && <p>{goal.reason}</p>}
+              </div>
+            </div>
+          }
           if (entry.role === "system" && entry.taskResult) {
             const result = entry.taskResult
             return <div key={entryKey(entry)} data-chat-row-key={entryKey(entry)} data-chat-entry-role="system" className="rounded-xl border border-border/60 px-4 py-3 text-sm">

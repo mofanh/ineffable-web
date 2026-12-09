@@ -20,6 +20,7 @@ export type UserEntry = {
 }
 
 export type SystemEntry = {
+  goalCommand?: import("./api/conversation-goal").GoalCommandRecord
   taskResult?: { conversationId: string; runId: string; outcome: string; title: string }
   contextRecord?: import("./model/context-records").ContextRecord
   contextRecordPage?: { cursor: import("./model/context-records").ContextRecordCursor | null }

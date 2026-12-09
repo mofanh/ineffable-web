@@ -1,3 +1,4 @@
+import type { ImageReference } from "@/lib/api/images"
 import { requestApiJson } from "@/lib/api/base-client"
 import type { CapabilityExposureSelection } from "@/lib/api/api-client"
 
@@ -24,9 +25,9 @@ export type GoalRuntime = {
 
 export type GoalChange =
   | { action: "start"; objective: string; runtime: GoalRuntime }
-  | { action: "edit"; objective: string; round_limit: number }
+  | { action: "edit"; objective: string; round_limit: number; runtime?: GoalRuntime }
   | { action: "resume"; runtime: GoalRuntime }
-  | { action: "pause" | "clear" }
+  | { action: "pause" | "clear" | "show" }
 
 function goalPath(conversationId: string) {
   return `/gateway/v1/conversations/${encodeURIComponent(conversationId)}/goal`
@@ -38,9 +39,33 @@ export function getGoal(token: string, sessionId: string, conversationId: string
   })
 }
 
-export function updateGoal(token: string, sessionId: string, conversationId: string, goal: GoalReference | null, change: GoalChange) {
+export function getGoalCommandReceipt(token: string, sessionId: string, conversationId: string, commandId: string) {
+  return requestApiJson<{ goal: ConversationGoal | null } | null>(
+    `${goalPath(conversationId)}/commands/${encodeURIComponent(commandId)}`, {
+      accessToken: token, expectedSessionId: sessionId, cache: "no-store",
+    },
+  )
+}
+
+export function updateGoal(token: string, sessionId: string, conversationId: string, goal: GoalReference | null, change: GoalChange,
+  submission?: { commandId: string; images?: ImageReference[] }) {
   return requestApiJson<ConversationGoal | null>(goalPath(conversationId), {
     method: "PUT", accessToken: token, expectedSessionId: sessionId,
-    body: { expected: goal && { id: goal.id, revision: goal.revision }, change },
+    body: { expected: goal && { id: goal.id, revision: goal.revision }, change, command_id: submission?.commandId, images: submission?.images },
   })
+}
+
+export type GoalCommandRecord = {
+  text: string
+  goal: (Pick<ConversationGoal, "objective" | "rounds_started" | "round_limit" | "reason" | "reason_code">
+    & { state: ConversationGoal["state"] | "cleared" }) | null
+}
+
+export function readGoalCommandRecord(metadata: Record<string, unknown> | null | undefined): GoalCommandRecord | undefined {
+  const command = metadata?.goal_command as { text?: unknown } | undefined
+  if (typeof command?.text !== "string") return
+  const goal = metadata?.goal_snapshot as GoalCommandRecord["goal"] | undefined
+  if (goal && (typeof goal.objective !== "string" || typeof goal.rounds_started !== "number" ||
+    typeof goal.round_limit !== "number" || !["active", "paused", "blocked", "completed", "cleared"].includes(goal.state))) return
+  return { text: command.text, goal: goal ?? null }
 }

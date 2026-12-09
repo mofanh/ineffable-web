@@ -1,3 +1,4 @@
+import { readGoalCommandRecord } from "../api/conversation-goal"
 import type { ApprovalEntry } from "../gateway-chat-types"
 import { imageReferences } from "@/lib/image-reference"
 import { mergeAssistantSegments, transcriptSegment, updateUserInputTool } from "./assistant-segments"
@@ -300,6 +301,9 @@ function getMessageReasoningContent(message: ConversationMessageRecord) {
 function hasRenderableConversationMessageContent(
   message: ConversationMessageRecord
 ) {
+  if (message.message_type === "goal_control") {
+    return Boolean(readGoalCommandRecord(message.metadata_json))
+  }
   if (
     message.message_type === "tool_call" ||
     message.message_type === "tool_call_draft" ||
@@ -646,12 +650,18 @@ export function mapConversationMessagesToEntries(
         return
       }
 
+      const goalCommand = message.message_type === "goal_control"
+        ? readGoalCommandRecord(message.metadata_json)
+        : undefined
+      if (message.message_type === "goal_control" && !goalCommand) return
+
       flushAssistantMessages()
       entries.push({
         id: message.timeline_unit_id || message.id,
         role: "system",
+        goalCommand,
         taskResult: parseTaskResult(message.metadata_json?.task_result),
-        content: message.content,
+        content: goalCommand?.text ?? message.content,
         timelineSeq: message.timeline_seq,
         timelineUnitId: message.timeline_unit_id,
       })

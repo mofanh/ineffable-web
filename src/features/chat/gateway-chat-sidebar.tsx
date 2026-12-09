@@ -44,7 +44,7 @@ import { AgentPlanPanel } from "@/features/chat/components/agent-plan-panel"
 import { ConversationGoalControls, type ConversationGoalHandle } from "@/features/chat/components/conversation-goal"
 import type { GoalRuntime } from "@/features/chat/api/conversation-goal"
 import { GOAL_COMMAND_PREFIX, readGoalCommand } from "@/features/chat/model/goal-command"
-import { splitChatInput } from "@/features/chat/model/chat-input-references"
+import { joinChatInput, splitChatInput } from "@/features/chat/model/chat-input-references"
 import type { AgentUserInputResponse } from "@/features/chat/components/agent-tool-renderers"
 import {
   ChatComposer,
@@ -385,6 +385,7 @@ export function GatewayChatSidebar({
   const forkRequestRef = React.useRef<typeof forkingReply>(null)
   const manualCompactionRequest = React.useRef<{ conversation: string; session: string; id: string; pending: boolean } | null>(null)
   const goalControls = React.useRef<ConversationGoalHandle>(null)
+  const [goalChangeVersion, refreshGoal] = React.useReducer((version: number) => version + 1, 0)
   const [compactingConversation, setCompactingConversation] = React.useState<string | null>(null)
   const runtimePreferenceRevisionRef = React.useRef(0)
   React.useLayoutEffect(() => {
@@ -2720,7 +2721,8 @@ export function GatewayChatSidebar({
       if (entry) setEntries(current => reduceCurrentTimeline(current, { type: "context-record", entry }))
       return
     }
-    if (event.event === "conversation.task_result") {
+    if (event.event === "conversation.goal_changed") refreshGoal()
+    if (event.event === "conversation.task_result" || event.event === "conversation.goal_changed") {
       void syncLatestConversationMessagesPage(identity.conversationId, null, "coalesce").catch(() => {})
       return
     }
@@ -3172,6 +3174,7 @@ export function GatewayChatSidebar({
 
         if (currentConversationIdRef.current !== conversationId) return
         if (response.events.length > 0) {
+          refreshGoal()
           await Promise.all([
             refreshConversations(),
             syncLatestConversationMessagesPage(conversationId).catch(() => {}),
@@ -4156,15 +4159,23 @@ export function GatewayChatSidebar({
       const draft = splitChatInput(composer, i18n.t("chat.composer.skillReference"))
       const goalCommand = readGoalCommand(draft.text)
       if (goalCommand) {
-        if (imageDraft.items.length || draft.fileReferences.length || draft.skillReferences.length) {
+        const carriesObjective = goalCommand.action === "start" || goalCommand.action === "edit"
+        const imageIds = imageDraft.items.map(item => item.id)
+        if (imageIds.length && !imageDraft.ready) return
+        if (!carriesObjective && (imageIds.length || draft.fileReferences.length || draft.skillReferences.length)) {
           notify.error({ title: i18n.t("goal.withAttachments") })
           return
         }
+        const submittedCommand = carriesObjective ? readGoalCommand(joinChatInput(draft)) ?? goalCommand : goalCommand
         const revision = composerDraft.revision
-        void goalControls.current?.command(goalCommand, {
+        void goalControls.current?.command(submittedCommand, {
           draft: composerDraft.identity,
           revision,
-          onAccepted: () => composerDraft.clearSubmitted(revision),
+          images: imageDraft.images,
+          onAccepted: () => {
+            composerDraft.clearSubmitted(revision)
+            imageDraft.clear(imageIds)
+          },
         })
         return
       }
@@ -4645,6 +4656,7 @@ export function GatewayChatSidebar({
                 sessionId={currentSessionId}
                 accessToken={accessToken}
                 conversationId={currentConversationId}
+                goalChangeVersion={goalChangeVersion}
                 observedRun={selectedRuntime?.currentRun ? `${selectedRuntime.currentRun.id}:${selectedRuntime.currentRun.version}` : null}
                 pageActive={visible && isPageActive}
                 captureSelection={captureGoalSelection}

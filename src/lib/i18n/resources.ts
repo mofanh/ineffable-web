@@ -12,7 +12,7 @@ export const resources = {
         noGoal: "此会话还没有目标。", startHint: "发送 /goal 加上目标内容即可开始。", completed: "此目标已完成。",
         updateFailed: "目标操作失败", limitReached: "已到轮次上限。请提高上限后再继续。",
         invalidObjective: "请输入 1 至 4000 个字符的目标内容。", invalidLimit: "轮次上限须在已执行轮数和 {{max}} 轮之间，且至少为 1。",
-        withAttachments: "目标指令暂不支持附件或引用，草稿已保留。",
+        withAttachments: "附件和引用可随新建或编辑目标提交，草稿已保留。",
         errors: { conversation_goal_changed: "目标已更新，请重新打开编辑后再试。", conversation_goal_requires_tool_calls: "请选择支持工具调用的模型。", conversation_goal_round_limit: "已到轮次上限。请提高上限后再继续。" },
       },
       sidebarDirectory: {
@@ -2414,7 +2414,7 @@ export const resources = {
         noGoal: "This conversation has no goal yet.", startHint: "Send /goal followed by your objective to start.", completed: "This goal is complete.",
         updateFailed: "Goal action failed", limitReached: "Round limit reached. Increase the limit to resume.",
         invalidObjective: "Enter an objective of 1 to 4,000 characters.", invalidLimit: "Set a limit between the number of rounds started and {{max}}, with a minimum of 1.",
-        withAttachments: "Goal commands do not accept attachments or references yet. Your draft was kept.",
+        withAttachments: "Attachments and references can accompany a new or edited goal. Your draft was kept.",
         errors: { conversation_goal_changed: "The goal changed. Reopen the editor to try again.", conversation_goal_requires_tool_calls: "Choose a model that supports tool calls.", conversation_goal_round_limit: "Round limit reached. Increase the limit to resume." },
       },
       sidebarDirectory: {
