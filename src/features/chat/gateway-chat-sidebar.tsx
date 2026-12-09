@@ -4159,6 +4159,7 @@ export function GatewayChatSidebar({
       const draft = splitChatInput(composer, i18n.t("chat.composer.skillReference"))
       const goalCommand = readGoalCommand(draft.text)
       if (goalCommand) {
+        if ((currentConversationId || goalCommand.action !== "show") && !requireRequestIdSupport("goal.updateFailed")) return
         const carriesObjective = goalCommand.action === "start" || goalCommand.action === "edit"
         const imageIds = imageDraft.items.map(item => item.id)
         if (imageIds.length && !imageDraft.ready) return

@@ -125,7 +125,6 @@ export const ConversationGoalControls = React.forwardRef<ConversationGoalHandle,
     setBusy(true)
     setError(null)
     const onAccepted = submission?.onAccepted
-    const commandId = submission ? crypto.randomUUID() : undefined
     const previous = submission ? goalAttempts.get(submission.draft) : undefined
     const retry = previous?.sessionId === sessionId && previous.revision === submission?.revision &&
       sameGoalImages(previous.images, submission?.images) &&
@@ -152,6 +151,7 @@ export const ConversationGoalControls = React.forwardRef<ConversationGoalHandle,
       }
     }
     try {
+      const commandId = submission && (conversationId || input.action !== "show") ? crypto.randomUUID() : undefined
       const current = shownGoal ?? (target ? await getGoal(accessToken, sessionId, target) : null)
       if (!ownsSelection()) return
       if (target && !shownGoal) accept(current, target)
