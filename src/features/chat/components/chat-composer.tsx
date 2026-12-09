@@ -13,6 +13,8 @@ import { notify } from "@/lib/app/notifications"
 import { Notice } from "@/components/app/notice"
 import { ComposerRunSettings, type ComposerRunSettingsHandle } from "./composer-run-settings"
 import { ComposerCommandMenu, composerCommandOptionId, type ComposerCommand } from "./composer-command-menu"
+import type { ConversationTodo } from "../api/conversation-planning"
+import { TodoPanel } from "./todo-panel"
 import { ImageFileInput } from "./image-file-input"
 import { WorkspaceImagePicker } from "./workspace-image-picker"
 import * as React from "react"
@@ -90,6 +92,7 @@ function renderComposerText(text: string, offset: number) {
 
 type ChatComposerProps = {
   planModeActive?: boolean
+  todo?: ConversationTodo | null
   conversations?: { id: string; title?: string | null }[]
   draftDirectory?: {
     value: string
@@ -168,6 +171,7 @@ type ChatComposerProps = {
 
 export function ChatComposer({
   planModeActive = false,
+  todo,
   attachedImages = [], onWorkspaceImageSelect, onOpenTrajectory, onCompact, imageAttachments, imageCount = 0, imagesReady = true, onImageFiles,
   draftDirectory,
   composer,
@@ -671,6 +675,7 @@ export function ChatComposer({
           onSelect={onWorkspaceImageSelect}
           onClose={() => setWorkspaceImageScope(null)}
         />}
+        {todo && <TodoPanel key={todo.run_id} todo={todo} />}
         <Popover open={showCommands} onOpenChange={changeCommandMenu}>
           <PopoverAnchor asChild><InputGroup className="chat-composer-card h-auto">
           {imageCount > 0 ? <InputGroupAddon align="block-start" className="min-w-0 px-3 pt-3 pb-0">{imageAttachments}</InputGroupAddon> : null}

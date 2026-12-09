@@ -23,8 +23,18 @@ export const CodeBlock: ComponentType<{
 
 type IconProps = { size?: number; className?: string; "aria-hidden"?: "true" }
 export const FileTypeIcon: ComponentType<IconProps & ({ path: string } | { kind: "folder" })>
+export type StateDotState = "done" | "warning" | "ongoing" | "error" | "idle"
+export const StateDot: ComponentType<{
+  state: StateDotState
+  size?: number
+  className?: string
+  appearance?: "dot" | "step"
+}>
 export const IconApiOutlineRegular: ComponentType<IconProps>
 export const IconBranchOutlineRegular: ComponentType<IconProps>
+export const IconChecklistOutlineRegular: ComponentType<IconProps>
+export const IconChevronDownOutlineRegular: ComponentType<IconProps>
+export const IconChevronUpOutlineRegular: ComponentType<IconProps>
 export const IconContextInjectionOutlineRegular: ComponentType<IconProps>
 export const IconFolderCloseRegular: ComponentType<IconProps>
 export const IconFolderOpenRegular: ComponentType<IconProps>

@@ -32,6 +32,13 @@ const view = () => ({ id: conversation, title: "Plan and execute", last_message_
     is_live: status === "streaming", is_streaming: status === "streaming", accepts_guided_input: false,
     pending_need: status === "awaiting_human" ? need() : null } })
 let todo = null
+function publishTodo(seq, items) {
+  todo = { run_id: run, seq, items }
+  const frame = { type: "event", event: { event: "conversation.todo_changed", stream: "chat", scope: "main", run_id: run, seq,
+    ts_ms: Date.parse(date), metadata: { conversation_id: conversation, conversation_run_id: run, execution_epoch: 3 } } }
+  emitted.push(frame)
+  for (const response of streams) response.write(`data: ${JSON.stringify(frame)}\n\n`)
+}
 const server = await createServer({ logLevel: "error", server: { host: "127.0.0.1", port: 0, watch: null, hmr: false, ws: false }, plugins: [{
   name: "conversation-planning-fixture",
   configureServer(vite) {
@@ -47,7 +54,7 @@ try {
   await server.listen()
   browser = await chromium.launch({ executablePath, headless: true })
   const page = await browser.newPage({ viewport: { width: 1400, height: 900 } })
-  const fixture = await installShellFixture(page, false)
+  const fixture = await installShellFixture(page, false, { leftOpen: false })
   const route = (suffix, handler) => page.route(`**${suffix}`, handler)
   await route("/conversations/list?*", r => r.fulfill({ json: { conversations: [view()] } }))
   await route("/conversations/get?*", r => r.fulfill({ json: view() }))
@@ -138,16 +145,46 @@ try {
   await Promise.all([page.waitForResponse(r => r.url().endsWith("/runs/resume")), approve.click()])
   assert.equal(decisions[1].approved, true)
   await pressed(false)
-  todo = { run_id: run, seq: 10, items: [{ content: "Verify evidence", status: "in_progress" }] }
-  const frame = { type: "event", event: { event: "conversation.todo_changed", stream: "chat", scope: "main", run_id: run, seq: 10,
-    ts_ms: Date.parse(date), metadata: { conversation_id: conversation, conversation_run_id: run, execution_epoch: 3 } } }
-  emitted.push(frame)
-  for (const response of streams) response.write(`data: ${JSON.stringify(frame)}\n\n`)
+  await page.getByRole("button", { name: "Hide resource", exact: true }).click()
+  const longTask = "Write the verification notes for the report and record all reviewed evidence, failed checks, and remaining questions."
+  publishTodo(10, ["Read the report", "Verify evidence", longTask].map(content => ({ content, status: "pending" })))
   const checklist = page.locator("[data-execution-checklist]")
+  const checklistToggle = checklist.getByRole("button", { name: /^To-dos/ })
+  const assertDockPosition = async () => {
+    const { gap, left, right } = await checklist.evaluate(panel => {
+      const panelRect = panel.getBoundingClientRect()
+      const input = panel.parentElement.querySelector(".chat-composer-card").getBoundingClientRect()
+      return { gap: input.top - panelRect.bottom, left: panelRect.left - input.left, right: input.right - panelRect.right }
+    })
+    assert.ok(Math.abs(gap - 6) < 1, `Checklist must sit just above the input, saw a ${gap}px gap`)
+    assert.ok(Math.abs(left - 16) < 1 && Math.abs(right - 16) < 1, `Checklist must be inset from both sides of the input, saw ${left}px and ${right}px`)
+  }
+  await checklistToggle.getByText("3 pending", { exact: true }).waitFor()
+  assert.equal(await checklistToggle.getAttribute("aria-expanded"), "false")
+  assert.equal(await checklist.getByRole("listitem").count(), 0)
+  await assertDockPosition()
+  await checklistToggle.press("Enter")
   await checklist.getByText("Verify evidence").waitFor()
+  publishTodo(11, [
+    { content: "Read the report", status: "completed" },
+    { content: "Verify evidence", status: "in_progress" },
+    { content: longTask, status: "pending" },
+  ])
+  await checklistToggle.getByText("1 completed · 1 in progress · 1 pending", { exact: true }).waitFor()
+  assert.equal(await checklistToggle.getAttribute("aria-expanded"), "true", "Live updates preserve disclosure within the same run")
+  for (const [status, label, dot] of [["completed", "Completed", "done"], ["in_progress", "In progress", "ongoing"], ["pending", "Pending", "idle"]]) {
+    await checklist.locator(`[data-status="${status}"]`).getByRole("img", { name: label }).locator(`[data-state="${dot}"]`).waitFor()
+  }
   status = "completed"
   await page.reload()
+  await checklistToggle.waitFor()
+  assert.equal(await checklistToggle.getAttribute("aria-expanded"), "false")
+  await page.setViewportSize({ width: 390, height: 844 })
+  await checklistToggle.click()
   await checklist.getByText("Verify evidence").waitFor()
+  await assertDockPosition()
+  assert.equal(await checklist.getByText(longTask, { exact: true }).evaluate(label => label.scrollWidth > label.clientWidth), true)
+  await page.setViewportSize({ width: 1400, height: 900 })
   currentRun = nextRun
   await page.reload()
   await page.getByText("Plan the report", { exact: true }).waitFor()

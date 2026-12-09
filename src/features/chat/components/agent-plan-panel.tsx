@@ -6,7 +6,6 @@ import {
   CollapsibleTrigger,
 } from "@/components/ui/collapsible"
 import type { ToolCallView } from "@/features/chat/chat-pane-state"
-import type { ConversationTodo } from "../api/conversation-planning"
 import { useChatScrollBoundary } from "@/features/chat/components/chat-scroll-boundary"
 import { objectValue, parseJsonObject, stringValue } from "@/features/chat/model/chat-parsing"
 import { i18n } from "@/lib/i18n/i18n"
@@ -48,17 +47,13 @@ function parsePlan(tool: ToolCallView) {
 
 export function AgentPlanPanel({
   tool,
-  todo,
   isFullScreen,
 }: {
   tool: ToolCallView | null
-  todo?: ConversationTodo | null
   isFullScreen: boolean
 }) {
   const scrollBoundaryRef = useChatScrollBoundary<HTMLDivElement>()
-  const parsed = React.useMemo(() => todo ? {
-    explanation: "", plan: todo.items.map(item => ({ step: item.content, status: item.status })),
-  } : tool ? parsePlan(tool) : null, [tool, todo])
+  const parsed = React.useMemo(() => tool ? parsePlan(tool) : null, [tool])
   const completed = parsed?.plan.filter((item) => item.status === "completed").length ?? 0
   const total = parsed?.plan.length ?? 0
   const [open, setOpen] = React.useState(true)
@@ -66,7 +61,7 @@ export function AgentPlanPanel({
   if (!parsed || total === 0) return null
 
   return (
-    <div data-execution-checklist={todo?.run_id} className="border-t border-sidebar-border/70 bg-sidebar/80 py-2 backdrop-blur-sm">
+    <div className="border-t border-sidebar-border/70 bg-sidebar/80 py-2 backdrop-blur-sm">
       <Collapsible
         open={open}
         onOpenChange={setOpen}
@@ -88,9 +83,6 @@ export function AgentPlanPanel({
             >
             {i18n.t("chat.plan.progress", { completed, total })}
             </Badge>
-          {todo && <span className="whitespace-nowrap text-muted-foreground">
-            {i18n.t("planning.inProgress", { count: todo.items.filter(item => item.status === "in_progress").length })}
-          </span>}
             <ChevronDownIcon className="ml-auto size-3.5 -rotate-90 transition-transform group-data-[state=open]:rotate-0" />
           </button>
         </CollapsibleTrigger>

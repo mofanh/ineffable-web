@@ -4755,7 +4755,7 @@ export function GatewayChatSidebar({
           onStreamingContentProgress={handleStreamingContentProgress}
           composer={
             <>
-              <AgentPlanPanel tool={currentPlanTool} todo={planning.todo} isFullScreen={isFullScreen} />
+              {!planning.todo && <AgentPlanPanel tool={currentPlanTool} isFullScreen={isFullScreen} />}
               <div className="flex items-center gap-2 px-3 pb-1 text-xs">
                 <button type="button" data-plan-mode aria-pressed={planning.mode?.pending ?? planning.mode?.active ?? false}
                   disabled={!accessToken || selectingPlanMode || isSubmittingInput || Boolean(planUnderReview)}
@@ -4801,6 +4801,7 @@ export function GatewayChatSidebar({
               ) : <ChatComposer
                 conversations={conversations}
                 planModeActive={planning.mode?.active}
+                todo={planning.todo}
                 draftDirectory={!currentConversationId ? {
                   value: draftDirectory?.id ?? "",
                   options: workingDirectories,
