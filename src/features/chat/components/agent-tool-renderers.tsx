@@ -310,33 +310,56 @@ export type ToolRendererProps = {
   onSubmitUserInput?: (response: AgentUserInputResponse) => Promise<void>
 }
 
+function todoStatus(raw: unknown): "pending" | "in_progress" | "completed" {
+  return raw === "completed" || raw === "in_progress" ? raw : "pending"
+}
+
+function renderTodoReceipt({ tool, inspect }: Pick<ToolRendererProps, "tool" | "inspect">) {
+  const result = parseJsonObject(tool.output)
+  const todo = objectValue(result?.todo)
+  const counts = objectValue(result?.counts)
+  const changes = objectValue(result?.changes)
+  if (!Array.isArray(todo?.items) || typeof counts?.completed !== "number") return null
+  const items = todo.items.flatMap((value: unknown) => {
+    const item = objectValue(value)
+    return typeof item?.content === "string" ? [{ content: item.content, status: todoStatus(item.status) }] : []
+  })
+  const updated = Array.isArray(changes?.items) ? changes.items.flatMap((value: unknown) => {
+    const item = objectValue(value)
+    const kind = item?.kind
+    return typeof item?.content === "string" && (kind === "added" || kind === "updated" || kind === "moved" || kind === "removed")
+      ? [{ content: item.content, kind, status: todoStatus(item.status), previous: item.previous_status ? todoStatus(item.previous_status) : null }] : []
+  }) : null
+  const changed = new Set(updated?.map(item => item.content))
+  const unchanged = items.filter(item => !changed.has(item.content))
+  const statusLabel = (status: ReturnType<typeof todoStatus>) => i18n.t(`planning.todoStatus.${status}`)
+  const rows = (list: typeof items) => <ul className="space-y-1">{list.map(item => <li key={item.content} className="flex gap-2">
+    <span className="shrink-0">{statusLabel(item.status)}</span>
+    <span className="min-w-0 break-words text-foreground">{item.content}</span>
+  </li>)}</ul>
+  return <ToolCallShell tool={tool} inspect={inspect} title={i18n.t("planning.todoUpdate")}
+    summary={i18n.t("chat.plan.progress", { completed: counts.completed, total: items.length })}>
+    <div className="space-y-1.5 px-2 py-1 text-xs text-muted-foreground" data-todo-receipt={todo.seq}>
+      {changes && (changes.added || changes.updated || changes.removed) ? <p>{i18n.t("planning.todoChanges", {
+        added: changes.added, updated: changes.updated, removed: changes.removed,
+      })}</p> : updated && items.length > 0 ? <p>{i18n.t("planning.todoUnchanged")}</p> : null}
+      {items.length === 0 && <p>{i18n.t("planning.todoCleared")}</p>}
+      {updated && updated.length > 0 && <ul className="space-y-1">{updated.map(item => <li key={item.content} data-todo-change={item.kind} className="flex flex-wrap gap-x-2">
+        <span>{i18n.t(`planning.todoChange.${item.kind}`)}</span>
+        <span>{item.previous && `${statusLabel(item.previous)} → `}{statusLabel(item.status)}</span>
+        <span className="min-w-0 break-words text-foreground">{item.content}</span>
+      </li>)}</ul>}
+      {updated && unchanged.length > 0 ? <details>
+        <summary>{i18n.t("planning.todoUnchangedCount", { count: unchanged.length })}</summary>
+        {rows(unchanged)}
+      </details> : !updated && items.length > 0 ? rows(items) : null}
+    </div>
+  </ToolCallShell>
+}
+
 export function renderSpecializedTool({ tool, inspect, canRespondToUserInput, onSubmitUserInput }: ToolRendererProps) {
   if (tool.name === "todo_write" && tool.status === "succeeded") {
-    const result = parseJsonObject(tool.output)
-    const todo = objectValue(result?.todo)
-    const counts = objectValue(result?.counts)
-    const changes = objectValue(result?.changes)
-    if (Array.isArray(todo?.items) && typeof counts?.completed === "number" && typeof counts.in_progress === "number") {
-      return <ToolCallShell tool={tool} inspect={inspect} title={i18n.t("planning.todoUpdate")}
-        summary={i18n.t("chat.plan.progress", { completed: counts.completed, total: todo.items.length })}>
-        <div className="space-y-1.5 px-2 py-1 text-xs text-muted-foreground" data-todo-receipt={todo.seq}>
-          {changes && <p>{i18n.t("planning.todoChanges", {
-            added: changes.added, updated: changes.updated, removed: changes.removed,
-          })}</p>}
-          {todo.items.length === 0 ? <p>{i18n.t("planning.todoCleared")}</p> : <ul className="space-y-1">
-            {todo.items.map((value: unknown) => {
-              const item = objectValue(value)
-              if (typeof item?.content !== "string") return null
-              const status = item.status === "completed" ? "completed" : item.status === "in_progress" ? "in_progress" : "pending"
-              return <li key={item.content} className="flex gap-2">
-                <span className="shrink-0">{i18n.t(`planning.todoStatus.${status}`)}</span>
-                <span className="min-w-0 break-words text-foreground">{item.content}</span>
-              </li>
-            })}
-          </ul>}
-        </div>
-      </ToolCallShell>
-    }
+    return renderTodoReceipt({ tool, inspect })
   }
   if (tool.name !== "request_user_input") return null
   return (

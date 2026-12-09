@@ -21,6 +21,7 @@ export type UserEntry = {
 
 export type SystemEntry = {
   planReview?: import("./api/conversation-planning").PlanReview
+  planReviewDismissed?: boolean
   goalCommand?: import("./api/conversation-goal").GoalCommandRecord
   taskResult?: { conversationId: string; runId: string; outcome: string; title: string }
   contextRecord?: import("./model/context-records").ContextRecord

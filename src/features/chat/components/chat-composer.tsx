@@ -89,6 +89,7 @@ function renderComposerText(text: string, offset: number) {
 }
 
 type ChatComposerProps = {
+  planModeActive?: boolean
   conversations?: { id: string; title?: string | null }[]
   draftDirectory?: {
     value: string
@@ -166,6 +167,7 @@ type ChatComposerProps = {
 }
 
 export function ChatComposer({
+  planModeActive = false,
   attachedImages = [], onWorkspaceImageSelect, onOpenTrajectory, onCompact, imageAttachments, imageCount = 0, imagesReady = true, onImageFiles,
   draftDirectory,
   composer,
@@ -689,7 +691,7 @@ export function ChatComposer({
               aria-label={t("chat.composer.messageLabel")}
               aria-controls={showCommands ? commandList : undefined}
               aria-activedescendant={showCommands && activeCommand ? composerCommandOptionId(commandList, activeCommand.id) : undefined}
-              placeholder={t("chat.composer.placeholder")}
+              placeholder={t(planModeActive ? "planning.placeholder" : "chat.composer.placeholder")}
               rows={1}
               value={draft.text}
               onChange={(event) => updateText(event.target.value, event.target.selectionStart)}

@@ -43,6 +43,7 @@ import {
 import { AgentPlanPanel } from "@/features/chat/components/agent-plan-panel"
 import { dismissPlanReview, selectPlanMode } from "@/features/chat/api/conversation-planning"
 import { useConversationPlanning } from "@/features/chat/runtime/use-conversation-planning"
+import { PlanReviewCard } from "@/features/chat/components/plan-review-card"
 import { ConversationGoalControls, type ConversationGoalHandle } from "@/features/chat/components/conversation-goal"
 import type { GoalRuntime } from "@/features/chat/api/conversation-goal"
 import { GOAL_COMMAND_PREFIX, readGoalCommand } from "@/features/chat/model/goal-command"
@@ -1504,6 +1505,20 @@ export function GatewayChatSidebar({
       runId: selectedConversation.current_run.id, sessionKey: null,
     }) : null, [selectedConversation])
 
+  const activePlan = selectedPendingApproval?.planReview?.id
+  const openedPlan = React.useRef<string | null>(null)
+  React.useEffect(() => {
+    if (!visible || !dock || !currentSessionId || !currentConversationId || !activePlan) return
+    const identity = JSON.stringify([currentSessionId, currentConversationId, activePlan])
+    if (openedPlan.current === identity) return
+    const frame = requestAnimationFrame(() => {
+      if (dock.openResource({ kind: "plan", conversation: currentConversationId, review: activePlan }, { focus: false })) {
+        openedPlan.current = identity
+      }
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [activePlan, currentConversationId, currentSessionId, dock, visible])
+
   const auxiliaryVisionAvailable = capabilityCatalogStatus === "ready" && canAnalyzeImageInput(capabilityCatalog, capabilityExposureSelection)
   const modelDisplayNames = React.useMemo(
     () =>
@@ -1549,7 +1564,7 @@ export function GatewayChatSidebar({
         runId: conversation.current_run?.id,
         runStatus: conversation.current_run?.status,
         epoch: conversation.current_run?.execution_epoch,
-        pendingNeed: conversation.current_run?.pending_need?.kind,
+        pendingNeed: conversation.current_run?.pending_need?.action === "plan_review" ? "plan_review" : conversation.current_run?.pending_need?.kind,
       })),
     [projectedConversations]
   )
@@ -1581,6 +1596,10 @@ export function GatewayChatSidebar({
         : [],
     [currentConversationId, displayedConversationId, entries, selectedRuntime?.currentRun]
   )
+  const activePlanApproval = selectedPendingApproval?.planReview ? conversationEntries.find(
+    entry => entry.role === "approval" && entry.id === selectedPendingApproval.id
+  ) ?? selectedPendingApproval : null
+  const planUnderReview = activePlanApproval?.role === "approval" ? activePlanApproval : null
   const visibleEntries = React.useMemo(
     () =>
       conversationEntries.filter((entry) => {
@@ -4728,7 +4747,7 @@ export function GatewayChatSidebar({
               <AgentPlanPanel tool={currentPlanTool} todo={planning.todo} isFullScreen={isFullScreen} />
               <div className="flex items-center gap-2 px-3 pb-1 text-xs">
                 <button type="button" data-plan-mode aria-pressed={planning.mode?.pending ?? planning.mode?.active ?? false}
-                  disabled={!accessToken || selectingPlanMode || isSubmittingInput}
+                  disabled={!accessToken || selectingPlanMode || isSubmittingInput || Boolean(planUnderReview)}
                   className="rounded-md px-2 py-1 text-muted-foreground hover:bg-muted aria-pressed:bg-primary/10 aria-pressed:text-primary disabled:opacity-50"
                   onClick={() => void changePlanMode(!(planning.mode?.pending ?? planning.mode?.active))}>
                   {i18n.t("planning.mode")}
@@ -4758,8 +4777,19 @@ export function GatewayChatSidebar({
                   {i18n.t("chat.contextRecords.manualRunning")}
                 </div>}
 
-              <ChatComposer
+              {planUnderReview?.planReview && currentConversationId ? (
+                <div className="mx-auto w-full max-w-[780px] px-3 pb-3" data-plan-review-composer>
+                  <PlanReviewCard key={planUnderReview.planReview.id} plan={planUnderReview.planReview}
+                    conversation={currentConversationId} status={i18n.t("planning.waiting")} error={planUnderReview.error}
+                    actions={{ disabled: planUnderReview.status !== "pending" && planUnderReview.status !== "error",
+                      approve: () => handleApproveApproval(planUnderReview.id),
+                      revise: feedback => handleRejectApproval(planUnderReview.id, feedback),
+                      dismiss: () => onDismissPlan(planUnderReview.id),
+                    }} />
+                </div>
+              ) : <ChatComposer
                 conversations={conversations}
+                planModeActive={planning.mode?.active}
                 draftDirectory={!currentConversationId ? {
                   value: draftDirectory?.id ?? "",
                   options: workingDirectories,
@@ -4855,7 +4885,7 @@ export function GatewayChatSidebar({
                 onClearPreInputQueue={() => {
                   void handleClearPreInputQueue()
                 }}
-              />
+              />}
               {currentConversationId && <ConversationStatisticsDock
                 key={`${currentConversationId}:${visible}`} statistics={statistics} />}
             </>
@@ -4894,7 +4924,7 @@ export function GatewayChatSidebar({
             onStreamingContentProgress={handleStreamingContentProgress}
             onApproveApproval={handleApproveApproval}
             onRejectApproval={handleRejectApproval}
-            onDismissPlan={onDismissPlan}
+            activePlanReviewId={planUnderReview?.planReview?.id}
             activeHumanRunId={selectedPendingUserInput?.runId ?? selectedPendingApproval?.runId ?? null}
             activeHumanNeedId={selectedPendingUserInput?.needId ?? selectedPendingApproval?.needId ?? null}
             activeHumanNeedKind={selectedPendingApproval ? "approval" : selectedPendingUserInput ? "user_input" : null}

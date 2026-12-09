@@ -4,6 +4,7 @@ export const resources = {
       planning: {
         mode: "计划模式", entering: "下一步进入规划", leaving: "下一步退出规划",
         description: "先探索并提交方案，确认后执行",
+        placeholder: "描述要规划的任务",
         review: "方案审阅", open: "打开方案", waiting: "等待审阅", approved: "方案已批准",
         revisionRequested: "已要求修改", approve: "批准并执行", revise: "继续规划",
         dismiss: "收回并回复", dismissed: "已收回审阅",
@@ -11,6 +12,9 @@ export const resources = {
         exitWithAttachments: "退出计划模式时请先移除附件", inProgress: "正在执行 {{count}} 项",
         todoUpdate: "更新执行清单", todoCleared: "已清空执行清单",
         todoChanges: "新增 {{added}} 项 · 更新 {{updated}} 项 · 移除 {{removed}} 项",
+        todoUnchanged: "清单没有变化",
+        todoUnchangedCount: "{{count}} 项未变化",
+        todoChange: { added: "新增", updated: "状态变更", moved: "调整顺序", removed: "移除" },
         todoStatus: { pending: "待做", in_progress: "进行中", completed: "已完成" },
       },
       goal: {
@@ -2418,6 +2422,7 @@ export const resources = {
       planning: {
         mode: "Plan mode", entering: "Planning from the next step", leaving: "Leaving planning at the next step",
         description: "Explore and submit a plan for review before execution",
+        placeholder: "Describe the task to plan",
         review: "Plan review", open: "Open plan", waiting: "Awaiting review", approved: "Plan approved",
         revisionRequested: "Revision requested", approve: "Approve and execute", revise: "Keep planning",
         dismiss: "Dismiss and reply", dismissed: "Review dismissed",
@@ -2425,6 +2430,9 @@ export const resources = {
         exitWithAttachments: "Remove attachments before leaving plan mode", inProgress: "{{count}} in progress",
         todoUpdate: "Update checklist", todoCleared: "Checklist cleared",
         todoChanges: "{{added}} added · {{updated}} updated · {{removed}} removed",
+        todoUnchanged: "The checklist stayed the same",
+        todoUnchangedCount: "{{count}} unchanged",
+        todoChange: { added: "Added", updated: "Status changed", moved: "Moved", removed: "Removed" },
         todoStatus: { pending: "Pending", in_progress: "In progress", completed: "Completed" },
       },
       goal: {

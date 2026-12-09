@@ -9,9 +9,9 @@ import { planTitle, readPlanReview } from "../api/conversation-planning"
 
 export function PlanReviewDocument({ conversation, review }: { conversation: string; review: string }) {
   const { t } = useTranslation()
-  const { accessToken } = useAuthSession()
-  const load = useCallback(() => readPlanReview(accessToken!, conversation, review), [accessToken, conversation, review])
-  const resource = useApiResource({ enabled: Boolean(accessToken), load })
+  const { accessToken, currentSessionId } = useAuthSession()
+  const load = useCallback(() => readPlanReview(accessToken!, currentSessionId!, conversation, review), [accessToken, currentSessionId, conversation, review])
+  const resource = useApiResource({ enabled: Boolean(accessToken && currentSessionId), load })
   const markdown = resource.data?.markdown
   const title = (markdown ? planTitle(markdown) : "") || t("planning.review")
   useDocumentTitle(title)

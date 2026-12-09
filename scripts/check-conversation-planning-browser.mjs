@@ -9,7 +9,7 @@ assert.ok(executablePath, "Chrome required")
 const conversation = "81000000-0000-4000-8000-000000000001"
 const run = "81000000-0000-4000-8000-000000000002"
 const nextRun = "81000000-0000-4000-8000-000000000003"
-const proposals = ["Initial proposal", "Verified proposal"].map((title, index) => ({
+const proposals = ["Initial proposal", "Verified proposal", "Dismissible proposal"].map((title, index) => ({
   id: `81000000-0000-4000-8000-00000000000${index + 4}`,
   plan_revision: 1,
   markdown: `# ${title}\n\n- Inspect the **report**.`,
@@ -18,7 +18,7 @@ const path = `/gateway/v1/conversations/${conversation}/planning`
 const date = "2026-12-02T11:00:00Z"
 const record = (id, order, role, message_type, content, metadata_json) => ({ id, run_id: run, role, message_type, content, metadata_json,
   conversation_id: conversation, timeline_unit_id: `message:${id}`, canonical_seq: order, timeline_seq: order, message_seq: order, created_at: date })
-let stage = 0, epoch = 1, currentRun = run, status = "awaiting_human", mode = { active: true, pending: null, entered: true, revision: 1 }
+let stage = 0, epoch = 1, currentRun = run, status = "awaiting_human", dismissedReview, mode = { active: true, pending: null, entered: true, revision: 1 }
 const emitted = [], streams = new Set(), decisions = [], sends = [], switches = []
 const need = () => ({ kind: "approval", action: "plan_review", need_id: `plan-review:${proposals[stage].id}`, payload: proposals[stage] })
 const view = () => ({ id: conversation, title: "Plan and execute", last_message_at: date, current_run_id: currentRun,
@@ -47,7 +47,7 @@ try {
   await route("/conversations/get?*", r => r.fulfill({ json: view() }))
   await route("/conversations/messages?*", r => r.fulfill({ json: { next_seq: emitted.at(-1)?.event.seq ?? 0, page: { has_older: false }, messages: [
     record("input", 1, "user", "input", "Plan the report", {}),
-    ...proposals.slice(0, stage + 1).map((plan, index) => record(plan.id, index + 2, "system", "plan_review", "", { plan_review: plan })),
+    ...proposals.slice(0, stage + 1).map((plan, index) => record(plan.id, index + 2, "system", "plan_review", "", { plan_review: plan, plan_review_dismissed: plan.id === dismissedReview })),
   ] } }))
   await route("/conversations/subscribe?*", r => r.continue())
   await route("/conversations/events?*", r => {
@@ -67,6 +67,13 @@ try {
     assert.equal(r.request().headers().authorization, "Bearer fixture-token")
     const review = proposals.find(plan => r.request().url().endsWith(plan.id))
     return r.fulfill({ json: review })
+  })
+  await route(path + "/reviews/*/dismiss", r => {
+    assert.equal(r.request().url().split("/").at(-2), proposals[stage].id)
+    dismissedReview = proposals[stage].id
+    status = "cancelled"
+    epoch++
+    return r.fulfill({ json: { dismissed: true } })
   })
   await route("/runs/resume", r => {
     const { run_id, resolution } = r.request().postDataJSON()
@@ -92,8 +99,9 @@ try {
   const revise = card(0).getByRole("button", { name: "Keep planning" })
   await revise.waitFor()
   assert.equal(await card(0).count(), 1)
+  assert.ok(await page.locator("[data-plan-review-composer]").isVisible())
+  assert.equal(await page.locator(".chat-composer-send").count(), 0)
   await pressed(true)
-  await card(0).getByRole("button", { name: "Open plan" }).click()
   await page.locator('[data-slot="resource-dock"] [data-plan-preview]').getByText("report", { exact: true }).waitFor()
   assert.equal(page.url(), url)
   await card(0).getByRole("textbox", { name: /Revision feedback/ }).fill("Include evidence")
@@ -122,14 +130,27 @@ try {
   await page.getByText("Plan the report", { exact: true }).waitFor()
   await checklist.waitFor({ state: "hidden" })
   await toggle.click(); await pressed(true)
+  await page.getByPlaceholder("Describe the task to plan").waitFor()
   const composer = page.locator('[data-slot="chat-workbench"] textarea').last()
   await composer.fill("/plan off"); await composer.press("Enter"); await pressed(false)
   assert.deepEqual(switches, [true, false])
   await composer.fill("/plan Inspect the appendix")
   await Promise.all([page.waitForResponse(r => r.url().endsWith("/conversations/send")), composer.press("Enter")])
   assert.deepEqual(sends, ["/plan Inspect the appendix"])
+  stage = 2
+  status = "awaiting_human"
+  epoch++
+  mode = { ...mode, active: true, revision: mode.revision + 1 }
+  await page.reload()
+  await page.locator(`[data-plan-preview="${proposals[2].id}"]`).getByRole("heading", { name: "Dismissible proposal" }).waitFor()
+  await Promise.all([page.waitForResponse(r => r.url().endsWith("/dismiss") && r.ok()), card(2).getByRole("button", { name: "Dismiss and reply" }).click()])
+  await page.reload()
+  await card(2).getByText("Review dismissed", { exact: true }).waitFor()
+  assert.equal(await card(2).getByRole("button", { name: "Approve and execute" }).count(), 0)
+  await card(2).getByRole("button", { name: "Open plan" }).click()
+  await page.locator(`[data-plan-preview="${proposals[2].id}"]`).getByRole("heading", { name: "Dismissible proposal" }).waitFor()
   assert.deepEqual(fixture.errors, [])
-  console.log("Plan mode, right sidebar preview, decisions, historical plans and live/reloaded checklist passed")
+  console.log("Plan mode, automatic right sidebar preview, decisions, dismissed history and live/reloaded checklist passed")
 } finally {
   await browser?.close()
   for (const response of streams) response.end()

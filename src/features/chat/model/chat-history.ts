@@ -668,6 +668,7 @@ export function mapConversationMessagesToEntries(
         role: "system",
         goalCommand,
         planReview,
+        planReviewDismissed: planReview && message.metadata_json?.plan_review_dismissed === true,
         taskResult: parseTaskResult(message.metadata_json?.task_result),
         content: goalCommand?.text ?? message.content,
         timelineSeq: message.timeline_seq,
