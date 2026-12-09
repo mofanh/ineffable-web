@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite --host 0.0.0.0",
     "build": "tsc -b && vite build",
+    "check:frontend-quality": "node scripts/check-frontend-quality.mjs",
     "check:chat-resume": "node --experimental-strip-types scripts/check-conversation-resume-state.mjs",
     "check:chat-runtime": "node --experimental-strip-types scripts/check-conversation-runtime-status.mjs",
     "check:agent-iteration-handoff": "node --experimental-strip-types scripts/check-agent-iteration-handoff.mjs",

@@ -15,6 +15,12 @@
 
 使用测试账号运行 `npm run check:dsh-workbench-live` 时，还可通过 `WORKBENCH_SMOKE_AUTOMATION_PROFILE` 指定测试模型，触发一条临时规则，验证从会话卡片修改时间、回到管理页、拒绝旧修订以及账号隔离。验收结束后该规则自动归档。
 
+## 本地检查与发布
+
+使用 Node 22 安装依赖后运行 `npm run check:frontend-quality`，串行执行原 Frontend Quality 的开发检查、生产构建和浏览器回归。浏览器检查使用本机 Chrome 或 Chromium，也可通过 `CHROME_PATH` 指定可执行文件。
+
+GitHub Actions 负责打包发布。`Release Static Frontend` 生成静态资源压缩包，`Docker Frontend Image` 构建并发布前端镜像到 GHCR。
+
 ## 当前生效的数据链路
 
 1. 通过 `POST /gateway/v1/conversations/send` 提交输入并接收发送回执。
