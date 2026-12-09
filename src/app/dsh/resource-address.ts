@@ -10,6 +10,7 @@ export type FileTarget =
   | { kind: "automation"; id: string }
   | { kind: "child"; conversation: string; agent: string }
   | { kind: "compaction"; conversation: string; record: string }
+  | { kind: "plan"; conversation: string; review: string }
   | { kind: "invalid" }
 
 const root = "dsh-resource://"
@@ -27,6 +28,7 @@ export function fileAddress(target: FileTarget): string {
     case "preview": return root + "preview/" + target.exposure
     case "child": return root + "child/" + target.conversation + "/" + target.agent
     case "compaction": return root + "compaction/" + target.conversation + "/" + target.record
+    case "plan": return root + "plan/" + target.conversation + "/" + target.review
     case "document": return root + "workspace-file/" + target.workspace + "/" + target.object + (target.version ? "/" + target.version : "")
     case "machine": return target.directory
       ? root + "files/machine/" + segment(target.environment) + "?" + new URLSearchParams({ path: target.path })
@@ -64,6 +66,7 @@ export function targetOf(address: string): FileTarget {
       if (url.host === "terminal") return { kind: "terminal", environment: parts[0], session: parts[1] }
       if (url.host === "child") return { kind: "child", conversation: parts[0], agent: parts[1] }
       if (url.host === "compaction" && !url.search) return { kind: "compaction", conversation: parts[0], record: parts[1] }
+      if (url.host === "plan" && !url.search) return { kind: "plan", conversation: parts[0], review: parts[1] }
     }
     if (url.host === "workspace-file" && (parts.length === 2 || parts.length === 3) && parts.every(isWorkspaceResourceId))
       return { kind: "document", workspace: parts[0], object: parts[1], version: parts[2] }

@@ -371,7 +371,7 @@ function SessionList({ items, selected, onSelect, onStartDirectory, token, sessi
     const node = { id: item.id, title: item.title, blank: false, pinned: item.pinned, archived: item.archived,
       updatedAt: Number.isFinite(date) ? date : now, running: state === "running", runningSubagentCount: 0,
       completed: state === "completed_unread" || state === "failed", failed: state === "failed",
-      pendingInteraction: state === "awaiting_human" ? (item.pendingNeed === "approval" ? "approval" : "question") : undefined }
+      pendingInteraction: state === "awaiting_human" ? (item.pendingNeed === "plan_review" ? "plan-review" : item.pendingNeed === "approval" ? "approval" : "question") : undefined }
     return conversationRow(item, <SessionNodeItem node={node} currentId={selected} now={now} onOpen={() => openItem(item)}
       drag={rowDrag(item)}
       useContextMenu={() => ({ getTriggerProps: (_target, handlers) => ({ ...contextHandlers(item, handlers), onClick: event => clickRow(item, event) }) })}

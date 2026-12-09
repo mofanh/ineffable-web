@@ -1,6 +1,27 @@
 export const resources = {
   "zh-CN": {
     translation: {
+      planning: {
+        mode: "计划模式", entering: "下一步进入规划", leaving: "下一步退出规划",
+        description: "先探索并提交方案，确认后执行",
+        placeholder: "描述要规划的任务",
+        review: "方案审阅", open: "打开方案", waiting: "等待审阅", approved: "方案已批准",
+        revisionRequested: "已要求修改", approve: "批准并执行", revise: "继续规划",
+        dismiss: "收回并回复", dismissed: "已收回审阅",
+        feedback: "修改意见（可选）", modeFailed: "切换计划模式失败",
+        exitWithAttachments: "退出计划模式时请先移除附件",
+        todo: {
+          title: "任务",
+          progress: { completed: "{{total}} 已完成", in_progress: "{{total}} 进行中", pending: "{{total}} 待处理" },
+          status: { completed: "已完成", in_progress: "进行中", pending: "待处理" },
+        },
+        todoUpdate: "更新执行清单", todoCleared: "已清空执行清单",
+        todoChanges: "新增 {{added}} 项 · 更新 {{updated}} 项 · 移除 {{removed}} 项",
+        todoUnchanged: "清单没有变化",
+        todoUnchangedCount: "{{count}} 项未变化",
+        todoChange: { added: "新增", updated: "状态变更", moved: "调整顺序", removed: "移除" },
+        todoStatus: { pending: "待做", in_progress: "进行中", completed: "已完成" },
+      },
       goal: {
         title: "目标", description: "设置或查看会话目标",
         objective: "目标内容", limit: "轮次上限", pause: "暂停目标",
@@ -11,8 +32,8 @@ export const resources = {
         alreadyExists: "此会话已有目标。可以编辑当前目标，或清除后再创建。",
         noGoal: "此会话还没有目标。", startHint: "发送 /goal 加上目标内容即可开始。", completed: "此目标已完成。",
         updateFailed: "目标操作失败", limitReached: "已到轮次上限。请提高上限后再继续。",
-        invalidObjective: "请输入 1 至 4000 个字符的目标内容。", invalidLimit: "轮次上限须在已执行轮数和 32 轮之间，且至少为 1。",
-        withAttachments: "目标指令暂不支持附件或引用，草稿已保留。",
+        invalidObjective: "请输入 1 至 4000 个字符的目标内容。", invalidLimit: "轮次上限须在已执行轮数和 {{max}} 轮之间，且至少为 1。",
+        withAttachments: "附件和引用可随新建或编辑目标提交，草稿已保留。",
         errors: { conversation_goal_changed: "目标已更新，请重新打开编辑后再试。", conversation_goal_requires_tool_calls: "请选择支持工具调用的模型。", conversation_goal_round_limit: "已到轮次上限。请提高上限后再继续。" },
       },
       sidebarDirectory: {
@@ -2403,6 +2424,27 @@ export const resources = {
   },
   "en-US": {
     translation: {
+      planning: {
+        mode: "Plan mode", entering: "Planning from the next step", leaving: "Leaving planning at the next step",
+        description: "Explore and submit a plan for review before execution",
+        placeholder: "Describe the task to plan",
+        review: "Plan review", open: "Open plan", waiting: "Awaiting review", approved: "Plan approved",
+        revisionRequested: "Revision requested", approve: "Approve and execute", revise: "Keep planning",
+        dismiss: "Dismiss and reply", dismissed: "Review dismissed",
+        feedback: "Revision feedback (optional)", modeFailed: "Could not switch plan mode",
+        exitWithAttachments: "Remove attachments before leaving plan mode",
+        todo: {
+          title: "To-dos",
+          progress: { completed: "{{total}} completed", in_progress: "{{total}} in progress", pending: "{{total}} pending" },
+          status: { completed: "Completed", in_progress: "In progress", pending: "Pending" },
+        },
+        todoUpdate: "Update checklist", todoCleared: "Checklist cleared",
+        todoChanges: "{{added}} added · {{updated}} updated · {{removed}} removed",
+        todoUnchanged: "The checklist stayed the same",
+        todoUnchangedCount: "{{count}} unchanged",
+        todoChange: { added: "Added", updated: "Status changed", moved: "Moved", removed: "Removed" },
+        todoStatus: { pending: "Pending", in_progress: "In progress", completed: "Completed" },
+      },
       goal: {
         title: "Goal", description: "Set or view the conversation goal",
         objective: "Objective", limit: "Round limit", pause: "Pause goal",
@@ -2413,8 +2455,8 @@ export const resources = {
         alreadyExists: "This conversation already has a goal. Edit it or clear it to start a new one.",
         noGoal: "This conversation has no goal yet.", startHint: "Send /goal followed by your objective to start.", completed: "This goal is complete.",
         updateFailed: "Goal action failed", limitReached: "Round limit reached. Increase the limit to resume.",
-        invalidObjective: "Enter an objective of 1 to 4,000 characters.", invalidLimit: "Set a limit between the number of rounds started and 32, with a minimum of 1.",
-        withAttachments: "Goal commands do not accept attachments or references yet. Your draft was kept.",
+        invalidObjective: "Enter an objective of 1 to 4,000 characters.", invalidLimit: "Set a limit between the number of rounds started and {{max}}, with a minimum of 1.",
+        withAttachments: "Attachments and references can accompany a new or edited goal. Your draft was kept.",
         errors: { conversation_goal_changed: "The goal changed. Reopen the editor to try again.", conversation_goal_requires_tool_calls: "Choose a model that supports tool calls.", conversation_goal_round_limit: "Round limit reached. Increase the limit to resume." },
       },
       sidebarDirectory: {

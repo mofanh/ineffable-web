@@ -13,6 +13,8 @@ import { notify } from "@/lib/app/notifications"
 import { Notice } from "@/components/app/notice"
 import { ComposerRunSettings, type ComposerRunSettingsHandle } from "./composer-run-settings"
 import { ComposerCommandMenu, composerCommandOptionId, type ComposerCommand } from "./composer-command-menu"
+import type { ConversationTodo } from "../api/conversation-planning"
+import { TodoPanel } from "./todo-panel"
 import { ImageFileInput } from "./image-file-input"
 import { WorkspaceImagePicker } from "./workspace-image-picker"
 import * as React from "react"
@@ -89,6 +91,8 @@ function renderComposerText(text: string, offset: number) {
 }
 
 type ChatComposerProps = {
+  planModeActive?: boolean
+  todo?: ConversationTodo | null
   conversations?: { id: string; title?: string | null }[]
   draftDirectory?: {
     value: string
@@ -166,6 +170,8 @@ type ChatComposerProps = {
 }
 
 export function ChatComposer({
+  planModeActive = false,
+  todo,
   attachedImages = [], onWorkspaceImageSelect, onOpenTrajectory, onCompact, imageAttachments, imageCount = 0, imagesReady = true, onImageFiles,
   draftDirectory,
   composer,
@@ -290,6 +296,15 @@ export function ChatComposer({
     } : undefined },
     { id: "goal", group: "add", icon: TargetIcon, label: t("goal.title"), description: t("goal.description"),
       run: accessToken ? insertGoalCommand : undefined },
+    { id: "plan", group: "add", icon: FileTextIcon, label: t("planning.mode"), description: t("planning.description"),
+      run: accessToken ? fromSlash => {
+        const replaceQuery = fromSlash || (slash !== undefined && "plan".startsWith(slash))
+        const next = replaceChatInputRange(draft, 0, replaceQuery ? draft.text.length : 0, "/plan ")
+        onComposerChange(joinChatInput(next))
+        setMenuScope(null)
+        setCursor(next.text.length)
+        focusComposer(next.text.length)
+      } : undefined },
     { id: "upload", group: "add", icon: ImagePlusIcon, label: t("images.upload"), description: t("images.uploadHint"),
       run: canAttachImage ? () => imageInputRef.current?.click() : undefined },
     { id: "image", group: "add", icon: FolderOpenIcon, label: t("images.fromWorkspace"), description: t("images.workspaceHint"),
@@ -660,6 +675,7 @@ export function ChatComposer({
           onSelect={onWorkspaceImageSelect}
           onClose={() => setWorkspaceImageScope(null)}
         />}
+        {todo && <TodoPanel key={todo.run_id} todo={todo} />}
         <Popover open={showCommands} onOpenChange={changeCommandMenu}>
           <PopoverAnchor asChild><InputGroup className="chat-composer-card h-auto">
           {imageCount > 0 ? <InputGroupAddon align="block-start" className="min-w-0 px-3 pt-3 pb-0">{imageAttachments}</InputGroupAddon> : null}
@@ -680,7 +696,7 @@ export function ChatComposer({
               aria-label={t("chat.composer.messageLabel")}
               aria-controls={showCommands ? commandList : undefined}
               aria-activedescendant={showCommands && activeCommand ? composerCommandOptionId(commandList, activeCommand.id) : undefined}
-              placeholder={t("chat.composer.placeholder")}
+              placeholder={t(planModeActive ? "planning.placeholder" : "chat.composer.placeholder")}
               rows={1}
               value={draft.text}
               onChange={(event) => updateText(event.target.value, event.target.selectionStart)}

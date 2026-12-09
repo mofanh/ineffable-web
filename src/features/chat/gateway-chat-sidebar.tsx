@@ -41,10 +41,13 @@ import {
   upsertToolInPane,
 } from "@/features/chat/chat-pane-state"
 import { AgentPlanPanel } from "@/features/chat/components/agent-plan-panel"
+import { dismissPlanReview, selectPlanMode } from "@/features/chat/api/conversation-planning"
+import { useConversationPlanning } from "@/features/chat/runtime/use-conversation-planning"
+import { PlanReviewCard } from "@/features/chat/components/plan-review-card"
 import { ConversationGoalControls, type ConversationGoalHandle } from "@/features/chat/components/conversation-goal"
 import type { GoalRuntime } from "@/features/chat/api/conversation-goal"
 import { GOAL_COMMAND_PREFIX, readGoalCommand } from "@/features/chat/model/goal-command"
-import { splitChatInput } from "@/features/chat/model/chat-input-references"
+import { joinChatInput, splitChatInput } from "@/features/chat/model/chat-input-references"
 import type { AgentUserInputResponse } from "@/features/chat/components/agent-tool-renderers"
 import {
   ChatComposer,
@@ -248,10 +251,10 @@ function terminalCanonicalMessageSeqEnd(event: GatewayChatStreamEvent) {
   return Number.isSafeInteger(sequence) ? sequence : null
 }
 
-function latestPlanTool(entries: ChatEntry[]) {
+function latestPlanTool(entries: ChatEntry[], runId: string | null) {
   for (let index = entries.length - 1; index >= 0; index -= 1) {
     const entry = entries[index]
-    if (entry.role !== "assistant") continue
+    if (entry.role !== "assistant" || (entry.runId ?? null) !== runId) continue
     const tool = getLatestToolByName(entry.pane, "update_plan")
     if (tool) return tool
   }
@@ -385,6 +388,9 @@ export function GatewayChatSidebar({
   const forkRequestRef = React.useRef<typeof forkingReply>(null)
   const manualCompactionRequest = React.useRef<{ conversation: string; session: string; id: string; pending: boolean } | null>(null)
   const goalControls = React.useRef<ConversationGoalHandle>(null)
+  const [goalChangeVersion, refreshGoal] = React.useReducer((version: number) => version + 1, 0)
+  const planSelectionBusy = React.useRef(false)
+  const [selectingPlanMode, setSelectingPlanMode] = React.useState(false)
   const [compactingConversation, setCompactingConversation] = React.useState<string | null>(null)
   const runtimePreferenceRevisionRef = React.useRef(0)
   React.useLayoutEffect(() => {
@@ -606,6 +612,8 @@ export function GatewayChatSidebar({
     selectConversationRunPresentation,
     shallow,
   )
+  const planning = useConversationPlanning({ sessionId: currentSessionId, accessToken,
+    conversation: currentConversationId, runId: selectedRuntime?.currentRun?.id ?? null, visible })
   const runProjection = React.useSyncExternalStore(
     React.useCallback((listener: () => void) => runtimeStoreRef.current.subscribe(listener), []),
     () => runtimeStoreRef.current.getRunProjection(),
@@ -700,9 +708,17 @@ export function GatewayChatSidebar({
   const pendingInputRequestRef = React.useRef(0)
   const reduceCurrentTimeline = React.useCallback((current: ChatEntry[], action: ConversationTimelineAction) => {
     const snapshot = pendingInputProjectionRef.current
-    const entries = reduceConversationTimeline(current, action, snapshot?.conversationId === currentConversationIdRef.current ? snapshot.inputs : [])
     const conversationId = currentConversationIdRef.current
-    return projectAcceptedRunStatus(entries, conversationId ? runtimeStoreRef.current.getRunProjection().getRun(conversationId) : null)
+    const run = conversationId ? runtimeStoreRef.current.getRunProjection().getRun(conversationId) : null
+    const entries = reduceConversationTimeline(current, action, snapshot?.conversationId === conversationId ? snapshot.inputs : [])
+    if (action.type === "hydrate" && run?.status === "awaiting_human") {
+      const pending = approvalNeedFromRaw(run.pending_need, { runId: run.id, sessionKey: null })
+      const localReview = pending?.planReview ? current.find((entry): entry is ApprovalEntry =>
+        entry.role === "approval" && entry.id === pending.id &&
+          (entry.status === "approving" || entry.status === "rejecting" || entry.status === "error")) : null
+      if (localReview) return projectAcceptedRunStatus(reconcilePendingApproval(entries, localReview), run)
+    }
+    return projectAcceptedRunStatus(entries, run)
   }, [])
   const [preInputQueue, setPreInputQueue] = React.useState<PreInputQueueItem[]>([])
   const [blockedPreInputErrorCode, setBlockedPreInputErrorCode] = React.useState<string | null>(null)
@@ -1497,6 +1513,20 @@ export function GatewayChatSidebar({
       runId: selectedConversation.current_run.id, sessionKey: null,
     }) : null, [selectedConversation])
 
+  const activePlan = selectedPendingApproval?.planReview?.id
+  const openedPlan = React.useRef<string | null>(null)
+  React.useEffect(() => {
+    if (!visible || !dock || !currentSessionId || !currentConversationId || !activePlan) return
+    const identity = JSON.stringify([currentSessionId, currentConversationId, activePlan])
+    if (openedPlan.current === identity) return
+    const frame = requestAnimationFrame(() => {
+      if (dock.openResource({ kind: "plan", conversation: currentConversationId, review: activePlan }, { focus: false })) {
+        openedPlan.current = identity
+      }
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [activePlan, currentConversationId, currentSessionId, dock, visible])
+
   const auxiliaryVisionAvailable = capabilityCatalogStatus === "ready" && canAnalyzeImageInput(capabilityCatalog, capabilityExposureSelection)
   const modelDisplayNames = React.useMemo(
     () =>
@@ -1542,7 +1572,7 @@ export function GatewayChatSidebar({
         runId: conversation.current_run?.id,
         runStatus: conversation.current_run?.status,
         epoch: conversation.current_run?.execution_epoch,
-        pendingNeed: conversation.current_run?.pending_need?.kind,
+        pendingNeed: conversation.current_run?.pending_need?.action === "plan_review" ? "plan_review" : conversation.current_run?.pending_need?.kind,
       })),
     [projectedConversations]
   )
@@ -1574,6 +1604,10 @@ export function GatewayChatSidebar({
         : [],
     [currentConversationId, displayedConversationId, entries, selectedRuntime?.currentRun]
   )
+  const activePlanApproval = selectedPendingApproval?.planReview ? conversationEntries.find(
+    entry => entry.role === "approval" && entry.id === selectedPendingApproval.id
+  ) ?? selectedPendingApproval : null
+  const planUnderReview = activePlanApproval?.role === "approval" ? activePlanApproval : null
   const visibleEntries = React.useMemo(
     () =>
       conversationEntries.filter((entry) => {
@@ -1585,7 +1619,7 @@ export function GatewayChatSidebar({
           return Boolean(entry.needId || entry.approvalId)
         }
 
-        if (entry.role === "system" && (entry.contextRecord || entry.contextRecordPage?.cursor)) return true
+        if (entry.role === "system" && (entry.planReview || entry.contextRecord || entry.contextRecordPage?.cursor)) return true
         return Boolean(entry.content.trim() || (entry.role === "user" &&
           (entry.images?.length || entry.inputProgress?.phase === "accepted" || isAgentReportInput(entry))))
       }),
@@ -1625,10 +1659,8 @@ export function GatewayChatSidebar({
   const unrepresentedAttempts = React.useMemo(
     () => unrepresentedModelAttempts(renderedEntries, modelAttempts), [renderedEntries, modelAttempts]
   )
-  const currentPlanTool = React.useMemo(
-    () => latestPlanTool(conversationEntries),
-    [conversationEntries]
-  )
+  const currentRunId = selectedRuntime?.currentRun?.id ?? null
+  const currentPlanTool = React.useMemo(() => latestPlanTool(conversationEntries, currentRunId), [conversationEntries, currentRunId])
   const renderedEntryCount = renderedEntries.length
   const hasHiddenLoadedEntries = renderedEntries.length < displayTurns.length
   const hasOlderEntries = hasHiddenLoadedEntries || hasOlderMessages
@@ -2353,16 +2385,17 @@ export function GatewayChatSidebar({
   }
 
   function updateApprovalEntry(
-    entryId: string,
+    approval: ApprovalEntry,
     updater: (entry: ApprovalEntry) => ApprovalEntry
   ) {
-    setEntries((current) =>
-      current.map((entry) =>
-        entry.role === "approval" && entry.id === entryId
+    setEntries((current) => {
+      const reconciled = approval.planReview ? reconcilePendingApproval(current, approval) : current
+      return reconciled.map((entry) =>
+        entry.role === "approval" && entry.runId === approval.runId && entry.needId === approval.needId
           ? updater(entry)
           : entry
       )
-    )
+    })
   }
 
   function markAwaitingHuman(runId?: string | null) {
@@ -2720,7 +2753,16 @@ export function GatewayChatSidebar({
       if (entry) setEntries(current => reduceCurrentTimeline(current, { type: "context-record", entry }))
       return
     }
-    if (event.event === "conversation.task_result") {
+    if (event.event === "conversation.goal_changed") refreshGoal()
+    if (event.event === "conversation.plan_changed" || (event.event === "conversation.todo_changed" && !event.metadata?.child_id)) {
+      planning.refresh()
+      return
+    }
+    if (event.event === "conversation.plan_review_submitted") {
+      void syncLatestConversationMessagesPage(identity.conversationId, null, "coalesce").catch(() => {})
+      return
+    }
+    if (event.event === "conversation.task_result" || event.event === "conversation.goal_changed") {
       void syncLatestConversationMessagesPage(identity.conversationId, null, "coalesce").catch(() => {})
       return
     }
@@ -3172,6 +3214,7 @@ export function GatewayChatSidebar({
 
         if (currentConversationIdRef.current !== conversationId) return
         if (response.events.length > 0) {
+          refreshGoal()
           await Promise.all([
             refreshConversations(),
             syncLatestConversationMessagesPage(conversationId).catch(() => {}),
@@ -3513,17 +3556,20 @@ export function GatewayChatSidebar({
     }
   }
 
-  async function handleResolveApproval(entryId: string, approved: boolean) {
-    if (!accessToken) {
-      return
-    }
-
-    const entry = entries.find(
+  function currentApproval(entryId: string) {
+    const pending = selectedPendingApproval
+    if (!pending?.runId) return null
+    const entry = conversationEntries.find(
       (item): item is ApprovalEntry =>
-        item.role === "approval" && item.id === entryId
+        item.role === "approval" && item.id === entryId && item.runId === pending.runId && item.needId === pending.needId
     )
-    if (!entry || !entry.runId || !selectedPendingApproval ||
-        selectedPendingApproval.runId !== entry.runId || selectedPendingApproval.needId !== entry.needId) return
+    return entry ?? (pending.planReview && pending.id === entryId ? pending : null)
+  }
+
+  async function handleResolveApproval(entryId: string, approved: boolean, feedback?: string) {
+    if (!accessToken) return
+    const entry = currentApproval(entryId)
+    if (!entry?.runId) return
     const targetConversationId = currentConversationIdRef.current
     if (!targetConversationId) return
     const generation = ++humanInputSubmissionGenerationRef.current
@@ -3531,7 +3577,7 @@ export function GatewayChatSidebar({
     const isCurrentSubmission = () => currentConversationIdRef.current === targetConversationId &&
       humanInputSubmissionGenerationRef.current === generation && sendViewRef.current.generation === viewGeneration
 
-    updateApprovalEntry(entryId, (current) => ({
+    updateApprovalEntry(entry, (current) => ({
       ...current,
       status: approved ? "approving" : "rejecting",
       error: null,
@@ -3550,14 +3596,16 @@ export function GatewayChatSidebar({
           session_key: entry.sessionKey,
           need_id: entry.needId,
           approved,
+          plan_feedback: !approved && entry.planReview ? feedback ?? "" : undefined,
         }
       )
       if (resumed.run_id !== entry.runId || resumed.need_id !== entry.needId || resumed.conversation_id !== targetConversationId) {
         throw new Error(i18n.t("chat.gateway.approvalFailed"))
       }
       if (isCurrentSubmission()) {
-        updateApprovalEntry(entryId, current => ({...current,status:approved ? "approved" : "rejected",error:null}))
+        updateApprovalEntry(entry, current => ({...current,status:approved ? "approved" : "rejected",error:null}))
         applyResumeResponse(resumed, targetConversationId)
+        if (entry.planReview) planning.refresh()
       }
       else void refreshConversations().catch(() => {})
     } catch (approvalError) {
@@ -3568,11 +3616,30 @@ export function GatewayChatSidebar({
         i18n.t("chat.gateway.approvalFailed"),
         { toast: false }
       )
-      updateApprovalEntry(entryId, (current) => ({
+      updateApprovalEntry(entry, (current) => ({
         ...current,
         status: "error",
         error: message,
       }))
+    }
+  }
+
+  async function handleDismissPlan(entryId: string) {
+    const conversation = currentConversationIdRef.current
+    const entry = currentApproval(entryId)
+    if (!conversation || !accessToken || !currentSessionId || !entry?.planReview) return
+    const owns = captureGoalSelection()
+    updateApprovalEntry(entry, current => ({ ...current, status: "rejecting", error: null }))
+    try {
+      await dismissPlanReview(accessToken, currentSessionId, conversation, entry.planReview.id)
+      if (!owns()) return
+      updateApprovalEntry(entry, current => ({ ...current, status: "dismissed", error: null }))
+      planning.refresh()
+      void refreshConversations().catch(() => {})
+    } catch (error) {
+      if (!owns()) return
+      const message = reportChatError(error, i18n.t("chat.gateway.approvalFailed"), i18n.t("chat.gateway.approvalFailed"), { toast: false })
+      updateApprovalEntry(entry, current => ({ ...current, status: "error", error: message }))
     }
   }
 
@@ -4150,21 +4217,69 @@ export function GatewayChatSidebar({
     } }
   }
 
+  async function changePlanMode(active: boolean) {
+    if (!accessToken || !currentSessionId || planSelectionBusy.current) return false
+    if (!active && !currentConversationId) return true
+    const owns = captureGoalSelection()
+    planSelectionBusy.current = true
+    setSelectingPlanMode(true)
+    try {
+      const reserved = !currentConversationId ? await reserveGoalConversation(i18n.t("planning.mode")) : null
+      const id = currentConversationId ?? reserved?.id
+      if (!id || !owns()) return false
+      await selectPlanMode(accessToken, currentSessionId, id, active)
+      if (!owns()) return false
+      reserved?.select()
+      planning.refresh()
+      return true
+    } catch (error) {
+      if (owns()) reportChatError(error, i18n.t("planning.modeFailed"), i18n.t("planning.modeFailed"))
+      return false
+    } finally {
+      planSelectionBusy.current = false
+      setSelectingPlanMode(false)
+    }
+  }
+
   async function handleSend() {
     const content = composer.trim()
+    if (/^\/plan(?:\s|$)/.test(content)) {
+      const draft = splitChatInput(composer, i18n.t("chat.composer.skillReference"))
+      const command = draft.text.trim()
+      const hasAttachments = imageDraft.items.length > 0 || draft.fileReferences.length > 0 || draft.skillReferences.length > 0
+      const off = /^\/plan\s+off$/.test(command)
+      if (off && hasAttachments) {
+        notify.error({ title: i18n.t("planning.exitWithAttachments") })
+        return
+      }
+      if (off || (command === "/plan" && !hasAttachments)) {
+        const revision = composerDraft.revision
+        if (await changePlanMode(!off)) composerDraft.clearSubmitted(revision)
+        return
+      }
+    }
     if (GOAL_COMMAND_PREFIX.test(content)) {
       const draft = splitChatInput(composer, i18n.t("chat.composer.skillReference"))
       const goalCommand = readGoalCommand(draft.text)
       if (goalCommand) {
-        if (imageDraft.items.length || draft.fileReferences.length || draft.skillReferences.length) {
+        if ((currentConversationId || goalCommand.action !== "show") && !requireRequestIdSupport("goal.updateFailed")) return
+        const carriesObjective = goalCommand.action === "start" || goalCommand.action === "edit"
+        const imageIds = imageDraft.items.map(item => item.id)
+        if (imageIds.length && !imageDraft.ready) return
+        if (!carriesObjective && (imageIds.length || draft.fileReferences.length || draft.skillReferences.length)) {
           notify.error({ title: i18n.t("goal.withAttachments") })
           return
         }
+        const submittedCommand = carriesObjective ? readGoalCommand(joinChatInput(draft)) ?? goalCommand : goalCommand
         const revision = composerDraft.revision
-        void goalControls.current?.command(goalCommand, {
+        void goalControls.current?.command(submittedCommand, {
           draft: composerDraft.identity,
           revision,
-          onAccepted: () => composerDraft.clearSubmitted(revision),
+          images: imageDraft.images,
+          onAccepted: () => {
+            composerDraft.clearSubmitted(revision)
+            imageDraft.clear(imageIds)
+          },
         })
         return
       }
@@ -4479,8 +4594,8 @@ export function GatewayChatSidebar({
   }
 
   const resolveApproval = React.useEffectEvent(
-    async (entryId: string, approved: boolean) => {
-      await handleResolveApproval(entryId, approved)
+    async (entryId: string, approved: boolean, feedback?: string) => {
+      await handleResolveApproval(entryId, approved, feedback)
     }
   )
 
@@ -4492,11 +4607,13 @@ export function GatewayChatSidebar({
   )
 
   const handleRejectApproval = React.useCallback(
-    (entryId: string) => {
-      void resolveApproval(entryId, false)
+    (entryId: string, feedback?: string) => {
+      void resolveApproval(entryId, false, feedback)
     },
     []
   )
+  const dismissPlan = React.useEffectEvent(handleDismissPlan)
+  const onDismissPlan = React.useCallback((entryId: string) => { void dismissPlan(entryId) }, [])
 
   function handleComposerKeyDown(event: React.KeyboardEvent<HTMLTextAreaElement>) {
     if (
@@ -4638,13 +4755,25 @@ export function GatewayChatSidebar({
           onStreamingContentProgress={handleStreamingContentProgress}
           composer={
             <>
-              <AgentPlanPanel tool={currentPlanTool} isFullScreen={isFullScreen} />
+              {!planning.todo && <AgentPlanPanel tool={currentPlanTool} isFullScreen={isFullScreen} />}
+              <div className="flex items-center gap-2 px-3 pb-1 text-xs">
+                <button type="button" data-plan-mode aria-pressed={planning.mode?.pending ?? planning.mode?.active ?? false}
+                  disabled={!accessToken || selectingPlanMode || isSubmittingInput || Boolean(planUnderReview)}
+                  className="rounded-md px-2 py-1 text-muted-foreground hover:bg-muted aria-pressed:bg-primary/10 aria-pressed:text-primary disabled:opacity-50"
+                  onClick={() => void changePlanMode(!(planning.mode?.pending ?? planning.mode?.active))}>
+                  {i18n.t("planning.mode")}
+                </button>
+                {planning.mode?.pending != null && <span className="text-muted-foreground" role="status">
+                  {i18n.t(planning.mode.pending ? "planning.entering" : "planning.leaving")}
+                </span>}
+              </div>
               <ConversationGoalControls
                 key={JSON.stringify([currentSessionId, currentConversationId, imageReferenceSelectionVersion, newDraftGeneration])}
                 ref={goalControls}
                 sessionId={currentSessionId}
                 accessToken={accessToken}
                 conversationId={currentConversationId}
+                goalChangeVersion={goalChangeVersion}
                 observedRun={selectedRuntime?.currentRun ? `${selectedRuntime.currentRun.id}:${selectedRuntime.currentRun.version}` : null}
                 pageActive={visible && isPageActive}
                 captureSelection={captureGoalSelection}
@@ -4659,8 +4788,20 @@ export function GatewayChatSidebar({
                   {i18n.t("chat.contextRecords.manualRunning")}
                 </div>}
 
-              <ChatComposer
+              {planUnderReview?.planReview && currentConversationId ? (
+                <div className="mx-auto w-full max-w-[780px] px-3 pb-3" data-plan-review-composer>
+                  <PlanReviewCard key={planUnderReview.planReview.id} plan={planUnderReview.planReview}
+                    conversation={currentConversationId} status={i18n.t("planning.waiting")} error={planUnderReview.error}
+                    actions={{ disabled: planUnderReview.status !== "pending" && planUnderReview.status !== "error",
+                      approve: () => handleApproveApproval(planUnderReview.id),
+                      revise: feedback => handleRejectApproval(planUnderReview.id, feedback),
+                      dismiss: () => onDismissPlan(planUnderReview.id),
+                    }} />
+                </div>
+              ) : <ChatComposer
                 conversations={conversations}
+                planModeActive={planning.mode?.active}
+                todo={planning.todo}
                 draftDirectory={!currentConversationId ? {
                   value: draftDirectory?.id ?? "",
                   options: workingDirectories,
@@ -4756,7 +4897,7 @@ export function GatewayChatSidebar({
                 onClearPreInputQueue={() => {
                   void handleClearPreInputQueue()
                 }}
-              />
+              />}
               {currentConversationId && <ConversationStatisticsDock
                 key={`${currentConversationId}:${visible}`} statistics={statistics} />}
             </>
@@ -4764,6 +4905,7 @@ export function GatewayChatSidebar({
         >
           <ConversationView id="chat"><ChatMessageList
             key={currentConversationId ?? "draft"}
+            planningConversationId={currentConversationId}
             rowWindowRef={rowWindowRef}
             onOpenConversation={selectConversationTarget}
             compactingRunId={compactingRunId}
@@ -4794,6 +4936,7 @@ export function GatewayChatSidebar({
             onStreamingContentProgress={handleStreamingContentProgress}
             onApproveApproval={handleApproveApproval}
             onRejectApproval={handleRejectApproval}
+            activePlanReviewId={planUnderReview?.planReview?.id}
             activeHumanRunId={selectedPendingUserInput?.runId ?? selectedPendingApproval?.runId ?? null}
             activeHumanNeedId={selectedPendingUserInput?.needId ?? selectedPendingApproval?.needId ?? null}
             activeHumanNeedKind={selectedPendingApproval ? "approval" : selectedPendingUserInput ? "user_input" : null}

@@ -29,7 +29,8 @@ export function reconcileHumanInputAnswers(entries: ChatEntry[]): ChatEntry[] {
     const { runId, needId, approved } = entry.humanInputResponse
     approvalDecisions.set(`${runId}:${needId}`, approved === true)
   }
-  if (!answers.size && !approvalDecisions.size) return entries
+  const dismissedPlans = new Set(entries.flatMap(entry => entry.role === "system" && entry.planReviewDismissed && entry.planReview ? [entry.planReview.id] : []))
+  if (!answers.size && !approvalDecisions.size && !dismissedPlans.size) return entries
   const resolvePane = <T extends AgentPaneState>(pane: T, ownerRunId?: string | null): T => {
     let tools = pane.tools
     for (const [id, tool] of Object.entries(pane.tools)) {
@@ -69,8 +70,8 @@ export function reconcileHumanInputAnswers(entries: ChatEntry[]): ChatEntry[] {
   const result = entries.map((entry) => {
     if (entry.role === "approval") {
       const decision = entry.runId ? approvalDecisions.get(`${entry.runId}:${entry.needId}`) : undefined
-      if (decision == null) return entry
-      const status = decision ? "approved" as const : "rejected" as const
+      const status = entry.planReview && dismissedPlans.has(entry.planReview.id) ? "dismissed" as const
+        : decision == null ? entry.status : decision ? "approved" as const : "rejected" as const
       if (entry.status === status) return entry
       changed = true
       return { ...entry, status, error: null }

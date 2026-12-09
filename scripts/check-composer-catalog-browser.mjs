@@ -11,16 +11,19 @@ try {
   browser = await chromium.launch({ executablePath, headless: true })
   for (const scenario of ["reasoning-desktop", "reasoning-mobile", "service-ownership", "model-failure",
     "sandbox-refresh", "selection-during-load", "session-during-load", "model-malformed", "sandbox-malformed",
-    "skill-reference", "goal-command", "goal-start-recovery", "goal-start-fast-completion", "goal-start-retry",
-    "goal-start-existing", "goal-start-existing-retry"]) {
+    "skill-reference", "goal-command", "goal-limit-edit", "goal-start-recovery", "goal-start-fast-completion", "goal-start-retry",
+    "goal-start-existing", "goal-start-existing-retry", "goal-edit-image-retry"]) {
+    if (process.env.GOAL_TEST_SCENARIO && scenario !== process.env.GOAL_TEST_SCENARIO) continue
     const reasoning = scenario.startsWith("reasoning-")
     const skillReference = scenario === "skill-reference"
     const goalCommand = scenario === "goal-command"
+    const goalImageRetry = scenario === "goal-edit-image-retry"
+    const goalLimitEdit = scenario === "goal-limit-edit"
     const goalStartRecovery = scenario.startsWith("goal-start-")
     const existingConversation = scenario.startsWith("goal-start-existing")
     const fastGoal = goalStartRecovery && scenario !== "goal-start-recovery"
     const retryGoalStart = goalStartRecovery && scenario.endsWith("-retry")
-    let loseGoalRead = retryGoalStart
+    let loseReceiptReads = retryGoalStart ? 2 : 0
     let releaseGoalStart
     const delayedGoalStart = scenario === "goal-start-recovery" ? new Promise(resolve => { releaseGoalStart = resolve }) : null
     const newConversation = skillReference || (goalStartRecovery && !existingConversation)
@@ -32,7 +35,7 @@ try {
       localStorage.setItem("ineffable.auth.access_token", "catalog-token")
       localStorage.setItem("ineffable.auth.session_id", "catalog-session")
       localStorage.setItem("ineffable.auth.access_expires_at", String(Date.now() / 1000 + 3600))
-      localStorage.setItem("ineffable.auth.workspace_id", "personal")
+      localStorage.setItem("ineffable.auth.workspace_id", ["goal-command", "goal-edit-image-retry"].includes(scenario) ? "00000000-0000-0000-0000-000000000010" : "personal")
       localStorage.setItem("ineffable.chat.new_conversation_draft", "true")
       if (!sessionStorage.getItem("cold-reasoning-reload")) {
         localStorage.setItem("ineffable.chat.model.first", "model-one")
@@ -52,6 +55,15 @@ try {
     let nextSandbox = scenario === "sandbox-malformed" ? { body: { environments: [] } } : null
     const scoped = (id, scope) => ({ id, display_name: "Shared model", usable: true, service: { id: scope + "-service", name: "Connection", scope } })
     const profiles = scenario === "service-ownership" ? { profiles: [scoped("model-one", "platform"), scoped("model-two", "personal")] } : { profiles: [{ id: "model-one", display_name: "Model One", enabled: true }, { id: "model-two", display_name: "Model Two", enabled: true }] }
+    const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l9sAAAAASUVORK5CYII=", "base64")
+    const image = {
+      workspace_id: "00000000-0000-0000-0000-000000000010", object_id: "00000000-0000-0000-0000-000000000001",
+      version_id: "00000000-0000-0000-0000-000000000002", mime_type: "image/png",
+      width: 1, height: 1, size_bytes: png.length,
+    }
+    const secondImage = { ...image, version_id: "00000000-0000-0000-0000-000000000003" }
+    let uploads = 0
+    if (goalCommand || goalImageRetry) profiles.profiles[0].supports_vision = true
     if (reasoning) {
       profiles.profiles[0].reasoning = { efforts: ["off", "none", "low", "high"], default_effort: "low" }
       for (const index of [3, 4, 5]) profiles.profiles.push({ id: `model-${index}`, display_name: `Model ${index}`, enabled: true })
@@ -65,13 +77,29 @@ try {
       }],
       environments: [{ environment_id: "environment", provider_id: "provider", status: "ready" }],
     }
-    const previousGoal = scenario === "goal-start-existing-retry" ? {
+    const previousGoal = scenario === "goal-start-existing-retry" || goalLimitEdit || goalImageRetry ? {
       id: "prior-goal", revision: 7, conversation_id: "first", objective: "Verify the report",
-      state: "completed", armed: false, rounds_started: 3, round_limit: 8,
-      active_run_id: null, reason: null, reason_code: null,
+      state: goalLimitEdit ? "blocked" : goalImageRetry ? "active" : "completed", armed: false, rounds_started: goalLimitEdit ? 8 : 3, round_limit: 8,
+      active_run_id: null, reason: null, reason_code: goalLimitEdit ? "round_limit" : null,
     } : null
     let createdTitle, goal = previousGoal
     const goalUpdates = []
+    const goalReceipts = new Map()
+    const goalHistory = []
+    function recordGoalCommand(request) {
+      if (!request.command_id) return
+      goalReceipts.set(request.command_id, request)
+      const id = request.command_id
+      goalHistory.push({
+        id, conversation_id: "first", canonical_seq: goalHistory.length + 1,
+        timeline_seq: goalHistory.length + 1, timeline_unit_id: `message:${id}`,
+        role: "system", message_type: "goal_control", content: "", created_at: "2026-12-02T11:00:00Z",
+        metadata_json: {
+          goal_command: { text: request.change.action === "show" ? "/goal" : `/goal ${request.change.objective}` },
+          goal_snapshot: goal,
+        },
+      })
+    }
     const conversation = id => ({ id, title: id === "first" ? createdTitle ?? id : id, current_run: null })
     await page.route("**/gateway/v1/**", async route => {
       const { pathname: path, searchParams } = new URL(route.request().url())
@@ -81,7 +109,7 @@ try {
         return route.fulfill({ contentType: "text/event-stream", body: `data: ${JSON.stringify({ status: "queued", pending_id: sends.length, queue_len: sends.length, conversation_id: payload.conversation_id, message_id: `input-${sends.length}`, input_request_id: payload.input_request_id, ...(reasoning || skillReference ? { canonical_seq: sends.length + 3 } : {}) })}\n\n` })
       }
       if (path.endsWith("/subscribe")) return route.fulfill({ contentType: "text/event-stream", body: ": heartbeat\n\n" })
-      if (path.endsWith("auth/me")) body = { user: { id: "owner", status: "active", role: "user" }, workspaces: [{ id: "personal", name: "Personal", workspace_type: "personal" }] }
+      if (path.endsWith("auth/me")) body = { user: { id: "owner", status: "active", role: "user" }, workspaces: [{ id: goalCommand || goalImageRetry ? image.workspace_id : "personal", name: "Personal", workspace_type: "personal" }] }
       else if (path.endsWith("conversations/list")) {
         const ids = newConversation && createdTitle === undefined ? ["other"] : ["first", "other"]
         body = { conversations: ids.map(conversation) }
@@ -90,27 +118,49 @@ try {
         body = conversation("first")
       } else if (path.endsWith("conversations/preferences")) body = { timezone: "Asia/Shanghai", version: 0, defaults_json: {} }
       else if (path.endsWith("conversations/get")) body = conversation(searchParams.get("conversation_id"))
-      else if (path.endsWith("/goal") && (goalCommand || goalStartRecovery)) {
+      else if (path.endsWith("/images") && (goalCommand || goalImageRetry)) body = { image: ++uploads === 1 ? image : secondImage }
+      else if (path.endsWith("/image-preview") && (goalCommand || goalImageRetry)) return route.fulfill({ contentType: "image/png", body: png })
+      else if (path.includes("/first/goal/commands/")) {
+        if (loseReceiptReads > 0) {
+          loseReceiptReads--
+          return route.abort("failed")
+        }
+        body = goalReceipts.has(path.split("/").at(-1)) ? { goal } : null
+      }
+      else if (path.endsWith("/goal") && (goalCommand || goalLimitEdit || goalStartRecovery || goalImageRetry)) {
         if (!path.endsWith("/first/goal")) return route.fulfill({ json: null })
         if (route.request().method() === "PUT") {
           const request = route.request().postDataJSON()
+          if (request.change.action === "show") {
+            recordGoalCommand(request)
+            return route.fulfill({ json: goal })
+          }
           goalUpdates.push(request)
+          if (goalImageRetry && goalUpdates.length === 1) return route.abort("failed")
+          const receipt = goalReceipts.get(request.command_id)
+          if (receipt) {
+            assert.deepEqual(request, receipt, "a lost reply replays the exact operation")
+            return route.fulfill({ json: goal })
+          }
           const expected = goal ? { id: goal.id, revision: goal.revision } : null
           if (JSON.stringify(request.expected) !== JSON.stringify(expected)) {
             return route.fulfill({ status: 409, json: { error: "conversation_goal_changed" } })
           }
-          goal = {
-            id: "goal", revision: 1, conversation_id: "first", objective: request.change.objective,
-            state: fastGoal ? "completed" : "active", armed: !fastGoal, rounds_started: fastGoal ? 1 : 0, round_limit: 8,
-            active_run_id: null, reason: null, reason_code: null,
+          if (request.change.action === "edit" && goal) {
+            goal = { ...goal, revision: goal.revision + 1,
+              objective: request.change.objective, round_limit: request.change.round_limit }
+          } else {
+            goal = {
+              id: "goal", revision: 1, conversation_id: "first", objective: request.change.objective,
+              state: fastGoal ? "completed" : "active", armed: !fastGoal, rounds_started: fastGoal ? 1 : 0, round_limit: 256,
+              active_run_id: null, reason: null, reason_code: null,
+            }
           }
+          recordGoalCommand(request)
           if (goalStartRecovery && goalUpdates.length === 1) {
             await delayedGoalStart
             return route.abort("failed")
           }
-        } else if (goalUpdates.length > 0 && loseGoalRead) {
-          loseGoalRead = false
-          return route.abort("failed")
         }
         body = goal ?? null
       }
@@ -123,6 +173,7 @@ try {
           model_profile_id: "model-one", message_type: "text",
           content: "Earlier answer", created_at: "2026-12-02T11:00:00Z",
         }] : []
+        if (forConversation === "first") messages.push(...goalHistory)
         if (skillReference && forConversation === "first") {
           messages.push(...sends.map((payload, index) => ({
             id: `input-${index + 1}`, conversation_id: forConversation, canonical_seq: index + 4,
@@ -279,7 +330,7 @@ try {
       assert.equal(await page.getByRole("dialog").count(), 0)
       assert.deepEqual(goalUpdates, [])
       await input.press("Enter")
-      await page.getByText("This conversation has no goal yet.", { exact: true }).waitFor()
+      await page.locator("[data-slot=toast-title]").getByText("This conversation has no goal yet.", { exact: true }).waitFor()
       assert.equal(sends.length, 0)
       await input.fill("/go")
       await goalOption.waitFor()
@@ -296,13 +347,66 @@ try {
       await goalToken.waitFor()
       assert.equal(await goalToken.textContent(), "/goal", "the objective stays outside the highlight")
       assert.equal(await input.inputValue(), "/goal Verify the report")
+      const upload = page.waitForResponse(response => response.url().endsWith("/images") && response.ok())
+      await page.locator('input[type="file"]').setInputFiles({ name: "report.png", mimeType: "image/png", buffer: png })
+      await upload
+      await page.waitForFunction(() => document.querySelector("button.chat-composer-send")?.disabled === false)
       await input.press("Enter")
       await page.locator("[data-conversation-goal]").getByText("Verify the report", { exact: true }).waitFor()
       assert.equal(goalUpdates.length, 1)
       assert.equal(goalUpdates[0].change.objective, "Verify the report")
       assert.equal(goalUpdates[0].change.action, "start")
       assert.equal(goalUpdates[0].change.round_limit, undefined, "the service owns the start limit")
+      assert.deepEqual(goalUpdates[0].images, [image])
+      await page.locator("[data-conversation-goal]").getByText("0 / 256 rounds", { exact: true }).waitFor()
+      const goalRows = page.locator('[data-chat-entry-role="goal-command"]')
+      await goalRows.filter({ hasText: "Verify the report" }).waitFor()
+      await page.reload()
+      await page.getByRole("button", { name: "Select first", exact: true }).click()
+      await goalRows.filter({ hasText: "Verify the report" }).getByText("In progress · 0 / 256 rounds").waitFor()
+      await goalRows.filter({ hasText: "This conversation has no goal yet." }).waitFor()
       assert.equal(sends.length, 0)
+    } else if (goalImageRetry) {
+      await modelPicker.filter({ hasText: "Model One" }).waitFor()
+      const input = page.locator("textarea")
+      await input.fill("/goal edit Review the attached version")
+      const attach = async name => {
+        const upload = page.waitForResponse(response => response.url().endsWith("/images") && response.ok())
+        await page.locator('input[type="file"]').setInputFiles({ name, mimeType: "image/png", buffer: png })
+        await upload
+        await page.waitForFunction(() => document.querySelector("button.chat-composer-send")?.disabled === false)
+      }
+      await attach("prior.png")
+      await input.press("Enter")
+      await page.locator("[data-slot=toast-title]").filter({ hasText: /^Goal action failed$/ }).waitFor()
+      await page.getByRole("button", { name: "Remove attachment" }).click()
+      await attach("replacement.png")
+      await input.press("Enter")
+      await wait(() => goalUpdates.length === 2, "the changed attachment submits a new request")
+      assert.deepEqual(goalUpdates.map(update => update.images), [[image], [secondImage]])
+      assert.notEqual(goalUpdates[0].command_id, goalUpdates[1].command_id)
+      await page.locator("[data-conversation-goal]").getByText("Review the attached version", { exact: true }).waitFor()
+      assert.equal(sends.length, 0)
+    } else if (goalLimitEdit) {
+      const goalCard = page.locator("[data-conversation-goal]")
+      const resume = goalCard.getByRole("button", { name: "Resume goal" })
+      await resume.waitFor()
+      assert.equal(await resume.isDisabled(), true)
+      await goalCard.getByRole("button", { name: "Edit goal" }).click()
+      const limit = goalCard.getByRole("spinbutton", { name: "Round limit" })
+      assert.equal(await limit.inputValue(), "8")
+      assert.equal(await limit.getAttribute("max"), "1024")
+      await limit.fill("1025")
+      assert.equal(await limit.evaluate(input => input.validity.rangeOverflow), true)
+      await goalCard.getByRole("button", { name: "Save", exact: true }).click()
+      assert.equal(goalUpdates.length, 0, "values above the cap are not submitted")
+      await limit.fill("1024")
+      await goalCard.getByRole("button", { name: "Save", exact: true }).click()
+      await resume.waitFor()
+      assert.equal(await resume.isEnabled(), true)
+      assert.deepEqual(goalUpdates.map(request => request.change), [
+        { action: "edit", objective: previousGoal.objective, round_limit: 1024 },
+      ])
     } else if (goalStartRecovery) {
       await modelPicker.filter({ hasText: "Model One" }).waitFor()
       const input = page.getByRole("textbox", { name: "Conversation message" })
@@ -334,11 +438,11 @@ try {
       if (fastGoal) {
         await input.fill("/goal ")
         await input.press("Enter")
-        await page.getByText("Completed · 1 / 8 rounds", { exact: true }).waitFor()
+        await page.locator("[data-slot=toast-title]").getByText("Completed · 1 / 256 rounds", { exact: true }).waitFor()
       } else {
         await page.locator("[data-conversation-goal]").getByText("Verify the report", { exact: true }).waitFor()
       }
-      assert.equal(goalUpdates.length, scenario === "goal-start-retry" ? 2 : 1)
+      assert.equal(goalUpdates.length, retryGoalStart ? 2 : 1)
       const expected = previousGoal ? { id: previousGoal.id, revision: previousGoal.revision } : null
       assert.deepEqual(goalUpdates.map(request => request.expected), Array(goalUpdates.length).fill(expected),
         "recovery preserves the first-start precondition, including when replacing a completed goal")

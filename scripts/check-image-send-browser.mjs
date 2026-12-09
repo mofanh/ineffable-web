@@ -13,7 +13,7 @@ try {
   for (const scenario of ["normal", "image-only", "new-draft", "navigate", "session-helper", "remount", "late-ack", "logout-ack", "session-ack", "workspace-draft", "human-none"]) {
     console.log(`image send scenario: ${scenario}`)
     const idleInput = scenario === "normal" || scenario === "image-only"
-    const page=await browser.newPage({viewport:{width:1200,height:900}})
+    const page=await browser.newPage({viewport:{width:1200,height:900},locale:"en-US"})
     const errors=[];page.on("pageerror",e=>errors.push(e.message))
     await page.addInitScript(()=>{
       localStorage.setItem("ineffable.auth.access_token","fixture-token")
@@ -101,7 +101,7 @@ try {
       if(scenario==="normal") {
         const add=page.getByRole("button",{name:"Add attachments or run commands",exact:true})
         const menu=page.getByRole("listbox",{name:"Conversation commands",exact:true})
-        const addOptions = ["Reference a file or conversation", "Goal", "Upload images", "Choose from workspace"]
+        const addOptions = ["Reference a file or conversation", "Goal", "Plan mode", "Upload images", "Choose from workspace"]
         for(const width of [1200,390,320]) {
           await page.setViewportSize({width,height:900})
           await add.click()

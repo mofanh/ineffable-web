@@ -39,6 +39,7 @@ export { useRowDragPreview } from "@deepseek-ai/dsh-client-ui-primitives/src/use
 export { MenuItemButton } from "@deepseek-ai/dsh-client-ui-primitives/src/Menu.tsx"
 export {
   IconArchiveOutlineRegular, IconFolderCloseRegular, IconFolderOpenRegular,
+  IconChecklistOutlineRegular, IconChevronDownOutlineRegular, IconChevronUpOutlineRegular,
   IconTriangleRightFillRegular, IconUnarchiveOutlineRegular,
 } from "@deepseek-ai/dsh-client-ui-primitives/src/icons/index.tsx"
 export { ICON_SYMBOLS } from "@deepseek-ai/dsh-client-ui-primitives/src/icons/artwork.ts"

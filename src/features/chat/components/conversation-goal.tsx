@@ -5,8 +5,9 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { normalizeAppError } from "@/lib/app/api-errors"
+import type { ImageReference } from "@/lib/api/images"
 import { notify } from "@/lib/app/notifications"
-import { getGoal, updateGoal, type ConversationGoal, type GoalChange, type GoalReference, type GoalRuntime } from "../api/conversation-goal"
+import { getGoal, getGoalCommandReceipt, updateGoal, type ConversationGoal, type GoalChange, type GoalReference, type GoalRuntime } from "../api/conversation-goal"
 import { MAX_GOAL_ROUNDS, type GoalCommand } from "../model/goal-command"
 
 export type ConversationGoalHandle = {
@@ -15,8 +16,16 @@ export type ConversationGoalHandle = {
 
 type GoalEdit = { objective: string; limit: string; snapshot: ConversationGoal }
 type GoalConversationReservation = { id: string; select: () => void }
-type GoalSubmission = { draft: object; revision: number; onAccepted: () => void }
-type GoalStartAttempt = { conversationId: string; revision: number; objective: string; expected: GoalReference | null }
+type GoalSubmission = { draft: object; revision: number; images?: ImageReference[]; onAccepted: () => void }
+type GoalAttempt = {
+  sessionId: string
+  conversationId: string
+  revision: number
+  expected: GoalReference | null
+  commandId: string
+  change: GoalChange
+  images?: ImageReference[]
+}
 type GoalCommandOptions = {
   submission?: GoalSubmission
   roundLimit?: number
@@ -28,6 +37,7 @@ type GoalProps = {
   sessionId: string | null
   conversationId: string | null
   observedRun: string | null
+  goalChangeVersion: number
   pageActive: boolean
   captureSelection: () => () => boolean
   runtime: () => GoalRuntime
@@ -36,19 +46,21 @@ type GoalProps = {
 }
 
 // Keep the original write condition with the draft across conversation switches.
-const goalStarts = new WeakMap<object, GoalStartAttempt>()
-
-function confirmsGoalStart(snapshot: ConversationGoal | null | undefined, attempt: GoalStartAttempt): snapshot is ConversationGoal {
-  return snapshot?.conversation_id === attempt.conversationId && snapshot.id !== attempt.expected?.id &&
-    snapshot.objective === attempt.objective
-}
+const goalAttempts = new WeakMap<object, GoalAttempt>()
 
 function displayGoalState(goal: ConversationGoal) {
   return goal.state === "active" && !goal.armed ? "suspended" : goal.state
 }
 
+function sameGoalImages(previous: ImageReference[] = [], current: ImageReference[] = []) {
+  return previous.length === current.length && previous.every((image, index) =>
+    image.workspace_id === current[index].workspace_id &&
+    image.object_id === current[index].object_id &&
+    image.version_id === current[index].version_id)
+}
+
 export const ConversationGoalControls = React.forwardRef<ConversationGoalHandle, GoalProps>(function ConversationGoalControls({
-  accessToken, sessionId, conversationId, observedRun, pageActive, captureSelection, runtime, reserveConversation, onRoundChange,
+  accessToken, sessionId, conversationId, observedRun, goalChangeVersion, pageActive, captureSelection, runtime, reserveConversation, onRoundChange,
 }, handle) {
   const { t } = useTranslation()
   const [goal, setGoal] = React.useState<ConversationGoal | null>(null)
@@ -84,13 +96,20 @@ export const ConversationGoalControls = React.forwardRef<ConversationGoalHandle,
   }
 
   const observe = React.useEffectEvent(load)
+  const refresh = React.useEffectEvent(() => {
+    activeRead.current?.abort()
+    activeRead.current = null
+    void load()
+  })
+  React.useEffect(() => {
+    if (pageActive) refresh()
+  }, [accessToken, conversationId, observedRun, goalChangeVersion, pageActive])
   const shouldObserve = goal?.state === "active" && goal.armed || Boolean(goal?.active_run_id)
   React.useEffect(() => {
-    if (pageActive) void observe()
     if (!pageActive || !conversationId || !shouldObserve) return
     const timer = window.setInterval(() => { void observe() }, 1500)
     return () => window.clearInterval(timer)
-  }, [accessToken, conversationId, observedRun, pageActive, shouldObserve])
+  }, [accessToken, conversationId, observedRun, goalChangeVersion, pageActive, shouldObserve])
   React.useEffect(() => () => {
     activeRead.current?.abort()
     activeRead.current = null
@@ -106,44 +125,65 @@ export const ConversationGoalControls = React.forwardRef<ConversationGoalHandle,
     setBusy(true)
     setError(null)
     const onAccepted = submission?.onAccepted
-    const previousStart = input.action === "start" && submission ? goalStarts.get(submission.draft) : undefined
-    const retry = previousStart?.revision === submission?.revision ? previousStart : undefined
+    const previous = submission ? goalAttempts.get(submission.draft) : undefined
+    const retry = previous?.sessionId === sessionId && previous.revision === submission?.revision &&
+      sameGoalImages(previous.images, submission?.images) &&
+      (previous.conversationId === conversationId || (!conversationId && previous.change.action === "start")) ? previous : undefined
     let target = conversationId
     let reservation: GoalConversationReservation | null = null
-    let startAttempt: GoalStartAttempt | undefined
+    let attempt = retry
+    const confirm = (snapshot: ConversationGoal | null) => {
+      if (!reservation && target) { accept(snapshot, target); onRoundChange(target) }
+      if (submission) goalAttempts.delete(submission.draft)
+      onAccepted?.()
+      setEditor(null)
+      reservation?.select()
+      if (input.action === "clear") notify.success({ title: t("goal.cleared") })
+      if (input.action !== "show") return
+      if (snapshot) {
+        const objective = Array.from(snapshot.objective)
+        notify.info({
+          title: `${t(`goal.state.${displayGoalState(snapshot)}`)} · ${t("goal.progress", { count: snapshot.rounds_started, limit: snapshot.round_limit })}`,
+          description: objective.length > 160 ? objective.slice(0, 160).join("") + "…" : snapshot.objective,
+        })
+      } else {
+        notify.info({ title: t("goal.noGoal"), description: t("goal.startHint") })
+      }
+    }
     try {
+      const commandId = submission && (conversationId || input.action !== "show") ? crypto.randomUUID() : undefined
       const current = shownGoal ?? (target ? await getGoal(accessToken, sessionId, target) : null)
       if (!ownsSelection()) return
       if (target && !shownGoal) accept(current, target)
-      if (input.action === "show") {
-        if (current) {
-          const objective = Array.from(current.objective)
-          notify.info({
-            title: `${t(`goal.state.${displayGoalState(current)}`)} · ${t("goal.progress", { count: current.rounds_started, limit: current.round_limit })}`,
-            description: objective.length > 160 ? objective.slice(0, 160).join("") + "…" : current.objective,
-          })
-        } else {
-          notify.info({ title: t("goal.noGoal"), description: t("goal.startHint") })
-        }
-        onAccepted?.()
+      if (input.action === "show" && !target) {
+        confirm(null)
         return
       }
-      if (submission && retry && confirmsGoalStart(current, retry)) {
-        goalStarts.delete(submission.draft)
-        onAccepted?.()
+      if (submission && retry) {
+        if (!target && retry.change.action === "start") {
+          reservation = await reserveConversation(retry.change.objective)
+          if (!ownsSelection()) return
+          target = reservation.id
+        }
+        if (target !== retry.conversationId) throw new Error(t("goal.updateFailed"))
+        const receipt = await getGoalCommandReceipt(accessToken, sessionId, retry.conversationId, retry.commandId)
+          .catch(() => undefined)
+        if (!ownsSelection()) return
+        if (!receipt) {
+          const updated = await updateGoal(accessToken, sessionId, target, retry.expected, retry.change, {
+            commandId: retry.commandId, images: retry.images,
+          })
+          if (!ownsSelection()) return
+          confirm(updated)
+        } else {
+          confirm(receipt.goal)
+        }
         return
       }
       if (input.action === "start" && current && current.state !== "completed") throw new Error(t("goal.alreadyExists"))
-      if (input.action !== "start" && (!target || !current)) throw new Error(t("goal.noGoal"))
+      if (input.action !== "start" && input.action !== "clear" && input.action !== "show" && (!target || !current)) throw new Error(t("goal.noGoal"))
+      if (input.action === "clear" && !target) { confirm(null); return }
       if (input.action === "resume" && current?.state === "completed") throw new Error(t("goal.completed"))
-      if (input.action === "resume" && current?.state === "active" && current.armed) {
-        onAccepted?.()
-        return
-      }
-      if (input.action === "pause" && current?.state !== "active") {
-        onAccepted?.()
-        return
-      }
       let change: GoalChange
       switch (input.action) {
         case "start":
@@ -156,8 +196,9 @@ export const ConversationGoalControls = React.forwardRef<ConversationGoalHandle,
             if (!current) throw new Error(t("goal.noGoal"))
             const limit = roundLimit ?? current.round_limit
             if (!Number.isInteger(limit) || limit < Math.max(1, current.rounds_started) ||
-                limit > MAX_GOAL_ROUNDS) throw new Error(t("goal.invalidLimit"))
-            change = { action: "edit", objective, round_limit: limit }
+                limit > MAX_GOAL_ROUNDS) throw new Error(t("goal.invalidLimit", { max: MAX_GOAL_ROUNDS }))
+            change = { action: "edit", objective, round_limit: limit,
+              ...(submission?.images?.length || objective.includes("workspace://") || current.state === "completed" ? { runtime: runtime() } : {}) }
           }
           break
         }
@@ -167,6 +208,7 @@ export const ConversationGoalControls = React.forwardRef<ConversationGoalHandle,
           break
         case "pause":
         case "clear":
+        case "show":
           change = { action: input.action }
           break
       }
@@ -174,32 +216,24 @@ export const ConversationGoalControls = React.forwardRef<ConversationGoalHandle,
       if (!ownsSelection()) return
       target = target ?? reservation?.id ?? null
       if (!target) return
-      if (change.action === "start" && submission) {
-        startAttempt = retry?.conversationId === target ? retry : {
-          conversationId: target, revision: submission.revision, objective: change.objective,
-          expected: current && { id: current.id, revision: current.revision },
-        }
-        goalStarts.set(submission.draft, startAttempt)
+      const expected = change.action !== "show" && current ? { id: current.id, revision: current.revision } : null
+      const images = submission?.images?.length ? submission.images : undefined
+      if (submission && commandId) {
+        attempt = { sessionId, conversationId: target, revision: submission.revision, commandId, expected, change, images }
+        goalAttempts.set(submission.draft, attempt)
       }
-      const expected = startAttempt ? startAttempt.expected : current
-      const updated = await updateGoal(accessToken, sessionId, target, expected, change)
+      const updated = await updateGoal(accessToken, sessionId, target, expected, change,
+        commandId ? { commandId, images } : undefined)
       if (!ownsSelection()) return
-      if (!reservation) accept(updated, target)
-      if (submission && startAttempt) goalStarts.delete(submission.draft)
-      onAccepted?.()
-      setEditor(null)
-      reservation?.select()
-      if (input.action === "clear") notify.success({ title: t("goal.cleared") })
+      confirm(updated)
     } catch (problem) {
       if (!ownsSelection()) return
-      if (submission && startAttempt) {
-        const saved = await getGoal(accessToken, sessionId, startAttempt.conversationId).catch(() => undefined)
+      if (submission && target && attempt?.conversationId === target) {
+        const receipt = await getGoalCommandReceipt(accessToken, sessionId, target, attempt.commandId)
+          .catch(() => undefined)
         if (!ownsSelection()) return
-        if (confirmsGoalStart(saved, startAttempt)) {
-          if (!reservation) accept(saved, startAttempt.conversationId)
-          goalStarts.delete(submission.draft)
-          onAccepted?.()
-          reservation?.select()
+        if (receipt) {
+          confirm(receipt.goal)
           return
         }
       }
@@ -263,13 +297,12 @@ export const ConversationGoalControls = React.forwardRef<ConversationGoalHandle,
           <XIcon aria-hidden="true" />
         </Button>
       </div>
-      {limitReached && goal.round_limit < MAX_GOAL_ROUNDS &&
-        <label className="mt-1.5 flex items-center gap-2 text-xs text-muted-foreground">
+      <label className="mt-1.5 flex items-center gap-2 text-xs text-muted-foreground">
           {t("goal.limit")}
           <Input type="number" className="w-20" min={Math.max(1, goal.rounds_started)}
             max={MAX_GOAL_ROUNDS} required value={editor.limit} disabled={busy}
             onChange={event => setEditor({ ...editor, limit: event.target.value })} />
-        </label>}
+      </label>
       {error && <p role="alert" className="pt-1 text-xs text-destructive">{error}</p>}
     </form>
   }

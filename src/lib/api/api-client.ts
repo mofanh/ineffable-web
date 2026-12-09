@@ -2198,6 +2198,7 @@ export function resumeRunWithApproval(
     session_key?: string | null
     need_id: string
     approved: boolean
+    plan_feedback?: string
   }
 ) {
   return requestApiJson<ResumeRunResponse>("/gateway/v1/runs/resume", {
@@ -2208,7 +2209,9 @@ export function resumeRunWithApproval(
       run_id: payload.run_id,
       session_key: payload.session_key,
       idempotency_key: `approval:${payload.run_id ?? payload.session_key ?? "unknown"}:${payload.need_id}:${payload.approved}`,
-      resolution: {
+      resolution: payload.plan_feedback !== undefined ? {
+        kind: "plan_feedback", need_id: payload.need_id, feedback: payload.plan_feedback,
+      } : {
         kind: "approval",
         need_id: payload.need_id,
         approved: payload.approved,
