@@ -708,9 +708,17 @@ export function GatewayChatSidebar({
   const pendingInputRequestRef = React.useRef(0)
   const reduceCurrentTimeline = React.useCallback((current: ChatEntry[], action: ConversationTimelineAction) => {
     const snapshot = pendingInputProjectionRef.current
-    const entries = reduceConversationTimeline(current, action, snapshot?.conversationId === currentConversationIdRef.current ? snapshot.inputs : [])
     const conversationId = currentConversationIdRef.current
-    return projectAcceptedRunStatus(entries, conversationId ? runtimeStoreRef.current.getRunProjection().getRun(conversationId) : null)
+    const run = conversationId ? runtimeStoreRef.current.getRunProjection().getRun(conversationId) : null
+    const entries = reduceConversationTimeline(current, action, snapshot?.conversationId === conversationId ? snapshot.inputs : [])
+    if (action.type === "hydrate" && run?.status === "awaiting_human") {
+      const pending = approvalNeedFromRaw(run.pending_need, { runId: run.id, sessionKey: null })
+      const localReview = pending?.planReview ? current.find((entry): entry is ApprovalEntry =>
+        entry.role === "approval" && entry.id === pending.id &&
+          (entry.status === "approving" || entry.status === "rejecting" || entry.status === "error")) : null
+      if (localReview) return projectAcceptedRunStatus(reconcilePendingApproval(entries, localReview), run)
+    }
+    return projectAcceptedRunStatus(entries, run)
   }, [])
   const [preInputQueue, setPreInputQueue] = React.useState<PreInputQueueItem[]>([])
   const [blockedPreInputErrorCode, setBlockedPreInputErrorCode] = React.useState<string | null>(null)

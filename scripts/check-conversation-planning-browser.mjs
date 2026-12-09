@@ -23,6 +23,10 @@ const emitted = [], streams = new Set(), decisions = [], sends = [], switches = 
 const need = () => ({ kind: "approval", action: "plan_review", need_id: `plan-review:${proposals[stage].id}`, payload: proposals[stage] })
 let releaseInitialHistory
 const initialHistory = new Promise(resolve => { releaseInitialHistory = resolve })
+let releaseFirstDecision
+const firstDecision = new Promise(resolve => { releaseFirstDecision = resolve })
+let recordFirstSubmission
+const firstSubmission = new Promise(resolve => { recordFirstSubmission = resolve })
 const view = () => ({ id: conversation, title: "Plan and execute", last_message_at: date, current_run_id: currentRun,
   current_run: { id: currentRun, status, version: epoch, execution_epoch: epoch, lifecycle_seq: epoch,
     is_live: status === "streaming", is_streaming: status === "streaming", accepts_guided_input: false,
@@ -80,12 +84,16 @@ try {
     epoch++
     return r.fulfill({ json: { dismissed: true } })
   })
-  await route("/runs/resume", r => {
+  await route("/runs/resume", async r => {
     const { run_id, resolution } = r.request().postDataJSON()
     decisions.push(resolution)
     assert.equal(run_id, run)
     const needId = need().need_id
     assert.equal(resolution.need_id, needId)
+    if (decisions.length === 1) {
+      recordFirstSubmission(resolution)
+      await firstDecision
+    }
     epoch++
     if (resolution.kind === "plan_feedback") stage = 1
     else { mode = { ...mode, active: false, revision: 2 }; status = "streaming" }
@@ -102,7 +110,10 @@ try {
   const toggle = page.locator("[data-plan-mode]")
   const pressed = value => page.waitForFunction(value => document.querySelector("[data-plan-mode]")?.getAttribute("aria-pressed") === String(value), value)
   const revise = card(0).getByRole("button", { name: "Keep planning" })
-  await revise.waitFor()
+  await revise.waitFor().catch(async error => {
+    console.error({ errors: fixture.errors, description: (await page.locator("body").innerText()).slice(-600) })
+    throw error
+  })
   assert.equal(await card(0).count(), 1)
   assert.ok(await page.locator("[data-plan-review-composer]").isVisible())
   assert.equal(await page.locator(".chat-composer-send").count(), 0)
@@ -110,10 +121,16 @@ try {
   await page.locator('[data-slot="resource-dock"] [data-plan-preview]').getByText("report", { exact: true }).waitFor()
   assert.equal(page.url(), url)
   await card(0).getByRole("textbox", { name: /Revision feedback/ }).fill("Include evidence")
-  await Promise.all([page.waitForResponse(r => r.url().endsWith("/runs/resume")), revise.click()])
-  assert.equal(decisions[0].kind, "plan_feedback")
-  assert.equal(decisions[0].feedback, "Include evidence")
+  const revised = page.waitForResponse(r => r.url().endsWith("/runs/resume") && r.ok())
+  await Promise.all([page.waitForRequest(r => r.url().endsWith("/runs/resume")), revise.click()])
+  const submitted = await firstSubmission
+  assert.equal(submitted.kind, "plan_feedback")
+  assert.equal(submitted.feedback, "Include evidence")
   releaseInitialHistory()
+  await page.getByText("Plan the report", { exact: true }).waitFor()
+  assert.equal(await revise.isDisabled(), true, "hydrating history cannot re-enable an in-flight decision")
+  releaseFirstDecision()
+  await revised
   await page.reload()
   const approve = card(1).getByRole("button", { name: "Approve and execute" })
   await approve.waitFor()
