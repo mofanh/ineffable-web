@@ -462,6 +462,7 @@ try {
   let commandVisible = true
   let delegationStatus = "running"
   let delegationVisible = true
+  let runningActivity = { count: 0, pending: false }
   const completedChild = { id: agent, run_id: run, title: "Review source notes", status: "completed", started_at: date, updated_at: date }
   await page.route(`**/gateway/v1/conversations/*/children/${agent}`, route => {
     assert.equal(route.request().method(), "GET")
@@ -476,6 +477,7 @@ try {
   await page.route("**/gateway/v1/conversations/activity?*", route => {
     const params = new URL(route.request().url()).searchParams
     const child = params.get("group") === "children"
+    const summary = params.get("group") === "active_commands"
     const background = commandVisible && params.get("group") === "commands"
     const delegated = delegationVisible && (params.get("group") === "commands" || (params.get("group") === "active_commands" && delegationStatus === "running"))
     const commandRows = [
@@ -488,14 +490,22 @@ try {
       items: child ? [completedChild] :
         commandRows,
       total: child ? 1 : commandRows.length, next: null, environment: null,
+      ...(summary ? { running_activity: runningActivity } : {}),
     } })
   })
   if (await page.locator('[data-slot="resource-workbench"]').isVisible()) {
     await page.getByRole("button", { name: "Hide resource", exact: true }).click()
   }
   const sessionPanel = page.getByRole("button", { name: "Session panel", exact: true })
+  const indicator = sessionPanel.locator(".session-panel-running-indicator")
   assert.equal(await sessionPanel.isDisabled(), true)
+  const externalActivity = page.waitForResponse(response =>
+    new URL(response.url()).searchParams.get("group") === "active_commands" && response.ok())
   await chatTab.click()
+  assert.equal((await (await externalActivity).json()).total, 1)
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  assert.equal(await indicator.count(), 0, "external Codex does not light the session panel button")
+  assert.equal(await sessionPanel.textContent(), "", "the header icon has no numeric badge")
   await sessionPanel.click()
   const dockedPanel = page.locator("[data-session-panel-docked]")
   const subagents = dockedPanel.locator("section").filter({ has: page.getByRole("heading", { name: /^Subagents/ }) })
@@ -521,8 +531,18 @@ try {
   await page.getByText("Delegation cancelled.", { exact: true }).waitFor()
   assert.equal(await page.getByRole("button", { name: "Stop delegation", exact: true }).count(), 0)
   delegationVisible = false
+  runningActivity = { count: 2, pending: false }
   await sessionPanel.click()
   await page.locator("[data-session-panel-docked]").waitFor({ state: "hidden" })
+  await indicator.waitFor()
+  assert.equal(await sessionPanel.textContent(), "")
+  assert.equal(await sessionPanel.getAttribute("aria-description"), "Running tasks (2)")
+  const [buttonBox, indicatorBox] = await Promise.all([sessionPanel.boundingBox(), indicator.boundingBox()])
+  assert.equal(indicatorBox.width, 6)
+  assert.equal(indicatorBox.height, 6)
+  assert.ok(indicatorBox.x > buttonBox.x + buttonBox.width / 2 && indicatorBox.y < buttonBox.y + buttonBox.height / 2)
+  runningActivity = { count: 0, pending: false }
+  await indicator.waitFor({ state: "hidden", timeout: 9000 })
   const readingWidth = page.locator("[data-chat-reading-message]")
   const inputCard = page.locator('[data-slot="chat-workbench"] [data-slot="input-group"]')
   const startGrip = page.locator('[data-chat-width-handle="start"]')

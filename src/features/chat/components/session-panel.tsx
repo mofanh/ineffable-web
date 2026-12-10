@@ -38,6 +38,7 @@ type Page = {
   next: number | null
   environment: { id: string; name: string; status: string } | null
   operation?: CommandOperation
+  running_activity?: { count: number; pending: boolean }
 }
 type Group = "children" | "commands" | "mailboxes"
 type CommandOperation = "command" | "delegation_plugin"
@@ -563,20 +564,25 @@ export function SessionPanel({ openResource, active, executing, dockTarget, page
   const priorCount = summary?.scope === scope ? summary.count : 0
   if (requested && !active) setRequested(false)
   const close = () => setRequested(false)
+  function changeOpen(opened: boolean) {
+    if (opened) setSummary(undefined)
+    setRequested(opened)
+  }
 
   useEffect(() => {
     if (!active || open || !currentConversationId || !accessToken) return
     const controller = new AbortController()
     let timer: ReturnType<typeof setTimeout>
     async function refresh() {
-      let count = 0
+      let activity = { count: 0, pending: false }
       try {
         const page = await loadActivity(accessToken!, currentConversationId!, "active_commands", 0, undefined, controller.signal, 1)
-        count = page.total
+        if (page.running_activity) activity = page.running_activity
       } catch { /* The full panel displays request errors. */ }
       if (controller.signal.aborted) return
+      const { count, pending } = activity
       setSummary({ scope, count })
-      if (count > 0 || executing) timer = setTimeout(() => void refresh(), 4000)
+      if (count > 0 || pending || executing) timer = setTimeout(() => void refresh(), 4000)
     }
     void refresh()
     return () => { controller.abort(); clearTimeout(timer) }
@@ -623,13 +629,17 @@ export function SessionPanel({ openResource, active, executing, dockTarget, page
     return () => document.removeEventListener("keydown", dismiss)
   }, [open, docked])
 
+  const showRunning = active && !open && priorCount > 0
   const button = <Button ref={trigger} type="button" variant="ghost" size="icon-sm"
     disabled={!active || !currentConversationId}
     aria-label={t("sessionPanel.title")} title={t("sessionPanel.title")}
     aria-expanded={docked ? open : undefined} aria-controls={docked && open ? panelId : undefined}
-    onClick={docked ? () => setRequested(value => !value) : undefined} className="conversation-header-action"
-    aria-description={!open && priorCount ? t("machineChanges.active", { count: priorCount }) : undefined}
-  ><List aria-hidden="true" />{!open && priorCount > 0 && <sup className="text-[10px] font-medium tabular-nums" aria-hidden="true">{priorCount}</sup>}</Button>
+    onClick={docked ? () => changeOpen(!requested) : undefined} className="conversation-header-action session-panel-trigger"
+    aria-description={showRunning ? t("sessionPanel.running", { count: priorCount }) : undefined}
+  >
+    <List aria-hidden="true" />
+    {showRunning && <span className="session-panel-running-indicator" aria-hidden="true" />}
+  </Button>
   const contents = currentConversationId && currentSessionId && <Contents key={`${scope}/${pageSize}`} conversation={currentConversationId}
     pageSize={pageSize} machineChangesEnabled={machineChangesEnabled} openResource={openResource} close={close} />
   if (docked && dockTarget) return <>
@@ -638,7 +648,7 @@ export function SessionPanel({ openResource, active, executing, dockTarget, page
       className="session-activity-dock" data-session-panel-docked>{contents}</aside>, dockTarget)}
   </>
   return (
-    <Popover open={open} onOpenChange={setRequested}>
+    <Popover open={open} onOpenChange={changeOpen}>
       <PopoverTrigger asChild>{button}</PopoverTrigger>
       <PopoverContent align="end" sideOffset={12} collisionPadding={8} aria-label={t("sessionPanel.title")}
         className="w-[min(280px,calc(100dvw-16px))] rounded-xl p-0">

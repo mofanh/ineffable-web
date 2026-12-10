@@ -74,6 +74,22 @@
   color: var(--dsw-alias-label-primary);
 }
 
+.session-panel-trigger {
+  position: relative;
+}
+
+.session-panel-running-indicator {
+  position: absolute;
+  top: 5px;
+  inset-inline-end: 5px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--dsw-alias-state-business-primary, #3865da);
+  box-shadow: 0 0 0 1.5px var(--dsw-alias-bg-base);
+  pointer-events: none;
+}
+
 .conversation-view-tabs {
   display: flex;
   flex: none;
