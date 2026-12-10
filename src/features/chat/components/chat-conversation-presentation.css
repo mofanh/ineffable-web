@@ -74,6 +74,10 @@
   opacity: 1;
 }
 
+.chat-command-hint {
+  color: var(--dsw-alias-label-tertiary, var(--muted-foreground));
+}
+
 .chat-scroll-body[data-empty="true"] .chat-composer-input {
   min-height: 52px;
 }

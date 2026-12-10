@@ -4,7 +4,7 @@ export const resources = {
       planning: {
         mode: "计划模式", entering: "下一步进入规划", leaving: "下一步退出规划",
         description: "先探索并提交方案，确认后执行",
-        placeholder: "描述要规划的任务",
+        placeholder: "描述你的任务以生成计划",
         review: "方案审阅", open: "打开方案", waiting: "等待审阅", approved: "方案已批准",
         revisionRequested: "已要求修改", approve: "批准并执行", revise: "继续规划",
         dismiss: "收回并回复", dismissed: "已收回审阅",
@@ -2427,7 +2427,7 @@ export const resources = {
       planning: {
         mode: "Plan mode", entering: "Planning from the next step", leaving: "Leaving planning at the next step",
         description: "Explore and submit a plan for review before execution",
-        placeholder: "Describe the task to plan",
+        placeholder: "Describe your task to generate a plan",
         review: "Plan review", open: "Open plan", waiting: "Awaiting review", approved: "Plan approved",
         revisionRequested: "Revision requested", approve: "Approve and execute", revise: "Keep planning",
         dismiss: "Dismiss and reply", dismissed: "Review dismissed",

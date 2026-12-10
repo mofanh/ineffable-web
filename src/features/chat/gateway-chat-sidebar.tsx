@@ -390,7 +390,6 @@ export function GatewayChatSidebar({
   const goalControls = React.useRef<ConversationGoalHandle>(null)
   const [goalChangeVersion, refreshGoal] = React.useReducer((version: number) => version + 1, 0)
   const planSelectionBusy = React.useRef(false)
-  const [selectingPlanMode, setSelectingPlanMode] = React.useState(false)
   const [compactingConversation, setCompactingConversation] = React.useState<string | null>(null)
   const runtimePreferenceRevisionRef = React.useRef(0)
   React.useLayoutEffect(() => {
@@ -4218,11 +4217,10 @@ export function GatewayChatSidebar({
   }
 
   async function changePlanMode(active: boolean) {
-    if (!accessToken || !currentSessionId || planSelectionBusy.current) return false
+    if (!accessToken || !currentSessionId || isSubmittingInput || planSelectionBusy.current) return false
     if (!active && !currentConversationId) return true
     const owns = captureGoalSelection()
     planSelectionBusy.current = true
-    setSelectingPlanMode(true)
     try {
       const reserved = !currentConversationId ? await reserveGoalConversation(i18n.t("planning.mode")) : null
       const id = currentConversationId ?? reserved?.id
@@ -4237,7 +4235,6 @@ export function GatewayChatSidebar({
       return false
     } finally {
       planSelectionBusy.current = false
-      setSelectingPlanMode(false)
     }
   }
 
@@ -4756,17 +4753,6 @@ export function GatewayChatSidebar({
           composer={
             <>
               {!planning.todo && <AgentPlanPanel tool={currentPlanTool} isFullScreen={isFullScreen} />}
-              <div className="flex items-center gap-2 px-3 pb-1 text-xs">
-                <button type="button" data-plan-mode aria-pressed={planning.mode?.pending ?? planning.mode?.active ?? false}
-                  disabled={!accessToken || selectingPlanMode || isSubmittingInput || Boolean(planUnderReview)}
-                  className="rounded-md px-2 py-1 text-muted-foreground hover:bg-muted aria-pressed:bg-primary/10 aria-pressed:text-primary disabled:opacity-50"
-                  onClick={() => void changePlanMode(!(planning.mode?.pending ?? planning.mode?.active))}>
-                  {i18n.t("planning.mode")}
-                </button>
-                {planning.mode?.pending != null && <span className="text-muted-foreground" role="status">
-                  {i18n.t(planning.mode.pending ? "planning.entering" : "planning.leaving")}
-                </span>}
-              </div>
               <ConversationGoalControls
                 key={JSON.stringify([currentSessionId, currentConversationId, imageReferenceSelectionVersion, newDraftGeneration])}
                 ref={goalControls}
@@ -4800,7 +4786,7 @@ export function GatewayChatSidebar({
                 </div>
               ) : <ChatComposer
                 conversations={conversations}
-                planModeActive={planning.mode?.active}
+                planMode={planning.mode}
                 todo={planning.todo}
                 draftDirectory={!currentConversationId ? {
                   value: draftDirectory?.id ?? "",

@@ -7,13 +7,13 @@ import { WorkspaceFileMenu, type FileMenuHandle } from "./workspace-file-menu"
 import { WorkspaceFileTags } from "./workspace-file-tags"
 import { SkillReferenceText } from "./skill-reference-text"
 import { applyChatInputEdit, chatInputPreview, joinChatInput, makeSkillReference, replaceChatInputRange, splitChatInput, type SkillReference } from "../model/chat-input-references"
-import { GOAL_COMMAND_PREFIX, readGoalCommand } from "../model/goal-command"
+import { GOAL_COMMAND_PREFIX } from "../model/goal-command"
 import { referenceMatchesImage, fileMentionAt, mergeReferences, referenceUri, MAX_FILE_REFERENCES, type WorkspaceFileReference } from "@/lib/workspace-file-reference"
 import { notify } from "@/lib/app/notifications"
 import { Notice } from "@/components/app/notice"
 import { ComposerRunSettings, type ComposerRunSettingsHandle } from "./composer-run-settings"
 import { ComposerCommandMenu, composerCommandOptionId, type ComposerCommand } from "./composer-command-menu"
-import type { ConversationTodo } from "../api/conversation-planning"
+import type { ConversationPlanMode, ConversationTodo } from "../api/conversation-planning"
 import { TodoPanel } from "./todo-panel"
 import { ImageFileInput } from "./image-file-input"
 import { WorkspaceImagePicker } from "./workspace-image-picker"
@@ -78,20 +78,23 @@ function commandQuery(text: string) {
   return text.match(/^\/([\p{L}\p{N}_.-]*)$/u)?.[1]?.toLocaleLowerCase()
 }
 
+const PLAN_COMMAND_PREFIX = /^\s*(\/plan)(?=\s|$)/u
+
 function renderComposerText(text: string, offset: number) {
-  const match = offset === 0 ? GOAL_COMMAND_PREFIX.exec(text) : null
+  if (offset !== 0) return text
+  const match = GOAL_COMMAND_PREFIX.exec(text) ?? PLAN_COMMAND_PREFIX.exec(text)
   if (!match) return text
 
   const [prefix, token] = match
   return <>
     {prefix.slice(0, prefix.length - token.length)}
-    <span data-chat-composer-command="goal" className="chat-command-token">{token}</span>
+    <span data-chat-composer-command={token.slice(1).toLowerCase()} className="chat-command-token">{token}</span>
     {text.slice(prefix.length)}
   </>
 }
 
 type ChatComposerProps = {
-  planModeActive?: boolean
+  planMode?: ConversationPlanMode | null
   todo?: ConversationTodo | null
   conversations?: { id: string; title?: string | null }[]
   draftDirectory?: {
@@ -170,7 +173,7 @@ type ChatComposerProps = {
 }
 
 export function ChatComposer({
-  planModeActive = false,
+  planMode,
   todo,
   attachedImages = [], onWorkspaceImageSelect, onOpenTrajectory, onCompact, imageAttachments, imageCount = 0, imagesReady = true, onImageFiles,
   draftDirectory,
@@ -242,7 +245,12 @@ export function ChatComposer({
   const unnamedSkill = t("chat.composer.skillReference")
   const draft = React.useMemo(() => splitChatInput(composer, unnamedSkill), [composer, unnamedSkill])
   const hasSkillReferences = draft.skillReferences.length > 0
-  const hasInputHighlights = hasSkillReferences || GOAL_COMMAND_PREFIX.test(draft.text)
+  const hasInputHighlights = hasSkillReferences || GOAL_COMMAND_PREFIX.test(draft.text) || PLAN_COMMAND_PREFIX.test(draft.text)
+  const planHintId = React.useId()
+  const showPlanHint = /^\/plan[ \t]+$/u.test(draft.text)
+  const plansNextInput = planMode?.pending ?? planMode?.active ?? false
+  const pendingPlanStatus = planMode?.pending == null ? undefined
+    : t(planMode.pending ? "planning.entering" : "planning.leaving")
   React.useLayoutEffect(() => {
     const textarea = textareaRef.current
     const layer = highlightLayerRef.current
@@ -295,16 +303,9 @@ export function ChatComposer({
       else openReferenceMenu()
     } : undefined },
     { id: "goal", group: "add", icon: TargetIcon, label: t("goal.title"), description: t("goal.description"),
-      run: accessToken ? insertGoalCommand : undefined },
+      run: accessToken ? fromSlash => insertDraftCommand("goal", GOAL_COMMAND_PREFIX, fromSlash) : undefined },
     { id: "plan", group: "add", icon: FileTextIcon, label: t("planning.mode"), description: t("planning.description"),
-      run: accessToken ? fromSlash => {
-        const replaceQuery = fromSlash || (slash !== undefined && "plan".startsWith(slash))
-        const next = replaceChatInputRange(draft, 0, replaceQuery ? draft.text.length : 0, "/plan ")
-        onComposerChange(joinChatInput(next))
-        setMenuScope(null)
-        setCursor(next.text.length)
-        focusComposer(next.text.length)
-      } : undefined },
+      run: accessToken ? fromSlash => insertDraftCommand("plan", PLAN_COMMAND_PREFIX, fromSlash) : undefined },
     { id: "upload", group: "add", icon: ImagePlusIcon, label: t("images.upload"), description: t("images.uploadHint"),
       run: canAttachImage ? () => imageInputRef.current?.click() : undefined },
     { id: "image", group: "add", icon: FolderOpenIcon, label: t("images.fromWorkspace"), description: t("images.workspaceHint"),
@@ -384,10 +385,10 @@ export function ChatComposer({
     // This element is scoped by conversation; a late frame cannot focus another draft.
     window.requestAnimationFrame(() => { if (textarea?.isConnected) { textarea.focus(); textarea.setSelectionRange(position, position) } })
   }
-  function insertGoalCommand(fromSlash: boolean) {
-    const replaceQuery = fromSlash || (slash !== undefined && "goal".startsWith(slash))
-    if (replaceQuery || !readGoalCommand(draft.text)) {
-      const next = replaceChatInputRange(draft, 0, replaceQuery ? draft.text.length : 0, "/goal ")
+  function insertDraftCommand(id: "goal" | "plan", prefix: RegExp, fromSlash: boolean) {
+    const replaceQuery = fromSlash || (slash !== undefined && id.startsWith(slash))
+    if (replaceQuery || !prefix.test(draft.text)) {
+      const next = replaceChatInputRange(draft, 0, replaceQuery ? draft.text.length : 0, "/" + id + " ")
       onComposerChange(joinChatInput(next))
       setMenuScope(null)
       setCursor(next.text.length)
@@ -433,7 +434,7 @@ export function ChatComposer({
     const fromSlash = commandSource === "slash"
     if (command.run(fromSlash) === false) return
     changeCommandMenu(false)
-    if (fromSlash && command.id !== "files" && command.id !== "goal" && command.group !== "skills") updateText("", 0)
+    if (fromSlash && command.group !== "skills" && !["files", "goal", "plan"].includes(command.id)) updateText("", 0)
   }
   function addFileReferences(references: WorkspaceFileReference[], editedDraft: typeof draft, position: number) {
     if (!editable) return
@@ -686,8 +687,10 @@ export function ChatComposer({
             </InputGroupAddon>
           )}
           <div className="chat-composer-editor relative min-w-0 w-full" data-input-highlights={hasInputHighlights || undefined}>
+            {pendingPlanStatus && <span className="sr-only" role="status">{pendingPlanStatus}</span>}
             {hasInputHighlights && <div ref={highlightLayerRef} aria-hidden="true" className="chat-composer-highlight-layer">
               <SkillReferenceText text={draft.text} references={draft.skillReferences} renderText={renderComposerText} />
+              {showPlanHint && <span id={planHintId} className="chat-command-hint">{t("planning.placeholder")}</span>}
               {"\u200B"}
             </div>}
             <InputGroupTextarea
@@ -695,8 +698,10 @@ export function ChatComposer({
               ref={textareaRef}
               aria-label={t("chat.composer.messageLabel")}
               aria-controls={showCommands ? commandList : undefined}
+              aria-describedby={showPlanHint ? planHintId : undefined}
               aria-activedescendant={showCommands && activeCommand ? composerCommandOptionId(commandList, activeCommand.id) : undefined}
-              placeholder={t(planModeActive ? "planning.placeholder" : "chat.composer.placeholder")}
+              placeholder={t(plansNextInput ? "planning.placeholder" : "chat.composer.placeholder")}
+              title={pendingPlanStatus}
               rows={1}
               value={draft.text}
               onChange={(event) => updateText(event.target.value, event.target.selectionStart)}
