@@ -580,17 +580,28 @@ try {
     schema_version: 1, id: "ineffable.conversation-activity", version: "1.0.0", name: "Conversation activity",
     description: "Activity", views: [{ id: "tasks", name: "Background tasks", source: "background_tasks" }],
   }
+  const customManifest = {
+    ...manifest, id: "fixture.review-queue", name: "Review queue plugin",
+    views: [{ id: "tasks", name: "Review queue", source: "background_tasks" }],
+  }
   let installed
+  let custom
   let revision = 0
   const saveResponse = Promise.withResolvers()
   const saveStarted = Promise.withResolvers()
   await native.route(`**${nativePath}`, route => {
     if (route.request().method() === "POST") {
-      assert.deepEqual(route.request().postDataJSON(), { source: "catalog", id: manifest.id })
+      const body = route.request().postDataJSON()
+      if (body.source === "manifest") {
+        assert.deepEqual(body.manifest, customManifest)
+        custom = { manifest: customManifest, revision: String(++revision), enabled: true, page_size: 10, digest: "custom" }
+        return route.fulfill({ json: custom })
+      }
+      assert.deepEqual(body, { source: "catalog", id: manifest.id })
       installed = { manifest, revision: String(++revision), enabled: true, page_size: 10, digest: "fixture" }
       return route.fulfill({ json: installed })
     }
-    return route.fulfill({ json: { available: [manifest], installed: installed ? [installed] : [] } })
+    return route.fulfill({ json: { available: [manifest], installed: [installed, custom].filter(Boolean) } })
   })
   await native.route(`**${nativePath}/${manifest.id}`, async route => {
     const change = route.request().postDataJSON()
@@ -606,13 +617,34 @@ try {
     installed = { ...installed, enabled: change.enabled, page_size: change.page_size, revision: String(++revision) }
     return route.fulfill({ json: installed })
   })
-  let viewReads = 0
+  let bundledViewReads = 0
   await native.route(`**${nativePath}/${manifest.id}/views/tasks?*`, route => {
+    bundledViewReads++
+    return route.fulfill({ json: { items: [], next: null } })
+  })
+  let viewReads = 0
+  await native.route(`**${nativePath}/${customManifest.id}/views/tasks?*`, route => {
     viewReads++
     const query = new URL(route.request().url()).searchParams
     assert.equal(query.get("conversation_id"), conversation)
-    if (!installed?.enabled || query.get("revision") !== installed.revision) return route.fulfill({ status: 404, json: { error: "disabled" } })
+    if (!custom?.enabled || query.get("revision") !== custom.revision) return route.fulfill({ status: 404, json: { error: "disabled" } })
     return route.fulfill({ json: { items: [{ id: "job", title: "Verified fixture job", status: "completed" }], next: null } })
+  })
+  const tasks = Array.from({ length: 4 }, (_, index) => ({
+    id: String(index + 1), title: `Panel task ${index + 1}`, status: "completed", operation: "command",
+    started_at: "2026-12-10T10:00:00Z", updated_at: "2026-12-10T10:00:01Z",
+  }))
+  await native.route("**/gateway/v1/conversations/activity?*", route => {
+    const params = new URL(route.request().url()).searchParams
+    assert.equal(params.get("conversation_id"), conversation)
+    const operation = params.get("operation")
+    const rows = params.get("group") === "commands" && operation === "command" ? tasks : []
+    const limit = Number(params.get("limit"))
+    const offset = Number(params.get("offset"))
+    return route.fulfill({ json: {
+      operation, items: rows.slice(offset, offset + limit), total: rows.length,
+      next: offset + limit < rows.length ? offset + limit : null, environment: null,
+    } })
   })
   await native.route("**/gateway/v1/conversations/list*", route => route.fulfill({ json: { conversations: [{ id: conversation, title: "Native fixture" }] } }))
   await native.route("**/gateway/v1/conversations/get*", route => route.fulfill({ json: { id: conversation, title: "Native fixture" } }))
@@ -621,11 +653,11 @@ try {
   await native.goto(base + "/plugins")
   const manage = native.locator("[data-workbench-plugins]")
   const plug = manage.locator("[data-workbench-plugin]")
-  async function chooseManifest(name) {
+  async function chooseManifest(name, content = manifest) {
     await native.getByRole("button", { name: "Plugin installation options", exact: true }).click()
     const chooser = native.waitForEvent("filechooser")
     await native.getByRole("menuitem", { name: "Import plugin manifest", exact: true }).click()
-    await (await chooser).setFiles({ name, mimeType: "application/json", buffer: Buffer.from(JSON.stringify(manifest)) })
+    await (await chooser).setFiles({ name, mimeType: "application/json", buffer: Buffer.from(JSON.stringify(content)) })
     await manage.getByText(name, { exact: true }).waitFor()
   }
   await chooseManifest("activity.json")
@@ -645,16 +677,25 @@ try {
   assert.equal(installed.page_size, 3)
   await native.goto(base + `/chat/${conversation}`)
   const views = native.getByRole("button", { name: "More conversation views" })
-  await views.click()
-  const item = native.getByRole("menuitemcheckbox", { name: "Background tasks", exact: true })
-  assert.equal(await item.count(), 1)
-  await item.click()
-  await native.locator("[data-workbench-plugin-view]").getByText("Verified fixture job").waitFor()
-  const readsBeforeDisable = viewReads
+  const sessionPanel = native.getByRole("button", { name: "Session panel", exact: true })
+  const panel = native.locator("[data-session-panel]")
+  const panelTask = (index) => panel.getByText(`Panel task ${index}`, { exact: true })
+  await sessionPanel.click()
+  const more = panel.getByRole("button", { name: "Show 1 more", exact: true })
+  await more.waitFor()
+  assert.equal(await views.count(), 0)
+  assert.equal(await panelTask(4).count(), 0)
+  await more.click()
+  await panelTask(4).waitFor()
+  await panel.getByRole("button", { name: "Collapse", exact: true }).click()
+  await more.waitFor()
+  assert.equal(await panelTask(4).count(), 0)
   installed = { ...installed, enabled: false, revision: String(++revision) }
-  await views.waitFor({ state: "hidden", timeout: 12000 })
-  await native.locator("[data-workbench-plugin-view]").waitFor({ state: "detached" })
-  assert.equal(viewReads, readsBeforeDisable + 1)
+  await native.reload()
+  await sessionPanel.click()
+  await panelTask(4).waitFor()
+  assert.equal(await views.count(), 0)
+  assert.equal(bundledViewReads, 0)
   await native.goto(base + "/plugins")
   await plug.getByRole("switch", { name: "Conversation activity", exact: true, checked: false }).click()
   await plug.getByRole("switch", { name: "Conversation activity", exact: true, checked: true }).waitFor()
@@ -664,6 +705,19 @@ try {
   await plug.getByRole("button", { name: "Uninstall", exact: true }).click()
   await manage.getByRole("button", { name: "Install", exact: true }).waitFor()
   assert.equal(installed, undefined)
+
+  await chooseManifest("review-queue.json", customManifest)
+  await manage.getByText("review-queue.json", { exact: true }).locator("..").getByRole("button", { name: "Install", exact: true }).click()
+  await manage.getByRole("switch", { name: "Review queue plugin", exact: true, checked: true }).waitFor()
+  await native.goto(base + `/chat/${conversation}`)
+  await views.click()
+  await native.getByRole("menuitemcheckbox", { name: "Review queue", exact: true }).click()
+  await native.locator("[data-workbench-plugin-view]").getByText("Verified fixture job").waitFor()
+  const readsBeforeDisable = viewReads
+  custom = { ...custom, enabled: false, revision: String(++revision) }
+  await views.waitFor({ state: "hidden", timeout: 12000 })
+  await native.locator("[data-workbench-plugin-view]").waitFor({ state: "detached" })
+  assert.equal(viewReads, readsBeforeDisable + 1)
   assert.deepEqual(nativeFixture.errors, [])
   await native.close()
   console.log("Built-in plugin browser checks passed")

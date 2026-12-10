@@ -29,6 +29,7 @@ type WorkbenchCatalog = { available: WorkbenchManifest[]; installed: WorkbenchIn
 const catalogKey = (session: string | null) => ["workbench-plugins", session]
 const catalogChannel = "ineffable-workbench-plugins"
 const catalogStaleTime = 30_000
+const conversationActivityId = "ineffable.conversation-activity"
 const catalogSubscribers = new Map<string, number>()
 let channel: BroadcastChannel | undefined
 
@@ -97,13 +98,14 @@ export function useSessionWorkbenchPluginCatalog(accessToken: string | null, cur
 }
 
 export function workbenchPluginViews(catalog: WorkbenchCatalog | null): WorkbenchPluginView[] {
-  return (catalog?.installed ?? []).filter(item => item.enabled).flatMap(({ manifest, revision }) =>
+  return (catalog?.installed ?? []).filter(item => item.enabled && item.manifest.id !== conversationActivityId).flatMap(({ manifest, revision }) =>
     manifest.views.map(view => ({ ...view, key: `native:${manifest.id}/${view.id}`, pluginId: manifest.id, revision })))
 }
 
-export function pluginNameKey(pluginId: string, view?: string) {
-  if (pluginId !== "ineffable.conversation-activity") return undefined
-  if (view === "tasks") return "sessionPanel.commands"
-  if (view === "children") return "sessionPanel.children"
-  return "workbenchPlugins.activity"
+export function workbenchActivityPageSize(catalog: WorkbenchCatalog | null) {
+  return catalog?.installed.find(item => item.enabled && item.manifest.id === conversationActivityId)?.page_size
+}
+
+export function pluginNameKey(pluginId: string) {
+  return pluginId === conversationActivityId ? "workbenchPlugins.activity" : undefined
 }

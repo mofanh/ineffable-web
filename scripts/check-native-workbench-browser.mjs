@@ -12,6 +12,7 @@ const server = await createServer({ root: process.cwd(), logLevel: "error", serv
 const conversation = "d022333a-1111-4444-8888-012345678901"
 const machine = "a082afed-1111-4444-8888-012345678901"
 const command = "f0d2afed-1111-4444-8888-012345678901"
+const pwd = "f0d2afed-1111-4444-8888-012345678902"
 const run = "fd90eac0-1111-4444-8888-012345678901"
 const doc = "33333333-4444-4444-8888-012345678901"
 const version = "44444444-3333-4444-8888-012345678901"
@@ -32,7 +33,8 @@ const afterGuidance = [
   { id: "tool-result-5", conversation_id: conversation, message_seq: 5, role: "tool", message_type: "tool_result", content: "Completed before Stop", created_at: time, ...execution,
     metadata_json: { tool_call_id: "call-4", tool_name: "tools.call", settlement_status: "succeeded" } },
 ]
-const job = { id: command, title: "Observed shell write", status: "completed", environment: machine, has_workspace_observation: true, started_at: time, updated_at: time }
+const job = { id: command, title: "Observed shell write", operation: "command", status: "completed", environment: machine, has_workspace_observation: true, started_at: time, updated_at: time }
+const readOnly = { ...job, id: pwd, title: "sh -lc pwd" }
 const source = { source: "workspace", enabled: true, revision: null }
 let browser
 try {
@@ -44,7 +46,7 @@ try {
   const serverBase = "http://127.0.0.1:" + server.httpServer.address().port
   let exportedOlderPage = false
   let rawReads = 0
-  let reviewedRun = false
+  let runChangesRequests = 0
   let toolOnlyTail = false
   let catalogFailure = false
   let revision = 0
@@ -96,14 +98,16 @@ try {
       assert.equal(url.searchParams.get("conversation_id"), conversation)
       const focus = url.searchParams.get("focus")
       const group = url.searchParams.get("group")
-      if (focus) {
-        assert.equal(focus, group === "run_changes" ? run : command)
-        reviewedRun ||= group === "run_changes"
-      }
-      const items = group === "run_changes" ? [job] : group === "commands" ? [focus ? { ...job, workspace_observation: {
-        roots: ["/fixture"], truncated: false, changes: [{ root: 0, path: "review.txt", before: { text: "previous contents", size: 17, digest: "a".repeat(64) }, after: { text: "result contents", size: 15, digest: "b".repeat(64) } }],
-      } } : job] : []
-      json = { environment: null, items, next: null, total: items.length }
+      const operation = url.searchParams.get("operation")
+      if (group === "run_changes") runChangesRequests++
+      const commands = [readOnly, job].filter(row => (!operation || row.operation === operation) && (!focus || row.id === focus))
+      const items = group !== "commands" ? [] : commands.map(row => focus ? {
+        ...row, result: row.id === pwd ? "/fixture" : "Wrote file",
+        workspace_observation: { roots: ["/fixture"], truncated: false, changes: row.id === pwd ? [] : [
+          { root: 0, path: "review.txt", before: { text: "previous contents", size: 17, digest: "a".repeat(64) }, after: { text: "result contents", size: 15, digest: "b".repeat(64) } },
+        ] },
+      } : row)
+      json = { environment: null, items, next: null, total: items.length, operation }
     } else if (path.endsWith("/sandbox/execution-requests/file")) {
       const accepted = request.postDataJSON()
       assert.equal(accepted.environment_id, machine)
@@ -144,15 +148,16 @@ try {
   assert.deepEqual(JSON.parse(strFromU8(archived["transcript.json"])).messages.map(row => row.id), [input.id, answer.id])
   assert.deepEqual(archived["attachments/" + version + "/brief.docx"], document)
 
-  await page.getByText("Machine changes in this turn", { exact: true }).click()
-  await page.getByRole("button", { name: "Observed shell write", exact: true }).click()
-  await page.locator('[data-machine-changes] summary').click()
-  await page.getByText("result contents", { exact: true }).waitFor()
-  assert.equal(reviewedRun, true)
-
+  assert.equal(await page.getByText("Machine changes in this turn", { exact: true }).count(), 0)
   await page.getByRole("button", { name: "Session panel", exact: true }).click()
-  await page.getByRole("button", { name: /completed Observed shell write/i }).click()
-  await page.getByRole("button", { name: "Machine file changes", exact: true }).click()
+  const panel = page.locator("[data-session-panel]")
+  await panel.getByRole("button", { name: /sh -lc pwd/ }).click()
+  await panel.getByText("/fixture", { exact: true }).waitFor()
+  const changes = panel.getByRole("button", { name: "Machine file changes", exact: true })
+  assert.equal(await changes.count(), 0, "a captured observation with zero file changes has no comparison link")
+  await panel.getByRole("button", { name: /Observed shell write/ }).click()
+  await changes.click()
+  await page.locator("[data-machine-changes] summary").click()
   await page.getByText("previous contents", { exact: true }).waitFor()
   await page.getByText("result contents", { exact: true }).waitFor()
 
@@ -225,12 +230,12 @@ try {
 
   catalogFailure = false
   toolOnlyTail = true
-  reviewedRun = false
   await openChat()
   await page.getByText("Check the original file too", { exact: true }).waitFor()
-  await page.getByText("Machine changes in this turn", { exact: true }).click()
-  await page.getByRole("button", { name: "Observed shell write", exact: true }).waitFor()
-  assert.equal(reviewedRun, true)
+  assert.equal(await page.getByText("Machine changes in this turn", { exact: true }).count(), 0)
+  await page.getByRole("button", { name: "Session panel", exact: true }).click()
+  await panel.getByRole("button", { name: /Observed shell write/ }).waitFor()
+  assert.equal(runChangesRequests, 0)
   assert.deepEqual(fixture.errors, [])
   console.log("Native workbench browser checks passed")
 } finally {

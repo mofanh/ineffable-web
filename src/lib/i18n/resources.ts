@@ -1,7 +1,7 @@
 export const resources = {
   "zh-CN": {
     translation: {
-      workbenchPlugins: { title: "扩展插件", sourceDisabled: "来源已停用", sourcesUnavailable: "暂时无法读取工作台来源设置", activity: "会话活动", activityDescription: "在当前会话查看后台任务和子智能体。", addOptions: "插件安装选项", import: "导入插件清单", invalidManifest: "请选择有效的插件 JSON 清单，最大 16 KiB。", install: "安装", enable: "启用", disable: "停用", rowsPerPage: "每页条数", update: "更新至 {{version}}", remove: "卸载", removePrompt: "卸载 {{name}}？", back: "返回列表", details: "查看详情", previous: "上一页", next: "下一页" },
+      workbenchPlugins: { title: "扩展插件", sourceDisabled: "来源已停用", sourcesUnavailable: "暂时无法读取工作台来源设置", activity: "会话活动", activityDescription: "设置会话面板中每组活动的每页条数。", addOptions: "插件安装选项", import: "导入插件清单", invalidManifest: "请选择有效的插件 JSON 清单，最大 16 KiB。", install: "安装", enable: "启用", disable: "停用", rowsPerPage: "每页条数", update: "更新至 {{version}}", remove: "卸载", removePrompt: "卸载 {{name}}？", back: "返回列表", details: "查看详情", previous: "上一页", next: "下一页" },
       chatSelection: { quote: "引用到输入框" },
       guidedQueue: { all: "引导当前轮次", remaining: "部分输入仍在队列中，可继续引导" },
       fileAttachments: { add: "添加附件", device: "从当前设备选择", sandbox: "选择 Sandbox", sandboxPending: "Sandbox 仍在上传。点击重试查看进度。", sourceUnavailable: "附件来源已不可用", limit: "单个附件最多 32 MiB。", failed: "文件上传失败", uploading: "正在上传", remove: "移除", wait: "请等待文件上传完成，或移除失败的附件" },
@@ -9,7 +9,7 @@ export const resources = {
       machineReferences: { useDirectory: "引用此目录" },
       childFollowup: { start: "在独立会话继续", open: "打开后续会话" },
       conversationFeedback: { title: "会话反馈", reply: "回复反馈", helpful: "有帮助", unhelpful: "没有帮助", note: "反馈说明", saved: "反馈已保存" },
-      machineChanges: { title: "机器文件变更", runTitle: "本轮机器改动", empty: "尚未收到文件变更记录", active: "{{count}} 个后台任务仍在运行", observed: "比较执行前后的工作目录快照。期间其他进程写入的文件也可能出现在这里。", truncated: "部分文件或内容超出观察范围。", before: "执行前", after: "执行后", added: "新增", modified: "修改", removed: "删除", absent: "文件不存在", bytes: "{{count}} 字节" },
+      machineChanges: { title: "机器文件变更", active: "{{count}} 个后台任务仍在运行", observed: "比较执行前后的工作目录快照。期间其他进程写入的文件也可能出现在这里。", truncated: "部分文件或内容超出观察范围。", before: "执行前", after: "执行后", added: "新增", modified: "修改", removed: "删除", absent: "文件不存在", bytes: "{{count}} 字节" },
       conversationExport: { markdown: "复制完整 Markdown", zip: "下载会话 ZIP", user: "用户", assistant: "助手", failed: "会话导出失败", tooLarge: "会话或附件超出导出大小上限。", missing: "ZIP 中已列出 {{count}} 个无法读取的附件。" },
       directoryArchive: { label: "归档目录中的会话", confirm: "归档「{{name}}」中的所有会话？", done: "已归档 {{count}} 个会话" },
       automationTarget: { label: "每次执行时", reuse: "复用绑定会话", fresh: "新建独立会话" },
@@ -169,7 +169,7 @@ export const resources = {
         disabled: "未启用",
         unavailable: "不可用",
       },
-      sessionPanel:{mailboxes:"外部任务信箱",noReport:"尚无发给会话的回报",title:"会话面板",lastEnvironment:"环境",collapse:"收起",children:"子智能体",commands:"后台任务",terminal:"打开终端",inspect:"在右栏查看",follow:"跟读输出",exit:"退出码 {{code}}",more:"显示其余 {{count}} 个",empty:"当前会话还没有执行记录",unavailable:"执行记录不可访问",pending:"仍在等待原执行回执",inputLimit:"一次终端输入最多 16 KiB",stopDelegation:"停止委派",childInput:"子智能体输入",childReply:"子智能体回复",childInputPlaceholder:"给这个子智能体补充要求…",childSend:"发送",childStop:"停止子智能体",childInputAccepted:"已接纳补充输入",childStopRequested:"已请求停止，等待执行结算",childOlder:"更早的消息",childNewer:"更新的消息",childTruncated:"正文已截断"},
+      sessionPanel:{mailboxes:"外部任务信箱",noReport:"尚无发给会话的回报",title:"会话面板",lastEnvironment:"环境",collapse:"收起",children:"子智能体",externalTasks:"{{count}} 外部任务",commands:"后台任务",terminal:"打开终端",inspect:"在右栏查看",follow:"跟读输出",exit:"退出码 {{code}}",more:"显示其余 {{count}} 个",moreUnknown:"显示更多",empty:"当前会话还没有执行记录",unavailable:"执行记录不可访问",pending:"仍在等待原执行回执",inputLimit:"一次终端输入最多 16 KiB",stopDelegation:"停止委派",childInput:"子智能体输入",childReply:"子智能体回复",childInputPlaceholder:"给这个子智能体补充要求…",childSend:"发送",childStop:"停止子智能体",childInputAccepted:"已接纳补充输入",childStopRequested:"已请求停止，等待执行结算",childOlder:"更早的消息",childNewer:"更新的消息",childTruncated:"正文已截断"},
       terminalView:{
         title:"Sandbox 终端", new:"新建终端", loading:"正在读取终端", connecting:"正在连接",
         reconnect:"重新连接", connectingTerminal:"正在连接终端", disconnected:"连接已中断", creating:"正在创建终端",
@@ -2440,7 +2440,7 @@ export const resources = {
   },
   "en-US": {
     translation: {
-      workbenchPlugins: { title: "Extensions", sourceDisabled: "Source disabled", sourcesUnavailable: "Could not load workbench source settings", activity: "Conversation activity", activityDescription: "Review background tasks and subagents in the current conversation.", addOptions: "Plugin installation options", import: "Import plugin manifest", invalidManifest: "Choose a valid plugin JSON manifest up to 16 KiB.", install: "Install", enable: "Enable", disable: "Disable", rowsPerPage: "Rows per page", update: "Update to {{version}}", remove: "Uninstall", removePrompt: "Uninstall {{name}}?", back: "Back to list", details: "View details", previous: "Previous page", next: "Next page" },
+      workbenchPlugins: { title: "Extensions", sourceDisabled: "Source disabled", sourcesUnavailable: "Could not load workbench source settings", activity: "Conversation activity", activityDescription: "Set the page size for each activity group in the session panel.", addOptions: "Plugin installation options", import: "Import plugin manifest", invalidManifest: "Choose a valid plugin JSON manifest up to 16 KiB.", install: "Install", enable: "Enable", disable: "Disable", rowsPerPage: "Rows per page", update: "Update to {{version}}", remove: "Uninstall", removePrompt: "Uninstall {{name}}?", back: "Back to list", details: "View details", previous: "Previous page", next: "Next page" },
       chatSelection: { quote: "Quote in composer" },
       guidedQueue: { all: "Guide with queued inputs", remaining: "Some inputs are still queued. You can guide again." },
       fileAttachments: { add: "Add attachments", device: "Choose from this device", sandbox: "Choose Sandbox", sandboxPending: "The Sandbox is still uploading. Retry to check progress.", sourceUnavailable: "The attachment source is unavailable", limit: "Each attachment can be up to 32 MiB.", failed: "File upload failed", uploading: "Uploading", remove: "Remove", wait: "Wait for uploads to finish or remove failed attachments" },
@@ -2448,7 +2448,7 @@ export const resources = {
       machineReferences: { useDirectory: "Reference this folder" },
       childFollowup: { start: "Continue in a new conversation", open: "Open follow-up conversation" },
       conversationFeedback: { title: "Conversation feedback", reply: "Reply feedback", helpful: "Helpful reply", unhelpful: "Unhelpful reply", note: "Feedback note", saved: "Feedback saved" },
-      machineChanges: { title: "Machine file changes", runTitle: "Machine changes in this turn", empty: "No file changes recorded yet", active: "{{count}} background tasks are active", observed: "These snapshots compare the working directories before and after execution. They can include writes from other processes during that time.", truncated: "The observation covers only some files or file contents.", before: "Before execution", after: "After execution", added: "Added", modified: "Modified", removed: "Deleted", absent: "File absent", bytes: "{{count}} bytes" },
+      machineChanges: { title: "Machine file changes", active: "{{count}} background tasks are active", observed: "These snapshots compare the working directories before and after execution. They can include writes from other processes during that time.", truncated: "The observation covers only some files or file contents.", before: "Before execution", after: "After execution", added: "Added", modified: "Modified", removed: "Deleted", absent: "File absent", bytes: "{{count}} bytes" },
       conversationExport: { markdown: "Copy full Markdown", zip: "Download conversation ZIP", user: "User", assistant: "Assistant", failed: "Conversation export failed", tooLarge: "The conversation or its files exceed the export size limit.", missing: "The ZIP lists {{count}} attachments that could not be read." },
       directoryArchive: { label: "Archive conversations in directory", confirm: "Archive all conversations in {{name}}?", done: "Archived {{count}} conversations" },
       automationTarget: { label: "When the automation runs", reuse: "Reuse the linked conversation", fresh: "Start a new conversation" },
@@ -2608,7 +2608,7 @@ export const resources = {
         disabled: "Disabled",
         unavailable: "Unavailable",
       },
-      sessionPanel:{mailboxes:"External task mailboxes",noReport:"No report to this conversation yet",title:"Session panel",lastEnvironment:"Environment",collapse:"Collapse",children:"Subagents",commands:"Background tasks",terminal:"Open terminal",inspect:"Open in sidebar",follow:"Follow output",exit:"Exit code {{code}}",more:"Show {{count}} more",empty:"No execution records for this conversation yet",unavailable:"Execution unavailable",pending:"Waiting for the original execution receipt",inputLimit:"Terminal input is limited to 16 KiB",stopDelegation:"Stop delegation",childInput:"Subagent input",childReply:"Subagent reply",childInputPlaceholder:"Add instructions for this subagent…",childSend:"Send",childStop:"Stop subagent",childInputAccepted:"Input accepted",childStopRequested:"Stop requested. Waiting for execution to settle.",childOlder:"Older messages",childNewer:"Newer messages",childTruncated:"Content truncated"},
+      sessionPanel:{mailboxes:"External task mailboxes",noReport:"No report to this conversation yet",title:"Session panel",lastEnvironment:"Environment",collapse:"Collapse",children:"Subagents",externalTasks:"External tasks ({{count}})",commands:"Background tasks",terminal:"Open terminal",inspect:"Open in sidebar",follow:"Follow output",exit:"Exit code {{code}}",more:"Show {{count}} more",moreUnknown:"Show more",empty:"No execution records for this conversation yet",unavailable:"Execution unavailable",pending:"Waiting for the original execution receipt",inputLimit:"Terminal input is limited to 16 KiB",stopDelegation:"Stop delegation",childInput:"Subagent input",childReply:"Subagent reply",childInputPlaceholder:"Add instructions for this subagent…",childSend:"Send",childStop:"Stop subagent",childInputAccepted:"Input accepted",childStopRequested:"Stop requested. Waiting for execution to settle.",childOlder:"Older messages",childNewer:"Newer messages",childTruncated:"Content truncated"},
       terminalView:{
         title:"Sandbox terminal", new:"New terminal", loading:"Reading terminal", connecting:"Connecting",
         reconnect:"Reconnect", connectingTerminal:"Connecting to terminal", disconnected:"Disconnected", creating:"Creating terminal",

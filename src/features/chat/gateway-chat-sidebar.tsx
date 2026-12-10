@@ -70,7 +70,7 @@ import { useConversationViews } from "@/app/dsh/workbench-profile"
 import { DockActions } from "@/app/dsh/resource-actions"
 import { SessionPanel } from "@/features/chat/components/session-panel"
 import { ConversationTabs } from "@/features/chat/components/conversation-tabs"
-import { pluginNameKey, useWorkbenchPluginCatalog, workbenchPluginViews } from "@/features/plugins/workbench-plugin-api"
+import { useWorkbenchPluginCatalog, workbenchActivityPageSize, workbenchPluginViews } from "@/features/plugins/workbench-plugin-api"
 import { WorkbenchPluginDocument } from "@/features/plugins/workbench-plugin-view"
 import {
   createEmptySubagent,
@@ -536,10 +536,7 @@ export function GatewayChatSidebar({
   const selectedView = currentConversationId ? selectedViews.get(currentConversationId) : undefined
   const nativeCatalog = useWorkbenchPluginCatalog(visible && !!currentConversationId)
   const registeredViews = React.useMemo(() => workbenchPluginViews(nativeCatalog.data), [nativeCatalog.data])
-  const nativeViews = registeredViews.map(view => {
-    const key = pluginNameKey(view.pluginId, view.id)
-    return { id: view.key, label: key ? i18n.t(key) : view.name }
-  })
+  const nativeViews = registeredViews.map(view => ({ id: view.key, label: view.name }))
   const extraViews = [...bundledViews, ...nativeViews]
   const nativeView = registeredViews.find(view => view.key === selectedView?.view)
   const extensionView = extraViews.find(view => view.id === selectedView?.view)
@@ -4773,7 +4770,10 @@ export function GatewayChatSidebar({
       ) : null}
       {visible && <ConversationHeading target={headerTarget} conversationId={currentConversationId} title={selectedConversationTitle}
         agentLabel={agentLabel}
-        activity={dock && <SessionPanel dockTarget={viewStack} active={readingDialogue && isPageActive} executing={isAwaitingVisibleResponse} openResource={dock.openResource} />}
+        activity={dock && <SessionPanel dockTarget={viewStack} active={readingDialogue && isPageActive} executing={isAwaitingVisibleResponse}
+          pageSize={workbenchActivityPageSize(nativeCatalog.data)}
+          machineChangesEnabled={Boolean(nativeCatalog.data) && nativeCatalog.data?.sources?.find(source => source.source === "sandbox")?.enabled !== false}
+          openResource={dock.openResource} />}
         exportConversation={accessToken ? chatExport.exportConversation : undefined} exporting={chatExport.busy}
         rename={accessToken ? renameConversation : undefined} />}
       {currentConversationId &&
@@ -4996,7 +4996,6 @@ export function GatewayChatSidebar({
           <ConversationView id="chat"><ChatMessageList
             key={currentConversationId ?? "draft"}
             planningConversationId={currentConversationId}
-            machineSourceEnabled={Boolean(nativeCatalog.data) && nativeCatalog.data?.sources?.find(source => source.source === "sandbox")?.enabled !== false}
             rowWindowRef={rowWindowRef}
             onOpenConversation={selectConversationTarget}
             compactingRunId={compactingRunId}

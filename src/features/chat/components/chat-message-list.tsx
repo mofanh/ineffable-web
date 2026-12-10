@@ -4,7 +4,6 @@ import { assistantAnswerText, assistantCanonicalReply, canAutoCollapseAssistantP
 import { ChatProcessDisclosureProvider } from "./chat-process"
 import { splitChatInput } from "../model/chat-input-references"
 import { ConversationReferenceText } from "./conversation-references"
-import { RunMachineWorkspaceChanges } from "./machine-workspace-changes-document"
 import { OpenResource } from "@/app/dsh/resource-actions"
 import { isWorkspaceResourceId } from "@/lib/workspace-file-reference"
 import { WorkspaceFileTags } from "./workspace-file-tags"
@@ -102,7 +101,6 @@ function InputStatusIcon({ label, phase }: { label: string; phase?: string }) {
 
 type ChatMessageListProps = {
   planningConversationId?: string | null
-  machineSourceEnabled?: boolean
   rowWindowRef?: React.Ref<ChatRowWindowHandle>
   onOpenConversation?: (conversationId: string) => void
   compactingRunId?: string | null
@@ -201,7 +199,6 @@ function usePrefersReducedMotion() {
 }
 
 export const ChatMessageList = React.memo(function ChatMessageList({
-  machineSourceEnabled,
   planningConversationId,
   rowWindowRef,
   onOpenConversation,
@@ -352,7 +349,7 @@ export const ChatMessageList = React.memo(function ChatMessageList({
         <ChatProcessDisclosureProvider>
         <ChatRowWindow items={rows} getKey={entryKey} estimateSize={estimateEntry} gap={28} windowRef={messageWindow} pinnedKeys={pinnedRows}>
           {(entry, index) => <ChatMessageRow entry={entry} isLast={index === rows.length - 1}
-            planningConversationId={planningConversationId} machineSourceEnabled={machineSourceEnabled}
+            planningConversationId={planningConversationId}
             latestAnswer={entry === latestAnswer} today={today}
             injections={injections.get(entryKey(entry))} onInjectionFocus={setFocusedInjectionRow}
             lastInRun={entry.role === "assistant" && (!entry.runId || runRows.get(entry.runId) === entryKey(entry))}
@@ -378,14 +375,14 @@ export const ChatMessageList = React.memo(function ChatMessageList({
 
 const estimateEntry = (entry: ChatEntry) => entry.role === "assistant" ? 320 : 88
 const ChatMessageRow = React.memo(function ChatMessageRow({
-  planningConversationId, machineSourceEnabled,
+  planningConversationId,
   entry, isLast, lastInRun, latestAnswer, today, usage, modelAttempts, missingAttempts, trialVerdict, accessToken, onImageReference,
   injections, onInjectionFocus,
   modelDisplayNames = EMPTY_DISPLAY_NAMES, sandboxDisplayNames = EMPTY_DISPLAY_NAMES, onOpenConversation, onInspectRun,
   onForkReply, forkingReplySeq, onLoadOlderContextRecords, onReplyFeedback,
   onApproveApproval, onRejectApproval, activeHumanRunId, activeHumanNeedId, activeHumanNeedKind,
   onSubmitUserInput, prefersReducedMotion,
-}: Pick<ChatMessageListProps, "planningConversationId" | "machineSourceEnabled" | "trialVerdict" | "accessToken" | "onImageReference" |
+}: Pick<ChatMessageListProps, "planningConversationId" | "trialVerdict" | "accessToken" | "onImageReference" |
   "modelDisplayNames" | "sandboxDisplayNames" | "onOpenConversation" | "onInspectRun" |
   "onForkReply" | "forkingReplySeq" | "onLoadOlderContextRecords" | "onReplyFeedback" |
   "onApproveApproval" | "onRejectApproval" | "activeHumanRunId" | "activeHumanNeedId" | "activeHumanNeedKind" | "onSubmitUserInput"> & {
@@ -663,8 +660,6 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
                   subagents={entry.subagents}
                 /></ToolTrajectoryLink.Provider>
 
-                {entry.status !== "streaming" && lastInRun && machineSourceEnabled !== false && accessToken && planningConversationId && entry.runId && entry.sandboxEnvironmentId
-                  && <RunMachineWorkspaceChanges key={entry.runId} token={accessToken} conversation={planningConversationId} run={entry.runId} />}
 
                 {showAnswerFooter ? (
                   <div

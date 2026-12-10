@@ -29,7 +29,6 @@ type Row = {
   started_at: string
   updated_at: string
   exit_code?: number
-  has_workspace_observation?: boolean
   workspace_observation?: MachineWorkspaceObservation | null
   followup_conversation_id?: string | null
 }
@@ -38,38 +37,82 @@ type Page = {
   total: number
   next: number | null
   environment: { id: string; name: string; status: string } | null
+  operation?: CommandOperation
 }
 type Group = "children" | "commands" | "mailboxes"
+type CommandOperation = "command" | "delegation_plugin"
+type PanelPage = Pick<Page, "items" | "environment"> & {
+  total: number | null
+  hasMore: boolean
+  externalTotal?: number | null
+}
 const activityGroups: readonly Group[] = ["children", "commands", "mailboxes"]
 const firstPageSize = 5
 export function loadActivity(
   token: string,
   conversation: string,
-  group: Group | "active_commands" | "run_changes",
+  group: Group | "active_commands",
   offset = 0,
   focus?: string,
   signal?: AbortSignal,
   limit = firstPageSize,
+  operation?: CommandOperation,
 ) {
   const query = new URLSearchParams({ conversation_id: conversation, group, offset: String(offset), limit: String(limit) })
   if (focus) query.set("focus", focus)
+  if (operation) query.set("operation", operation)
   return requestApiJson<Page>("/gateway/v1/conversations/activity?" + query, { accessToken: token, signal })
 }
 
-async function loadActivityPrefix(token: string, conversation: string, group: Group, length: number, signal: AbortSignal) {
-  const first = await loadActivity(token, conversation, group, 0, undefined, signal, Math.min(length, 100))
+async function loadActivityPrefix(token: string, conversation: string, group: Group, length: number, signal: AbortSignal, operation?: CommandOperation) {
+  const first = await loadActivity(token, conversation, group, 0, undefined, signal, Math.min(length, 100), operation)
   if (first.next === null || first.next >= length) return first
   const rows = new Map(first.items.map(row => [row.id, row]))
   let next: number | null = first.next
   let total = first.total
   while (next !== null && next < length) {
-    const page = await loadActivity(token, conversation, group, next, undefined, signal, Math.min(length - next, 100))
+    const page = await loadActivity(token, conversation, group, next, undefined, signal, Math.min(length - next, 100), operation)
     for (const row of page.items) rows.set(row.id, row)
     total = page.total
     next = page.next !== null && page.next > next ? page.next : null
   }
   return { ...first, items: [...rows.values()], next, total }
 }
+
+function projectPage(page: Page, operation?: CommandOperation): PanelPage {
+  const hasMore = page.next !== null
+  if (!operation || page.operation === operation) return { ...page, hasMore }
+  // Older Gateways return a mixed command page. Its total covers both operation types.
+  const items = page.items.filter(row => row.operation === operation || (operation === "command" && !row.operation))
+  return { items, environment: page.environment, total: hasMore ? null : items.length, hasMore }
+}
+
+async function loadPanelPage(token: string, conversation: string, group: Group, length: number, signal: AbortSignal): Promise<PanelPage> {
+  if (group !== "children") {
+    const operation = group === "commands" ? "command" : undefined
+    return projectPage(await loadActivityPrefix(token, conversation, group, length, signal, operation), operation)
+  }
+  const [children, commandPage] = await Promise.all([
+    loadActivityPrefix(token, conversation, "children", length, signal),
+    loadActivityPrefix(token, conversation, "commands", length, signal, "delegation_plugin"),
+  ])
+  const external = projectPage(commandPage, "delegation_plugin")
+  const rows = [...children.items, ...external.items]
+    .sort((a, b) => Date.parse(b.started_at) - Date.parse(a.started_at))
+  return {
+    items: rows.slice(0, length),
+    environment: children.environment,
+    total: external.total === null ? null : children.total + external.total,
+    hasMore: rows.length > length || children.next !== null || external.hasMore,
+    externalTotal: external.total,
+  }
+}
+
+function loadFocusedActivity(token: string, conversation: string, group: Group, id: string, signal: AbortSignal) {
+  return loadActivity(token, conversation, group === "mailboxes" ? group : "commands", 0, id, signal)
+    .then(page => page.items.find(row => row.id === id))
+}
+
 type ChildDetail = {
   child: Row & { task?: string }
   can_control: boolean
@@ -190,31 +233,34 @@ function ChildExecution({ conversation, agent }: { conversation: string; agent: 
 }
 function Contents({
   conversation,
+  pageSize,
+  machineChangesEnabled,
   openResource,
   close,
 }: {
   conversation: string
+  pageSize: number
+  machineChangesEnabled: boolean
   openResource(target: FileTarget): void
   close(): void
 }) {
   const { accessToken } = useAuthSession()
   const { getConversationSelectionIdentity } = useConversationSession()
   const { t } = useTranslation()
-  const [pages, setPages] = useState<Partial<Record<Group, Page>>>({})
+  const [pages, setPages] = useState<Partial<Record<Group, PanelPage>>>({})
   const [error, setError] = useState("")
-  const [focus, setFocus] = useState<{ group: "mailboxes" | "commands"; row: Row } | null>(null)
+  const [focus, setFocus] = useState<{ group: Group; row: Row } | null>(null)
   const [busy, setBusy] = useState(false)
   const lifetime = useRef<AbortController | null>(null)
-  const visibleLimits = useRef<Record<Group, number>>({ children: firstPageSize, commands: firstPageSize, mailboxes: firstPageSize })
+  const visibleLimits = useRef<Record<Group, number>>({ children: pageSize, commands: pageSize, mailboxes: pageSize })
   const pageRevisions = useRef<Record<Group, number>>({ children: 0, commands: 0, mailboxes: 0 })
   const focusRevision = useRef(0)
   const refreshFocus = useEffectEvent(async (signal: AbortSignal) => {
     if (!focus || !accessToken) return
     const { group, row } = focus
     const revision = focusRevision.current
-    const response = await loadActivity(accessToken, conversation, group, 0, row.id, signal).catch(() => null)
+    const next = await loadFocusedActivity(accessToken, conversation, group, row.id, signal).catch(() => null)
     if (signal.aborted || revision !== focusRevision.current) return
-    const next = response?.items[0]
     setFocus(current => current?.group === group && current.row.id === row.id
       ? next ? { group, row: next } : null
       : current)
@@ -228,7 +274,7 @@ function Contents({
       try {
         const fresh = await Promise.all(activityGroups.map(async group => ({
           group,
-          page: await loadActivityPrefix(accessToken!, conversation, group, visibleLimits.current[group], abort.signal),
+          page: await loadPanelPage(accessToken!, conversation, group, visibleLimits.current[group], abort.signal),
         })))
         if (!abort.signal.aborted) {
           setPages(current => {
@@ -264,12 +310,12 @@ function Contents({
   async function more(group: Group) {
     const page = pages[group],
       signal = lifetime.current?.signal
-    if (!page || page.next === null || !signal || busy) return
+    if (!page?.hasMore || !accessToken || !signal || busy) return
     const requested = ++pageRevisions.current[group]
-    const limit = visibleLimits.current[group] + firstPageSize
+    const limit = visibleLimits.current[group] + pageSize
     setBusy(true)
     try {
-      const next = await loadActivityPrefix(accessToken!, conversation, group, limit, signal)
+      const next = await loadPanelPage(accessToken, conversation, group, limit, signal)
       if (!signal.aborted && requested === pageRevisions.current[group]) {
         visibleLimits.current[group] = limit
         pageRevisions.current[group]++
@@ -281,25 +327,30 @@ function Contents({
       if (!signal.aborted) setBusy(false)
     }
   }
-  function collapse(group: Group, page: Page) {
-    visibleLimits.current[group] = firstPageSize
+  function collapse(group: Group, page: PanelPage) {
+    visibleLimits.current[group] = pageSize
     pageRevisions.current[group]++
+    const items = page.items.slice(0, pageSize)
     setPages(previous => ({ ...previous, [group]: {
-      ...page, items: page.items.slice(0, firstPageSize), next: page.total > firstPageSize ? firstPageSize : null,
+      ...page, items, hasMore: page.hasMore || page.items.length > pageSize,
     } }))
-    if (focus?.group === group && !page.items.slice(0, firstPageSize).some(row => row.id === focus.row.id)) setFocus(null)
+    if (focus?.group === group && !items.some(row => row.id === focus.row.id)) {
+      focusRevision.current++
+      setFocus(null)
+    }
   }
-  const showDetails = async (group: "mailboxes" | "commands", row: Row) => {
+  const showDetails = async (group: Group, row: Row) => {
     const signal = lifetime.current?.signal
-    if (!signal || signal.aborted || busy) return
+    if (!accessToken || !signal || signal.aborted || busy) return
+    const revision = ++focusRevision.current
     if (focus?.group === group && focus.row.id === row.id) {
       setFocus(null)
       return
     }
     setBusy(true)
     try {
-      const response = await loadActivity(accessToken!, conversation, group, 0, row.id, signal)
-      if (!signal.aborted) setFocus(response.items[0] ? { group, row: response.items[0] } : null)
+      const detail = await loadFocusedActivity(accessToken, conversation, group, row.id, signal)
+      if (!signal.aborted && revision === focusRevision.current) setFocus(detail ? { group, row: detail } : null)
     } catch (cause) {
       if (!signal.aborted) setError(normalizeAppError(cause).message)
     } finally {
@@ -317,10 +368,11 @@ function Contents({
         method: "POST", accessToken, workspaceId: row.workspace, signal,
         body: { execution_session_id: row.id },
       })
-      const response = await loadActivity(accessToken, conversation, "commands", 0, row.id, signal)
-      if (!signal.aborted && response.items[0]) {
+      if (signal.aborted) return
+      const detail = await loadFocusedActivity(accessToken, conversation, "children", row.id, signal)
+      if (!signal.aborted && detail) {
         focusRevision.current++
-        setFocus({ group: "commands", row: response.items[0] })
+        setFocus({ group: "children", row: detail })
       }
     } catch (cause) {
       if (!signal.aborted) setError(normalizeAppError(cause).message)
@@ -382,17 +434,22 @@ function Contents({
       )}
       {activityGroups.map((group) => {
         const page = pages[group]
-        return page?.items.length ? (
+        if (!page || (!page.items.length && !page.hasMore)) return null
+        const remaining = page.total === null ? null : page.total - page.items.length
+        const count = page.externalTotal ? t("sessionPanel.externalTasks", { count: page.externalTotal }) : page.total
+        return (
           <Contribution name="conversation.session.panel.section" key={group} id={group}>
             <section className="border-t pt-2">
               <h3 className="mb-1 flex justify-between text-xs text-muted-foreground">
                 {t(`sessionPanel.${group}`)}
-                <span>{page.total}</span>
+                {count !== null && <span>{count}</span>}
               </h3>
               {page.items.map((row) => {
                 const detail = focus?.group === group && focus.row.id === row.id ? focus.row : null
                 const isDelegation = row.operation === "delegation_plugin"
-                const running = ["queued", "running", "pending_init"].includes(detail?.status ?? row.status)
+                const isInternalChild = group === "children" && !isDelegation
+                const status = detail?.status ?? row.status
+                const running = ["queued", "running", "pending_init", "recoverable_disconnected"].includes(status)
                 const elapsed = formatConversationDuration(
                   (running ? Date.now() : Date.parse(row.updated_at)) - Date.parse(row.started_at),
                 )
@@ -400,11 +457,11 @@ function Contents({
                 <div className="flex items-center gap-1 text-sm">
                   <button
                     type="button"
-                    aria-expanded={group === "children" ? undefined : Boolean(detail)}
+                    aria-expanded={isInternalChild ? undefined : Boolean(detail)}
                     className="session-activity-row"
                     title={row.title}
                     onClick={() => {
-                      if (group === "children") {
+                      if (isInternalChild) {
                         window.dispatchEvent(
                           new CustomEvent("ineffable:inspect-child", {
                             detail: { conversation, agent: row.id },
@@ -415,13 +472,13 @@ function Contents({
                     }}
                   >
                     <span
-                      aria-label={row.status}
+                      aria-label={status}
                       className="session-activity-status"
-                      data-status={row.status}
-                      title={row.status}
+                      data-status={status}
+                      title={status}
                     />
                     <span className="min-w-0 flex-1 truncate">{row.title}</span>
-                    {elapsed && <small>{elapsed}</small>}
+                    {!isDelegation && elapsed && <small>{elapsed}</small>}
                   </button>
                   {group !== "mailboxes" && !isDelegation && (
                     <Button
@@ -429,7 +486,7 @@ function Contents({
                       variant="ghost"
                       aria-label={t("sessionPanel.inspect")}
                       onClick={() =>
-                        group === "children"
+                        isInternalChild
                           ? open({ kind: "child", conversation, agent: row.id })
                           : row.environment &&
                             open({ kind: "terminal", environment: row.environment, session: row.id })
@@ -440,12 +497,12 @@ function Contents({
                   )}
                 </div>
                 {detail && <div className="session-activity-detail">
-                  {group === "commands" ? <>
+                  {group !== "mailboxes" ? <>
                     <span>{detail.status}</span>
                     {detail.package && <span title={detail.package.digest}>{detail.package.id} v{detail.package.version}</span>}
                     {detail.exit_code != null && <span>{t("sessionPanel.exit", { code: detail.exit_code })}</span>}
                     {detail.result && <pre>{detail.result}</pre>}
-                    {row.has_workspace_observation && <Button size="sm" variant="link" className="px-0"
+                    {machineChangesEnabled && !!detail.workspace_observation?.changes.length && <Button size="sm" variant="link" className="px-0"
                       onClick={() => open({ kind: "machine-changes", conversation, execution: row.id })}>
                       {t("machineChanges.title")}
                     </Button>}
@@ -459,17 +516,17 @@ function Contents({
                 </div>}
                 </div>
               })}
-              {page.next !== null && (
+              {page.hasMore && (
                 <Button size="sm" variant="ghost" className="session-activity-fold" disabled={busy} onClick={() => void more(group)}>
                   <ChevronDown aria-hidden="true" />
-                  {t("sessionPanel.more", { count: Math.max(0, page.total - page.items.length) })}
+                  {remaining !== null && remaining > 0 ? t("sessionPanel.more", { count: remaining }) : t("sessionPanel.moreUnknown")}
                 </Button>
               )}
-              {page.items.length > firstPageSize && <Button size="sm" variant="ghost" className="session-activity-fold" disabled={busy}
+              {visibleLimits.current[group] > pageSize && <Button size="sm" variant="ghost" className="session-activity-fold" disabled={busy}
                 onClick={() => collapse(group, page)}><ChevronDown className="rotate-180" aria-hidden="true" />{t("sessionPanel.collapse")}</Button>}
             </section>
           </Contribution>
-        ) : null
+        )
       })}
       {error && (
         <p role="alert" className="text-sm text-destructive">
@@ -479,17 +536,18 @@ function Contents({
       {!error &&
         !env &&
         pages.commands &&
-        !pages.commands.total &&
-        !pages.children?.total &&
-        !pages.mailboxes?.total && <p className="text-sm text-muted-foreground">{t("sessionPanel.empty")}</p>}
+        activityGroups.every(group => !pages[group]?.items.length && !pages[group]?.hasMore) &&
+        <p className="text-sm text-muted-foreground">{t("sessionPanel.empty")}</p>}
     </div>
   )
 }
-export function SessionPanel({ openResource, active, executing, dockTarget }: {
+export function SessionPanel({ openResource, active, executing, dockTarget, pageSize = firstPageSize, machineChangesEnabled }: {
   openResource(target: FileTarget): void
   active: boolean
   executing?: boolean
   dockTarget: HTMLElement | null
+  pageSize?: number
+  machineChangesEnabled: boolean
 }) {
   const { currentConversationId } = useConversationSession()
   const { currentSessionId, accessToken } = useAuthSession()
@@ -572,8 +630,8 @@ export function SessionPanel({ openResource, active, executing, dockTarget }: {
     onClick={docked ? () => setRequested(value => !value) : undefined} className="conversation-header-action"
     aria-description={!open && priorCount ? t("machineChanges.active", { count: priorCount }) : undefined}
   ><List aria-hidden="true" />{!open && priorCount > 0 && <sup className="text-[10px] font-medium tabular-nums" aria-hidden="true">{priorCount}</sup>}</Button>
-  const contents = currentConversationId && currentSessionId && <Contents key={`${currentSessionId}:${currentConversationId}`} conversation={currentConversationId}
-    openResource={openResource} close={close} />
+  const contents = currentConversationId && currentSessionId && <Contents key={`${scope}/${pageSize}`} conversation={currentConversationId}
+    pageSize={pageSize} machineChangesEnabled={machineChangesEnabled} openResource={openResource} close={close} />
   if (docked && dockTarget) return <>
     {button}
     {open && createPortal(<aside ref={panel} id={panelId} aria-label={t("sessionPanel.title")}
