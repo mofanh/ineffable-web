@@ -563,6 +563,7 @@ export function SessionPanel({ openResource, active, executing, dockTarget, page
   const [summary, setSummary] = useState<{ scope: string; count: number }>()
   const priorCount = summary?.scope === scope ? summary.count : 0
   if (requested && !active) setRequested(false)
+  if (summary && (!active || summary.scope !== scope)) setSummary(undefined)
   const close = () => setRequested(false)
   function changeOpen(opened: boolean) {
     if (opened) setSummary(undefined)

@@ -463,6 +463,7 @@ try {
   let delegationStatus = "running"
   let delegationVisible = true
   let runningActivity = { count: 0, pending: false }
+  let delayedActivity
   const completedChild = { id: agent, run_id: run, title: "Review source notes", status: "completed", started_at: date, updated_at: date }
   await page.route(`**/gateway/v1/conversations/*/children/${agent}`, route => {
     assert.equal(route.request().method(), "GET")
@@ -474,10 +475,11 @@ try {
     delegationStatus = "interrupted"
     return route.fulfill({ json: { execution_session_id: delegation, status: delegationStatus } })
   })
-  await page.route("**/gateway/v1/conversations/activity?*", route => {
+  await page.route("**/gateway/v1/conversations/activity?*", async route => {
     const params = new URL(route.request().url()).searchParams
     const child = params.get("group") === "children"
     const summary = params.get("group") === "active_commands"
+    if (summary && delayedActivity) await delayedActivity
     const background = commandVisible && params.get("group") === "commands"
     const delegated = delegationVisible && (params.get("group") === "commands" || (params.get("group") === "active_commands" && delegationStatus === "running"))
     const commandRows = [
@@ -541,8 +543,20 @@ try {
   assert.equal(indicatorBox.width, 6)
   assert.equal(indicatorBox.height, 6)
   assert.ok(indicatorBox.x > buttonBox.x + buttonBox.width / 2 && indicatorBox.y < buttonBox.y + buttonBox.height / 2)
+  await page.getByRole("tab", { name: "Trajectory", exact: true }).click()
+  await indicator.waitFor({ state: "hidden" })
   runningActivity = { count: 0, pending: false }
-  await indicator.waitFor({ state: "hidden", timeout: 9000 })
+  const refreshActivity = Promise.withResolvers()
+  delayedActivity = refreshActivity.promise
+  const refreshing = page.waitForRequest(request => new URL(request.url()).searchParams.get("group") === "active_commands")
+  try {
+    await chatTab.click()
+    await refreshing
+    assert.equal(await indicator.count(), 0, "the previous blue dot does not flash while activity refreshes")
+  } finally {
+    delayedActivity = undefined
+    refreshActivity.resolve()
+  }
   const readingWidth = page.locator("[data-chat-reading-message]")
   const inputCard = page.locator('[data-slot="chat-workbench"] [data-slot="input-group"]')
   const startGrip = page.locator('[data-chat-width-handle="start"]')
