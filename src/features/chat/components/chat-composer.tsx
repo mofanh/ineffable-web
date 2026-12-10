@@ -770,7 +770,7 @@ export function ChatComposer({
           close={() => setAttachmentScope(null)}
           restoreFocus={() => focusComposer(cursor)}
         />}
-        {todo && <TodoPanel key={todo.run_id} todo={todo} />}
+        {todo && <TodoPanel key={todo.run_id} runId={todo.run_id} items={todo.items} />}
         <Popover open={showCommands} onOpenChange={changeCommandMenu}>
           <PopoverAnchor asChild><InputGroup className="chat-composer-card h-auto">
           {imageCount > 0 ? <InputGroupAddon align="block-start" className="min-w-0 px-3 pt-3 pb-0">{imageAttachments}</InputGroupAddon> : null}

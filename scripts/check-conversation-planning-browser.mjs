@@ -19,6 +19,7 @@ const date = "2026-12-02T11:00:00Z"
 const record = (id, order, role, message_type, content, metadata_json) => ({ id, run_id: run, role, message_type, content, metadata_json,
   conversation_id: conversation, timeline_unit_id: `message:${id}`, canonical_seq: order, timeline_seq: order, message_seq: order, created_at: date })
 let stage = 0, epoch = 1, currentRun = run, status = "awaiting_human", dismissedReview, mode = { active: true, pending: null, entered: true, revision: 1 }
+let showHistoricalPlan = false
 const emitted = [], streams = new Set(), decisions = [], sends = [], switches = []
 const need = () => ({ kind: "approval", action: "plan_review", need_id: `plan-review:${proposals[stage].id}`, payload: proposals[stage] })
 let releaseInitialHistory
@@ -63,6 +64,13 @@ try {
     return r.fulfill({ json: { next_seq: emitted.at(-1)?.event.seq ?? 0, page: { has_older: false }, messages: [
       record("input", 1, "user", "input", "Plan the report", {}),
       ...proposals.slice(0, stage + 1).map((plan, index) => record(plan.id, index + 2, "system", "plan_review", "", { plan_review: plan, plan_review_dismissed: plan.id === dismissedReview })),
+      ...(showHistoricalPlan ? [
+        { ...record("historical-plan", 5, "assistant", "tool_call", "", { tool_calls: [{
+          id: "old-plan", name: "update_plan", input: { explanation: "Check the original evidence.", plan: [{ step: "Read the original report", status: "pending" }] },
+        }] }), run_id: nextRun, timeline_unit_id: `run:${nextRun}` },
+        { ...record("historical-result", 6, "tool", "tool_result", "Plan updated", { tool_call_id: "old-plan", tool_name: "update_plan", settlement_status: "succeeded" }),
+          run_id: nextRun, timeline_unit_id: `run:${nextRun}` },
+      ] : []),
     ] } })
   })
   await route("/conversations/subscribe?*", r => r.continue())
@@ -241,6 +249,16 @@ try {
   assert.equal(await card(2).getByRole("button", { name: "Approve and execute" }).count(), 0)
   await card(2).getByRole("button", { name: "Open plan" }).click()
   await page.locator(`[data-plan-preview="${proposals[2].id}"]`).getByRole("heading", { name: "Dismissible proposal" }).waitFor()
+  currentRun = nextRun
+  status = "completed"
+  epoch++
+  todo = null
+  showHistoricalPlan = true
+  await page.reload()
+  const historical = page.locator(`[data-execution-checklist="${nextRun}"]`)
+  await historical.getByText("Check the original evidence.", { exact: true }).waitFor()
+  await historical.locator('[data-status="pending"]').getByText("Read the original report", { exact: true }).waitFor()
+  assert.equal(await page.locator("[data-execution-checklist]").count(), 1)
   assert.deepEqual(fixture.errors, [])
   console.log("Plan mode, automatic right sidebar preview, decisions, dismissed history and live/reloaded checklist passed")
 } finally {

@@ -1,7 +1,7 @@
 export const resources = {
   "zh-CN": {
     translation: {
-      workbenchPlugins: { title: "工作台插件", sourceDisabled: "来源已停用", sourcesUnavailable: "暂时无法读取工作台来源设置", activity: "会话活动", activityDescription: "在当前会话查看后台任务和子智能体。", import: "导入清单", invalidManifest: "请选择有效的插件 JSON 清单，最大 16 KiB。", install: "安装", enable: "启用", disable: "停用", rowsPerPage: "每页条数", update: "更新至 {{version}}", remove: "卸载", removePrompt: "卸载 {{name}}？", back: "返回列表", details: "查看详情", previous: "上一页", next: "下一页" },
+      workbenchPlugins: { title: "扩展插件", sourceDisabled: "来源已停用", sourcesUnavailable: "暂时无法读取工作台来源设置", activity: "会话活动", activityDescription: "在当前会话查看后台任务和子智能体。", addOptions: "插件安装选项", import: "导入插件清单", invalidManifest: "请选择有效的插件 JSON 清单，最大 16 KiB。", install: "安装", enable: "启用", disable: "停用", rowsPerPage: "每页条数", update: "更新至 {{version}}", remove: "卸载", removePrompt: "卸载 {{name}}？", back: "返回列表", details: "查看详情", previous: "上一页", next: "下一页" },
       chatSelection: { quote: "引用到输入框" },
       guidedQueue: { all: "引导当前轮次", remaining: "部分输入仍在队列中，可继续引导" },
       fileAttachments: { add: "添加附件", device: "从当前设备选择", sandbox: "选择 Sandbox", sandboxPending: "Sandbox 仍在上传。点击重试查看进度。", sourceUnavailable: "附件来源已不可用", limit: "单个附件最多 32 MiB。", failed: "文件上传失败", uploading: "正在上传", remove: "移除", wait: "请等待文件上传完成，或移除失败的附件" },
@@ -1428,6 +1428,7 @@ export const resources = {
             searchFiles: "搜索文件",
             webSearch: "网络搜索",
             webFetch: "读取网页",
+            listSkills: "查看技能",
             loadSkill: "加载技能",
             delegateAgent: "委派子智能体",
             executeCommand: "执行命令",
@@ -1442,6 +1443,7 @@ export const resources = {
             removeTools: "移出工具工作集",
           },
           toolResults: {
+            noSkills: "没有可用的技能",
             skillInstructions: "技能说明",
             fileExcerpt: "读取内容",
             emptyExcerpt: "内容为空",
@@ -2437,7 +2439,7 @@ export const resources = {
   },
   "en-US": {
     translation: {
-      workbenchPlugins: { title: "Workbench plugins", sourceDisabled: "Source disabled", sourcesUnavailable: "Could not load workbench source settings", activity: "Conversation activity", activityDescription: "Review background tasks and subagents in the current conversation.", import: "Import manifest", invalidManifest: "Choose a valid plugin JSON manifest up to 16 KiB.", install: "Install", enable: "Enable", disable: "Disable", rowsPerPage: "Rows per page", update: "Update to {{version}}", remove: "Uninstall", removePrompt: "Uninstall {{name}}?", back: "Back to list", details: "View details", previous: "Previous page", next: "Next page" },
+      workbenchPlugins: { title: "Extensions", sourceDisabled: "Source disabled", sourcesUnavailable: "Could not load workbench source settings", activity: "Conversation activity", activityDescription: "Review background tasks and subagents in the current conversation.", addOptions: "Plugin installation options", import: "Import plugin manifest", invalidManifest: "Choose a valid plugin JSON manifest up to 16 KiB.", install: "Install", enable: "Enable", disable: "Disable", rowsPerPage: "Rows per page", update: "Update to {{version}}", remove: "Uninstall", removePrompt: "Uninstall {{name}}?", back: "Back to list", details: "View details", previous: "Previous page", next: "Next page" },
       chatSelection: { quote: "Quote in composer" },
       guidedQueue: { all: "Guide with queued inputs", remaining: "Some inputs are still queued. You can guide again." },
       fileAttachments: { add: "Add attachments", device: "Choose from this device", sandbox: "Choose Sandbox", sandboxPending: "The Sandbox is still uploading. Retry to check progress.", sourceUnavailable: "The attachment source is unavailable", limit: "Each attachment can be up to 32 MiB.", failed: "File upload failed", uploading: "Uploading", remove: "Remove", wait: "Wait for uploads to finish or remove failed attachments" },
@@ -3887,6 +3889,7 @@ export const resources = {
             searchFiles: "Search files",
             webSearch: "Search the web",
             webFetch: "Read web page",
+            listSkills: "List skills",
             loadSkill: "Load skill",
             delegateAgent: "Delegate to subagent",
             executeCommand: "Run command",
@@ -3901,6 +3904,7 @@ export const resources = {
             removeTools: "Remove tools from working set",
           },
           toolResults: {
+            noSkills: "No skills available",
             skillInstructions: "Skill instructions",
             fileExcerpt: "File excerpt",
             emptyExcerpt: "Empty content",

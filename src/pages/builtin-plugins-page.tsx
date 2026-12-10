@@ -1,12 +1,13 @@
 import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { useTranslation } from "react-i18next"
-import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom"
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom"
 import { ArrowLeft, Boxes, ChevronDown, Globe2, Plus, RotateCw, Terminal, Workflow } from "lucide-react"
 import { Contribution } from "@/app/dsh/frame-seats"
 import { AppPage, DataState, ErrorState, FormField, FormSection } from "@/components/app"
 import { FormControl } from "@/components/app/form"
 import { Button } from "@/components/ui/button"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useAuthSession, useConversationSession, useWorkspaceSession } from "@/features/auth/app-session"
@@ -22,6 +23,8 @@ import { notify } from "@/lib/app/notifications"
 import { useActionScope } from "@/lib/app/use-action-scope"
 import { useApiResource } from "@/lib/app/use-api-resource"
 import { WorkbenchPluginManager } from "@/features/plugins/workbench-plugin-manager"
+import { PluginCatalogRow } from "@/features/plugins/plugin-catalog-row"
+import { useWorkbenchPluginCatalog } from "@/features/plugins/workbench-plugin-api"
 import { cn } from "@/lib/utils"
 
 type Policy = {
@@ -300,7 +303,9 @@ export function BuiltinPluginsPage() {
   const list = useRef<HTMLUListElement>(null)
   const previousPlugin = useRef<BuiltinId | null>(null)
   const addPluginButton = useRef<HTMLButtonElement>(null)
+  const manifestInput = useRef<HTMLInputElement>(null)
   const [installerSession, setInstallerSession] = useState<string | null>(null)
+  const workbenchCatalog = useWorkbenchPluginCatalog(!selected)
   const resource = useApiResource({
     enabled: Boolean(accessToken && !webSelected),
     cacheKey: ["builtin-config", currentSessionId],
@@ -314,6 +319,7 @@ export function BuiltinPluginsPage() {
     cacheKey: ["delegation-plugins", currentSessionId],
     load: useCallback(() => readDelegationPlugins(accessToken), [accessToken]),
   })
+  const refreshing = resource.isRefreshing || managed.isRefreshing || workbenchCatalog.isRefreshing
   useLayoutEffect(() => {
     if (selected) {
       if (previousPlugin.current !== selected.id) back.current?.focus()
@@ -341,17 +347,33 @@ export function BuiltinPluginsPage() {
       ) : undefined}
       actions={selected ? undefined : (
         <>
-          <Button type="button" variant="ghost" size="toolbar" className="max-md:w-11 max-md:p-0" aria-label={t("common.refresh")}
-            disabled={resource.isLoading || resource.isRefreshing || managed.isRefreshing}
-            onClick={() => void Promise.all([resource.reload(), managed.reload()])}>
-            <RotateCw className={resource.isRefreshing || managed.isRefreshing ? "motion-safe:animate-spin" : ""} />
+          <Button type="button" variant="outline" size="toolbar" className="max-md:w-11 max-md:p-0" aria-label={t("common.refresh")}
+            disabled={resource.isLoading || refreshing}
+            onClick={() => void Promise.all([resource.reload(), managed.reload(), workbenchCatalog.reload()])}>
+            <RotateCw className={refreshing ? "motion-safe:animate-spin" : ""} />
             <span className="max-md:sr-only">{t("common.refresh")}</span>
           </Button>
-          <Button ref={addPluginButton} type="button" size="toolbar" className="max-md:min-h-11"
-            disabled={!accessToken || !currentSessionId} onClick={() => setInstallerSession(currentSessionId)}>
-            <Plus aria-hidden="true" />
-            {t("delegationPlugins.add")}
-          </Button>
+          <div className="inline-flex items-center">
+            <Button ref={addPluginButton} type="button" size="toolbar" className="rounded-e-none max-md:min-h-11"
+              disabled={!accessToken || !currentSessionId} onClick={() => setInstallerSession(currentSessionId)}>
+              <Plus aria-hidden="true" />
+              {t("delegationPlugins.add")}
+            </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button type="button" size="toolbar" aria-label={t("workbenchPlugins.addOptions")}
+                  disabled={!accessToken || !currentSessionId}
+                  className="w-8 rounded-s-none border-s border-s-primary-foreground/25 px-0 max-md:min-h-11 max-md:w-11">
+                  <ChevronDown aria-hidden="true" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem disabled={!workbenchCatalog.data} onSelect={() => manifestInput.current?.click()}>
+                  {t("workbenchPlugins.import")}
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
         </>
       )}
     >
@@ -380,61 +402,49 @@ export function BuiltinPluginsPage() {
         ) : (
           <section className="space-y-3">
             <h2 className="text-sm font-medium">{t("builtin.builtins")}</h2>
-            <ul ref={list} className="grid grid-cols-1 gap-1">
+            <ul ref={list} className="grid grid-cols-1 gap-0.5">
               {plugins.map(({ id, title, summary, icon: Icon, tone }) => (
-                <li key={id}>
-                  <Contribution name="plugins.item" id={id}>
-                    <Link
-                      to={`/plugins?plugin=${id}`}
-                      state={{ fromPluginList: true }}
-                      data-builtin-plugin={id}
-                      aria-labelledby={`builtin-plugin-${id}-title`}
-                      aria-describedby={`builtin-plugin-${id}-summary`}
-                      className="-mx-2 flex min-w-0 items-center gap-3 rounded-lg px-2 py-2 outline-none transition-colors hover:bg-muted/60 active:bg-muted focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                    >
-                      <span className={cn("flex size-12 shrink-0 items-center justify-center rounded-xl border border-border/75 bg-muted/25", tone)}>
-                        <Icon aria-hidden="true" className="size-[22px]" />
-                      </span>
-                      <span className="flex min-w-0 flex-1 flex-col gap-1">
-                        <span id={`builtin-plugin-${id}-title`} className="text-sm leading-5 font-medium wrap-anywhere">{t(title)}</span>
-                        <span id={`builtin-plugin-${id}-summary`} className="truncate text-[13px] leading-[18px] text-muted-foreground">{t(summary)}</span>
-                      </span>
-                    </Link>
-                  </Contribution>
-                </li>
+                <Contribution key={id} name="plugins.item" id={id}>
+                  <PluginCatalogRow title={t(title)} description={t(summary)} icon={<Icon className={tone} />}
+                    link={{ to: `/plugins?plugin=${id}`, state: { fromPluginList: true }, "data-builtin-plugin": id }} />
+                </Contribution>
               ))}
             </ul>
           </section>
         )}
       </DataState>}
       {!selected && accessToken && currentSessionId && (
-        <DelegationPluginManager
-          key={currentSessionId}
-          token={accessToken}
-          session={currentSessionId}
-          canConfigureProxy={currentUser?.role === "admin"}
-          onProxyPermissionDenied={() => { void refreshAppData({ fresh: true }) }}
-          data={managed.data}
-          error={managed.error}
-          loading={managed.isLoading}
-          installerOpen={installerSession === currentSessionId}
-          addButton={addPluginButton}
-          closeInstaller={() => setInstallerSession(null)}
-          reload={managed.reload}
-          onChanged={(plugin) => {
-            managed.setData((current) => ({
-              targets: current?.targets ?? [],
-              plugins: [
-                ...(current?.plugins ?? []).filter((item) =>
-                  item.provider_id !== plugin.provider_id || item.plugin_id !== plugin.plugin_id),
-                plugin,
-              ],
-            }))
-            void managed.reload()
-          }}
-        />
+        <section key={currentSessionId} data-workbench-plugins className="space-y-2">
+          <h2 className="text-sm font-medium">{t("workbenchPlugins.title")}</h2>
+          <ul className="grid grid-cols-1 gap-0.5">
+            <WorkbenchPluginManager catalog={workbenchCatalog} fileInput={manifestInput} />
+            <DelegationPluginManager
+              token={accessToken}
+              session={currentSessionId}
+              canConfigureProxy={currentUser?.role === "admin"}
+              onProxyPermissionDenied={() => { void refreshAppData({ fresh: true }) }}
+              data={managed.data}
+              error={managed.error}
+              loading={managed.isLoading}
+              installerOpen={installerSession === currentSessionId}
+              addButton={addPluginButton}
+              closeInstaller={() => setInstallerSession(null)}
+              reload={managed.reload}
+              onChanged={(plugin) => {
+                managed.setData((current) => ({
+                  targets: current?.targets ?? [],
+                  plugins: [
+                    ...(current?.plugins ?? []).filter((item) =>
+                      item.provider_id !== plugin.provider_id || item.plugin_id !== plugin.plugin_id),
+                    plugin,
+                  ],
+                }))
+                void managed.reload()
+              }}
+            />
+          </ul>
+        </section>
       )}
-      {!selected && accessToken && currentSessionId && <WorkbenchPluginManager key={currentSessionId} />}
     </AppPage>
   )
 }

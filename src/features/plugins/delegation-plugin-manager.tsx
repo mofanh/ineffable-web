@@ -5,6 +5,7 @@ import { AppDialog, AppDialogFooter, ErrorState, FormField } from "@/components/
 import { FormControl } from "@/components/app/form"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { Switch } from "@/components/ui/switch"
 import { captureAuthSession } from "@/lib/api/auth-session-runtime"
 import { normalizeAppError, type AppError } from "@/lib/app/api-errors"
 import { invalidateApiResourceCache } from "@/lib/app/api-resource-cache"
@@ -20,6 +21,7 @@ import {
   type DelegationPluginRelease,
   type DelegationPluginTarget,
 } from "./delegation-plugin-api"
+import { PluginCatalogRow } from "./plugin-catalog-row"
 
 const errorLabels = {
   plugin_invalid_release_url: "delegationPlugins.invalidUrl",
@@ -69,6 +71,7 @@ export function DelegationPluginManager(props: ManagerProps) {
   const targets = data?.targets ?? []
   const plugins = data?.plugins ?? []
   const [working, setWorking] = useState<string | null>(null)
+  const [expanded, setExpanded] = useState<string>()
   const [proxyPermissionDenied, setProxyPermissionDenied] = useState(false)
   const activeWrite = useRef(false)
   const captureScope = useActionScope(session)
@@ -82,7 +85,7 @@ export function DelegationPluginManager(props: ManagerProps) {
   async function change(
     plugin: DelegationPluginInstallation,
     action: "enable" | "disable" | "remove",
-    button: HTMLElement,
+    button?: HTMLElement,
   ) {
     if (activeWrite.current) return
     activeWrite.current = true
@@ -103,7 +106,10 @@ export function DelegationPluginManager(props: ManagerProps) {
       setWorking(installationKey(plugin))
       const result = await changeDelegationPlugin(token, plugin, action)
       if (!ownsSession()) return
-      if (isCurrent()) onChanged(result)
+      if (isCurrent()) {
+        if (action === "remove") setExpanded(undefined)
+        onChanged(result)
+      }
       else invalidateApiResourceCache(["delegation-plugins", session])
     } catch (caught) {
       if (!isCurrent() || !ownsSession()) return
@@ -120,55 +126,34 @@ export function DelegationPluginManager(props: ManagerProps) {
   const listErrorKey = error && errorKey(error)
   return (
     <>
-      {plugins.length > 0 && (
-        <section className="space-y-3">
-          <h2 className="text-sm font-medium">{t("delegationPlugins.installed")}</h2>
-          <ErrorState error={listErrorKey ? t(listErrorKey) : error} onRetry={reload} />
-          <ul className="space-y-2">
-            {plugins.map((plugin) => {
-              const target = targets.find((item) => item.provider_id === plugin.provider_id)
-              const key = installationKey(plugin)
-              const status = plugin.state === "installed" ? (plugin.enabled ? "enabled" : "disabled") : plugin.state
-              const missing = status === "enabled" && target?.online && plugin.installed_on_sandbox === false
-              const failure = missing || status === "install_failed" || status === "remove_failed"
-              return (
-                <li key={key} className="flex min-w-0 flex-wrap items-center gap-3 rounded-xl border border-border px-3 py-3 md:flex-nowrap">
-                  <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground">
-                    <Boxes aria-hidden="true" className="size-5" />
-                  </span>
-                  <div className="min-w-0 flex-1 basis-28 space-y-1">
-                    <div className="flex flex-wrap items-baseline gap-x-2">
-                      <span className="text-sm font-medium wrap-anywhere">{plugin.manifest_json.display_name}</span>
-                      <span className="text-xs text-muted-foreground">v{plugin.manifest_json.package.version}</span>
-                    </div>
-                    <p className="text-xs wrap-anywhere text-muted-foreground">
-                      {target?.display_name ?? t("delegationPlugins.personalSandbox")}
-                      {target?.online ? "" : ` · ${t("delegationPlugins.offline")}`}
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span role="status" className={failure ? "text-xs text-destructive" : "text-xs text-muted-foreground"}>
-                      {t(missing ? "delegationPlugins.state.missing" : `delegationPlugins.state.${status}`)}
-                    </span>
-                    {plugin.state === "installed" && (
-                      <Button variant="outline" size="sm" disabled={working === key} className="max-md:min-h-11"
-                        onClick={(event) => void change(plugin, plugin.enabled ? "disable" : "enable", event.currentTarget)}>
-                        {t(plugin.enabled ? "delegationPlugins.disable" : "delegationPlugins.enable")}
-                      </Button>
-                    )}
-                    {plugin.state !== "removing" && (
-                      <Button variant="ghost" size="sm" disabled={working === key} className="text-destructive max-md:min-h-11"
-                        onClick={(event) => void change(plugin, "remove", event.currentTarget)}>
-                        {t("delegationPlugins.remove")}
-                      </Button>
-                    )}
-                  </div>
-                </li>
-              )
-            })}
-          </ul>
-        </section>
-      )}
+      {error && <li><ErrorState error={listErrorKey ? t(listErrorKey) : error} onRetry={reload} /></li>}
+      {plugins.map((plugin) => {
+        const target = targets.find((item) => item.provider_id === plugin.provider_id)
+        const key = installationKey(plugin)
+        const title = plugin.manifest_json.display_name
+        const installed = plugin.state === "installed"
+        const missing = installed && plugin.enabled && target?.online && plugin.installed_on_sandbox === false
+        const failure = missing || plugin.state === "install_failed" || plugin.state === "remove_failed"
+        const open = expanded === key
+
+        return <PluginCatalogRow key={key} data-delegation-plugin={key} title={title}
+          version={`v${plugin.manifest_json.package.version}`} icon={<Boxes className="text-indigo-600 dark:text-indigo-400" />}
+          description={<>
+            {target?.display_name ?? t("delegationPlugins.personalSandbox")}
+            {target?.online ? "" : ` · ${t("delegationPlugins.offline")}`}
+            {(!installed || missing) && <> · <span role="status" className={failure ? "text-destructive" : undefined}>
+              {t(missing ? "delegationPlugins.state.missing" : `delegationPlugins.state.${plugin.state}`)}
+            </span></>}
+          </>}
+          action={<Switch aria-label={title} checked={installed && plugin.enabled} disabled={!installed || working !== null}
+            onCheckedChange={(checked) => void change(plugin, checked ? "enable" : "disable")} />}
+          disclosure={plugin.state === "removing" ? undefined : { open, toggle: () => setExpanded(open ? undefined : key), content:
+            <Button variant="ghost" size="sm" disabled={working !== null} className="text-destructive max-md:min-h-11"
+              onClick={(event) => void change(plugin, "remove", event.currentTarget)}>
+              {t("delegationPlugins.remove")}
+            </Button>,
+          }} />
+      })}
       {props.installerOpen && (
         <AddPluginDialog
           key={props.canConfigureProxy || proxyPermissionDenied ? "admin" : "user"}

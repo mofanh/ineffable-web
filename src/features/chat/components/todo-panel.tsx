@@ -9,7 +9,7 @@ import {
   StateDot,
   type StateDotState,
 } from "@/app/dsh/document-primitives.js"
-import type { ConversationTodo, TodoItem } from "../api/conversation-planning"
+import type { TodoItem } from "../api/conversation-planning"
 import { useChatScrollBoundary } from "./chat-scroll-boundary"
 import css from "./todo-panel.module.css"
 
@@ -19,15 +19,20 @@ const stateDots = {
   pending: "idle",
 } satisfies Record<TodoItem["status"], StateDotState>
 
-export function TodoPanel({ todo }: { todo: ConversationTodo }) {
+export function TodoPanel({ runId, items, explanation, initiallyCollapsed = true }: {
+  runId: string
+  items: readonly TodoItem[]
+  explanation?: string
+  initiallyCollapsed?: boolean
+}) {
   const { t } = useTranslation()
-  const [collapsed, setCollapsed] = useState(true)
+  const [collapsed, setCollapsed] = useState(initiallyCollapsed)
   const scrollBoundaryRef = useChatScrollBoundary<HTMLUListElement>()
-  if (todo.items.length === 0) return null
+  if (items.length === 0) return null
 
-  const completed = todo.items.filter(item => item.status === "completed").length
-  const active = todo.items.filter(item => item.status === "in_progress").length
-  const pending = todo.items.length - completed - active
+  const completed = items.filter(item => item.status === "completed").length
+  const active = items.filter(item => item.status === "in_progress").length
+  const pending = items.length - completed - active
   const progress = [
     completed > 0 ? t("planning.todo.progress.completed", { total: completed }) : null,
     active > 0 ? t("planning.todo.progress.in_progress", { total: active }) : null,
@@ -35,7 +40,7 @@ export function TodoPanel({ todo }: { todo: ConversationTodo }) {
   ].filter(Boolean).join("\u2002·\u2002")
 
   return (
-    <section className={css.root} data-execution-checklist={todo.run_id} aria-label={t("planning.todo.title")}>
+    <section className={css.root} data-execution-checklist={runId} aria-label={t("planning.todo.title")}>
       <div className={css.body}>
         <button type="button" className={css.header} aria-expanded={!collapsed} onClick={() => setCollapsed(value => !value)}>
           <span className={css.lead} aria-hidden><IconChecklistOutlineRegular /></span>
@@ -45,10 +50,11 @@ export function TodoPanel({ todo }: { todo: ConversationTodo }) {
             {collapsed ? <IconChevronUpOutlineRegular /> : <IconChevronDownOutlineRegular />}
           </span>
         </button>
-        {!collapsed && (
+        {!collapsed && <>
+          {explanation && <p className={css.explanation} title={explanation}>{explanation}</p>}
           <ul className={css.list} ref={scrollBoundaryRef} data-chat-scroll-region>
-            {todo.items.map(item => (
-              <li key={item.content} className={css.item} data-status={item.status}>
+            {items.map((item, index) => (
+              <li key={`${index}:${item.content}`} className={css.item} data-status={item.status}>
                 <span className={css.glyph} role="img" aria-label={t(`planning.todo.status.${item.status}`)}>
                   <StateDot state={stateDots[item.status]} />
                 </span>
@@ -56,7 +62,7 @@ export function TodoPanel({ todo }: { todo: ConversationTodo }) {
               </li>
             ))}
           </ul>
-        )}
+        </>}
       </div>
     </section>
   )

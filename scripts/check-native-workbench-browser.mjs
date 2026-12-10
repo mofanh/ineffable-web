@@ -178,9 +178,12 @@ try {
   await installShellFixture(pluginPage, false)
   await routeNative(pluginPage)
   await pluginPage.goto(serverBase + "/plugins")
+  const onlineSpaceSwitch = (tab, checked) => tab.locator('[data-workbench-source="workspace"]').getByRole("switch", {
+    name: "Online spaces", exact: true, checked,
+  })
   catalogFailure = true
-  await pluginPage.locator('[data-workbench-source="workspace"]').getByRole("button", { name: "Disable", exact: true }).click()
-  await pluginPage.locator('[data-workbench-source="workspace"]').getByRole("button", { name: "Enable", exact: true }).waitFor()
+  await onlineSpaceSwitch(pluginPage, true).click()
+  await onlineSpaceSwitch(pluginPage, false).waitFor()
   await page.getByText("Could not load workbench source settings", { exact: true }).waitFor()
   assert.equal(await page.getByText("Exact DOCX version", { exact: true }).count(), 0)
   catalogFailure = false
@@ -191,25 +194,25 @@ try {
 
   delayedEnable = { committed: Promise.withResolvers(), response: Promise.withResolvers() }
   const enableResponse = pluginPage.waitForResponse(response => response.url().endsWith("/sources/workspace") && response.request().method() === "PUT")
-  await pluginPage.locator('[data-workbench-source="workspace"]').getByRole("button", { name: "Enable", exact: true }).click()
+  await onlineSpaceSwitch(pluginPage, false).click()
   await delayedEnable.committed.promise
   const winner = await context.newPage()
   await installShellFixture(winner, false)
   await routeNative(winner)
   await winner.goto(serverBase + "/plugins")
-  await winner.locator('[data-workbench-source="workspace"]').getByRole("button", { name: "Disable", exact: true }).click()
-  await winner.locator('[data-workbench-source="workspace"]').getByRole("button", { name: "Enable", exact: true }).waitFor()
-  await pluginPage.locator('[data-workbench-source="workspace"]').getByRole("button", { name: "Enable", exact: true }).waitFor()
+  await onlineSpaceSwitch(winner, true).click()
+  await onlineSpaceSwitch(winner, false).waitFor()
+  await onlineSpaceSwitch(pluginPage, false).waitFor()
   const refreshed = pluginPage.waitForResponse(response => response.url().endsWith("/plugins/workbench") && response.request().method() === "GET")
   delayedEnable.response.resolve()
   await enableResponse
   await refreshed
-  await pluginPage.locator('[data-workbench-source="workspace"]').getByRole("button", { name: "Enable", exact: true }).waitFor()
+  await onlineSpaceSwitch(pluginPage, false).waitFor()
   assert.equal(source.enabled, false)
 
   loseNextSourceAck = true
-  await winner.locator('[data-workbench-source="workspace"]').getByRole("button", { name: "Enable", exact: true }).click()
-  await winner.locator('[data-workbench-source="workspace"]').getByRole("button", { name: "Disable", exact: true }).waitFor()
+  await onlineSpaceSwitch(winner, false).click()
+  await onlineSpaceSwitch(winner, true).waitFor()
   await page.getByText("Exact DOCX version", { exact: true }).waitFor()
   assert.equal(source.enabled, true, "a lost acknowledgement still revalidates the source in all open tabs")
 

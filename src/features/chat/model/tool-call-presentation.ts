@@ -13,6 +13,7 @@ export type ToolProcessActivity = ResultKind | "image" | "edit" | "webSearch" | 
 type ToolOperation = { activity: ToolProcessActivity; title?: ToolTitle; target?: string; resultKind?: ResultKind }
 export type ToolCallAction = { label: string; target: string | null; kind: ToolProcessActivity; targetIsDescription?: boolean }
 export type ToolDetail = { label: string; content: string }
+export type ToolSkillEntry = { name: string; description: string }
 
 export type TerminalCommandView = {
   command: string
@@ -311,6 +312,8 @@ function operationFor(key: string, input: JsonObject | null): ToolOperation | nu
       return { activity: "webFetch", title: "webFetch", target: stringValue(input?.url) }
     case "skills.read":
       return { activity: "skill", title: "loadSkill", target: firstString(input, ["name", "skill_id"]) }
+    case "skills.list":
+      return { activity: "tool", title: "listSkills", resultKind: "list" }
     case "spawn_agent":
     case "subagent_codex":
       return { activity: "subagent", title: "delegateAgent" }
@@ -449,6 +452,18 @@ function fileToolDetails(key: string, input: JsonObject | null, result: JsonObje
   }
 }
 
+function skillCatalog(result: unknown): ToolSkillEntry[] | null {
+  if (!Array.isArray(result)) return null
+  const skills: ToolSkillEntry[] = []
+  for (const item of result) {
+    const skill = objectValue(item)
+    const name = stringValue(skill?.name).trim()
+    if (!name || typeof skill?.description !== "string") return null
+    skills.push({ name, description: skill.description.trim() })
+  }
+  return skills
+}
+
 export function getToolCallPresentation(tool: ToolCallView) {
   const { name, key, input, payload } = invocation(tool, true)
   const operation = operationFor(key, input)
@@ -530,6 +545,7 @@ export function getToolCallPresentation(tool: ToolCallView) {
     } satisfies ToolCallAction : null,
     summary,
     details,
+    skillCatalog: key === "skills.list" && confirmed ? skillCatalog(rawResult) : null,
     workspaceFile,
     publishedFile: confirmed && key === "publish_sandbox_file" ? workspaceResultReference(tool) : null,
     webResult,

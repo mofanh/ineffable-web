@@ -4843,7 +4843,7 @@ export function GatewayChatSidebar({
           onStreamingContentProgress={handleStreamingContentProgress}
           composer={
             <>
-              {!planning.todo && <AgentPlanPanel tool={currentPlanTool} isFullScreen={isFullScreen} />}
+              {!planning.todo && <AgentPlanPanel tool={currentPlanTool} />}
               <ConversationGoalControls
                 key={JSON.stringify([currentSessionId, currentConversationId, imageReferenceSelectionVersion, newDraftGeneration])}
                 ref={goalControls}

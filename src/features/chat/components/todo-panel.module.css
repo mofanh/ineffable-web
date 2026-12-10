@@ -86,6 +86,17 @@
   overscroll-behavior: contain;
 }
 
+.explanation {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 12px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+
 .item {
   display: flex;
   align-items: center;

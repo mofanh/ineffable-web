@@ -37,6 +37,11 @@ const samples = [
   { id: "list-unconfirmed", name: "tools", args: { command: "call", name: "remote-sandbox::terminal.list", arguments: {} }, result: { name: "terminal.list", result: { status: "unknown", session_id: "list-pending-handle", recovery_action: "observe", message: "LIST_OBSERVATION_PENDING" } } },
   { id: "legacy", name: "exec_command", args: { command: "printf legacy" }, result: "LEGACY_COMMAND_OUTPUT" },
   { id: "skill", name: "skills", args: { command: "read", provider_id: "local-skills", skill_id: "release-notes" }, result: { name: "release-notes", skill_id: "release-notes", content: "Summarize the changes included in the release." } },
+  { id: "skill-list", name: "skills", args: { command: "list" }, result: [
+    { name: "release-notes", description: "Write release notes.", content_hash: "fixture-hash", provider_id: "local-skills" },
+    { name: "directory-overview", description: "Summarize the directory.", content_hash: "fixture-remote-hash", provider_id: "remote-sandbox" },
+  ] },
+  { id: "long-output", name: "plugin.report", args: {}, result: "long diagnostic line\n".repeat(160) + "END_OF_RECORDED_OUTPUT" },
   { id: "skill-via-tools", name: "tools", args: { command: "call", name: "__capability_discovery::skills.read", arguments: { provider_id: "local-skills", skill_id: "verify-release" } }, result: { name: "skills.read", result: { name: "verify-release", skill_id: "verify-release", content: "Verify the release artifacts." } } },
   { id: "delegation", name: "spawn_agent", args: { message: "Review the project\nReport the three main modules." }, result: { agent_id: "review-agent", nickname: "Lane", mode: "session", status: "accepted" } },
   { id: "delegation-batch", name: "spawn_agent", args: { message: "Only summarize and preserve references.", items: ["Use existing examples"], requests: [{ items: [{ text: "Review the docs" }] }, { message: "Review the examples" }] }, result: { spawned: [{ agent_id: "docs-agent", status: "running", timed_out: true }], rejected: [{ index: 1, reason: "Concurrency limit" }], queued: 0 } },

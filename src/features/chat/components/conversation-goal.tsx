@@ -266,7 +266,7 @@ export const ConversationGoalControls = React.forwardRef<ConversationGoalHandle,
   }
 
   if (editor && editor.snapshot.id === goal.id) {
-    return <form data-conversation-goal className="mb-2 min-w-0 rounded-lg border bg-muted/25 p-2"
+    return <form data-conversation-goal className="conversation-goal-dock p-2"
       onSubmit={event => {
         event.preventDefault()
         void command({ action: "edit", objective: editor.objective }, {
@@ -307,10 +307,11 @@ export const ConversationGoalControls = React.forwardRef<ConversationGoalHandle,
     </form>
   }
   return (
-    <div data-conversation-goal className="mb-2 min-w-0 rounded-lg border bg-muted/25 px-2.5 py-1.5">
+    <section data-conversation-goal aria-label={t("goal.title")} className="conversation-goal-dock py-1 ps-3 pe-1">
       <div className="flex min-w-0 items-center gap-1 sm:gap-2">
-        <div className="flex min-w-0 flex-1 items-center gap-2 text-sm">
-          <TargetIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+        <div className="flex min-w-0 flex-1 items-center gap-2 text-[13px] leading-5">
+          <TargetIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+          <span className="shrink-0 font-medium">{t("goal.title")}</span>
           <span className="truncate" title={goal.objective}>{goal.objective}</span>
         </div>
         <span className="shrink-0 text-xs text-muted-foreground tabular-nums" role="status">
@@ -331,6 +332,6 @@ export const ConversationGoalControls = React.forwardRef<ConversationGoalHandle,
         </Button>
       </div>
       {reason && <p className="truncate ps-6 text-xs leading-5 text-muted-foreground" title={reason}>{reason}</p>}
-    </div>
+    </section>
   )
 })
