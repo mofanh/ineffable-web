@@ -43,8 +43,9 @@ export function WorkbenchPluginManager() {
       setPendingImport(undefined)
       setRemoving(undefined)
     } catch (cause) {
+      if (!currentSession()) return
       setError(normalizeAppError(cause).message)
-      void catalog.reload()
+      refreshWorkbenchPluginCatalog(currentSessionId)
     } finally {
       lock.current = false
       setBusy(false)
@@ -65,8 +66,9 @@ export function WorkbenchPluginManager() {
       if (!currentSession()) return
       refreshWorkbenchPluginCatalog(currentSessionId)
     } catch (cause) {
+      if (!currentSession()) return
       setError(normalizeAppError(cause).message)
-      void catalog.reload()
+      refreshWorkbenchPluginCatalog(currentSessionId)
     } finally {
       lock.current = false
       setBusy(false)

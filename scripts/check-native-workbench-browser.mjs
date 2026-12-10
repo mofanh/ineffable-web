@@ -49,6 +49,7 @@ try {
   let catalogFailure = false
   let revision = 0
   let delayedEnable
+  let loseNextSourceAck = false
   let feedback
   let machineOperation
   const routeNative = target => target.route("**/gateway/v1/**", async route => {
@@ -81,6 +82,10 @@ try {
       source.enabled = request.postDataJSON().enabled
       source.revision = "source-" + ++revision
       json = { ...source }
+      if (loseNextSourceAck) {
+        loseNextSourceAck = false
+        return route.abort("failed")
+      }
       if (source.enabled && delayedEnable) {
         delayedEnable.committed.resolve()
         await delayedEnable.response.promise
@@ -201,6 +206,12 @@ try {
   await refreshed
   await pluginPage.locator('[data-workbench-source="workspace"]').getByRole("button", { name: "Enable", exact: true }).waitFor()
   assert.equal(source.enabled, false)
+
+  loseNextSourceAck = true
+  await winner.locator('[data-workbench-source="workspace"]').getByRole("button", { name: "Enable", exact: true }).click()
+  await winner.locator('[data-workbench-source="workspace"]').getByRole("button", { name: "Disable", exact: true }).waitFor()
+  await page.getByText("Exact DOCX version", { exact: true }).waitFor()
+  assert.equal(source.enabled, true, "a lost acknowledgement still revalidates the source in all open tabs")
 
   catalogFailure = true
   await page.goto(serverBase + "/chat/new")
