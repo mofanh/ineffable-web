@@ -4,7 +4,7 @@ import { ConversationView } from "@/app/dsh/frame-seats"
 import { ChildDocument } from "./components/session-panel"
 import { pendingInputErrorKey } from "@/features/chat/model/pending-queue-presentation"
 import { acceptsRunLifecycleEvent, selectConversationRunPresentation } from "./runtime/conversation-run-reducer"
-import { MAX_FILE_REFERENCES, mergeReferences, removeImageFileReference } from "@/lib/workspace-file-reference"
+import { MAX_FILE_REFERENCES, mergeReferences, removeImageFileReference, type WorkspaceFileReference } from "@/lib/workspace-file-reference"
 import type { ChatRowWindowHandle } from "@/features/chat/components/chat-row-window"
 import { IMAGE_REFERENCE_REQUEST, IMAGE_REFERENCE_TARGET_PROBE, IMAGE_REFERENCE_TARGET_READY, type ImageReferenceRequest } from "@/lib/image-reference-events"
 import { canAnalyzeImageInput } from "./model/capability-catalog-selection";
@@ -444,16 +444,17 @@ export function GatewayChatSidebar({
   }, [currentSessionId, getConversationSelectionIdentity, imageReferenceSelectionVersion, imageDraft, setOpen, onReveal])
   const composerDraft = useComposerDraft(currentSessionId, currentConversationId ?? `new:${newDraftGeneration}`)
   const { text: composer, setText: setComposer } = composerDraft
+  function acceptAttachment(file: WorkspaceFileReference) {
+    const draft = splitChatInput(composerDraft.identity.getText(), i18n.t("chat.composer.skillReference"))
+    const references = mergeReferences(draft.fileReferences, [file])
+    if (references.length > MAX_FILE_REFERENCES) throw new Error(i18n.t("fileReferences.limit"))
+    setComposer(joinChatInput({ ...draft, fileReferences: references }))
+  }
   const fileUploads = useFileAttachments({
     scope: `${currentSessionId}:${currentConversationId ?? `new:${newDraftGeneration}`}:${attachmentWorkspace?.id}`,
     token: accessToken, workspace: attachmentWorkspace?.id, session: currentSessionId,
     selection: getConversationSelectionIdentity,
-    accept: file => {
-      const draft = splitChatInput(composerDraft.identity.getText(), i18n.t("chat.composer.skillReference"))
-      const references = mergeReferences(draft.fileReferences, [file])
-      if (references.length > MAX_FILE_REFERENCES) throw new Error(i18n.t("fileReferences.limit"))
-      setComposer(joinChatInput({ ...draft, fileReferences: references }))
-    },
+    accept: acceptAttachment,
   })
   const [entries, setEntries] = React.useState<ChatEntry[]>([])
   const [streamStatus, setStreamStatus] = React.useState<StreamStatus>("idle")
@@ -4891,6 +4892,7 @@ export function GatewayChatSidebar({
                 onImageFiles={imageDraft.enabled ? imageDraft.addFiles : undefined}
                 onAttachmentFiles={fileUploads.enabled ? fileUploads.add : undefined}
                 onWorkspaceImageSelect={imageDraft.addReference}
+                onAttachmentReference={acceptAttachment}
                 onOpenTrajectory={currentConversationId ? () => {
                   if (currentConversationIdRef.current === currentConversationId) openTrajectory(currentConversationId)
                 } : undefined}

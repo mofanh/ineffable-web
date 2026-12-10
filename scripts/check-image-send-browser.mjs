@@ -6,13 +6,16 @@ const executablePath = [process.env.CHROME_PATH, "/Applications/Google Chrome.ap
 assert.ok(executablePath)
 const server = await createServer({root:process.cwd(),logLevel:"error",server:{host:"127.0.0.1",port:0}})
 let browser
-const png=Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l9sAAAAASUVORK5CYII=","base64")
+const personal = "00000000-0000-0000-0000-000000000001"
+const remoteDocument = {workspace_id:personal,object_id:"00000000-0000-0000-0003-000000000042",version_id:"00000000-0000-0000-0004-000000000042",mime_type:"text/csv"}
+const png=Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNImHAAAAMEAbFEoab8AAAAAElFTkSuQmCC","base64")
+const remoteImage = {workspace_id:personal,object_id:"00000000-0000-0000-0001-000000000042",version_id:"00000000-0000-0000-0002-000000000042",mime_type:"image/png",width:1,height:1,size_bytes:png.length}
 try {
   await server.listen()
   browser=await chromium.launch({executablePath,headless:true})
-  for (const scenario of ["normal", "image-only", "new-draft", "navigate", "session-helper", "remount", "late-ack", "logout-ack", "session-ack", "workspace-draft", "human-none", "attachment"]) {
+  for (const scenario of ["normal", "image-only", "new-draft", "navigate", "session-helper", "remount", "late-ack", "logout-ack", "session-ack", "workspace-draft", "human-none", "attachment", "sandbox-attachments"]) {
     console.log(`image send scenario: ${scenario}`)
-    const idleInput = ["normal", "image-only", "attachment"].includes(scenario)
+    const idleInput = ["normal", "image-only", "attachment", "sandbox-attachments"].includes(scenario)
     const page=await browser.newPage({viewport:{width:1200,height:900},locale:"en-US"})
     const errors=[];page.on("pageerror",e=>errors.push(e.message))
     await page.addInitScript(()=>{
@@ -24,6 +27,10 @@ try {
     })
     let releaseCreate;let releaseSend;let holdRefresh=false;let created=false;let releaseRefresh;let uploads=0;const sends=[]
     let finishAttachment
+    let listedPath
+    let browserFileUploads = 0
+    const copies = new Map()
+    let releaseCopy
     const waitUntil=async (condition,message)=>{
       const deadline=Date.now()+10000
       while(!condition()&&Date.now()<deadline) await page.waitForTimeout(20)
@@ -43,7 +50,40 @@ try {
       else if(path.endsWith("models/profiles"))body={profiles:[{id:"vision",display_name:"Vision",supports_vision:true,is_default:true,enabled:true},{id:"vision-b",display_name:"Vision B",supports_vision:true,enabled:true}]}
       else if(path.endsWith("sandbox/environments"))body={providers:[{provider_id:"a",display_name:"Sandbox A",status:"online"},{provider_id:"b",display_name:"Sandbox B",status:"online"}],environments:[{environment_id:"sandbox-a",provider_id:"a",status:"ready"},{environment_id:"sandbox-b",provider_id:"b",status:"ready"}]}
       else if(path.endsWith("/images")){uploads++;body={image:{workspace_id:"00000000-0000-0000-0000-000000000001",object_id:`00000000-0000-0000-0001-00000000000${uploads}`,version_id:`00000000-0000-0000-0002-00000000000${uploads}`,mime_type:"image/png",width:1,height:1,size_bytes:png.length}}}
+      else if(path.endsWith("/plugins/workbench")) body={available:[],installed:[],sources:[{source:"sandbox",enabled:true},{source:"workspace",enabled:true}]}
+      else if(path.endsWith("/sandbox/execution-requests/file")) {
+        const {environment_id, operation}=route.request().postDataJSON()
+        assert.equal(environment_id,"sandbox-b")
+        assert.equal(operation.operation,"list_dir")
+        listedPath=operation.path
+        body={environment_id,execution_session_id:"attachment-list"}
+      }
+      else if(path.endsWith("/sandbox/execution-sessions/attachment-list")) {
+        const entries = listedPath === "." ? [{path:"reports",name:"reports",is_dir:true}] :
+          ["report.csv","photo.png"].map(name=>({path:"reports/"+name,name,is_dir:false}))
+        body={environment_id:"sandbox-b",execution_session_id:"attachment-list",status:"completed",metadata_json:{result:{kind:"list_dir",entries}}}
+      }
+      else if(path.endsWith("/attachments/from-sandbox")) {
+        const {operation_id,environment_id,source_path}=route.request().postDataJSON()
+        assert.equal(route.request().headers()["x-tenant-id"],personal)
+        assert.equal(environment_id,"sandbox-b")
+        assert.match(source_path,/^reports\/(report\.csv|photo\.png)$/)
+        const previous = copies.get(operation_id)
+        if (previous) assert.equal(previous.source,source_path)
+        else copies.set(operation_id,{source:source_path,polls:0})
+        body={status:"pending"}
+      }
+      else if(path.includes("/attachments/from-sandbox/")) {
+        const transfer=copies.get(path.split("/").at(-1))
+        assert.ok(transfer)
+        transfer.polls++
+        if (copies.size===1 && transfer.polls===1) await new Promise(resolve=>{releaseCopy=resolve})
+        const file=transfer.source.endsWith(".png") ? remoteImage : remoteDocument
+        body={status:"ready",file:{...file,path:"Saved/"+transfer.source}}
+      }
+      else if(path.endsWith("/"+remoteImage.version_id+"/image")) body={image:remoteImage}
       else if(path.endsWith("/attachments")) {
+        browserFileUploads++
         assert.equal(url.searchParams.get("name"), "report.csv")
         assert.equal(route.request().postData(), "name,amount\nShipping,12\n")
         await new Promise(resolve => { finishAttachment = resolve })
@@ -134,13 +174,53 @@ try {
       assert.deepEqual(errors, [])
       await page.close(); continue
     }
+    if (scenario === "sandbox-attachments") {
+      await chooseModel("No model selected", "Vision")
+      await page.getByRole("button", {name:/No Sandbox/}).click()
+      await page.getByRole("option", {name:/Sandbox B/}).click()
+      const dialog=page.getByRole("dialog", {name:"Add attachments"})
+      const openAttachments=async () => {
+        await page.getByRole("button", {name:"Add attachments or run commands",exact:true}).click()
+        await page.getByRole("listbox", {name:"Conversation commands"}).getByRole("option", {name:"Add attachments",exact:true}).click()
+        await dialog.getByRole("option", {name:"reports",exact:true}).click()
+        assert.match(await dialog.getByRole("combobox", {name:"Choose Sandbox"}).innerText(), /Sandbox B/)
+      }
+      await openAttachments()
+      await dialog.getByRole("option", {name:"report.csv",exact:true}).click()
+      await waitUntil(()=>releaseCopy,"the picker observes the remote upload receipt")
+      await page.keyboard.press("Escape")
+      await dialog.waitFor({state:"hidden"})
+      releaseCopy()
+      assert.equal(await page.getByText("report.csv", {exact:true}).count(),0,"closing the picker drops any late draft update")
+      await openAttachments()
+      await dialog.getByRole("option", {name:"report.csv",exact:true}).click()
+      await dialog.waitFor({state:"hidden",timeout:6000}).catch(async error => {
+        console.error("Sandbox attachment picker",await dialog.innerText(),[...copies.values()],errors)
+        throw error
+      })
+      await page.locator("[data-workspace-file-tags]").getByText("report.csv", {exact:true}).waitFor()
+      assert.equal(copies.size,1,"reopening and picking the same pending file reuses its upload request")
+      await openAttachments()
+      await dialog.getByRole("option", {name:"photo.png",exact:true}).click()
+      await page.getByRole("button", {name:"Remove attachment",exact:true}).waitFor()
+      await composer.fill("Review both Sandbox attachments")
+      await composer.press("Enter")
+      await waitUntil(()=>releaseCreate,"the new conversation must reserve both attachments")
+      releaseCreate()
+      await waitUntil(()=>sends.length===1,"the normal send must include both saved versions")
+      assert.equal(sends[0].images[0].version_id,remoteImage.version_id)
+      assert.ok(sends[0].content.includes(`[report.csv](workspace://${personal}/${remoteDocument.object_id}/${remoteDocument.version_id})`))
+      assert.equal(uploads+browserFileUploads,0,"machine attachments never use the browser byte upload endpoints")
+      assert.deepEqual(errors,[])
+      await page.close(); continue
+    }
     if(scenario==="session-helper") await page.getByRole("button",{name:"Create through session",exact:true}).click()
     else {
       await chooseModel("No model selected", "Vision")
       if(scenario==="normal") {
         const add=page.getByRole("button",{name:"Add attachments or run commands",exact:true})
         const menu=page.getByRole("listbox",{name:"Conversation commands",exact:true})
-        const addOptions = ["Reference a file or conversation", "Goal", "Plan mode", "Upload images", "Upload file", "Choose from workspace"]
+        const addOptions = ["Reference a file or conversation", "Goal", "Plan mode", "Add attachments"]
         for(const width of [1200,390,320]) {
           await page.setViewportSize({width,height:900})
           await add.click()
@@ -156,18 +236,20 @@ try {
           assert.ok(await composer.evaluate(el=>el===document.activeElement),"Escape leaves focus in the composer")
         }
         await page.setViewportSize({width:1200,height:900})
-        await composer.fill("/image")
-        await menu.getByRole("option",{name:"Choose from workspace",exact:true,selected:true}).waitFor()
+        await composer.fill("/attach")
+        await menu.getByRole("option",{name:"Add attachments",exact:true,selected:true}).waitFor()
         await composer.press("Enter")
         const dialog=page.getByRole("dialog")
         await dialog.waitFor()
         assert.equal(await composer.inputValue(), "", "the exact command only consumes its own token")
-        await page.getByText("Empty folder",{exact:true}).waitFor()
+        await dialog.getByRole("button",{name:"Online spaces",exact:true}).click()
+        await dialog.getByText("No files to reference",{exact:true}).waitFor()
         await page.keyboard.press("Escape")
         await dialog.waitFor({state:"hidden"})
         await add.click()
+        await menu.getByRole("option",{name:"Add attachments",exact:true}).click()
         const chooser=page.waitForEvent("filechooser")
-        await menu.getByRole("option",{name:"Upload images",exact:true}).click()
+        await dialog.getByRole("button",{name:"Choose from this device",exact:true}).click()
         await (await chooser).setFiles({name:"original.png",mimeType:"image/png",buffer:png})
       } else await page.locator('input[type="file"]').setInputFiles({name:"original.png",mimeType:"image/png",buffer:png})
       await page.locator('img').first().waitFor()

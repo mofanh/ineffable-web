@@ -15,8 +15,9 @@ export const MachineReferenceMenu = forwardRef<FileMenuHandle, {
   environment: string
   initialPath: string
   query: string
+  filesOnly?: boolean
   onSelect(target: MachineTarget): void
-}>(function MachineReferenceMenu({ token, environment, initialPath, query, onSelect }, ref) {
+}>(function MachineReferenceMenu({ token, environment, initialPath, query, filesOnly = false, onSelect }, ref) {
   const { t } = useTranslation()
   const [parents, setParents] = useState<string[]>([])
   const [cursor, setCursor] = useState<string>()
@@ -43,6 +44,10 @@ export const MachineReferenceMenu = forwardRef<FileMenuHandle, {
   }, [cursor, environment, key, path, resume, token])
 
   function insert(path: string, directory: boolean) {
+    if (filesOnly && directory) {
+      openDirectory(path)
+      return
+    }
     onSelect({ kind: "machine", environment, path, directory })
   }
 
@@ -68,20 +73,20 @@ export const MachineReferenceMenu = forwardRef<FileMenuHandle, {
     <div className="flex items-center gap-2 px-1 pb-1">
       {parents.length > 0 && <Button type="button" size="sm" variant="ghost" onClick={() => { setParents(current => current.slice(0, -1)); setCursor(undefined); setContinuation(undefined) }}>{t("fileReferences.up")}</Button>}
       <span className="min-w-0 flex-1 truncate text-xs" title={path}>{path}</span>
-      {current?.page && <Button type="button" size="sm" variant="ghost" onClick={() => insert(path, true)}>{t("machineReferences.useDirectory")}</Button>}
+      {!filesOnly && current?.page && <Button type="button" size="sm" variant="ghost" onClick={() => insert(path, true)}>{t("machineReferences.useDirectory")}</Button>}
     </div>
     {current?.error ? <div role="alert" className="px-2 text-sm">{current.error} <Button size="sm" type="button" variant="ghost" onClick={() => setRevision(value => value + 1)}>{t("common.retry")}</Button></div>
       : handle ? <Button type="button" size="sm" variant="ghost" onClick={() => { setResult({ key }); setContinuation({ key, handle }) }}>{t("workbench.resumeRead")}</Button>
         : !current?.page ? <p role="status" className="px-2 text-sm">{t("common.loading")}</p>
           : <div role="listbox" aria-label={t("fileBrowser.machines")} className="max-h-56 overflow-y-auto">
             {entries.map((entry, position) => <div key={entry.path} className="flex items-center">
-              <button type="button" role="option" aria-selected={position === index} title={entry.path} onMouseDown={event => event.preventDefault()}
+              <button type="button" role="option" aria-selected={position === index} title={entry.path} onMouseDown={filesOnly ? undefined : event => event.preventDefault()}
                 className="flex min-w-0 flex-1 items-center gap-2 rounded px-2 py-1.5 text-left text-sm aria-selected:bg-accent hover:bg-accent"
                 onClick={() => insert(entry.path, entry.is_dir)}>
                 {entry.is_dir ? <FolderIcon className="size-4 shrink-0" /> : <FileIcon className="size-4 shrink-0" />}
                 <span className="truncate">{entry.name}</span>
               </button>
-              {entry.is_dir && <Button type="button" size="sm" variant="ghost" onClick={() => openDirectory(entry.path)}>{t("workspace.actions.openFolder")}</Button>}
+              {!filesOnly && entry.is_dir && <Button type="button" size="sm" variant="ghost" onClick={() => openDirectory(entry.path)}>{t("workspace.actions.openFolder")}</Button>}
             </div>)}
             {!entries.length && <p className="px-2 text-sm text-muted-foreground">{t("fileReferences.empty")}</p>}
           </div>}

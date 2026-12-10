@@ -19,7 +19,7 @@ import { ComposerCommandMenu, composerCommandOptionId, type ComposerCommand } fr
 import type { ConversationPlanMode, ConversationTodo } from "../api/conversation-planning"
 import { TodoPanel } from "./todo-panel"
 import { ImageFileInput } from "./image-file-input"
-import { WorkspaceImagePicker } from "./workspace-image-picker"
+import { ComposerAttachmentPicker } from "./composer-attachment-picker"
 import * as React from "react"
 import { useTranslation } from "react-i18next"
 
@@ -53,9 +53,7 @@ import {
   DatabaseIcon,
   FileTextIcon,
   FolderIcon,
-  FolderOpenIcon,
   GripVerticalIcon,
-  ImagePlusIcon,
   ListTreeIcon,
   LoaderCircleIcon,
   PlusIcon,
@@ -110,6 +108,7 @@ type ChatComposerProps = {
   inputDisabledReason?: string
   sendDisabledReason?: string
   onWorkspaceImageSelect?: (image: ImageReference) => void
+  onAttachmentReference?: (file: WorkspaceFileReference) => void
   onOpenTrajectory?: () => void
   onCompact?: () => boolean
   imageAttachments?: React.ReactNode
@@ -185,7 +184,7 @@ type ChatComposerProps = {
 export function ChatComposer({
   planMode,
   todo,
-  attachedImages = [], onWorkspaceImageSelect, onOpenTrajectory, onCompact, imageAttachments, imageCount = 0, imagesReady = true, onImageFiles, onAttachmentFiles,
+  attachedImages = [], onWorkspaceImageSelect, onAttachmentReference, onOpenTrajectory, onCompact, imageAttachments, imageCount = 0, imagesReady = true, onImageFiles, onAttachmentFiles,
   draftDirectory,
   composer,
   isSending,
@@ -288,13 +287,20 @@ export function ChatComposer({
   const [preferredReferenceSource, setReferenceSource] = React.useState<"files" | "conversations" | "machine">("files")
   const trigger = fileMentionAt(draft.text, cursor)
   const showFileMenu = menuScope === draftScope && Boolean(trigger) && Boolean(accessToken)
+  const presentation = React.useContext(OverlayPresentationContext)
+  const commandScope = `${draftScope}:${referenceCatalogSessionId}:${presentation}:${selectedSandboxEnvironmentId}:${selectedModelProfileId}`
+  const attachmentOwner = JSON.stringify([referenceCatalogSessionId, fileReferenceScope, inputIdentity, currentWorkspaceId, presentation, selectedSandboxEnvironmentId])
+  const [attachmentScope, setAttachmentScope] = React.useState<string | null>(null)
+  const [attachmentAttempts] = React.useState(() => new Map<string, string>())
+  const attachmentOpen = attachmentScope === attachmentOwner
   const referenceCatalogEnabled = Boolean(referenceCatalogSessionId)
   const referenceCatalog = useSessionWorkbenchPluginCatalog(accessToken ?? null, referenceCatalogSessionId,
-    referenceCatalogEnabled && showFileMenu, referenceCatalogEnabled)
+    referenceCatalogEnabled && (showFileMenu || attachmentOpen), referenceCatalogEnabled)
   const referenceSourcesLoading = referenceCatalogEnabled && (referenceCatalog.state === "idle" || referenceCatalog.isLoading)
   const referenceSourcesAvailable = !referenceCatalogEnabled || Boolean(referenceCatalog.data)
   const sources = referenceCatalog.data?.sources
-  const machineReferenceAvailable = referenceSourcesAvailable && Boolean(selectedSandboxEnvironmentId && machineReferencePath && sources?.find(source => source.source === "sandbox")?.enabled !== false)
+  const sandboxSourceAvailable = referenceSourcesAvailable && sources?.find(source => source.source === "sandbox")?.enabled !== false
+  const machineReferenceAvailable = sandboxSourceAvailable && Boolean(selectedSandboxEnvironmentId && machineReferencePath)
   const canReferenceFiles = referenceSourcesAvailable && workspaces.length > 0 && sources?.find(source => source.source === "workspace")?.enabled !== false
   const referenceSource = (preferredReferenceSource === "files" && !canReferenceFiles) || (preferredReferenceSource === "machine" && !machineReferenceAvailable)
     ? canReferenceFiles ? "files" : machineReferenceAvailable ? "machine" : "conversations"
@@ -303,10 +309,7 @@ export function ChatComposer({
   const canInsertReference = editable && !!accessToken && (canReferenceFiles || machineReferenceAvailable || conversations.length > 0)
   const canAttachImage = editable && Boolean(onImageFiles) && imageCount < 4
   const canAttachFile = editable && Boolean(onAttachmentFiles)
-  const canChooseWorkspaceImage = canAttachImage && accessToken && currentWorkspaceId && onWorkspaceImageSelect
-  const presentation = React.useContext(OverlayPresentationContext)
-  const commandScope = `${draftScope}:${presentation}:${selectedSandboxEnvironmentId}:${selectedModelProfileId}`
-  const [workspaceImageScope, setWorkspaceImageScope] = React.useState<string | null>(null)
+  const canOpenAttachments = editable && (canAttachImage || canAttachFile || Boolean(accessToken && referenceCatalogSessionId && workspaces.length))
   const [commandMenu, setCommandMenu] = React.useState<{ scope: string; source: "plus" | "slash" } | null>(null)
   const commandList = React.useId()
   const [selectedCommandId, setSelectedCommandId] = React.useState<string | null>(null)
@@ -317,9 +320,12 @@ export function ChatComposer({
   const catalogWanted = showCommands || runCatalogScope === commandScope
   React.useLayoutEffect(() => {
     setCommandMenu(null)
-    setWorkspaceImageScope(null)
     setRunCatalogScope(null)
   }, [commandScope])
+  React.useLayoutEffect(() => {
+    setAttachmentScope(null)
+    attachmentAttempts.clear()
+  }, [attachmentAttempts, attachmentOwner])
   React.useEffect(() => {
     onCatalogOpenChange?.(catalogWanted)
     return () => { if (catalogWanted) onCatalogOpenChange?.(false) }
@@ -334,12 +340,11 @@ export function ChatComposer({
       run: accessToken ? fromSlash => insertDraftCommand("goal", GOAL_COMMAND_PREFIX, fromSlash) : undefined },
     { id: "plan", group: "add", icon: FileTextIcon, label: t("planning.mode"), description: t("planning.description"),
       run: accessToken ? fromSlash => insertDraftCommand("plan", PLAN_COMMAND_PREFIX, fromSlash) : undefined },
-    { id: "upload", group: "add", icon: ImagePlusIcon, label: t("images.upload"), description: t("images.uploadHint"),
-      run: canAttachImage ? () => openAttachmentPicker(false) : undefined },
     { id: "attach", group: "add", icon: FileTextIcon, label: t("fileAttachments.add"),
-      run: canAttachFile ? () => openAttachmentPicker(true) : undefined },
-    { id: "image", group: "add", icon: FolderOpenIcon, label: t("images.fromWorkspace"), description: t("images.workspaceHint"),
-      run: canChooseWorkspaceImage ? () => setWorkspaceImageScope(commandScope) : undefined },
+      run: canOpenAttachments ? () => {
+        if (accessToken && referenceCatalogSessionId) setAttachmentScope(attachmentOwner)
+        else openDevicePicker()
+      } : undefined },
     { id: "compact", group: "commands", icon: CircleDashedIcon, label: t("chat.composer.command.compact"),
       description: t("chat.composer.commandDescription.compact"), run: onCompact },
     { id: "settings", group: "commands", icon: SlidersHorizontalIcon, label: t("chat.composer.runSettings"),
@@ -364,7 +369,8 @@ export function ChatComposer({
     }
   }
   const slashMatches = slash === undefined ? [] : commands.filter(command =>
-    command.label.toLocaleLowerCase().includes(slash) || (command.group !== "skills" && command.id.startsWith(slash)))
+    command.label.toLocaleLowerCase().includes(slash) || (command.group !== "skills" && command.id.startsWith(slash))
+    || (command.id === "attach" && (slash === "upload" || slash === "image")))
   const isCommand = slash !== undefined && slashMatches.length > 0
   const commandRows = commandSource === "plus" ? commands.filter(command => command.run) :
     slashMatches.filter(command => command.run || (slash && (command.id === slash || command.id === selectedCommandId)))
@@ -556,10 +562,10 @@ export function ChatComposer({
   const canGuideQueue = canPromoteToGuided && !!onGuideWaitingInputs && !displayedHoldReason
     && queuedItems.some(item => item.id.startsWith("db-") && item.status === "queued")
 
-  function openAttachmentPicker(all: boolean) {
+  function openDevicePicker() {
     const input = imageInputRef.current
     if (!input) return
-    input.accept = all ? "" : "image/png,image/jpeg,image/webp"
+    input.accept = canAttachFile ? "" : "image/png,image/jpeg,image/webp"
     input.click()
   }
 
@@ -749,13 +755,20 @@ export function ChatComposer({
           </div>
         )}
         <ImageFileInput key={`image-input:${draftScope}`} ref={imageInputRef} onFiles={canAttachImage || canAttachFile ? addSelectedFiles : undefined} />
-        {accessToken && currentWorkspaceId && onWorkspaceImageSelect && <WorkspaceImagePicker
-          key={`workspace-image:${commandScope}`}
-          accessToken={accessToken}
-          workspaceId={currentWorkspaceId}
-          open={workspaceImageScope === commandScope}
-          onSelect={onWorkspaceImageSelect}
-          onClose={() => setWorkspaceImageScope(null)}
+        {attachmentOpen && accessToken && referenceCatalogSessionId && <ComposerAttachmentPicker
+          key={attachmentOwner} token={accessToken} session={referenceCatalogSessionId}
+          workspace={currentWorkspaceId} workspaces={workspaces} browseWorkspace={canReferenceFiles}
+          machines={sandboxSourceAvailable ? sandboxOptions : []} preferredMachine={selectedSandboxEnvironmentId}
+          machinePath={machineReferencePath}
+          sourcesLoading={referenceSourcesLoading || (sandboxSourceAvailable && isRefreshingSandboxOptions && !isSandboxCatalogLoaded)}
+          sourceError={referenceCatalog.error ? t("common.loadFailed") : sandboxSourceAvailable ? sandboxCatalogError : null}
+          reloadSources={() => { if (referenceCatalog.error) void referenceCatalog.reload(); else onSandboxOptionsRefresh() }}
+          selection={getConversationSelectionIdentity} attempts={attachmentAttempts}
+          openDevice={canAttachImage || canAttachFile ? openDevicePicker : undefined}
+          addFile={onAttachmentReference ?? (reference => addFileReferences([reference], draft, cursor))}
+          addImage={canAttachImage ? onWorkspaceImageSelect : undefined}
+          close={() => setAttachmentScope(null)}
+          restoreFocus={() => focusComposer(cursor)}
         />}
         {todo && <TodoPanel key={todo.run_id} todo={todo} />}
         <Popover open={showCommands} onOpenChange={changeCommandMenu}>
