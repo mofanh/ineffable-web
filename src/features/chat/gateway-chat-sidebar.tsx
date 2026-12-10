@@ -4917,10 +4917,9 @@ export function GatewayChatSidebar({
                 preInputQueue={displayedPreInputQueue}
                 accessToken={accessToken}
                 workspaces={workspaces}
-                workspaceReferenceSource={nativeCatalog.data?.sources?.find(source => source.source === "workspace")?.enabled}
-                machineReferencePath={nativeCatalog.data?.sources?.find(source => source.source === "sandbox")?.enabled === false
-                  ? undefined : workingDirectories.find(directory => directory.environment_id === selectedSandboxEnvironmentId
-                    && directory.id === (selectedConversation?.working_directory_id ?? draftDirectory?.id))?.path ?? "."}
+                referenceCatalogEnabled={visible}
+                machineReferencePath={workingDirectories.find(directory => directory.environment_id === selectedSandboxEnvironmentId
+                  && directory.id === (selectedConversation?.working_directory_id ?? draftDirectory?.id))?.path ?? "."}
                 currentWorkspaceId={attachmentWorkspace?.id}
                 fileReferenceScope={currentConversationId ?? "new"}
                 inputIdentity={composerDomHandoff?.conversationId === currentConversationId
@@ -4995,6 +4994,7 @@ export function GatewayChatSidebar({
           <ConversationView id="chat"><ChatMessageList
             key={currentConversationId ?? "draft"}
             planningConversationId={currentConversationId}
+            machineSourceEnabled={nativeCatalog.data?.sources?.find(source => source.source === "sandbox")?.enabled}
             rowWindowRef={rowWindowRef}
             onOpenConversation={selectConversationTarget}
             compactingRunId={compactingRunId}

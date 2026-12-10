@@ -502,14 +502,12 @@ export function SessionPanel({ openResource, active, executing, dockTarget }: {
   const open = requested && active && !!currentConversationId && !!currentSessionId
   const scope = `${currentSessionId}/${currentConversationId}`
   const [summary, setSummary] = useState<{ scope: string; count: number }>()
-  const watched = useRef<string | null>(null)
   const priorCount = summary?.scope === scope ? summary.count : 0
   if (requested && !active) setRequested(false)
   const close = () => setRequested(false)
 
   useEffect(() => {
-    if (open || executing) watched.current = scope
-    if (!active || open || !currentConversationId || !accessToken || (!executing && watched.current !== scope)) return
+    if (!active || open || !currentConversationId || !accessToken) return
     const controller = new AbortController()
     let timer: ReturnType<typeof setTimeout>
     async function refresh() {
@@ -520,10 +518,7 @@ export function SessionPanel({ openResource, active, executing, dockTarget }: {
       } catch { /* The full panel displays request errors. */ }
       if (controller.signal.aborted) return
       setSummary({ scope, count })
-      if (count > 0 || executing) {
-        watched.current = scope
-        timer = setTimeout(() => void refresh(), 4000)
-      } else watched.current = null
+      if (count > 0 || executing) timer = setTimeout(() => void refresh(), 4000)
     }
     void refresh()
     return () => { controller.abort(); clearTimeout(timer) }

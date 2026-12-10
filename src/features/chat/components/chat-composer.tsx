@@ -2,6 +2,7 @@ import { ADD_WORKSPACE_REFERENCE, type AddFileRequest } from "@/features/workspa
 import { pendingHoldReasonKey } from "@/features/chat/model/pending-queue-presentation"
 import type { ImageReference } from "@/lib/image-reference"
 import type { useConversationSession } from "@/features/auth/app-session"
+import { useWorkbenchPluginCatalog } from "@/features/plugins/workbench-plugin-api"
 import { ConversationReferenceMenu } from "./conversation-references"
 import { WorkspaceFileMenu, type FileMenuHandle } from "./workspace-file-menu"
 import { MachineReferenceMenu } from "./machine-reference-menu"
@@ -134,7 +135,7 @@ type ChatComposerProps = {
   accessToken?: string | null
   workspaces?: { id: string; name: string }[]
   currentWorkspaceId?: string
-  workspaceReferenceSource?: boolean
+  referenceCatalogEnabled?: boolean
   machineReferencePath?: string
   modelProfiles: SelectableModelProfile[]
   auxiliaryVisionAvailable?: boolean
@@ -242,7 +243,7 @@ export function ChatComposer({
   onClearPreInputQueue,
   inputDisabledReason,
   sendDisabledReason,
-  workspaceReferenceSource = true,
+  referenceCatalogEnabled = false,
   machineReferencePath,
 }: ChatComposerProps) {
   const { t } = useTranslation()
@@ -284,11 +285,17 @@ export function ChatComposer({
     }
   }, [draftScope, hasInputHighlights])
   const visibleFileReferences = draft.fileReferences.filter(ref => !attachedImages.some(image => referenceMatchesImage(ref, image)))
-  const [referenceSource, setReferenceSource] = React.useState<"files" | "conversations" | "machine">("files")
-  const machineReferenceAvailable = Boolean(selectedSandboxEnvironmentId && machineReferencePath)
-  const canReferenceFiles = workspaceReferenceSource && workspaces.length > 0
+  const [preferredReferenceSource, setReferenceSource] = React.useState<"files" | "conversations" | "machine">("files")
   const trigger = fileMentionAt(draft.text, cursor)
   const showFileMenu = menuScope === draftScope && Boolean(trigger) && Boolean(accessToken)
+  const referenceCatalog = useWorkbenchPluginCatalog(referenceCatalogEnabled && showFileMenu, referenceCatalogEnabled)
+  const referenceSourcesLoading = referenceCatalogEnabled && (referenceCatalog.state === "idle" || referenceCatalog.isLoading)
+  const sources = referenceCatalog.data?.sources
+  const machineReferenceAvailable = Boolean(selectedSandboxEnvironmentId && machineReferencePath && sources?.find(source => source.source === "sandbox")?.enabled !== false)
+  const canReferenceFiles = workspaces.length > 0 && sources?.find(source => source.source === "workspace")?.enabled !== false
+  const referenceSource = (preferredReferenceSource === "files" && !canReferenceFiles) || (preferredReferenceSource === "machine" && !machineReferenceAvailable)
+    ? canReferenceFiles ? "files" : machineReferenceAvailable ? "machine" : "conversations"
+    : preferredReferenceSource
   const editable = !isSubmittingInput && !inputDisabledReason
   const canInsertReference = editable && !!accessToken && (canReferenceFiles || machineReferenceAvailable || conversations.length > 0)
   const canAttachImage = editable && Boolean(onImageFiles) && imageCount < 4
@@ -686,17 +693,18 @@ export function ChatComposer({
         {imageCount > 0 && !supportsImageInput ? <Notice tone="warning">{t("images.visionRequired")}</Notice> : null}
         {inputDisabledReason && <Notice>{inputDisabledReason}</Notice>}
 
-        {showFileMenu && trigger && <div className="flex gap-2 px-2">
+        {showFileMenu && referenceSourcesLoading && <p role="status" className="px-2 text-sm text-muted-foreground">{t("common.loading")}</p>}
+        {showFileMenu && trigger && !referenceSourcesLoading && <div className="flex gap-2 px-2">
           {canReferenceFiles && <Button type="button" variant={referenceSource === "files" ? "secondary" : "ghost"} size="sm" onClick={() => setReferenceSource("files")}>{t("workbench.files")}</Button>}
           {machineReferenceAvailable && <Button type="button" variant={referenceSource === "machine" ? "secondary" : "ghost"} size="sm" onClick={() => setReferenceSource("machine")}>{t("fileBrowser.machines")}</Button>}
           <Button type="button" size="sm" variant={referenceSource === "conversations" ? "secondary" : "ghost"} onClick={() => setReferenceSource("conversations")}>{t("workbench.conversations")}</Button>
         </div>}
-        {showFileMenu && trigger && referenceSource === "conversations" && <ConversationReferenceMenu conversations={conversations} query={trigger.query} select={(id, label) => {
+        {showFileMenu && trigger && !referenceSourcesLoading && referenceSource === "conversations" && <ConversationReferenceMenu conversations={conversations} query={trigger.query} select={(id, label) => {
           const link = "[" + label.replace(/[[\]\r\n]/g, " ") + "](conversation://" + id + ") "
           addFileReferences([], replaceChatInputRange(draft, trigger.start, trigger.end, link), trigger.start + link.length)
         }} />}
-        {showFileMenu && referenceSource === "files" && canReferenceFiles && <WorkspaceFileMenu key={scope} ref={menuRef} accessToken={accessToken!} workspaces={workspaces} currentWorkspaceId={currentWorkspaceId} query={trigger?.query ?? ""} onSelect={selectReference} />}
-        {showFileMenu && trigger && referenceSource === "machine" && machineReferenceAvailable && <MachineReferenceMenu
+        {showFileMenu && !referenceSourcesLoading && referenceSource === "files" && canReferenceFiles && <WorkspaceFileMenu key={scope} ref={menuRef} accessToken={accessToken!} workspaces={workspaces} currentWorkspaceId={currentWorkspaceId} query={trigger?.query ?? ""} onSelect={selectReference} />}
+        {showFileMenu && trigger && !referenceSourcesLoading && referenceSource === "machine" && machineReferenceAvailable && <MachineReferenceMenu
           key={`${scope}/${selectedSandboxEnvironmentId}/${machineReferencePath}`} token={accessToken!} ref={menuRef}
           environment={selectedSandboxEnvironmentId} initialPath={machineReferencePath!} query={trigger.query} onSelect={target => {
             const label = target.path.replace(/[[\]\\\r\n]/g, " ")

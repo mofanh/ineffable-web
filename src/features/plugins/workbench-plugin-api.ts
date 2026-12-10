@@ -1,8 +1,8 @@
-import { useCallback } from "react"
+import { useCallback, useEffect } from "react"
 import { useAuthSession } from "@/features/auth/app-session"
 import { requestApiJson } from "@/lib/api/base-client"
 import { useApiResource } from "@/lib/app/use-api-resource"
-import { getApiResourceEntry } from "@/lib/app/api-resource-cache"
+import { getApiResourceEntry, invalidateApiResourceCache } from "@/lib/app/api-resource-cache"
 
 export const workbenchPluginsPath = "/gateway/v1/plugins/workbench"
 
@@ -27,16 +27,65 @@ export type WorkbenchPluginView = ViewSpec & { key: string; pluginId: string; re
 export type WorkbenchSource = { source: "sandbox" | "workspace"; revision: string | null; enabled: boolean }
 type WorkbenchCatalog = { available: WorkbenchManifest[]; installed: WorkbenchInstallation[]; sources?: WorkbenchSource[] }
 const catalogKey = (session: string | null) => ["workbench-plugins", session]
+const catalogChannel = "ineffable-workbench-plugins"
+const catalogStaleTime = 30_000
+const catalogSubscribers = new Map<string, number>()
+let channel: BroadcastChannel | undefined
+
+function reloadCatalogs(staleOnly: boolean) {
+  for (const session of catalogSubscribers.keys()) {
+    const key = catalogKey(session)
+    if (staleOnly) {
+      const entry = getApiResourceEntry(JSON.stringify(key))
+      if (entry.inFlight || Date.now() - entry.getSnapshot().updatedAt < catalogStaleTime) continue
+    }
+    invalidateApiResourceCache(key)
+  }
+}
+
+const revalidateOnFocus = () => reloadCatalogs(true)
+
+function watchCatalog(session: string) {
+  if (!catalogSubscribers.size) {
+    if (typeof BroadcastChannel === "function") {
+      channel = new BroadcastChannel(catalogChannel)
+      channel.onmessage = event => {
+        if (event.data === "configuration-changed") reloadCatalogs(false)
+      }
+    }
+    window.addEventListener("focus", revalidateOnFocus)
+  }
+  catalogSubscribers.set(session, (catalogSubscribers.get(session) ?? 0) + 1)
+  return () => {
+    const remaining = (catalogSubscribers.get(session) ?? 1) - 1
+    if (remaining > 0) catalogSubscribers.set(session, remaining)
+    else catalogSubscribers.delete(session)
+    if (catalogSubscribers.size) return
+    channel?.close()
+    channel = undefined
+    window.removeEventListener("focus", revalidateOnFocus)
+  }
+}
 
 export function updateWorkbenchPluginCatalog(session: string, update: (current: WorkbenchCatalog | null) => WorkbenchCatalog) {
   getApiResourceEntry(JSON.stringify(catalogKey(session))).setData(update)
+  if (typeof BroadcastChannel === "function") {
+    const sender = channel ?? new BroadcastChannel(catalogChannel)
+    sender.postMessage("configuration-changed")
+    if (!channel) sender.close()
+  }
 }
 
-export function useWorkbenchPluginCatalog(enabled = true) {
+export function useWorkbenchPluginCatalog(enabled = true, observe = enabled) {
   const { accessToken, currentSessionId } = useAuthSession()
+  useEffect(() => {
+    if (!observe || !accessToken || !currentSessionId) return
+    return watchCatalog(currentSessionId)
+  }, [accessToken, currentSessionId, observe])
   return useApiResource({
     enabled: Boolean(enabled && accessToken && currentSessionId),
     cacheKey: catalogKey(currentSessionId),
+    staleTime: catalogStaleTime,
     load: useCallback(() => requestApiJson<WorkbenchCatalog>(workbenchPluginsPath, {
       accessToken, expectedSessionId: currentSessionId ?? undefined,
     }), [accessToken, currentSessionId]),

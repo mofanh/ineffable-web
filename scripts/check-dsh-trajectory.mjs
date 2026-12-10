@@ -464,6 +464,12 @@ try {
   let commandVisible = true
   let delegationStatus = "running"
   let delegationVisible = true
+  const completedChild = { id: agent, run_id: run, title: "Review source notes", status: "completed", started_at: date, updated_at: date }
+  await page.route(`**/gateway/v1/conversations/*/children/${agent}`, route => {
+    assert.equal(route.request().method(), "GET")
+    return route.fulfill({ json: { child: completedChild, can_control: false, next_before: null,
+      messages: [{ sequence: 1, role: "assistant", content: "Child review is available.", truncated: false }] } })
+  })
   await page.route("**/gateway/v1/sandbox/execution-sessions/interrupt", route => {
     assert.deepEqual(route.request().postDataJSON(), { execution_session_id: delegation })
     delegationStatus = "interrupted"
@@ -473,7 +479,7 @@ try {
     const params = new URL(route.request().url()).searchParams
     const child = params.get("group") === "children"
     const background = commandVisible && params.get("group") === "commands"
-    const delegated = delegationVisible && params.get("group") === "commands"
+    const delegated = delegationVisible && (params.get("group") === "commands" || (params.get("group") === "active_commands" && delegationStatus === "running"))
     const commandRows = [
       ...(background ? [{ id: command, run_id: run, title: "Read preview service status", status: "exited", started_at: date, updated_at: "2026-11-24T06:10:02Z",
         result: params.get("focus") === command ? "Preview service is ready." : null, exit_code: 0 }] : []),
@@ -481,7 +487,7 @@ try {
         status: delegationStatus, started_at: date, updated_at: date, result: delegationStatus === "interrupted" ? "Delegation cancelled." : null }] : []),
     ].filter(row => !params.get("focus") || row.id === params.get("focus"))
     return route.fulfill({ json: {
-      items: child ? [{ id: agent, run_id: run, title: "Review source notes", status: "completed", started_at: date, updated_at: date, result: "Child review is available." }] :
+      items: child ? [completedChild] :
         commandRows,
       total: child ? 1 : commandRows.length, next: null, environment: null,
     } })

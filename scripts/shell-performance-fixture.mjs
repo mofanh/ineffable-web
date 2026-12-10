@@ -30,7 +30,7 @@ export async function installShellFixture(page, open, { leftOpen = true, role = 
     localStorage.setItem("ineffable.ui.language", "en-US")
   }, { open, leftOpen })
   await page.route("**/gateway/**", async route => {
-    const request = route.request(), p = new URL(request.url()).pathname
+    const request = route.request(), path = new URL(request.url()), p = path.pathname
     const second = request.headers().authorization === "Bearer fixture-token-b"
     let body
     if (request.method() !== "GET") unexpected.push(`${request.method()} ${p}`)
@@ -46,6 +46,7 @@ export async function installShellFixture(page, open, { leftOpen = true, role = 
     else if (p.endsWith("/sandbox/environments")) body = { providers: [], environments: [] }
     else if (p.endsWith("/conversations/capability-catalog")) body = { items: [] }
     else if (p.endsWith("/plugins/workbench")) body = { available: [], installed: [] }
+    else if (p.endsWith("/conversations/activity") && path.searchParams.get("group") === "active_commands") body = { items: [], total: 0, next: null }
     else if (p.endsWith("/capability-exposure/policy")) body = { selection: { mode: "smart" }, capability_exposure_policy: { policy: { allowed_modes: ["smart"], exposure_budget: { max_count: 24 } } } }
     else if (p.endsWith("/conversations/preferences")) body = { timezone: "UTC", version: 1, defaults_json: {} }
     else if (request.method() === "GET" && /^\/gateway\/v1\/conversations\/[^/]+\/goal$/.test(p)) body = null

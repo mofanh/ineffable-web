@@ -24,6 +24,7 @@ const checks = [
   ["check:workspace-directory"], ["check:workspace-delete"], ["check:workspace-lifecycle"], ["check:workspace-navigation"],
   ["check:logic-invariants"],
   ["check:admin-mobile"], ["check:admin-editor"], ["check:automation-runtime"],
+  ["check:builtin-plugins"], ["check:native-workbench"],
   ["check:dsh-resource-dock"], ["check:code-preview"], ["check:dsh-host"],
   ["check:channels"], ["check:toast"], ["check:telemetry"], ["check:chunk-recovery"],
   // chat-browser already includes tool-actions/composer-catalog/chat-stream-layout/

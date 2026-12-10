@@ -12,6 +12,7 @@ const server = await createServer({ root: process.cwd(), logLevel: "error", serv
 const conversation = "d022333a-1111-4444-8888-012345678901"
 const machine = "a082afed-1111-4444-8888-012345678901"
 const command = "f0d2afed-1111-4444-8888-012345678901"
+const run = "fd90eac0-1111-4444-8888-012345678901"
 const doc = "33333333-4444-4444-8888-012345678901"
 const version = "44444444-3333-4444-8888-012345678901"
 const time = "2026-12-10T10:00:00Z"
@@ -22,20 +23,23 @@ const file = { object, version: { id: version, object_id: doc, version_no: 1, mi
 const identity = { id: conversation, title: "Native workbench receipt", status: "active", last_message_at: time }
 const fileUri = "workspace://" + workspace + "/" + doc + "/" + version
 const input = { id: "submission-1", conversation_id: conversation, message_seq: 1, role: "user", message_type: "input", content: "Older input [brief.docx](" + fileUri + ")", created_at: time }
-const answer = { id: "answer-2", conversation_id: conversation, message_seq: 2, role: "assistant", message_type: "output", content: "Latest canonical answer", created_at: time }
+const answer = { id: "answer-2", conversation_id: conversation, message_seq: 2, role: "assistant", message_type: "output", content: "Latest canonical answer", created_at: time, run_id: run, run_status: "completed", sandbox_environment_id: machine }
 const job = { id: command, title: "Observed shell write", status: "completed", environment: machine, has_workspace_observation: true, started_at: time, updated_at: time }
 const source = { source: "workspace", enabled: true, revision: null }
 let browser
 try {
   await server.listen()
   browser = await chromium.launch({ executablePath, headless: true })
-  const page = await browser.newPage({ acceptDownloads: true })
+  const context = await browser.newContext({ acceptDownloads: true })
+  const page = await context.newPage()
   const fixture = await installShellFixture(page, false)
   const serverBase = "http://127.0.0.1:" + server.httpServer.address().port
   let exportedOlderPage = false
+  let rawReads = 0
+  let reviewedRun = false
   let feedback
   let machineOperation
-  await page.route("**/gateway/v1/**", async route => {
+  const routeNative = target => target.route("**/gateway/v1/**", async route => {
     const request = route.request()
     const url = new URL(request.url())
     const path = url.pathname
@@ -64,10 +68,14 @@ try {
     else if (path.endsWith("/conversations/activity")) {
       assert.equal(url.searchParams.get("conversation_id"), conversation)
       const focus = url.searchParams.get("focus")
-      const items = url.searchParams.get("group") === "commands" ? [focus ? { ...job, workspace_observation: {
+      const group = url.searchParams.get("group")
+      if (focus) {
+        assert.equal(focus, group === "run_changes" ? run : command)
+        reviewedRun ||= group === "run_changes"
+      }
+      const items = group === "run_changes" ? [job] : group === "commands" ? [focus ? { ...job, workspace_observation: {
         roots: ["/fixture"], truncated: false, changes: [{ root: 0, path: "review.txt", before: { text: "previous contents", size: 17, digest: "a".repeat(64) }, after: { text: "result contents", size: 15, digest: "b".repeat(64) } }],
       } } : job] : []
-      if (focus) assert.equal(focus, command)
       json = { environment: null, items, next: null, total: items.length }
     } else if (path.endsWith("/sandbox/execution-requests/file")) {
       const accepted = request.postDataJSON()
@@ -87,11 +95,13 @@ try {
       json = file
     } else if (path.endsWith("/" + version + "/raw")) {
       assert.equal(request.headers()["x-tenant-id"], workspace)
+      rawReads++
       return route.fulfill({ body: Buffer.from(document), contentType: mime })
     }
     if (json === undefined) return route.fallback()
     return route.fulfill({ json })
   })
+  await routeNative(page)
   const openChat = () => page.goto(serverBase + "/chat/" + conversation)
   await openChat()
   await page.getByText("Latest canonical answer", { exact: true }).waitFor()
@@ -107,10 +117,15 @@ try {
   assert.deepEqual(JSON.parse(strFromU8(archived["transcript.json"])).messages.map(row => row.id), [input.id, answer.id])
   assert.deepEqual(archived["attachments/" + version + "/brief.docx"], document)
 
-  await page.getByRole("button", { name: "Session panel", exact: true }).click()
-  await page.getByRole("button", { name: "Observed shell write" }).click()
-  await page.getByRole("button", { name: "Machine file changes", exact: true }).click()
+  await page.getByText("Machine changes in this turn", { exact: true }).click()
+  await page.getByRole("button", { name: "Observed shell write", exact: true }).click()
   await page.locator('[data-machine-changes] summary').click()
+  await page.getByText("result contents", { exact: true }).waitFor()
+  assert.equal(reviewedRun, true)
+
+  await page.getByRole("button", { name: "Session panel", exact: true }).click()
+  await page.getByRole("button", { name: /completed Observed shell write/i }).click()
+  await page.getByRole("button", { name: "Machine file changes", exact: true }).click()
   await page.getByText("previous contents", { exact: true }).waitFor()
   await page.getByText("result contents", { exact: true }).waitFor()
 
@@ -129,13 +144,22 @@ try {
   await page.getByRole("option", { name: "docs", exact: true }).click()
   assert.match(await composer.inputValue(), /dsh-resource:\/\/files\/machine\/a082afed.*path=%2Ffixture%2Fdocs/)
 
-  await page.goto(serverBase + "/plugins")
-  await page.locator('[data-workbench-source="workspace"]').getByRole("button", { name: "Disable", exact: true }).click()
-  await page.locator('[data-workbench-source="workspace"]').getByRole("button", { name: "Enable", exact: true }).waitFor()
-  await openChat()
   await page.getByRole("button", { name: "brief.docx", exact: true }).click()
+  await page.getByText("Exact DOCX version", { exact: true }).waitFor()
+  const previousReads = rawReads
+  const pluginPage = await context.newPage()
+  await installShellFixture(pluginPage, false)
+  await routeNative(pluginPage)
+  await pluginPage.goto(serverBase + "/plugins")
+  await pluginPage.locator('[data-workbench-source="workspace"]').getByRole("button", { name: "Disable", exact: true }).click()
+  await pluginPage.locator('[data-workbench-source="workspace"]').getByRole("button", { name: "Enable", exact: true }).waitFor()
   await page.getByText("Source disabled", { exact: true }).waitFor()
   assert.equal(await page.getByText("Exact DOCX version", { exact: true }).count(), 0)
+  assert.equal(rawReads, previousReads)
+  await page.goto(serverBase + "/chat/new")
+  await composer.fill("@")
+  await page.getByRole("button", { name: "Conversations", exact: true }).waitFor()
+  assert.equal(await page.getByRole("button", { name: "Files", exact: true }).count(), 0)
   assert.deepEqual(fixture.errors, [])
   console.log("Native workbench browser checks passed")
 } finally {
