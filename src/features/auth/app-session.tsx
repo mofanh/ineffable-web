@@ -1,5 +1,5 @@
 import * as React from "react"
-import { forkConversationHistory, saveSidebarAction, type SidebarAction } from "@/features/chat/api/conversation-sidebar"
+import { archiveDirectoryConversations, forkConversationHistory, saveSidebarAction, type SidebarAction } from "@/features/chat/api/conversation-sidebar"
 import { renameConversation as persistConversationTitle } from "@/lib/api/api-client"
 import type { ConversationWorkingDirectory } from "@/lib/api/api-client"
 import { Navigate, useLocation } from "react-router-dom"
@@ -98,8 +98,9 @@ type ConversationSessionContextValue = {
   selectionVersion: number
   refreshConversations: () => Promise<void>
   updateSidebar: (conversationId: string, action: SidebarAction) => Promise<void>
+  archiveDirectory: (directory: string | null) => Promise<number>
   renameConversation: (conversationId: string, title: string) => Promise<void>
-  createConversation: (title: string, options?: { select?: boolean; workingDirectoryId?: string }) => Promise<Conversation>
+  createConversation: (title: string, options?: { select?: boolean; workingDirectoryId?: string; readOnly?: boolean }) => Promise<Conversation>
   forkConversation: (conversationId: string, messageSeq?: number) => Promise<Conversation>
   getConversationSelectionIdentity: () => { sessionId: string | null; version: number }
   selectConversation: (conversationId: string | null, replaceDraft?: boolean) => void
@@ -700,7 +701,7 @@ export function AppSessionProvider({
   }, [updateConversationSelection])
 
   const createConversationForWorkspace = React.useCallback(
-    async (title: string, options?: { select?: boolean; workingDirectoryId?: string }) => {
+    async (title: string, options?: { select?: boolean; workingDirectoryId?: string; readOnly?: boolean }) => {
       if (!accessToken) {
         throw new Error(i18n.t("common.sessionExpired.signedOut"))
       }
@@ -708,7 +709,7 @@ export function AppSessionProvider({
       const generation = sessionGenerationRef.current
       const sessionIdentity = sessionIdentityRef.current
       const selectionVersion = conversationSelectionRef.current.version
-      const conversation = await createConversation(accessToken, { title, working_directory_id: options?.workingDirectoryId })
+      const conversation = await createConversation(accessToken, { title, working_directory_id: options?.workingDirectoryId, read_only: options?.readOnly || undefined })
 
       if (generation !== sessionGenerationRef.current || sessionIdentity !== sessionIdentityRef.current) {
         throw new Error(i18n.t("common.sessionExpired.signedOut"))
@@ -870,6 +871,19 @@ export function AppSessionProvider({
     }
   }, [accessToken, isCurrentSession, refreshConversations])
 
+  const archiveDirectory = React.useCallback(async (directory: string | null) => {
+    if (!accessToken) throw new Error(i18n.t("error.unauthorized"))
+    const generation = sessionGenerationRef.current
+    const identity = sessionIdentityRef.current
+    const result = await archiveDirectoryConversations(accessToken, currentSessionId, directory)
+    if (isCurrentSession(generation, identity)) {
+      hasLoadedEarlierConversations.current = false
+      loadMoreRequest.current = null
+      await refreshConversations()
+    }
+    return result.archived
+  }, [accessToken, currentSessionId, isCurrentSession, refreshConversations])
+
   const renameConversation = React.useCallback(async (conversationId: string, title: string) => {
     if (!accessToken) throw new Error(i18n.t("chat.header.renameFailed"))
     const generation = sessionGenerationRef.current
@@ -911,6 +925,7 @@ export function AppSessionProvider({
       refreshConversations: refreshConversationList,
       renameConversation,
       updateSidebar,
+      archiveDirectory,
       createConversation: createConversationForWorkspace,
       forkConversation,
       selectConversation,
@@ -930,6 +945,7 @@ export function AppSessionProvider({
       refreshConversationList,
       renameConversation,
       updateSidebar,
+      archiveDirectory,
       selectConversation,
       getConversationSelectionIdentity,
       restoreConversation,

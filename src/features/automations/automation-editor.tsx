@@ -124,6 +124,15 @@ export function AutomationEditor({ automation, shared, inline = false, close, on
             </SelectContent>
           </Select>
         </FormField>}
+        <FormField label={t("automationTarget.label")}>
+          <Select value={form.fresh_conversation ? "fresh" : "reuse"} onValueChange={value => setForm(current => ({ ...current, fresh_conversation: value === "fresh" }))}>
+            <FormControl><SelectTrigger className="w-full"><SelectValue /></SelectTrigger></FormControl>
+            <SelectContent>
+              <SelectItem value="reuse">{t("automationTarget.reuse")}</SelectItem>
+              <SelectItem value="fresh">{t("automationTarget.fresh")}</SelectItem>
+            </SelectContent>
+          </Select>
+        </FormField>
       </FormSection>
       <FormSection title={t("automation.form.schedule")}>
         <FormField label={t("automation.form.triggerType")}>

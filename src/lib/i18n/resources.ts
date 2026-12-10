@@ -1,7 +1,19 @@
 export const resources = {
   "zh-CN": {
     translation: {
-      workbenchPlugins: { title: "工作台插件", activity: "会话活动", activityDescription: "在当前会话查看后台任务和子智能体。", import: "导入清单", invalidManifest: "请选择有效的插件 JSON 清单，最大 16 KiB。", install: "安装", enable: "启用", disable: "停用", rowsPerPage: "每页条数", update: "更新至 {{version}}", remove: "卸载", removePrompt: "卸载 {{name}}？", back: "返回列表", details: "查看详情", previous: "上一页", next: "下一页" },
+      workbenchPlugins: { title: "工作台插件", sourceDisabled: "来源已停用", activity: "会话活动", activityDescription: "在当前会话查看后台任务和子智能体。", import: "导入清单", invalidManifest: "请选择有效的插件 JSON 清单，最大 16 KiB。", install: "安装", enable: "启用", disable: "停用", rowsPerPage: "每页条数", update: "更新至 {{version}}", remove: "卸载", removePrompt: "卸载 {{name}}？", back: "返回列表", details: "查看详情", previous: "上一页", next: "下一页" },
+      chatSelection: { quote: "引用到输入框" },
+      guidedQueue: { all: "引导当前轮次", remaining: "部分输入仍在队列中，可继续引导" },
+      fileAttachments: { add: "上传文件", limit: "单个附件最多 32 MiB。", failed: "文件上传失败", uploading: "正在上传", remove: "移除", wait: "请等待文件上传完成，或移除失败的附件" },
+      officePreview: { truncated: "当前只显示文档的一部分", sheet: "工作表 {{number}}", slide: "幻灯片 {{number}}" },
+      machineReferences: { useDirectory: "引用此目录" },
+      childFollowup: { start: "在独立会话继续", open: "打开后续会话" },
+      conversationFeedback: { title: "会话反馈", reply: "回复反馈", helpful: "有帮助", unhelpful: "没有帮助", note: "反馈说明", saved: "反馈已保存" },
+      machineChanges: { title: "机器文件变更", runTitle: "本轮机器改动", empty: "尚未收到文件变更记录", active: "{{count}} 个后台任务仍在运行", observed: "比较执行前后的工作目录快照。期间其他进程写入的文件也可能出现在这里。", truncated: "部分文件或内容超出观察范围。", before: "执行前", after: "执行后", added: "新增", modified: "修改", removed: "删除", absent: "文件不存在", bytes: "{{count}} 字节" },
+      conversationExport: { markdown: "复制完整 Markdown", zip: "下载会话 ZIP", user: "用户", assistant: "助手", failed: "会话导出失败", tooLarge: "会话或附件超出导出大小上限。", missing: "ZIP 中已列出 {{count}} 个无法读取的附件。" },
+      directoryArchive: { label: "归档目录中的会话", confirm: "归档「{{name}}」中的所有会话？", done: "已归档 {{count}} 个会话" },
+      automationTarget: { label: "每次执行时", reuse: "复用绑定会话", fresh: "新建独立会话" },
+      toolPermissions: { label: "后续运行权限", hint: "只读允许读取资料、讨论和提交计划。", standard: "标准权限", readOnly: "只读" },
       planning: {
         mode: "计划模式", entering: "下一步进入规划", leaving: "下一步退出规划",
         description: "先探索并提交方案，确认后执行",
@@ -2425,7 +2437,19 @@ export const resources = {
   },
   "en-US": {
     translation: {
-      workbenchPlugins: { title: "Workbench plugins", activity: "Conversation activity", activityDescription: "Review background tasks and subagents in the current conversation.", import: "Import manifest", invalidManifest: "Choose a valid plugin JSON manifest up to 16 KiB.", install: "Install", enable: "Enable", disable: "Disable", rowsPerPage: "Rows per page", update: "Update to {{version}}", remove: "Uninstall", removePrompt: "Uninstall {{name}}?", back: "Back to list", details: "View details", previous: "Previous page", next: "Next page" },
+      workbenchPlugins: { title: "Workbench plugins", sourceDisabled: "Source disabled", activity: "Conversation activity", activityDescription: "Review background tasks and subagents in the current conversation.", import: "Import manifest", invalidManifest: "Choose a valid plugin JSON manifest up to 16 KiB.", install: "Install", enable: "Enable", disable: "Disable", rowsPerPage: "Rows per page", update: "Update to {{version}}", remove: "Uninstall", removePrompt: "Uninstall {{name}}?", back: "Back to list", details: "View details", previous: "Previous page", next: "Next page" },
+      chatSelection: { quote: "Quote in composer" },
+      guidedQueue: { all: "Guide with queued inputs", remaining: "Some inputs are still queued. You can guide again." },
+      fileAttachments: { add: "Upload file", limit: "Each attachment can be up to 32 MiB.", failed: "File upload failed", uploading: "Uploading", remove: "Remove", wait: "Wait for uploads to finish or remove failed attachments" },
+      officePreview: { truncated: "Showing part of this document", sheet: "Sheet {{number}}", slide: "Slide {{number}}" },
+      machineReferences: { useDirectory: "Reference this folder" },
+      childFollowup: { start: "Continue in a new conversation", open: "Open follow-up conversation" },
+      conversationFeedback: { title: "Conversation feedback", reply: "Reply feedback", helpful: "Helpful reply", unhelpful: "Unhelpful reply", note: "Feedback note", saved: "Feedback saved" },
+      machineChanges: { title: "Machine file changes", runTitle: "Machine changes in this turn", empty: "No file changes recorded yet", active: "{{count}} background tasks are active", observed: "These snapshots compare the working directories before and after execution. They can include writes from other processes during that time.", truncated: "The observation covers only some files or file contents.", before: "Before execution", after: "After execution", added: "Added", modified: "Modified", removed: "Deleted", absent: "File absent", bytes: "{{count}} bytes" },
+      conversationExport: { markdown: "Copy full Markdown", zip: "Download conversation ZIP", user: "User", assistant: "Assistant", failed: "Conversation export failed", tooLarge: "The conversation or its files exceed the export size limit.", missing: "The ZIP lists {{count}} attachments that could not be read." },
+      directoryArchive: { label: "Archive conversations in directory", confirm: "Archive all conversations in {{name}}?", done: "Archived {{count}} conversations" },
+      automationTarget: { label: "When the automation runs", reuse: "Reuse the linked conversation", fresh: "Start a new conversation" },
+      toolPermissions: { label: "Permissions for future runs", hint: "Read-only mode allows reading, discussion, and plan submission.", standard: "Standard", readOnly: "Read-only" },
       planning: {
         mode: "Plan mode", entering: "Planning from the next step", leaving: "Leaving planning at the next step",
         description: "Explore and submit a plan for review before execution",

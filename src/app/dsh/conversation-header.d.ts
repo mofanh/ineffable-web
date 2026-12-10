@@ -15,4 +15,6 @@ export function ConversationHeading(props: {
   agentLabel?: string | null
   activity?: ReactNode
   rename?: (id: string, title: string) => Promise<void>
+  exportConversation?: (mode: "markdown" | "zip") => Promise<void>
+  exporting?: boolean
 }): import("react").ReactNode

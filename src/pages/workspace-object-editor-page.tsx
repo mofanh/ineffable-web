@@ -5,6 +5,8 @@ import { WorkspaceImagePreview } from "@/features/workspace/components/workspace
 import { statWorkspacePath } from "@/features/workspace/api/workspace-api"
 import * as React from "react"
 import { WorkspaceDocumentPreview } from "@/features/workspace/components/workspace-document-preview"
+import { WorkspaceOfficePreview } from "@/features/workspace/components/workspace-office-preview"
+import { documentPreviewFormat } from "@/features/workspace/model/office-preview"
 import { canPreviewWorkspaceText, workspaceFileCapabilities } from "@/features/workspace/model/file-capabilities"
 import { readWorkspaceVersionText } from "@/features/workspace/api/workspace-version-document"
 import {
@@ -317,6 +319,7 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
   const textPreviewAvailable = !!object && !!version && canPreviewWorkspaceText(object, version.size_bytes)
     && version.id !== unpreviewableTextVersion
   const inlineText = textPreviewAvailable && !!object && workspaceFileCapabilities(object).text
+  const officeFormat = object && !textPreviewAvailable ? documentPreviewFormat(object.mime_type, object.name) : null
   const isDirty = savedBaseline === null || content !== savedBaseline
   const displayedVersion = React.useRef<string | null | undefined>(null)
   displayedVersion.current = version?.id ?? object?.current_version_id
@@ -1308,6 +1311,9 @@ export function LiveWorkspaceObjectEditor({ workspaceId, objectId, directoryPara
           />
         ) : isWorkspaceImage(object.mime_type) ? (
           <WorkspaceImagePreview key={`${accessToken}:${object.id}:${object.current_version_id}`} object={object} onReadError={handleImageReadError} />
+        ) : officeFormat && version ? (
+          <WorkspaceOfficePreview workspaceId={object.workspace_id} objectId={object.id} versionId={version.id}
+            label={object.name} size={version.size_bytes} format={officeFormat} onReadError={handleImageReadError} />
         ) : object && !textPreviewAvailable ? <p className="p-4">{t("fileReferences.previewUnavailable")} <Button variant="link" onClick={exportObject}>{t("workspaceLifecycle.download")}</Button></p> : isEditing && canWrite && inlineText ? (
           <React.Suspense
             fallback={

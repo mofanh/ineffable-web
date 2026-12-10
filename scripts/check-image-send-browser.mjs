@@ -10,9 +10,9 @@ const png=Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42
 try {
   await server.listen()
   browser=await chromium.launch({executablePath,headless:true})
-  for (const scenario of ["normal", "image-only", "new-draft", "navigate", "session-helper", "remount", "late-ack", "logout-ack", "session-ack", "workspace-draft", "human-none"]) {
+  for (const scenario of ["normal", "image-only", "new-draft", "navigate", "session-helper", "remount", "late-ack", "logout-ack", "session-ack", "workspace-draft", "human-none", "attachment"]) {
     console.log(`image send scenario: ${scenario}`)
-    const idleInput = scenario === "normal" || scenario === "image-only"
+    const idleInput = ["normal", "image-only", "attachment"].includes(scenario)
     const page=await browser.newPage({viewport:{width:1200,height:900},locale:"en-US"})
     const errors=[];page.on("pageerror",e=>errors.push(e.message))
     await page.addInitScript(()=>{
@@ -23,6 +23,7 @@ try {
       localStorage.setItem("ineffable.chat.new_conversation_draft","true")
     })
     let releaseCreate;let releaseSend;let holdRefresh=false;let created=false;let releaseRefresh;let uploads=0;const sends=[]
+    let finishAttachment
     const waitUntil=async (condition,message)=>{
       const deadline=Date.now()+10000
       while(!condition()&&Date.now()<deadline) await page.waitForTimeout(20)
@@ -42,6 +43,12 @@ try {
       else if(path.endsWith("models/profiles"))body={profiles:[{id:"vision",display_name:"Vision",supports_vision:true,is_default:true,enabled:true},{id:"vision-b",display_name:"Vision B",supports_vision:true,enabled:true}]}
       else if(path.endsWith("sandbox/environments"))body={providers:[{provider_id:"a",display_name:"Sandbox A",status:"online"},{provider_id:"b",display_name:"Sandbox B",status:"online"}],environments:[{environment_id:"sandbox-a",provider_id:"a",status:"ready"},{environment_id:"sandbox-b",provider_id:"b",status:"ready"}]}
       else if(path.endsWith("/images")){uploads++;body={image:{workspace_id:"00000000-0000-0000-0000-000000000001",object_id:`00000000-0000-0000-0001-00000000000${uploads}`,version_id:`00000000-0000-0000-0002-00000000000${uploads}`,mime_type:"image/png",width:1,height:1,size_bytes:png.length}}}
+      else if(path.endsWith("/attachments")) {
+        assert.equal(url.searchParams.get("name"), "report.csv")
+        assert.equal(route.request().postData(), "name,amount\nShipping,12\n")
+        await new Promise(resolve => { finishAttachment = resolve })
+        body={file:{workspaceId:"00000000-0000-0000-0000-000000000001",objectId:"00000000-0000-0000-0003-000000000001",versionId:"00000000-0000-0000-0004-000000000001",label:"report.csv"}}
+      }
       else if(path.endsWith("/image-preview"))return route.fulfill({contentType:"image/png",body:png})
       else if(path.endsWith("/runs/resume")) {
         resumes.push(route.request().postDataJSON())
@@ -95,13 +102,45 @@ try {
       assert.deepEqual(errors, [])
       await page.close(); continue
     }
+    if (scenario === "attachment") {
+      await chooseModel("No model selected", "Vision")
+      await composer.fill("Please review shipping")
+      const transfer = await page.evaluateHandle(() => {
+        const data = new DataTransfer()
+        data.items.add(new File(["name,amount\nShipping,12\n"], "report.csv", { type: "text/csv" }))
+        return data
+      })
+      await composer.dispatchEvent("drop", { dataTransfer: transfer, bubbles: true })
+      await waitUntil(() => !!finishAttachment, "generic drop must upload the exact file content")
+      assert.equal(await page.getByRole("button", { name: "Send", exact: true }).isDisabled(), true)
+      finishAttachment()
+      await page.getByText("report.csv", { exact: true }).waitFor()
+      await composer.press("Enter")
+      await waitUntil(() => !!releaseCreate, "attachment must follow the new conversation admission")
+      releaseCreate()
+      await waitUntil(() => sends.length === 1, "send must include the saved attachment")
+      assert.deepEqual(sends[0].images ?? [], [])
+      assert.match(sends[0].content, /\[report\.csv\]\(workspace:\/\/00000000-0000-0000-0000-000000000001\/00000000-0000-0000-0003-000000000001\/00000000-0000-0000-0004-000000000001\)/)
+      const message = page.locator('[data-user-message-text]').getByText("Please review shipping", { exact: true })
+      await message.waitFor()
+      await message.evaluate(node => {
+        const range = document.createRange()
+        range.selectNodeContents(node)
+        window.getSelection().removeAllRanges()
+        window.getSelection().addRange(range)
+      })
+      await page.getByRole("button", { name: "Quote in composer", exact: true }).click()
+      assert.match(await composer.inputValue(), /^> Please review shipping/)
+      assert.deepEqual(errors, [])
+      await page.close(); continue
+    }
     if(scenario==="session-helper") await page.getByRole("button",{name:"Create through session",exact:true}).click()
     else {
       await chooseModel("No model selected", "Vision")
       if(scenario==="normal") {
         const add=page.getByRole("button",{name:"Add attachments or run commands",exact:true})
         const menu=page.getByRole("listbox",{name:"Conversation commands",exact:true})
-        const addOptions = ["Reference a file or conversation", "Goal", "Plan mode", "Upload images", "Choose from workspace"]
+        const addOptions = ["Reference a file or conversation", "Goal", "Plan mode", "Upload images", "Upload file", "Choose from workspace"]
         for(const width of [1200,390,320]) {
           await page.setViewportSize({width,height:900})
           await add.click()

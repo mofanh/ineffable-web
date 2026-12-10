@@ -20,10 +20,12 @@ import { CompassGlyph, FileTypeIcon, IconApiOutlineRegular, PathLabel } from "./
 import type { ResourceAnchor, ResourceNavigation } from "./use-resource-navigation"
 import type { BreadcrumbEntry } from "@/routes/navigation"
 import { ResourceGuide } from "./resource-guide"
+import { useWorkbenchPluginCatalog } from "@/features/plugins/workbench-plugin-api"
 
 const AutomationDocument = lazy(async () => ({ default: (await import("@/features/automations/automation-document")).AutomationDocument }))
 const TerminalDocument = lazy(async () => ({default:(await import("@/features/workspace/components/sandbox-terminal")).SandboxTerminal}))
 const ChildDocument = lazy(async () => ({default:(await import("@/features/chat/components/session-panel")).ChildDocument}))
+const MachineWorkspaceChangesDocument = lazy(async () => ({default:(await import("@/features/chat/components/machine-workspace-changes-document")).MachineWorkspaceChangesDocument}))
 const CompactionDocument = lazy(async () => ({default:(await import("@/features/chat/components/compaction-document")).CompactionDocument}))
 const PlanReviewDocument = lazy(async () => ({default:(await import("@/features/chat/components/plan-review-document")).PlanReviewDocument}))
 const LiveDocument = lazy(async () => ({ default: (await import("@/pages/workspace-object-editor-page")).LiveWorkspaceObjectEditor }))
@@ -52,9 +54,9 @@ function TerminalPane({ id, environment, session }: { id: TabRecord["id"]; envir
     {...presentation} />
 }
 
-function FileLocationsPane({ id }: { id: TabRecord["id"] }) {
+function FileLocationsPane({ id, sandboxAvailable, workspaceAvailable }: { id: TabRecord["id"]; sandboxAvailable: boolean; workspaceAvailable: boolean }) {
   const { focused } = usePanePresentation(id)
-  return <FileLocations terminalForeground={focused} />
+  return <FileLocations terminalForeground={focused} sandboxAvailable={sandboxAvailable} workspaceAvailable={workspaceAvailable} />
 }
 
 function ResourceBreadcrumbs({ crumbs }: { crumbs: BreadcrumbEntry[] }) {
@@ -78,13 +80,16 @@ function ResourceBreadcrumbs({ crumbs }: { crumbs: BreadcrumbEntry[] }) {
   </>
 }
 
-function DocumentPane({ tab, scope, navigationAnchor, consumeAnchor, registerReader, canNavigateFrom }: {
+function DocumentPane({ tab, scope, navigationAnchor, consumeAnchor, registerReader, canNavigateFrom, sandboxAvailable, workspaceAvailable, sourcePending }: {
   tab: TabRecord
   scope: string
   navigationAnchor: ResourceAnchor | null
   consumeAnchor: ResourceNavigation["consumeAnchor"]
   registerReader: ResourceNavigation["registerReader"]
   canNavigateFrom: (tabId: TabRecord["id"], address: string, requireFocus?: boolean) => boolean
+  sandboxAvailable: boolean
+  workspaceAvailable: boolean
+  sourcePending: boolean
 }) {
   const { t } = useTranslation()
   const { headerContent } = useAppHeader()
@@ -201,17 +206,26 @@ function DocumentPane({ tab, scope, navigationAnchor, consumeAnchor, registerRea
     }
   }, [positionKey, scope, tab.contentId, registerReader, terminal])
   let body
-  if (target.kind === "terminal") body = <TerminalPane id={tab.id} environment={target.environment} session={target.session} />
+  const readsSandbox = ["machine", "machine-changes", "terminal", "preview"].includes(target.kind)
+  const readsWorkspace = target.kind === "workspace" || target.kind === "document"
+  if (sourcePending && (readsSandbox || readsWorkspace || target.kind === "locations")) body = <RouteLoading />
+  else if ((readsSandbox && !sandboxAvailable) || (readsWorkspace && !workspaceAvailable)) {
+    body = <p role="status" className="p-4 text-sm text-muted-foreground">{t("workbenchPlugins.sourceDisabled")}</p>
+  }
+  else if (target.kind === "terminal") body = <TerminalPane id={tab.id} environment={target.environment} session={target.session} />
   else if (target.kind === "automation") body = <AutomationDocument key={tab.contentId} id={target.id} />
   else if (target.kind === "preview") body = <PreviewDocument key={tab.contentId} exposure={target.exposure} />
   else if (target.kind === "child") body = <ChildDocument key={tab.contentId} conversation={target.conversation} agent={target.agent} />
+  else if (target.kind === "machine-changes") body = scope.endsWith(".conversation." + target.conversation)
+    ? <MachineWorkspaceChangesDocument key={tab.contentId} conversation={target.conversation} execution={target.execution} />
+    : <p role="status" className="p-4">{t("fileReferences.unavailable")}</p>
   else if (target.kind === "plan") body = scope.endsWith(".conversation." + target.conversation)
     ? <PlanReviewDocument key={tab.contentId} conversation={target.conversation} review={target.review} />
     : <p role="status" className="p-4">{t("fileReferences.unavailable")}</p>
   else if (target.kind === "compaction") body = scope.endsWith(".conversation." + target.conversation)
     ? <CompactionDocument key={tab.contentId} conversation={target.conversation} record={target.record} />
     : <p role="status" className="p-4">{t("fileReferences.unavailable")}</p>
-  else if (target.kind === "locations") body = <FileLocationsPane id={tab.id} />
+  else if (target.kind === "locations") body = <FileLocationsPane id={tab.id} sandboxAvailable={sandboxAvailable} workspaceAvailable={workspaceAvailable} />
   else if (target.kind === "machine") body = <MachineFiles key={tab.contentId} target={target} />
   else if (target.kind === "invalid") body = <p role="status" className="p-4">{t("fileReferences.unavailable")}</p>
   else if (pinned) body = <PinnedWorkspaceDocumentView file={pinned} />
@@ -243,6 +257,12 @@ export function ResourceDock({ navigation, chrome, visible }: { navigation: Reso
   const { tabs, layout, scope, anchor, consumeAnchor, registerReader } = navigation
   const book = useDocumentBook()
   const { accessToken } = useAuthSession()
+  const hasSourceTabs = Boolean(layout?.expanded || Object.values(layout?.tabs ?? {}).some(tab => retainTab(tab) || tab.kind === "machine-changes"))
+  const sourceCatalog = useWorkbenchPluginCatalog(hasSourceTabs)
+  const sources = sourceCatalog.data?.sources
+  const sandboxAvailable = sources?.find(item => item.source === "sandbox")?.enabled ?? true
+  const workspaceAvailable = sources?.find(item => item.source === "workspace")?.enabled ?? true
+  const sourcePending = hasSourceTabs && (sourceCatalog.state === "idle" || sourceCatalog.isLoading)
   const [closing, setClosing] = useState<{scope: string; id: string; editor: string; address: string} | null>(null)
   const liveScope = useRef(scope)
   useLayoutEffect(() => { liveScope.current = scope; return () => { liveScope.current = "" } }, [scope])
@@ -304,10 +324,11 @@ export function ResourceDock({ navigation, chrome, visible }: { navigation: Reso
       <DocumentTitle.Provider value={name => tabs.title(scope, tab.id, name)}>
         <DocumentPane scope={scope} tab={tab}
           navigationAnchor={anchor?.scope === scope && anchor.tabId === tab.id && anchor.address === tab.contentId ? anchor : null}
+          sandboxAvailable={sandboxAvailable} workspaceAvailable={workspaceAvailable} sourcePending={sourcePending}
           consumeAnchor={consumeAnchor} registerReader={registerReader} canNavigateFrom={canNavigateFrom} />
       </DocumentTitle.Provider>
     </DocumentScope.Provider>
-  </AppHeaderProvider>, [scope, tabs, anchor, consumeAnchor, registerReader, canNavigateFrom])
+  </AppHeaderProvider>, [scope, tabs, anchor, consumeAnchor, registerReader, canNavigateFrom, sandboxAvailable, workspaceAvailable, sourcePending])
   const renderTabTitle = (tab: TabRecord) => {
     if (tab.kind === "guide") return <>
       <CompassGlyph className="shrink-0 text-muted-foreground" />

@@ -19,6 +19,8 @@ import { readPinnedWorkspaceBytes } from "../api/workspace-version-document"
 import { downloadBlob } from "../model/download"
 import { WorkspaceDocumentPreview } from "./workspace-document-preview"
 import { WorkspaceImagePreview } from "./workspace-image-preview"
+import { WorkspaceOfficePreview } from "./workspace-office-preview"
+import { documentPreviewFormat } from "../model/office-preview"
 
 export function PinnedWorkspaceDocumentView({ file }: { file: WorkspaceFileReference | null }) {
   const { t } = useTranslation()
@@ -126,9 +128,11 @@ function VersionContent({ file, source }: { file: WorkspaceFileReference; source
       {!loading && <Button size="sm" variant="ghost" onClick={refresh}>{t("common.retry")}</Button>}
     </div>
   }
+  const format = ready.kind === "download" ? documentPreviewFormat(ready.version.mime_type, ready.object.name) : null
   return <section aria-label={ready.object.name} className="min-w-0">
     {ready.kind === "text" && <WorkspaceDocumentPreview object={ready.object} content={ready.content} />}
     {ready.kind === "image" && <WorkspaceImagePreview object={ready.object} versionId={ready.version.id} onReadError={onReadError} />}
-    {ready.kind === "download" && <p className="p-4 text-sm">{t("fileReferences.previewUnavailable")}</p>}
+    {format && <WorkspaceOfficePreview {...file} label={ready.object.name} format={format} size={ready.version.size_bytes} onReadError={onReadError} />}
+    {ready.kind === "download" && !format && <p className="p-4 text-sm">{t("fileReferences.previewUnavailable")}</p>}
   </section>
 }

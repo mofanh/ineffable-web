@@ -68,6 +68,7 @@ export function WorkingDirectoryGroups({ items, directories, selected, selection
     const key = id ?? "default"
     const rows = preferences.sort(grouped.get(id), key)
     const title = directory?.title ?? defaultLabel
+    const menuDirectory = directory ?? (!archivedOnly && rows.length ? { id: null, title } : null)
     const expanded = !closed.has(id)
     const page = expanded ? sessionPage(rows, selected, !archivedOnly, revealed.get(id) ?? SESSION_PAGE_SIZE) : null
     const overflowKey = "overflow:" + key
@@ -85,9 +86,9 @@ export function WorkingDirectoryGroups({ items, directories, selected, selection
       return next
     })
     const menuTarget = (event, point) => {
-      if (!directory) return
+      if (!menuDirectory) return
       event.preventDefault()
-      onMenu(directory, event.currentTarget, point)
+      onMenu(menuDirectory, event.currentTarget, point)
     }
     const containsCurrent = currentGroup === id
     const stamp = Date.parse(directory?.created_at ?? "")
@@ -141,8 +142,8 @@ export function WorkingDirectoryGroups({ items, directories, selected, selection
             }
           },
         }) })}
-        useContextMenuTarget={select => select(menu?.directory ? { kind: "workspace", value: { workspaceId: menu.directory.id } } : null)}
-        renderFactorySlot={(name, props) => name === "contextMenu.button" && directory && menuButton(directory, props.className, props.label)}
+        useContextMenuTarget={select => select(menu?.directory?.id ? { kind: "workspace", value: { workspaceId: menu.directory.id } } : null)}
+        renderFactorySlot={(name, props) => name === "contextMenu.button" && menuDirectory && menuButton(menuDirectory, props.className, props.label)}
         t={(key, args) => key === "group.ungrouped" ? defaultLabel : labels(key, args)} />
       {page?.rows.length > 0 && <div role="group" aria-label={title} className={section.flatList}>
         {page.rows.map(renderRow)}

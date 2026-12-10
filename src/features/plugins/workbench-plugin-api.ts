@@ -2,6 +2,7 @@ import { useCallback } from "react"
 import { useAuthSession } from "@/features/auth/app-session"
 import { requestApiJson } from "@/lib/api/base-client"
 import { useApiResource } from "@/lib/app/use-api-resource"
+import { getApiResourceEntry } from "@/lib/app/api-resource-cache"
 
 export const workbenchPluginsPath = "/gateway/v1/plugins/workbench"
 
@@ -23,13 +24,19 @@ export type WorkbenchInstallation = {
   page_size: number
 }
 export type WorkbenchPluginView = ViewSpec & { key: string; pluginId: string; revision: string }
-type WorkbenchCatalog = { available: WorkbenchManifest[]; installed: WorkbenchInstallation[] }
+export type WorkbenchSource = { source: "sandbox" | "workspace"; revision: string | null; enabled: boolean }
+type WorkbenchCatalog = { available: WorkbenchManifest[]; installed: WorkbenchInstallation[]; sources?: WorkbenchSource[] }
+const catalogKey = (session: string | null) => ["workbench-plugins", session]
+
+export function updateWorkbenchPluginCatalog(session: string, update: (current: WorkbenchCatalog | null) => WorkbenchCatalog) {
+  getApiResourceEntry(JSON.stringify(catalogKey(session))).setData(update)
+}
 
 export function useWorkbenchPluginCatalog(enabled = true) {
   const { accessToken, currentSessionId } = useAuthSession()
   return useApiResource({
     enabled: Boolean(enabled && accessToken && currentSessionId),
-    cacheKey: ["workbench-plugins", currentSessionId],
+    cacheKey: catalogKey(currentSessionId),
     load: useCallback(() => requestApiJson<WorkbenchCatalog>(workbenchPluginsPath, {
       accessToken, expectedSessionId: currentSessionId ?? undefined,
     }), [accessToken, currentSessionId]),

@@ -1,0 +1,144 @@
+import assert from "node:assert/strict"
+import { existsSync } from "node:fs"
+import { readFile } from "node:fs/promises"
+import { strFromU8, strToU8, unzipSync, zipSync } from "fflate"
+import { chromium } from "playwright-core"
+import { createServer } from "vite"
+import { installShellFixture, workspace } from "./shell-performance-fixture.mjs"
+
+const executablePath = [process.env.CHROME_PATH, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/chromium"].find(path => path && existsSync(path))
+assert.ok(executablePath)
+const server = await createServer({ root: process.cwd(), logLevel: "error", server: { host: "127.0.0.1", port: 0 } })
+const conversation = "d022333a-1111-4444-8888-012345678901"
+const machine = "a082afed-1111-4444-8888-012345678901"
+const command = "f0d2afed-1111-4444-8888-012345678901"
+const doc = "33333333-4444-4444-8888-012345678901"
+const version = "44444444-3333-4444-8888-012345678901"
+const time = "2026-12-10T10:00:00Z"
+const document = zipSync({ "word/document.xml": strToU8('<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Exact DOCX version</w:t></w:r></w:p></w:body></w:document>') })
+const mime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+const object = { id: doc, workspace_id: workspace, kind: "file", path: "brief.docx", name: "brief.docx", current_version_id: version, mime_type: mime, updated_at: time }
+const file = { object, version: { id: version, object_id: doc, version_no: 1, mime_type: mime, size_bytes: document.length } }
+const identity = { id: conversation, title: "Native workbench receipt", status: "active", last_message_at: time }
+const fileUri = "workspace://" + workspace + "/" + doc + "/" + version
+const input = { id: "submission-1", conversation_id: conversation, message_seq: 1, role: "user", message_type: "input", content: "Older input [brief.docx](" + fileUri + ")", created_at: time }
+const answer = { id: "answer-2", conversation_id: conversation, message_seq: 2, role: "assistant", message_type: "output", content: "Latest canonical answer", created_at: time }
+const job = { id: command, title: "Observed shell write", status: "completed", environment: machine, has_workspace_observation: true, started_at: time, updated_at: time }
+const source = { source: "workspace", enabled: true, revision: null }
+let browser
+try {
+  await server.listen()
+  browser = await chromium.launch({ executablePath, headless: true })
+  const page = await browser.newPage({ acceptDownloads: true })
+  const fixture = await installShellFixture(page, false)
+  const serverBase = "http://127.0.0.1:" + server.httpServer.address().port
+  let exportedOlderPage = false
+  let feedback
+  let machineOperation
+  await page.route("**/gateway/v1/**", async route => {
+    const request = route.request()
+    const url = new URL(request.url())
+    const path = url.pathname
+    let json
+    if (path.endsWith("/conversations/list")) json = { conversations: [identity], working_directories: [] }
+    else if (path.endsWith("/conversations/get")) json = identity
+    else if (path.endsWith("/messages")) {
+      const exportRead = url.searchParams.get("limit") === "24"
+      const before = url.searchParams.get("before")
+      if (exportRead && before) exportedOlderPage = true
+      json = { messages: !exportRead ? [input, answer] : before ? [input] : [answer],
+        page: { has_older: exportRead && !before, before: exportRead && !before ? "first-message" : null } }
+    } else if (path.endsWith("/events")) json = { events: [], next_seq: 0 }
+    else if (path.endsWith("/subscribe")) return route.fulfill({ contentType: "text/event-stream", body: ": ready\n\n" })
+    else if (path.includes("/agent-iteration")) json = { requested: false, mode: "disabled" }
+    else if (path.endsWith("/pending-inputs")) json = { pending_inputs: [] }
+    else if (path.endsWith("/sandbox/environments")) json = { providers: [{ provider_id: machine, display_name: "Fixture machine", status: "online" }], environments: [{ environment_id: machine, provider_id: machine, status: "ready" }] }
+    else if (path.endsWith("/plugins/workbench")) json = { available: [], installed: [], sources: [source, { source: "sandbox", enabled: true, revision: null }] }
+    else if (path.endsWith("/plugins/workbench/sources/workspace")) {
+      assert.equal(request.postDataJSON().revision, source.revision)
+      source.enabled = request.postDataJSON().enabled
+      source.revision = "source-revision"
+      json = source
+    } else if (path.endsWith("/plugins/builtins")) json = { deployment: {}, subagent: { revision: 0, max_concurrency: null } }
+    else if (path.endsWith("/plugins/delegation")) json = { items: [] }
+    else if (path.endsWith("/conversations/activity")) {
+      assert.equal(url.searchParams.get("conversation_id"), conversation)
+      const focus = url.searchParams.get("focus")
+      const items = url.searchParams.get("group") === "commands" ? [focus ? { ...job, workspace_observation: {
+        roots: ["/fixture"], truncated: false, changes: [{ root: 0, path: "review.txt", before: { text: "previous contents", size: 17, digest: "a".repeat(64) }, after: { text: "result contents", size: 15, digest: "b".repeat(64) } }],
+      } } : job] : []
+      if (focus) assert.equal(focus, command)
+      json = { environment: null, items, next: null, total: items.length }
+    } else if (path.endsWith("/sandbox/execution-requests/file")) {
+      const accepted = request.postDataJSON()
+      assert.equal(accepted.environment_id, machine)
+      machineOperation = accepted.operation
+      json = { environment_id: machine, execution_session_id: "file-attempt" }
+    } else if (path.endsWith("/sandbox/execution-sessions/file-attempt")) {
+      assert.equal(machineOperation.operation, "list_dir")
+      json = { environment_id: machine, execution_session_id: "file-attempt", status: "completed", metadata_json: {
+        result: { kind: "list_dir", entries: [{ path: "/fixture/docs", name: "docs", is_dir: true }] },
+      } }
+    } else if (path.endsWith("/feedback/0")) {
+      if (request.method() === "PUT") feedback = request.postDataJSON()
+      json = feedback ?? null
+    } else if (path === "/gateway/v1/workspace-objects/" + doc) {
+      assert.equal(url.searchParams.get("version_id"), version)
+      json = file
+    } else if (path.endsWith("/" + version + "/raw")) {
+      assert.equal(request.headers()["x-tenant-id"], workspace)
+      return route.fulfill({ body: Buffer.from(document), contentType: mime })
+    }
+    if (json === undefined) return route.fallback()
+    return route.fulfill({ json })
+  })
+  const openChat = () => page.goto(serverBase + "/chat/" + conversation)
+  await openChat()
+  await page.getByText("Latest canonical answer", { exact: true }).waitFor()
+  await page.getByRole("button", { name: "brief.docx", exact: true }).click()
+  await page.getByText("Exact DOCX version", { exact: true }).waitFor()
+
+  await page.getByRole("button", { name: "Conversation actions", exact: true }).click()
+  const downloading = page.waitForEvent("download")
+  await page.getByText("Download conversation ZIP", { exact: true }).click()
+  const download = await downloading
+  const archived = unzipSync(new Uint8Array(await readFile(await download.path())))
+  assert.equal(exportedOlderPage, true)
+  assert.deepEqual(JSON.parse(strFromU8(archived["transcript.json"])).messages.map(row => row.id), [input.id, answer.id])
+  assert.deepEqual(archived["attachments/" + version + "/brief.docx"], document)
+
+  await page.getByRole("button", { name: "Session panel", exact: true }).click()
+  await page.getByRole("button", { name: "Observed shell write" }).click()
+  await page.getByRole("button", { name: "Machine file changes", exact: true }).click()
+  await page.locator('[data-machine-changes] summary').click()
+  await page.getByText("previous contents", { exact: true }).waitFor()
+  await page.getByText("result contents", { exact: true }).waitFor()
+
+  const composer = page.locator("textarea").first()
+  await composer.fill("/feedback")
+  await composer.press("Enter")
+  await page.getByRole("dialog", { name: "Conversation feedback" }).getByRole("textbox").fill("The source setting is easy to find")
+  await page.getByRole("dialog", { name: "Conversation feedback" }).getByRole("button", { name: "Save", exact: true }).click()
+  await page.getByText("Feedback saved", { exact: true }).waitFor()
+  assert.equal(feedback.note, "The source setting is easy to find")
+
+  await page.getByRole("button", { name: /No Sandbox/ }).click()
+  await page.getByRole("option", { name: /Fixture machine/ }).click()
+  await composer.fill("@")
+  await page.getByRole("button", { name: "Machine directories", exact: true }).click()
+  await page.getByRole("option", { name: "docs", exact: true }).click()
+  assert.match(await composer.inputValue(), /dsh-resource:\/\/files\/machine\/a082afed.*path=%2Ffixture%2Fdocs/)
+
+  await page.goto(serverBase + "/plugins")
+  await page.locator('[data-workbench-source="workspace"]').getByRole("button", { name: "Disable", exact: true }).click()
+  await page.locator('[data-workbench-source="workspace"]').getByRole("button", { name: "Enable", exact: true }).waitFor()
+  await openChat()
+  await page.getByRole("button", { name: "brief.docx", exact: true }).click()
+  await page.getByText("Source disabled", { exact: true }).waitFor()
+  assert.equal(await page.getByText("Exact DOCX version", { exact: true }).count(), 0)
+  assert.deepEqual(fixture.errors, [])
+  console.log("Native workbench browser checks passed")
+} finally {
+  await browser?.close()
+  await server.close()
+}

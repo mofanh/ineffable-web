@@ -16,6 +16,7 @@ type ComposerRunSettingsProps = React.ComponentProps<typeof CapabilityExposurePi
   isAgentIterationLoading: boolean
   agentIterationUnavailableReason?: string | null
   onAgentIterationChange: (requested: boolean) => void
+  conversationPermissions?: React.ReactNode
 }
 
 export function ComposerRunSettings({
@@ -25,6 +26,7 @@ export function ComposerRunSettings({
   isAgentIterationLoading,
   agentIterationUnavailableReason,
   onAgentIterationChange,
+  conversationPermissions,
   ...capabilityProps
 }: ComposerRunSettingsProps) {
   const { t } = useTranslation()
@@ -47,6 +49,7 @@ export function ComposerRunSettings({
         aria-label={t("chat.composer.runSettings")}
         className="max-h-(--radix-popover-content-available-height) w-80 max-w-[calc(100vw-1.5rem)] space-y-4 overflow-y-auto rounded-xl p-4"
       >
+        {open && conversationPermissions}
         <FormField label={t("chat.composer.capabilityModeLabel")}>
           <CapabilityExposurePicker {...capabilityProps} className="h-auto min-h-10 w-full max-w-none justify-start rounded-lg border border-input px-3 text-sm text-foreground" />
         </FormField>

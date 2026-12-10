@@ -324,6 +324,7 @@ export type Automation = {
   id: string
   user_id: string
   conversation_id: string
+  fresh_conversation?: boolean
   name: string
   description?: string | null
   message: string
@@ -1175,6 +1176,7 @@ export function createAutomation(
   payload: {
     runtime_config: AutomationRuntimeConfig
     conversation_id?: string
+    fresh_conversation?: boolean
     name: string
     description?: string | null
     message: string
@@ -1196,6 +1198,7 @@ export function updateAutomation(
     expected_revision?: number
     runtime_config?: AutomationRuntimeConfig
     conversation_id?: string
+    fresh_conversation?: boolean
     name?: string
     description?: string | null
     message?: string
@@ -1274,7 +1277,7 @@ export function tickDueAutomations(accessToken: string) {
 
 export function createConversation(
   accessToken: string,
-  payload: { title: string; working_directory_id?: string }
+  payload: { title: string; working_directory_id?: string; read_only?: boolean }
 ) {
   return requestApiJson<Conversation>("/gateway/v1/conversations/create", {
     method: "POST",
@@ -1393,6 +1396,8 @@ export function getConversationMessages(
   options?: {
     limit?: number
     before?: string | null
+    expectedSessionId?: string
+    signal?: AbortSignal
   }
 ) {
   const params = new URLSearchParams({
@@ -1409,6 +1414,8 @@ export function getConversationMessages(
     `/gateway/v1/conversations/messages?${params.toString()}`,
     {
       accessToken,
+      expectedSessionId: options?.expectedSessionId,
+      signal: options?.signal,
     }
   )
 }

@@ -106,7 +106,7 @@ export function useResourceNavigation(tabs: WorkspaceTabs) {
   }, [scope, tabs])
   const openResource = useCallback<ResourceActions["openResource"]>((target, options) => {
     if (activeScope.current !== scope) return false
-    if ((target.kind === "compaction" || target.kind === "plan") && target.conversation !== currentConversationId) return false
+    if ((target.kind === "compaction" || target.kind === "plan" || target.kind === "machine-changes") && target.conversation !== currentConversationId) return false
     const layout = tabs.getSnapshot()
     if (!layout) return false
     const origin = options?.origin

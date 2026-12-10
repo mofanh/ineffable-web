@@ -219,10 +219,10 @@ export function AutomationTaskRow({
               <div className="min-w-0">
                 <dt className="text-xs text-muted-foreground">{t("automation.page.sourceConversation")}</dt>
                 <dd>
-                  <button type="button" className="max-w-full truncate rounded-sm text-left leading-6 hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+                  {automation.fresh_conversation ? <span className="leading-6">{t("automationTarget.fresh")}</span> : <button type="button" className="max-w-full truncate rounded-sm text-left leading-6 hover:underline focus-visible:ring-2 focus-visible:ring-ring"
                     title={conversationTitle} onClick={() => openConversation(automation.conversation_id)}>
                     {conversationTitle || t("automation.page.openConversation")}
-                  </button>
+                  </button>}
                 </dd>
               </div>
               <div>

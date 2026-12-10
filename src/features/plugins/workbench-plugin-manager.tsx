@@ -5,9 +5,10 @@ import { DataState } from "@/components/app"
 import { useAuthSession } from "@/features/auth/app-session"
 import { normalizeAppError } from "@/lib/app/api-errors"
 import { requestApiJson } from "@/lib/api/base-client"
+import { captureAuthSession } from "@/lib/api/auth-session-runtime"
 import {
-  pluginNameKey, useWorkbenchPluginCatalog, workbenchPluginsPath,
-  type WorkbenchInstallation, type WorkbenchManifest,
+  pluginNameKey, updateWorkbenchPluginCatalog, useWorkbenchPluginCatalog, workbenchPluginsPath,
+  type WorkbenchInstallation, type WorkbenchManifest, type WorkbenchSource,
 } from "./workbench-plugin-api"
 
 export function WorkbenchPluginManager() {
@@ -28,6 +29,7 @@ export function WorkbenchPluginManager() {
 
   async function change(method: "POST" | "PUT" | "DELETE", body: unknown, id?: string) {
     if (!currentSessionId || lock.current) return
+    const currentSession = captureAuthSession(accessToken, currentSessionId)
     lock.current = true
     setBusy(true)
     setError("")
@@ -36,13 +38,39 @@ export function WorkbenchPluginManager() {
       const saved = await requestApiJson<WorkbenchInstallation | null>(path, {
         method, body, accessToken, expectedSessionId: currentSessionId,
       })
-      catalog.setData(current => {
+      if (!currentSession()) return
+      updateWorkbenchPluginCatalog(currentSessionId, current => {
         const pluginId = saved?.manifest.id ?? id
         const retained = (current?.installed ?? []).filter(item => item.manifest.id !== pluginId)
-        return { available: current?.available ?? [], installed: saved ? [...retained, saved] : retained }
+        return { ...current, available: current?.available ?? [], installed: saved ? [...retained, saved] : retained }
       })
       setPendingImport(undefined)
       setRemoving(undefined)
+    } catch (cause) {
+      setError(normalizeAppError(cause).message)
+      void catalog.reload()
+    } finally {
+      lock.current = false
+      setBusy(false)
+    }
+  }
+
+  async function toggleSource(source: WorkbenchSource) {
+    if (!currentSessionId || lock.current) return
+    const currentSession = captureAuthSession(accessToken, currentSessionId)
+    lock.current = true
+    setBusy(true)
+    setError("")
+    try {
+      const saved = await requestApiJson<WorkbenchSource>(`${workbenchPluginsPath}/sources/${source.source}`, {
+        method: "PUT", accessToken, expectedSessionId: currentSessionId,
+        body: { revision: source.revision, enabled: !source.enabled },
+      })
+      if (!currentSession()) return
+      updateWorkbenchPluginCatalog(currentSessionId, current => ({
+        available: current?.available ?? [], installed: current?.installed ?? [],
+        sources: [...(current?.sources ?? []).filter(item => item.source !== saved.source), saved],
+      }))
     } catch (cause) {
       setError(normalizeAppError(cause).message)
       void catalog.reload()
@@ -94,6 +122,11 @@ export function WorkbenchPluginManager() {
     </div>}
     <DataState state={catalog.state} error={catalog.error} onRetry={catalog.reload}>
       <ul className="divide-y rounded-lg border">
+        {catalog.data?.sources?.map(source => <li key={source.source} className="flex items-center justify-between gap-3 p-3" data-workbench-source={source.source}>
+          <p className="text-sm font-medium">{t(source.source === "sandbox" ? "fileBrowser.machines" : "fileBrowser.spaces")}</p>
+          <Button size="sm" type="button" variant="outline" disabled={busy} aria-pressed={source.enabled}
+            onClick={() => void toggleSource(source)}>{t(source.enabled ? "workbenchPlugins.disable" : "workbenchPlugins.enable")}</Button>
+        </li>)}
         {catalog.data?.available.filter(manifest => !installed.some(row => row.manifest.id === manifest.id)).map(manifest =>
           <li key={manifest.id} className="flex flex-wrap items-center justify-between gap-3 p-3">
             <div className="space-y-1">

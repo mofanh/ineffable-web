@@ -9,10 +9,12 @@ import { type FileTarget } from "@/app/dsh/resource-address"
 import { useAuthSession, useConversationSession } from "@/features/auth/app-session"
 import { requestApiJson } from "@/lib/api/base-client"
 import { normalizeAppError } from "@/lib/app/api-errors"
+import { isWorkspaceResourceId } from "@/lib/workspace-file-reference"
 import { useApiResource } from "@/lib/app/use-api-resource"
 import { DataState } from "@/components/app"
 import { useDocumentTitle } from "@/features/workspace/model/document-tab-title"
 import { formatConversationDuration } from "../model/conversation-duration"
+import type { MachineWorkspaceObservation } from "../model/machine-workspace-observation"
 
 type Row = {
   id: string
@@ -27,6 +29,9 @@ type Row = {
   started_at: string
   updated_at: string
   exit_code?: number
+  has_workspace_observation?: boolean
+  workspace_observation?: MachineWorkspaceObservation | null
+  followup_conversation_id?: string | null
 }
 type Page = {
   items: Row[]
@@ -40,7 +45,7 @@ const firstPageSize = 5
 export function loadActivity(
   token: string,
   conversation: string,
-  group: Group,
+  group: Group | "active_commands" | "run_changes",
   offset = 0,
   focus?: string,
   signal?: AbortSignal,
@@ -81,7 +86,7 @@ export function ChildDocument({ conversation, agent }: { conversation: string; a
 
 function ChildExecution({ conversation, agent }: { conversation: string; agent: string }) {
   const { accessToken, currentSessionId } = useAuthSession()
-  const { getConversationSelectionIdentity } = useConversationSession()
+  const { getConversationSelectionIdentity, selectConversation, refreshConversations } = useConversationSession()
   const { t } = useTranslation()
   const [pages, setPages] = useState<number[]>([])
   const [input, setInput] = useState("")
@@ -101,6 +106,7 @@ function ChildExecution({ conversation, agent }: { conversation: string; agent: 
   })
   const detail = data.data
   const row = detail?.child
+  const canContinue = row && ["completed", "errored", "shutdown"].includes(row.status)
   useDocumentTitle(row?.title)
   useEffect(() => {
     if (before || !row || !["running", "pending_init", "interrupted"].includes(row.status)) return
@@ -108,8 +114,8 @@ function ChildExecution({ conversation, agent }: { conversation: string; agent: 
     return () => clearTimeout(id)
   }, [before, row, data.reload])
 
-  async function command(action: "send" | "stop") {
-    if (!detail?.can_control || pending || !currentSessionId) return
+  async function command(action: "send" | "stop" | "followup") {
+    if (pending || !currentSessionId || (action === "followup" ? !canContinue : !detail?.can_control)) return
     const owner = getConversationSelectionIdentity()
     const stillSelected = () => getConversationSelectionIdentity().version === owner.version
       && getConversationSelectionIdentity().sessionId === owner.sessionId
@@ -117,11 +123,17 @@ function ChildExecution({ conversation, agent }: { conversation: string; agent: 
     setError("")
     setFeedback("")
     try {
-      await requestApiJson(path, {
+      const result = await requestApiJson<{ conversation_id?: string }>(action === "followup" ? `${path}/followup` : path, {
         accessToken, expectedSessionId: currentSessionId, method: "POST",
-        body: action === "send" ? { action, content: input } : { action },
+        body: action === "send" ? { action, content: input } : action === "stop" ? { action } : undefined,
       })
       if (stillSelected()) {
+        if (action === "followup") {
+          if (!isWorkspaceResourceId(result.conversation_id)) throw new Error(t("workbench.unavailableConversation"))
+          selectConversation(result.conversation_id)
+          void refreshConversations()
+          return
+        }
         if (action === "send") setInput("")
         setFeedback(t(action === "send" ? "sessionPanel.childInputAccepted" : "sessionPanel.childStopRequested"))
       }
@@ -163,6 +175,10 @@ function ChildExecution({ conversation, agent }: { conversation: string; agent: 
               <Button size="sm" type="button" variant="outline" disabled={pending} onClick={() => void command("stop")}>{t("sessionPanel.childStop")}</Button>
             </div>
           </form>}
+          {!before && canContinue && <Button size="sm" type="button" variant="outline" disabled={pending}
+            onClick={() => void command("followup")}>
+            {t(row.followup_conversation_id ? "childFollowup.open" : "childFollowup.start")}
+          </Button>}
           {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
           {feedback && <p role="status" className="text-sm text-muted-foreground">{feedback}</p>}
         </article>
@@ -429,6 +445,10 @@ function Contents({
                     {detail.package && <span title={detail.package.digest}>{detail.package.id} v{detail.package.version}</span>}
                     {detail.exit_code != null && <span>{t("sessionPanel.exit", { code: detail.exit_code })}</span>}
                     {detail.result && <pre>{detail.result}</pre>}
+                    {row.has_workspace_observation && <Button size="sm" variant="link" className="px-0"
+                      onClick={() => open({ kind: "machine-changes", conversation, execution: row.id })}>
+                      {t("machineChanges.title")}
+                    </Button>}
                     {isDelegation && running && <Button size="sm" variant="outline" disabled={busy}
                       onClick={() => void cancelDelegation(detail)}>{t("sessionPanel.stopDelegation")}</Button>}
                     {!isDelegation && detail.environment && <Button size="sm" variant="link" className="px-0"
@@ -465,13 +485,14 @@ function Contents({
     </div>
   )
 }
-export function SessionPanel({ openResource, active, dockTarget }: {
+export function SessionPanel({ openResource, active, executing, dockTarget }: {
   openResource(target: FileTarget): void
   active: boolean
+  executing?: boolean
   dockTarget: HTMLElement | null
 }) {
   const { currentConversationId } = useConversationSession()
-  const { currentSessionId } = useAuthSession()
+  const { currentSessionId, accessToken } = useAuthSession()
   const { t } = useTranslation()
   const [requested, setRequested] = useState(false)
   const [docked, setDocked] = useState(false)
@@ -479,8 +500,34 @@ export function SessionPanel({ openResource, active, dockTarget }: {
   const panel = useRef<HTMLElement>(null)
   const panelId = useId()
   const open = requested && active && !!currentConversationId && !!currentSessionId
+  const scope = `${currentSessionId}/${currentConversationId}`
+  const [summary, setSummary] = useState<{ scope: string; count: number }>()
+  const watched = useRef<string | null>(null)
+  const priorCount = summary?.scope === scope ? summary.count : 0
   if (requested && !active) setRequested(false)
   const close = () => setRequested(false)
+
+  useEffect(() => {
+    if (open || executing) watched.current = scope
+    if (!active || open || !currentConversationId || !accessToken || (!executing && watched.current !== scope)) return
+    const controller = new AbortController()
+    let timer: ReturnType<typeof setTimeout>
+    async function refresh() {
+      let count = 0
+      try {
+        const page = await loadActivity(accessToken!, currentConversationId!, "active_commands", 0, undefined, controller.signal, 1)
+        count = page.total
+      } catch { /* The full panel displays request errors. */ }
+      if (controller.signal.aborted) return
+      setSummary({ scope, count })
+      if (count > 0 || executing) {
+        watched.current = scope
+        timer = setTimeout(() => void refresh(), 4000)
+      } else watched.current = null
+    }
+    void refresh()
+    return () => { controller.abort(); clearTimeout(timer) }
+  }, [accessToken, active, currentConversationId, executing, open, scope])
 
   useLayoutEffect(() => {
     if (!dockTarget) return
@@ -528,7 +575,8 @@ export function SessionPanel({ openResource, active, dockTarget }: {
     aria-label={t("sessionPanel.title")} title={t("sessionPanel.title")}
     aria-expanded={docked ? open : undefined} aria-controls={docked && open ? panelId : undefined}
     onClick={docked ? () => setRequested(value => !value) : undefined} className="conversation-header-action"
-  ><List aria-hidden="true" /></Button>
+    aria-description={!open && priorCount ? t("machineChanges.active", { count: priorCount }) : undefined}
+  ><List aria-hidden="true" />{!open && priorCount > 0 && <sup className="text-[10px] font-medium tabular-nums" aria-hidden="true">{priorCount}</sup>}</Button>
   const contents = currentConversationId && currentSessionId && <Contents key={`${currentSessionId}:${currentConversationId}`} conversation={currentConversationId}
     openResource={openResource} close={close} />
   if (docked && dockTarget) return <>
