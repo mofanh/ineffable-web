@@ -156,7 +156,7 @@ export const resources = {
         disabled: "未启用",
         unavailable: "不可用",
       },
-      sessionPanel:{mailboxes:"外部任务信箱",noReport:"尚无发给会话的回报",title:"会话面板",lastEnvironment:"环境",collapse:"收起",children:"子智能体",commands:"后台任务",terminal:"打开终端",inspect:"在右栏查看",follow:"跟读输出",exit:"退出码 {{code}}",more:"显示其余 {{count}} 个",empty:"当前会话还没有执行记录",unavailable:"执行记录不可访问",pending:"仍在等待原执行回执",inputLimit:"一次终端输入最多 16 KiB",stopDelegation:"停止委派"},
+      sessionPanel:{mailboxes:"外部任务信箱",noReport:"尚无发给会话的回报",title:"会话面板",lastEnvironment:"环境",collapse:"收起",children:"子智能体",commands:"后台任务",terminal:"打开终端",inspect:"在右栏查看",follow:"跟读输出",exit:"退出码 {{code}}",more:"显示其余 {{count}} 个",empty:"当前会话还没有执行记录",unavailable:"执行记录不可访问",pending:"仍在等待原执行回执",inputLimit:"一次终端输入最多 16 KiB",stopDelegation:"停止委派",childInput:"子智能体输入",childReply:"子智能体回复",childInputPlaceholder:"给这个子智能体补充要求…",childSend:"发送",childStop:"停止子智能体",childInputAccepted:"已接纳补充输入",childStopRequested:"已请求停止，等待执行结算",childOlder:"更早的消息",childNewer:"更新的消息",childTruncated:"正文已截断"},
       terminalView:{
         title:"Sandbox 终端", new:"新建终端", loading:"正在读取终端", connecting:"正在连接",
         reconnect:"重新连接", connectingTerminal:"正在连接终端", disconnected:"连接已中断", creating:"正在创建终端",
@@ -2579,7 +2579,7 @@ export const resources = {
         disabled: "Disabled",
         unavailable: "Unavailable",
       },
-      sessionPanel:{mailboxes:"External task mailboxes",noReport:"No report to this conversation yet",title:"Session panel",lastEnvironment:"Environment",collapse:"Collapse",children:"Subagents",commands:"Background tasks",terminal:"Open terminal",inspect:"Open in sidebar",follow:"Follow output",exit:"Exit code {{code}}",more:"Show {{count}} more",empty:"No execution records for this conversation yet",unavailable:"Execution unavailable",pending:"Waiting for the original execution receipt",inputLimit:"Terminal input is limited to 16 KiB",stopDelegation:"Stop delegation"},
+      sessionPanel:{mailboxes:"External task mailboxes",noReport:"No report to this conversation yet",title:"Session panel",lastEnvironment:"Environment",collapse:"Collapse",children:"Subagents",commands:"Background tasks",terminal:"Open terminal",inspect:"Open in sidebar",follow:"Follow output",exit:"Exit code {{code}}",more:"Show {{count}} more",empty:"No execution records for this conversation yet",unavailable:"Execution unavailable",pending:"Waiting for the original execution receipt",inputLimit:"Terminal input is limited to 16 KiB",stopDelegation:"Stop delegation",childInput:"Subagent input",childReply:"Subagent reply",childInputPlaceholder:"Add instructions for this subagent…",childSend:"Send",childStop:"Stop subagent",childInputAccepted:"Input accepted",childStopRequested:"Stop requested. Waiting for execution to settle.",childOlder:"Older messages",childNewer:"Newer messages",childTruncated:"Content truncated"},
       terminalView:{
         title:"Sandbox terminal", new:"New terminal", loading:"Reading terminal", connecting:"Connecting",
         reconnect:"Reconnect", connectingTerminal:"Connecting to terminal", disconnected:"Disconnected", creating:"Creating terminal",

@@ -65,33 +65,106 @@ async function loadActivityPrefix(token: string, conversation: string, group: Gr
   }
   return { ...first, items: [...rows.values()], next, total }
 }
+type ChildDetail = {
+  child: Row & { task?: string }
+  can_control: boolean
+  messages: { sequence: number; role: "input" | "assistant"; content: string; truncated: boolean }[]
+  next_before: number | null
+}
+
 export function ChildDocument({ conversation, agent }: { conversation: string; agent: string }) {
-  const { accessToken } = useAuthSession()
   const { currentConversationId } = useConversationSession()
+  const { currentSessionId } = useAuthSession()
+  if (!currentSessionId || currentConversationId !== conversation) return null
+  return <ChildExecution key={`${currentSessionId}/${conversation}/${agent}`} conversation={conversation} agent={agent} />
+}
+
+function ChildExecution({ conversation, agent }: { conversation: string; agent: string }) {
+  const { accessToken, currentSessionId } = useAuthSession()
+  const { getConversationSelectionIdentity } = useConversationSession()
   const { t } = useTranslation()
+  const [pages, setPages] = useState<number[]>([])
+  const [input, setInput] = useState("")
+  const [pending, setPending] = useState(false)
+  const [error, setError] = useState("")
+  const [feedback, setFeedback] = useState("")
+  const before = pages.at(-1)
+  const path = `/gateway/v1/conversations/${encodeURIComponent(conversation)}/children/${encodeURIComponent(agent)}`
   const data = useApiResource({
-    enabled: !!accessToken && currentConversationId === conversation,
-    cacheKey: ["child", conversation, agent, accessToken],
+    enabled: !!accessToken,
+    staleTime: 0,
+    cacheKey: ["child", currentSessionId, conversation, agent, before],
     load: useCallback(
-      () => loadActivity(accessToken!, conversation, "children", 0, agent),
-      [accessToken, conversation, agent],
+      () => requestApiJson<ChildDetail>(before ? `${path}?before=${before}` : path, { accessToken }),
+      [accessToken, before, path],
     ),
   })
-  const row = data.data?.items[0]
+  const detail = data.data
+  const row = detail?.child
   useDocumentTitle(row?.title)
   useEffect(() => {
-    if (!row || !["running", "pending_init"].includes(row.status)) return
+    if (before || !row || !["running", "pending_init", "interrupted"].includes(row.status)) return
     const id = setTimeout(data.reload, 2500)
     return () => clearTimeout(id)
-  }, [row, data.reload])
-  if (currentConversationId !== conversation) return null
+  }, [before, row, data.reload])
+
+  async function command(action: "send" | "stop") {
+    if (!detail?.can_control || pending || !currentSessionId) return
+    const owner = getConversationSelectionIdentity()
+    const stillSelected = () => getConversationSelectionIdentity().version === owner.version
+      && getConversationSelectionIdentity().sessionId === owner.sessionId
+    setPending(true)
+    setError("")
+    setFeedback("")
+    try {
+      await requestApiJson(path, {
+        accessToken, expectedSessionId: currentSessionId, method: "POST",
+        body: action === "send" ? { action, content: input } : { action },
+      })
+      if (stillSelected()) {
+        if (action === "send") setInput("")
+        setFeedback(t(action === "send" ? "sessionPanel.childInputAccepted" : "sessionPanel.childStopRequested"))
+      }
+    } catch (cause) {
+      if (stillSelected()) setError(normalizeAppError(cause).message)
+    } finally {
+      if (stillSelected()) {
+        setPending(false)
+        void data.reload()
+      }
+    }
+  }
+
   return (
     <DataState state={data.state} error={data.error} onRetry={data.reload}>
-      {row ? (
+      {row && detail ? (
         <article className="space-y-3 p-3">
           <h3 className="font-medium">{row.title}</h3>
-          <p className="text-sm">{row.status}</p>
-          <p className="whitespace-pre-wrap">{row.result}</p>
+          <p className="text-sm text-muted-foreground" role="status">{row.status}</p>
+          {(detail.next_before || before) && <div className="flex flex-wrap gap-1">
+            {detail.next_before && <Button size="sm" variant="ghost" onClick={() => setPages([...pages, detail.next_before!])}>{t("sessionPanel.childOlder")}</Button>}
+            {before && <Button size="sm" variant="ghost" onClick={() => setPages(pages.slice(0, -1))}>{t("sessionPanel.childNewer")}</Button>}
+          </div>}
+          <ol className="space-y-2">
+            {detail.messages.map(message => <li key={message.sequence} className="rounded-lg border px-3 py-2">
+              <div className="text-xs text-muted-foreground">{t(message.role === "input" ? "sessionPanel.childInput" : "sessionPanel.childReply")}</div>
+              <p className="whitespace-pre-wrap break-words text-sm">{message.content}</p>
+              {message.truncated && <p className="text-xs text-muted-foreground">{t("sessionPanel.childTruncated")}</p>}
+            </li>)}
+          </ol>
+          {!before && detail.messages.length === 0 && row.task && <p className="whitespace-pre-wrap break-words text-sm">{row.task}</p>}
+          {!before && row.result && (row.status !== "completed" || !detail.messages.some(message => message.role === "assistant"))
+            && <p className="whitespace-pre-wrap break-words text-sm">{row.result}</p>}
+          {!before && detail.can_control && <form className="space-y-2" onSubmit={event => { event.preventDefault(); void command("send") }}>
+            <textarea className="min-h-20 w-full rounded-md border bg-background px-3 py-2 text-sm" aria-label={t("sessionPanel.childInput")}
+              placeholder={t("sessionPanel.childInputPlaceholder")} value={input} onChange={event => setInput(event.target.value)} readOnly={pending} />
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" type="submit" disabled={pending || !input.trim() || new TextEncoder().encode(input).length > 8192}>{t("sessionPanel.childSend")}</Button>
+              <Button size="sm" type="button" variant="outline" disabled={pending} onClick={() => void command("stop")}>{t("sessionPanel.childStop")}</Button>
+            </div>
+          </form>}
+          {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+          {feedback && <p role="status" className="text-sm text-muted-foreground">{feedback}</p>}
         </article>
       ) : (
         <p role="status">{t("sessionPanel.unavailable")}</p>
