@@ -67,6 +67,8 @@ import {
   createEmptySubagent,
   createMessageId,
   hasAssistantEntryContent,
+import { pluginNameKey, useWorkbenchPluginCatalog, workbenchPluginViews } from "@/features/plugins/workbench-plugin-api"
+import { WorkbenchPluginDocument } from "@/features/plugins/workbench-plugin-view"
   isSubScope,
   isToolEvent,
 } from "@/features/chat/gateway-chat-helpers"
@@ -337,7 +339,7 @@ export function GatewayChatSidebar({
 }: GatewayChatSidebarProps) {
   useTranslation()
   const dock = React.useContext(DockActions)
-  const extraViews = useConversationViews()
+  const bundledViews = useConversationViews()
   const [viewStack, setViewStack] = React.useState<HTMLDivElement | null>(null)
   const recordComposerHeight = React.useCallback((height: number) => {
     viewStack?.style.setProperty("--chat-composer-height", `${height}px`)
@@ -525,6 +527,14 @@ export function GatewayChatSidebar({
         if (!first.done) next.delete(first.value)
       }
       return next
+  const nativeCatalog = useWorkbenchPluginCatalog(visible && !!currentConversationId)
+  const registeredViews = React.useMemo(() => workbenchPluginViews(nativeCatalog.data), [nativeCatalog.data])
+  const nativeViews = registeredViews.map(view => {
+    const key = pluginNameKey(view.pluginId, view.id)
+    return { id: view.key, label: key ? i18n.t(key) : view.name }
+  })
+  const extraViews = [...bundledViews, ...nativeViews]
+  const nativeView = registeredViews.find(view => view.key === selectedView?.view)
     })
   }, [])
   const openTrajectory = React.useCallback((id: string, focus?: TrajectoryFocus) => {
@@ -542,6 +552,11 @@ export function GatewayChatSidebar({
       openTrajectory(target.conversation)
     }
     window.addEventListener("ineffable:inspect-child",show);return ()=>window.removeEventListener("ineffable:inspect-child",show)
+  React.useEffect(() => {
+    if (currentConversationId && nativeCatalog.data && selectedView?.view.startsWith("native:") && !nativeView) {
+      selectView(currentConversationId, "chat")
+    }
+  }, [currentConversationId, nativeCatalog.data, nativeView, selectView, selectedView])
   }, [currentConversationId, openTrajectory])
   const pendingJump = React.useRef<{
     conversation: string
@@ -4726,8 +4741,13 @@ export function GatewayChatSidebar({
             </React.Suspense>
           </ConversationView>}
         </div>}
-      {extensionView && <section key={extensionView.id} aria-label={extensionView.label} className="conversation-secondary-view overflow-auto">
-        <ConversationView id={extensionView.id} />
+      {visible && extensionView && <section key={extensionView.id} aria-label={extensionView.label} className="conversation-secondary-view overflow-auto">
+        {nativeView && currentConversationId
+          ? <WorkbenchPluginDocument key={`${currentSessionId}/${currentConversationId}/${nativeView.revision}`}
+              view={nativeView} conversation={currentConversationId} label={extensionView.label}
+              onRevoked={nativeCatalog.reload}
+              onChild={dock ? agent => dock.openResource({ kind: "child", conversation: currentConversationId, agent }) : undefined} />
+          : <ConversationView id={extensionView.id} />}
       </section>}
       <SidebarContent className={`absolute inset-0 flex flex-col overflow-hidden ${readingDialogue ? "bg-background" : "pointer-events-none"}`}>
         {visible && readingDialogue && currentConversationId && <ConversationTurnRail

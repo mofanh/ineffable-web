@@ -45,6 +45,7 @@ export async function installShellFixture(page, open, { leftOpen = true, role = 
     else if (p.endsWith("/models/profiles")) body = { profiles: [{ id: "model", display_name: "Fixture model", input_modalities: ["text", "image"] }] }
     else if (p.endsWith("/sandbox/environments")) body = { providers: [], environments: [] }
     else if (p.endsWith("/conversations/capability-catalog")) body = { items: [] }
+    else if (p.endsWith("/plugins/workbench")) body = { available: [], installed: [] }
     else if (p.endsWith("/capability-exposure/policy")) body = { selection: { mode: "smart" }, capability_exposure_policy: { policy: { allowed_modes: ["smart"], exposure_budget: { max_count: 24 } } } }
     else if (p.endsWith("/conversations/preferences")) body = { timezone: "UTC", version: 1, defaults_json: {} }
     else if (request.method() === "GET" && /^\/gateway\/v1\/conversations\/[^/]+\/goal$/.test(p)) body = null

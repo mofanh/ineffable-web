@@ -21,6 +21,7 @@ import { invalidateApiResourceCache } from "@/lib/app/api-resource-cache"
 import { notify } from "@/lib/app/notifications"
 import { useActionScope } from "@/lib/app/use-action-scope"
 import { useApiResource } from "@/lib/app/use-api-resource"
+import { WorkbenchPluginManager } from "@/features/plugins/workbench-plugin-manager"
 import { cn } from "@/lib/utils"
 
 type Policy = {
@@ -433,6 +434,7 @@ export function BuiltinPluginsPage() {
           }}
         />
       )}
+      {!selected && accessToken && currentSessionId && <WorkbenchPluginManager key={currentSessionId} />}
     </AppPage>
   )
 }

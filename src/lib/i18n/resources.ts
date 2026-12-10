@@ -1,6 +1,7 @@
 export const resources = {
   "zh-CN": {
     translation: {
+      workbenchPlugins: { title: "工作台插件", activity: "会话活动", activityDescription: "在当前会话查看后台任务和子智能体。", import: "导入清单", invalidManifest: "请选择有效的插件 JSON 清单，最大 16 KiB。", install: "安装", enable: "启用", disable: "停用", rowsPerPage: "每页条数", update: "更新至 {{version}}", remove: "卸载", removePrompt: "卸载 {{name}}？", back: "返回列表", details: "查看详情", previous: "上一页", next: "下一页" },
       planning: {
         mode: "计划模式", entering: "下一步进入规划", leaving: "下一步退出规划",
         description: "先探索并提交方案，确认后执行",
@@ -2424,6 +2425,7 @@ export const resources = {
   },
   "en-US": {
     translation: {
+      workbenchPlugins: { title: "Workbench plugins", activity: "Conversation activity", activityDescription: "Review background tasks and subagents in the current conversation.", import: "Import manifest", invalidManifest: "Choose a valid plugin JSON manifest up to 16 KiB.", install: "Install", enable: "Enable", disable: "Disable", rowsPerPage: "Rows per page", update: "Update to {{version}}", remove: "Uninstall", removePrompt: "Uninstall {{name}}?", back: "Back to list", details: "View details", previous: "Previous page", next: "Next page" },
       planning: {
         mode: "Plan mode", entering: "Planning from the next step", leaving: "Leaving planning at the next step",
         description: "Explore and submit a plan for review before execution",

@@ -562,6 +562,77 @@ try {
   releaseSettings()
   await slow.getByRole("link", { name: /^Subagents/ }).and(slow.locator(":focus")).waitFor()
   await slow.close()
+
+  const native = await browser.newPage()
+  const nativeFixture = await setup(native)
+  const nativePath = "/gateway/v1/plugins/workbench"
+  const conversation = "ea11ec23-80f0-440d-8cb4-eaca88522d2f"
+  const manifest = {
+    schema_version: 1, id: "ineffable.conversation-activity", version: "1.0.0", name: "Conversation activity",
+    description: "Activity", views: [{ id: "tasks", name: "Background tasks", source: "background_tasks" }],
+  }
+  let installed
+  let revision = 0
+  await native.route(`**${nativePath}`, route => {
+    if (route.request().method() === "POST") {
+      assert.deepEqual(route.request().postDataJSON(), { source: "catalog", id: manifest.id })
+      installed = { manifest, revision: String(++revision), enabled: true, page_size: 10, digest: "fixture" }
+      return route.fulfill({ json: installed })
+    }
+    return route.fulfill({ json: { available: [manifest], installed: installed ? [installed] : [] } })
+  })
+  await native.route(`**${nativePath}/${manifest.id}`, route => {
+    const change = route.request().postDataJSON()
+    assert.equal(change.revision, installed.revision)
+    if (route.request().method() === "DELETE") {
+      installed = undefined
+      return route.fulfill({ json: null })
+    }
+    installed = { ...installed, enabled: change.enabled, page_size: change.page_size, revision: String(++revision) }
+    return route.fulfill({ json: installed })
+  })
+  let viewReads = 0
+  await native.route(`**${nativePath}/${manifest.id}/views/tasks?*`, route => {
+    viewReads++
+    const query = new URL(route.request().url()).searchParams
+    assert.equal(query.get("conversation_id"), conversation)
+    if (!installed?.enabled || query.get("revision") !== installed.revision) return route.fulfill({ status: 404, json: { error: "disabled" } })
+    return route.fulfill({ json: { items: [{ id: "job", title: "Verified fixture job", status: "completed" }], next: null } })
+  })
+  await native.route("**/gateway/v1/conversations/list*", route => route.fulfill({ json: { conversations: [{ id: conversation, title: "Native fixture" }] } }))
+  await native.route("**/gateway/v1/conversations/get*", route => route.fulfill({ json: { id: conversation, title: "Native fixture" } }))
+  await native.route("**/gateway/v1/conversations/messages*", route => route.fulfill({ json: { messages: [], page: { has_older: false } } }))
+  await native.route("**/gateway/v1/conversations/*/pending-inputs*", route => route.fulfill({ json: { pending_inputs: [] } }))
+  await native.goto(base + "/plugins")
+  const manage = native.locator("[data-workbench-plugins]")
+  const plug = manage.locator("[data-workbench-plugin]")
+  await manage.getByRole("button", { name: "Install", exact: true }).click()
+  await plug.getByRole("spinbutton", { name: "Rows per page" }).fill("3")
+  await plug.getByRole("button", { name: "Save", exact: true }).click()
+  await plug.getByRole("spinbutton").waitFor()
+  assert.equal(installed.page_size, 3)
+  await native.goto(base + `/chat/${conversation}`)
+  const views = native.getByRole("button", { name: "More conversation views" })
+  await views.click()
+  const item = native.getByRole("menuitemcheckbox", { name: "Background tasks", exact: true })
+  assert.equal(await item.count(), 1)
+  await item.click()
+  await native.locator("[data-workbench-plugin-view]").getByText("Verified fixture job").waitFor()
+  const readsBeforeDisable = viewReads
+  installed = { ...installed, enabled: false, revision: String(++revision) }
+  await views.waitFor({ state: "hidden", timeout: 12000 })
+  await native.locator("[data-workbench-plugin-view]").waitFor({ state: "detached" })
+  assert.equal(viewReads, readsBeforeDisable + 1)
+  await native.goto(base + "/plugins")
+  await plug.getByRole("button", { name: "Enable", exact: true }).click()
+  await plug.getByRole("button", { name: "Disable", exact: true }).waitFor()
+  assert.equal(await plug.count(), 1)
+  await plug.getByRole("button", { name: "Uninstall", exact: true }).click()
+  await plug.getByRole("button", { name: "Uninstall", exact: true }).click()
+  await manage.getByRole("button", { name: "Install", exact: true }).waitFor()
+  assert.equal(installed, undefined)
+  assert.deepEqual(nativeFixture.errors, [])
+  await native.close()
   console.log("Built-in plugin browser checks passed")
 } finally {
   await browser?.close()
