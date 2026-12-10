@@ -13,6 +13,7 @@ const conversation = "d022333a-1111-4444-8888-012345678901"
 const machine = "a082afed-1111-4444-8888-012345678901"
 const command = "f0d2afed-1111-4444-8888-012345678901"
 const pwd = "f0d2afed-1111-4444-8888-012345678902"
+const delegation = "f0d2afed-1111-4444-8888-012345678903"
 const run = "fd90eac0-1111-4444-8888-012345678901"
 const doc = "33333333-4444-4444-8888-012345678901"
 const version = "44444444-3333-4444-8888-012345678901"
@@ -35,6 +36,8 @@ const afterGuidance = [
 ]
 const job = { id: command, title: "Observed shell write", operation: "command", status: "completed", environment: machine, has_workspace_observation: true, started_at: time, updated_at: time }
 const readOnly = { ...job, id: pwd, title: "sh -lc pwd" }
+const disconnected = { id: delegation, title: "Disconnected Codex task", operation: "delegation_plugin",
+  status: "recoverable_disconnected", environment: machine, started_at: time, updated_at: time }
 const source = { source: "workspace", enabled: true, revision: null }
 let browser
 try {
@@ -100,10 +103,10 @@ try {
       const group = url.searchParams.get("group")
       const operation = url.searchParams.get("operation")
       if (group === "run_changes") runChangesRequests++
-      const commands = [readOnly, job].filter(row => (!operation || row.operation === operation) && (!focus || row.id === focus))
+      const commands = [readOnly, job, disconnected].filter(row => (!operation || row.operation === operation) && (!focus || row.id === focus))
       const items = group !== "commands" ? [] : commands.map(row => focus ? {
-        ...row, result: row.id === pwd ? "/fixture" : "Wrote file",
-        workspace_observation: { roots: ["/fixture"], truncated: false, changes: row.id === pwd ? [] : [
+        ...row, result: row.id === delegation ? "Connection lost before completion" : row.id === pwd ? "/fixture" : "Wrote file",
+        workspace_observation: row.id === delegation ? null : { roots: ["/fixture"], truncated: false, changes: row.id === pwd ? [] : [
           { root: 0, path: "review.txt", before: { text: "previous contents", size: 17, digest: "a".repeat(64) }, after: { text: "result contents", size: 15, digest: "b".repeat(64) } },
         ] },
       } : row)
@@ -151,6 +154,11 @@ try {
   assert.equal(await page.getByText("Machine changes in this turn", { exact: true }).count(), 0)
   await page.getByRole("button", { name: "Session panel", exact: true }).click()
   const panel = page.locator("[data-session-panel]")
+  const subagents = panel.locator("section").filter({ has: page.getByRole("heading", { name: /^Subagents/ }) })
+  await subagents.getByRole("button", { name: /Disconnected Codex task/ }).click()
+  await subagents.getByText("Connection lost before completion", { exact: true }).waitFor()
+  assert.equal(await subagents.getByRole("button", { name: "Stop delegation", exact: true }).count(), 0,
+    "a settled disconnected delegation cannot be interrupted")
   await panel.getByRole("button", { name: /sh -lc pwd/ }).click()
   await panel.getByText("/fixture", { exact: true }).waitFor()
   const changes = panel.getByRole("button", { name: "Machine file changes", exact: true })

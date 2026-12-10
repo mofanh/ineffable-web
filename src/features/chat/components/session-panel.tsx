@@ -449,7 +449,7 @@ function Contents({
                 const isDelegation = row.operation === "delegation_plugin"
                 const isInternalChild = group === "children" && !isDelegation
                 const status = detail?.status ?? row.status
-                const running = ["queued", "running", "pending_init", "recoverable_disconnected"].includes(status)
+                const running = ["queued", "running", "pending_init"].includes(status)
                 const elapsed = formatConversationDuration(
                   (running ? Date.now() : Date.parse(row.updated_at)) - Date.parse(row.started_at),
                 )
