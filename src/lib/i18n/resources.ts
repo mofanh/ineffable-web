@@ -1444,6 +1444,7 @@ export const resources = {
           },
           toolResults: {
             noSkills: "没有可用的技能",
+            localSkill: "本地",
             skillInstructions: "技能说明",
             fileExcerpt: "读取内容",
             emptyExcerpt: "内容为空",
@@ -3905,6 +3906,7 @@ export const resources = {
           },
           toolResults: {
             noSkills: "No skills available",
+            localSkill: "Local",
             skillInstructions: "Skill instructions",
             fileExcerpt: "File excerpt",
             emptyExcerpt: "Empty content",

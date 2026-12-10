@@ -38,7 +38,8 @@ const samples = [
   { id: "legacy", name: "exec_command", args: { command: "printf legacy" }, result: "LEGACY_COMMAND_OUTPUT" },
   { id: "skill", name: "skills", args: { command: "read", provider_id: "local-skills", skill_id: "release-notes" }, result: { name: "release-notes", skill_id: "release-notes", content: "Summarize the changes included in the release." } },
   { id: "skill-list", name: "skills", args: { command: "list" }, result: [
-    { name: "release-notes", description: "Write release notes.", content_hash: "fixture-hash", provider_id: "local-skills" },
+    { name: "release-notes", description: "Write release notes.", content_hash: "fixture-hash", provider_id: "local-skills", source: "local" },
+    { name: "release-notes", description: "Write release notes.", content_hash: "fixture-remote-release-hash", provider_id: "remote-sandbox", source: "remote" },
     { name: "directory-overview", description: "Summarize the directory.", content_hash: "fixture-remote-hash", provider_id: "remote-sandbox" },
   ] },
   { id: "long-output", name: "plugin.report", args: {}, result: "long diagnostic line\n".repeat(160) + "END_OF_RECORDED_OUTPUT" },

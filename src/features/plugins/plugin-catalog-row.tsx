@@ -5,7 +5,8 @@ import { cn } from "@/lib/utils"
 
 type PluginCatalogRowProps = Omit<ComponentPropsWithoutRef<"li">, "title" | "children"> & {
   title: string
-  description?: ReactNode
+  description?: string
+  status?: ReactNode
   version?: string
   icon: ReactNode
   link?: Pick<LinkProps, "to" | "state"> & { "data-builtin-plugin"?: string }
@@ -15,11 +16,13 @@ type PluginCatalogRowProps = Omit<ComponentPropsWithoutRef<"li">, "title" | "chi
 
 // Row spacing and icon frame follow DeepSeek Harness PluginManagerPage.module.css (MIT).
 export function PluginCatalogRow({
-  title, description, version, icon, link, disclosure, action, className, ...rowProps
+  title, description, status, version, icon, link, disclosure, action, className, ...rowProps
 }: PluginCatalogRowProps) {
   const id = useId()
   const titleId = `${id}-title`
   const descriptionId = description ? `${id}-description` : undefined
+  const statusId = status ? `${id}-status` : undefined
+  const describedBy = [descriptionId, statusId].filter(Boolean).join(" ") || undefined
   const contentId = `${id}-settings`
   const head = (
     <>
@@ -46,15 +49,18 @@ export function PluginCatalogRow({
       className
     )}>
       <div className="flex min-w-0 items-center gap-4">
-        {link ? <Link {...link} className={headClass} aria-labelledby={titleId} aria-describedby={descriptionId}>{head}</Link>
+        {link ? <Link {...link} className={headClass} aria-labelledby={titleId} aria-describedby={describedBy}>{head}</Link>
           : disclosure ? (
-            <button type="button" className={headClass} aria-labelledby={titleId} aria-describedby={descriptionId}
+            <button type="button" className={headClass} aria-labelledby={titleId} aria-describedby={describedBy}
               aria-expanded={disclosure.open} aria-controls={disclosure.open ? contentId : undefined} onClick={disclosure.toggle}>
               {head}
             </button>
           ) : <div className={headClass}>{head}</div>}
         {action && <div className="flex shrink-0 items-center gap-2 sm:me-1">{action}</div>}
       </div>
+      {status && <p id={statusId} role="status" className="-mt-1 pb-2 ps-[62px] text-xs leading-4 wrap-anywhere text-muted-foreground max-sm:ps-[54px]">
+        {status}
+      </p>}
       {disclosure?.open && (
         <div id={contentId} className="border-t border-border/70 px-2 py-3 sm:ms-[62px] sm:px-0">
           {disclosure.content}

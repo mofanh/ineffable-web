@@ -131,6 +131,8 @@ export function DelegationPluginManager(props: ManagerProps) {
         const target = targets.find((item) => item.provider_id === plugin.provider_id)
         const key = installationKey(plugin)
         const title = plugin.manifest_json.display_name
+        const targetName = target?.display_name ?? t("delegationPlugins.personalSandbox")
+        const location = target?.online ? targetName : `${targetName} · ${t("delegationPlugins.offline")}`
         const installed = plugin.state === "installed"
         const missing = installed && plugin.enabled && target?.online && plugin.installed_on_sandbox === false
         const failure = missing || plugin.state === "install_failed" || plugin.state === "remove_failed"
@@ -138,14 +140,11 @@ export function DelegationPluginManager(props: ManagerProps) {
 
         return <PluginCatalogRow key={key} data-delegation-plugin={key} title={title}
           version={`v${plugin.manifest_json.package.version}`} icon={<Boxes className="text-indigo-600 dark:text-indigo-400" />}
-          description={<>
-            {target?.display_name ?? t("delegationPlugins.personalSandbox")}
-            {target?.online ? "" : ` · ${t("delegationPlugins.offline")}`}
-            {(!installed || missing) && <> · <span role="status" className={failure ? "text-destructive" : undefined}>
+          description={location}
+          status={(!installed || missing) && <span className={failure ? "text-destructive" : undefined}>
               {t(missing ? "delegationPlugins.state.missing" : `delegationPlugins.state.${plugin.state}`)}
-            </span></>}
-          </>}
-          action={<Switch aria-label={title} checked={installed && plugin.enabled} disabled={!installed || working !== null}
+            </span>}
+          action={<Switch aria-label={title} aria-description={location} checked={installed && plugin.enabled} disabled={!installed || working !== null}
             onCheckedChange={(checked) => void change(plugin, checked ? "enable" : "disable")} />}
           disclosure={plugin.state === "removing" ? undefined : { open, toggle: () => setExpanded(open ? undefined : key), content:
             <Button variant="ghost" size="sm" disabled={working !== null} className="text-destructive max-md:min-h-11"

@@ -149,6 +149,13 @@ try {
     throw error
   })
   assert.equal(await card(0).count(), 1)
+  await card(0).getByRole("heading", { name: "Initial proposal", exact: true }).waitFor()
+  const waiting = card(0).getByRole("status").filter({ hasText: "Awaiting review" })
+  await waiting.waitFor()
+  assert.equal(await waiting.evaluate(node => !node.closest("button")), true)
+  assert.match(await card(0).getByRole("button", { name: "Open plan", exact: true }).evaluate(button =>
+    button.getAttribute("aria-describedby").split(" ").map(id => document.getElementById(id)?.textContent).join(" ")),
+  /Initial proposal.*Awaiting review/)
   assert.ok(await page.locator("[data-plan-review-composer]").isVisible())
   assert.equal(await page.locator(".chat-composer-send").count(), 0)
   assert.equal(await planButton.count(), 0)

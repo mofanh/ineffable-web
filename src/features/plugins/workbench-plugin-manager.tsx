@@ -34,7 +34,7 @@ export function WorkbenchPluginManager({ catalog, fileInput }: {
   }
 
   async function change(method: "POST" | "PUT" | "DELETE", body: unknown, id?: string) {
-    if (!currentSessionId || lock.current) return
+    if (!currentSessionId || lock.current) return false
     const currentSession = captureAuthSession(accessToken, currentSessionId)
     lock.current = true
     setBusy(true)
@@ -44,15 +44,16 @@ export function WorkbenchPluginManager({ catalog, fileInput }: {
       await requestApiJson(path, {
         method, body, accessToken, expectedSessionId: currentSessionId,
       })
-      if (!currentSession()) return
+      if (!currentSession()) return false
       refreshWorkbenchPluginCatalog(currentSessionId)
-      setPendingImport(undefined)
       setRemoving(undefined)
       if (method === "DELETE") setExpanded(undefined)
+      return true
     } catch (cause) {
-      if (!currentSession()) return
+      if (!currentSession()) return false
       setError(normalizeAppError(cause).message)
       refreshWorkbenchPluginCatalog(currentSessionId)
+      return false
     } finally {
       lock.current = false
       setBusy(false)
@@ -111,7 +112,7 @@ export function WorkbenchPluginManager({ catalog, fileInput }: {
       <input hidden ref={fileInput} type="file" accept=".json,application/json" onChange={event => {
         const file = event.currentTarget.files?.[0]
         event.currentTarget.value = ""
-        if (file && !lock.current) void importManifest(file)
+        if (file) void importManifest(file)
       }} />
     </li>
     {error && <li role="alert" className="mb-2 text-sm text-destructive">{error}</li>}
@@ -119,10 +120,14 @@ export function WorkbenchPluginManager({ catalog, fileInput }: {
       <p className="break-words">{pendingImport.manifest.name} · {pendingImport.manifest.version}</p>
       <p className="break-words text-muted-foreground">{pendingImport.filename}</p>
       <div className="flex flex-wrap gap-2">
-        <Button type="button" size="sm" disabled={busy} onClick={() => void change("POST", {
-          source: "manifest", manifest: pendingImport.manifest,
-          revision: installed.find(row => row.manifest.id === pendingImport.manifest.id)?.revision,
-        })}>{t("workbenchPlugins.install")}</Button>
+        <Button type="button" size="sm" disabled={busy} onClick={() => {
+          void change("POST", {
+            source: "manifest", manifest: pendingImport.manifest,
+            revision: installed.find(row => row.manifest.id === pendingImport.manifest.id)?.revision,
+          }).then(saved => {
+            if (saved) setPendingImport(current => current === pendingImport ? undefined : current)
+          })
+        }}>{t("workbenchPlugins.install")}</Button>
         <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => setPendingImport(undefined)}>{t("common.cancel")}</Button>
       </div>
     </li>}

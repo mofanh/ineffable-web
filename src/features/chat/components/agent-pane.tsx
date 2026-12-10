@@ -39,7 +39,7 @@ import {
 } from "@/features/chat/components/agent-tool-renderers"
 import { ToolCallShell } from "@/features/chat/components/tool-call-shell"
 import { ToolActionIcon, ToolActionLabel } from "./tool-action-label"
-import { ToolDetailSections, ToolSkillCatalog } from "./tool-detail-sections"
+import { RawToolDetails, ToolDetailSections, ToolSkillCatalog } from "./tool-detail-sections"
 import { WebToolResultDetails } from "./web-tool-result-details"
 import { ChatProcessRowIcon } from "./chat-process-row-icon"
 import {
@@ -959,14 +959,11 @@ export const ToolCallCard = React.memo(function ToolCallCard({
         <ToolDetailSections details={presentation.details} />
         <WebToolResultDetails result={presentation.webResult} />
       </> : presentation.skillCatalog ? (
-        <ToolSkillCatalog skills={presentation.skillCatalog} />
+        <ToolSkillCatalog skills={presentation.skillCatalog} rawDetails={rawDetails} nodeId={nodeId} />
       ) : presentation.terminalList ? (
         <>
           <TerminalListResult result={presentation.terminalList} />
-          <details className="mt-2 min-w-0">
-            <summary className="cursor-pointer text-[11px] text-foreground/65">{t("chat.agent.toolResults.rawResult")}</summary>
-            <ToolDetailSections details={rawDetails} />
-          </details>
+          <RawToolDetails details={rawDetails} />
         </>
       ) : <ToolDetailSections details={presentation.details.length ? presentation.details : rawDetails} />}
       {publishedFile && <OpenResource className="text-xs underline" target={documentTarget(publishedFile)}>

@@ -89,20 +89,24 @@ try {
   assert.doesNotMatch(await row("unconfirmed").innerText(), /成功/)
   assert.match(await row("list-unconfirmed").innerText(), /命令状态待确认/)
   assert.equal(await page.locator("[data-tool-call-id]").count(), 30)
-  assert.match(await row("skill-list").innerText(), /查看技能.*本页 2 项/s)
+  assert.match(await row("skill-list").innerText(), /查看技能.*本页 3 项/s)
   await row("skill-list").click()
   const skills = shell("skill-list").locator("[data-tool-skill-catalog]")
-  assert.equal(await skills.locator("li").count(), 2)
-  assert.match(await skills.innerText(), /release-notes.*Write release notes.*directory-overview/s)
-  assert.doesNotMatch(await shell("skill-list").innerText(), /content_hash|local-skills|fixture-hash/)
+  assert.equal(await skills.locator("li").count(), 3)
+  assert.match(await skills.innerText(), /release-notes.*本地.*release-notes.*Sandbox.*directory-overview/s)
+  assert.doesNotMatch(await shell("skill-list").innerText(), /content_hash|fixture-hash/)
+  assert.equal(await shell("skill-list").locator("pre").count(), 0)
+  await shell("skill-list").getByText("查看原始结果", { exact: true }).click()
+  await shell("skill-list").locator("pre").filter({ hasText: "fixture-hash" }).waitFor()
   await row("skill-list").click()
   await row("long-output").click()
   const longOutput = shell("long-output").getByLabel("输出", { exact: true })
   assert.deepEqual(await longOutput.evaluate(node => ({
     bounded: node.clientHeight <= 150,
     scrollable: node.scrollHeight > node.clientHeight,
+    focusable: node.tabIndex === 0,
     preserved: node.textContent.endsWith("END_OF_RECORDED_OUTPUT"),
-  })), { bounded: true, scrollable: true, preserved: true })
+  })), { bounded: true, scrollable: true, focusable: true, preserved: true })
   await row("long-output").click()
   assert.equal(await title("web-search").innerText(), runningWebTitle)
   assert.equal(await row("web-search").evaluate(node => node === window.originalWebToolNode), true, "web settlement preserves the open row")

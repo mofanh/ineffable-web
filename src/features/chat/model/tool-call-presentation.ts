@@ -13,7 +13,7 @@ export type ToolProcessActivity = ResultKind | "image" | "edit" | "webSearch" | 
 type ToolOperation = { activity: ToolProcessActivity; title?: ToolTitle; target?: string; resultKind?: ResultKind }
 export type ToolCallAction = { label: string; target: string | null; kind: ToolProcessActivity; targetIsDescription?: boolean }
 export type ToolDetail = { label: string; content: string }
-export type ToolSkillEntry = { name: string; description: string }
+export type ToolSkillEntry = { name: string; description: string; source: string; provider: string }
 
 export type TerminalCommandView = {
   command: string
@@ -459,7 +459,7 @@ function skillCatalog(result: unknown): ToolSkillEntry[] | null {
     const skill = objectValue(item)
     const name = stringValue(skill?.name).trim()
     if (!name || typeof skill?.description !== "string") return null
-    skills.push({ name, description: skill.description.trim() })
+    skills.push({ name, description: skill.description.trim(), source: stringValue(skill.source), provider: stringValue(skill.provider_id) })
   }
   return skills
 }
