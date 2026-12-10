@@ -69,6 +69,7 @@ try {
     row(5, "tool", "tool_result", "second invocation result", { ...segment(2), tool_call_id: "read-42", tool_name: "workspace.read", settlement_status: "succeeded" }),
     row(6, "assistant", "output", "The report contains 17 lines.\n\n[Home service](http://" + previewHost + "/)", segment(3)),
   ]
+  const toolScenarioMessages = structuredClone(messages)
   const olderConversationMessages = Array.from({ length: 35 }, (_, index) => {
     const seq = index + 1
     const id = `history-${seq}`
@@ -359,17 +360,20 @@ try {
   await page.waitForFunction(node => document.activeElement === node, await chatTab.elementHandle())
   assert.equal(await composer.inputValue(), "Keep this draft")
   assert.equal(await ledger.count(), 0)
-  const assistant = page.locator('[data-chat-entry-role="assistant"]').last()
-  const toggle = assistant.locator("[data-chat-process-toggle]").first()
-  await toggle.waitFor()
-  if (await toggle.getAttribute("aria-expanded") === "false") await toggle.click()
-  for(const group of await assistant.locator("[data-process-group] [data-chat-process-toggle]").all()) {
-    if (await group.getAttribute("aria-expanded") === "false") await group.click()
+  async function findComparisonTool() {
+    const assistant = page.locator('[data-chat-entry-role="assistant"]').last()
+    const toggle = assistant.locator("[data-chat-process-toggle]").first()
+    await toggle.waitFor()
+    if (await toggle.getAttribute("aria-expanded") === "false") await toggle.click()
+    for (const group of await assistant.locator("[data-process-group] [data-chat-process-toggle]").all()) {
+      if (await group.getAttribute("aria-expanded") === "false") await group.click()
+    }
+    const call = assistant.locator("[data-tool-call-id]").filter({ hasText: "comparison.md" })
+    await call.waitFor()
+    const details = call.locator("..").locator('[data-slot="collapsible-content"]')
+    return { call, details, inspect: details.getByRole("button", { name: "Inspect", exact: true }) }
   }
-  const secondTool = assistant.locator("[data-tool-call-id]").filter({ hasText: "comparison.md" })
-  await secondTool.waitFor()
-  const toolDetails = secondTool.locator("..").locator('[data-slot="collapsible-content"]')
-  const inspect = toolDetails.getByRole("button", { name: "Inspect", exact: true })
+  const { call: secondTool, details: toolDetails, inspect } = await findComparisonTool()
   assert.equal(await inspect.count(), 0, "a folded tool must not carry its own trajectory button")
   await secondTool.click()
   await toolDetails.evaluate(node => Promise.all(node.getAnimations().map(animation => animation.finished)))
@@ -382,12 +386,6 @@ try {
   await page.mouse.move(1, 1)
   await page.waitForFunction(node => getComputedStyle(node).opacity === "0", inspectButton)
   assert.equal(await toolDetails.evaluate(node => node.offsetHeight), revealedHeight, "revealing Inspect must not shift the tool details")
-  const touch = await page.context().newCDPSession(page)
-  await touch.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 })
-  await page.waitForFunction(node => matchMedia("(hover: none)").matches && getComputedStyle(node).opacity === "1", inspectButton)
-  await touch.send("Emulation.setTouchEmulationEnabled", { enabled: false })
-  await touch.detach()
-  await page.waitForFunction(node => getComputedStyle(node).opacity === "0", inspectButton)
   await secondTool.focus()
   await page.keyboard.press("Tab")
   await page.waitForFunction(node => document.activeElement === node && getComputedStyle(node).opacity === "1", inspectButton)
@@ -891,6 +889,28 @@ try {
   await imageReply.locator("time").waitFor()
   assert.equal(await imageReply.locator("time").getAttribute("datetime"), date)
   assert.equal(await imageReply.getByRole("button", { name: "Copy", exact: true }).count(), 0)
+
+  // Keep the desktop interaction sequence in one document. Chromium only
+  // restores desktop pointer capabilities on navigation after touch emulation.
+  messages.splice(0, messages.length, ...toolScenarioMessages)
+  async function openInspectorWithIdlePointer() {
+    await page.reload()
+    await chatTab.click()
+    const comparison = await findComparisonTool()
+    await comparison.call.click()
+    await page.mouse.move(1, 1)
+    const button = await comparison.inspect.elementHandle()
+    await page.waitForFunction(node => matchMedia("(hover: hover)").matches && getComputedStyle(node).opacity === "0", button)
+    return button
+  }
+  const touchInspect = await openInspectorWithIdlePointer()
+  const touch = await page.context().newCDPSession(page)
+  await touch.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 })
+  await page.waitForFunction(node => matchMedia("(hover: none)").matches && getComputedStyle(node).opacity === "1", touchInspect)
+  await touch.send("Emulation.setTouchEmulationEnabled", { enabled: false })
+  await touch.detach()
+  await openInspectorWithIdlePointer()
+
   assert.deepEqual(fixture.errors, [])
   console.log("DSH trajectory, reading layout, exact versions, statistics, and reply branching passed.")
 } finally {
