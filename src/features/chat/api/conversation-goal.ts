@@ -10,6 +10,8 @@ export type ConversationGoal = GoalReference & {
   armed: boolean
   rounds_started: number
   round_limit: number
+  agent_round_limit?: number | null
+  continuation?: { next_action: string; focus?: string | null; evidence?: string | null } | null
   active_run_id: string | null
   reason_code: string | null
   reason: string | null
@@ -25,7 +27,7 @@ export type GoalRuntime = {
 
 export type GoalChange =
   | { action: "start"; objective: string; runtime: GoalRuntime }
-  | { action: "edit"; objective: string; round_limit: number; runtime?: GoalRuntime }
+  | { action: "edit"; objective: string; round_limit: number; agent_round_limit?: number; runtime?: GoalRuntime }
   | { action: "resume"; runtime: GoalRuntime }
   | { action: "pause" | "clear" | "show" }
 
