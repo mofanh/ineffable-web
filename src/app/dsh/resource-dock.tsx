@@ -80,7 +80,7 @@ function ResourceBreadcrumbs({ crumbs }: { crumbs: BreadcrumbEntry[] }) {
   </>
 }
 
-function DocumentPane({ tab, scope, navigationAnchor, consumeAnchor, registerReader, canNavigateFrom, sandboxAvailable, workspaceAvailable, sourcePending }: {
+function DocumentPane({ tab, scope, navigationAnchor, consumeAnchor, registerReader, canNavigateFrom, sandboxAvailable, workspaceAvailable, sourcePending, retrySources }: {
   tab: TabRecord
   scope: string
   navigationAnchor: ResourceAnchor | null
@@ -90,6 +90,7 @@ function DocumentPane({ tab, scope, navigationAnchor, consumeAnchor, registerRea
   sandboxAvailable: boolean
   workspaceAvailable: boolean
   sourcePending: boolean
+  retrySources?: () => void
 }) {
   const { t } = useTranslation()
   const { headerContent } = useAppHeader()
@@ -208,7 +209,12 @@ function DocumentPane({ tab, scope, navigationAnchor, consumeAnchor, registerRea
   let body
   const readsSandbox = ["machine", "machine-changes", "terminal", "preview"].includes(target.kind)
   const readsWorkspace = target.kind === "workspace" || target.kind === "document"
-  if (sourcePending && (readsSandbox || readsWorkspace || target.kind === "locations")) body = <RouteLoading />
+  const requiresSource = readsSandbox || readsWorkspace || target.kind === "locations"
+  if (requiresSource && sourcePending) body = <RouteLoading />
+  else if (requiresSource && retrySources) body = <div className="flex items-center gap-2 p-4 text-sm text-muted-foreground">
+    <span role="status">{t("workbenchPlugins.sourcesUnavailable")}</span>
+    <Button type="button" size="sm" variant="ghost" onClick={retrySources}>{t("common.retry")}</Button>
+  </div>
   else if ((readsSandbox && !sandboxAvailable) || (readsWorkspace && !workspaceAvailable)) {
     body = <p role="status" className="p-4 text-sm text-muted-foreground">{t("workbenchPlugins.sourceDisabled")}</p>
   }
@@ -263,6 +269,7 @@ export function ResourceDock({ navigation, chrome, visible }: { navigation: Reso
   const sandboxAvailable = sources?.find(item => item.source === "sandbox")?.enabled ?? true
   const workspaceAvailable = sources?.find(item => item.source === "workspace")?.enabled ?? true
   const sourcePending = hasSourceTabs && (sourceCatalog.state === "idle" || sourceCatalog.isLoading)
+  const retrySources = sourceCatalog.state === "error" ? sourceCatalog.reload : undefined
   const [closing, setClosing] = useState<{scope: string; id: string; editor: string; address: string} | null>(null)
   const liveScope = useRef(scope)
   useLayoutEffect(() => { liveScope.current = scope; return () => { liveScope.current = "" } }, [scope])
@@ -324,11 +331,11 @@ export function ResourceDock({ navigation, chrome, visible }: { navigation: Reso
       <DocumentTitle.Provider value={name => tabs.title(scope, tab.id, name)}>
         <DocumentPane scope={scope} tab={tab}
           navigationAnchor={anchor?.scope === scope && anchor.tabId === tab.id && anchor.address === tab.contentId ? anchor : null}
-          sandboxAvailable={sandboxAvailable} workspaceAvailable={workspaceAvailable} sourcePending={sourcePending}
+          sandboxAvailable={sandboxAvailable} workspaceAvailable={workspaceAvailable} sourcePending={sourcePending} retrySources={retrySources}
           consumeAnchor={consumeAnchor} registerReader={registerReader} canNavigateFrom={canNavigateFrom} />
       </DocumentTitle.Provider>
     </DocumentScope.Provider>
-  </AppHeaderProvider>, [scope, tabs, anchor, consumeAnchor, registerReader, canNavigateFrom, sandboxAvailable, workspaceAvailable, sourcePending])
+  </AppHeaderProvider>, [scope, tabs, anchor, consumeAnchor, registerReader, canNavigateFrom, sandboxAvailable, workspaceAvailable, sourcePending, retrySources])
   const renderTabTitle = (tab: TabRecord) => {
     if (tab.kind === "guide") return <>
       <CompassGlyph className="shrink-0 text-muted-foreground" />

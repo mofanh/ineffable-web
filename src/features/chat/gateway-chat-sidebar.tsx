@@ -4917,7 +4917,7 @@ export function GatewayChatSidebar({
                 preInputQueue={displayedPreInputQueue}
                 accessToken={accessToken}
                 workspaces={workspaces}
-                referenceCatalogEnabled={visible}
+                referenceCatalogSessionId={visible ? currentSessionId : null}
                 machineReferencePath={workingDirectories.find(directory => directory.environment_id === selectedSandboxEnvironmentId
                   && directory.id === (selectedConversation?.working_directory_id ?? draftDirectory?.id))?.path ?? "."}
                 currentWorkspaceId={attachmentWorkspace?.id}
@@ -4994,7 +4994,7 @@ export function GatewayChatSidebar({
           <ConversationView id="chat"><ChatMessageList
             key={currentConversationId ?? "draft"}
             planningConversationId={currentConversationId}
-            machineSourceEnabled={nativeCatalog.data?.sources?.find(source => source.source === "sandbox")?.enabled}
+            machineSourceEnabled={Boolean(nativeCatalog.data) && nativeCatalog.data?.sources?.find(source => source.source === "sandbox")?.enabled !== false}
             rowWindowRef={rowWindowRef}
             onOpenConversation={selectConversationTarget}
             compactingRunId={compactingRunId}

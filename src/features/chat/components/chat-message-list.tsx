@@ -663,7 +663,7 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
                   subagents={entry.subagents}
                 /></ToolTrajectoryLink.Provider>
 
-                {showAnswerFooter && lastInRun && machineSourceEnabled !== false && accessToken && planningConversationId && entry.runId && entry.sandboxEnvironmentId
+                {entry.status !== "streaming" && lastInRun && machineSourceEnabled !== false && accessToken && planningConversationId && entry.runId && entry.sandboxEnvironmentId
                   && <RunMachineWorkspaceChanges key={entry.runId} token={accessToken} conversation={planningConversationId} run={entry.runId} />}
 
                 {showAnswerFooter ? (

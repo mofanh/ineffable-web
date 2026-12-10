@@ -7,8 +7,8 @@ import { normalizeAppError } from "@/lib/app/api-errors"
 import { requestApiJson } from "@/lib/api/base-client"
 import { captureAuthSession } from "@/lib/api/auth-session-runtime"
 import {
-  pluginNameKey, updateWorkbenchPluginCatalog, useWorkbenchPluginCatalog, workbenchPluginsPath,
-  type WorkbenchInstallation, type WorkbenchManifest, type WorkbenchSource,
+  pluginNameKey, refreshWorkbenchPluginCatalog, useWorkbenchPluginCatalog, workbenchPluginsPath,
+  type WorkbenchManifest, type WorkbenchSource,
 } from "./workbench-plugin-api"
 
 export function WorkbenchPluginManager() {
@@ -35,15 +35,11 @@ export function WorkbenchPluginManager() {
     setError("")
     const path = id ? `${workbenchPluginsPath}/${encodeURIComponent(id)}` : workbenchPluginsPath
     try {
-      const saved = await requestApiJson<WorkbenchInstallation | null>(path, {
+      await requestApiJson(path, {
         method, body, accessToken, expectedSessionId: currentSessionId,
       })
       if (!currentSession()) return
-      updateWorkbenchPluginCatalog(currentSessionId, current => {
-        const pluginId = saved?.manifest.id ?? id
-        const retained = (current?.installed ?? []).filter(item => item.manifest.id !== pluginId)
-        return { ...current, available: current?.available ?? [], installed: saved ? [...retained, saved] : retained }
-      })
+      refreshWorkbenchPluginCatalog(currentSessionId)
       setPendingImport(undefined)
       setRemoving(undefined)
     } catch (cause) {
@@ -62,15 +58,12 @@ export function WorkbenchPluginManager() {
     setBusy(true)
     setError("")
     try {
-      const saved = await requestApiJson<WorkbenchSource>(`${workbenchPluginsPath}/sources/${source.source}`, {
+      await requestApiJson(`${workbenchPluginsPath}/sources/${source.source}`, {
         method: "PUT", accessToken, expectedSessionId: currentSessionId,
         body: { revision: source.revision, enabled: !source.enabled },
       })
       if (!currentSession()) return
-      updateWorkbenchPluginCatalog(currentSessionId, current => ({
-        available: current?.available ?? [], installed: current?.installed ?? [],
-        sources: [...(current?.sources ?? []).filter(item => item.source !== saved.source), saved],
-      }))
+      refreshWorkbenchPluginCatalog(currentSessionId)
     } catch (cause) {
       setError(normalizeAppError(cause).message)
       void catalog.reload()

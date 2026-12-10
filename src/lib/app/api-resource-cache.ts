@@ -35,10 +35,13 @@ export class ApiResourceEntry {
     this.inFlight = undefined
     this.publish({ data: next, error: undefined, state: "success", updatedAt: Date.now() })
   }
-  invalidate() {
+  invalidate(dropData = false) {
     this.revision++
     this.inFlight = undefined
-    this.publish({ updatedAt: 0, error: undefined, invalidation: this.snapshot.invalidation + 1 })
+    this.publish({
+      ...(dropData ? { data: undefined, state: "idle" } : {}),
+      updatedAt: 0, error: undefined, invalidation: this.snapshot.invalidation + 1,
+    })
   }
   clear() {
     this.revision++
@@ -73,8 +76,8 @@ export function clearApiResourceCache(cacheKey?: readonly unknown[]) {
   }
 }
 
-export function invalidateApiResourceCache(cacheKey: readonly unknown[]) {
-  apiResourceCache.get(JSON.stringify(cacheKey))?.invalidate()
+export function invalidateApiResourceCache(cacheKey: readonly unknown[], dropData = false) {
+  apiResourceCache.get(JSON.stringify(cacheKey))?.invalidate(dropData)
 }
 
 export function loadApiResource<T>(entry: ApiResourceEntry, load: () => Promise<T>, force: boolean, staleTime: number): Promise<T | null> {

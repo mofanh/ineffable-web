@@ -2,7 +2,7 @@ import { ADD_WORKSPACE_REFERENCE, type AddFileRequest } from "@/features/workspa
 import { pendingHoldReasonKey } from "@/features/chat/model/pending-queue-presentation"
 import type { ImageReference } from "@/lib/image-reference"
 import type { useConversationSession } from "@/features/auth/app-session"
-import { useWorkbenchPluginCatalog } from "@/features/plugins/workbench-plugin-api"
+import { useSessionWorkbenchPluginCatalog } from "@/features/plugins/workbench-plugin-api"
 import { ConversationReferenceMenu } from "./conversation-references"
 import { WorkspaceFileMenu, type FileMenuHandle } from "./workspace-file-menu"
 import { MachineReferenceMenu } from "./machine-reference-menu"
@@ -135,7 +135,7 @@ type ChatComposerProps = {
   accessToken?: string | null
   workspaces?: { id: string; name: string }[]
   currentWorkspaceId?: string
-  referenceCatalogEnabled?: boolean
+  referenceCatalogSessionId?: string | null
   machineReferencePath?: string
   modelProfiles: SelectableModelProfile[]
   auxiliaryVisionAvailable?: boolean
@@ -243,7 +243,7 @@ export function ChatComposer({
   onClearPreInputQueue,
   inputDisabledReason,
   sendDisabledReason,
-  referenceCatalogEnabled = false,
+  referenceCatalogSessionId = null,
   machineReferencePath,
 }: ChatComposerProps) {
   const { t } = useTranslation()
@@ -288,11 +288,14 @@ export function ChatComposer({
   const [preferredReferenceSource, setReferenceSource] = React.useState<"files" | "conversations" | "machine">("files")
   const trigger = fileMentionAt(draft.text, cursor)
   const showFileMenu = menuScope === draftScope && Boolean(trigger) && Boolean(accessToken)
-  const referenceCatalog = useWorkbenchPluginCatalog(referenceCatalogEnabled && showFileMenu, referenceCatalogEnabled)
+  const referenceCatalogEnabled = Boolean(referenceCatalogSessionId)
+  const referenceCatalog = useSessionWorkbenchPluginCatalog(accessToken ?? null, referenceCatalogSessionId,
+    referenceCatalogEnabled && showFileMenu, referenceCatalogEnabled)
   const referenceSourcesLoading = referenceCatalogEnabled && (referenceCatalog.state === "idle" || referenceCatalog.isLoading)
+  const referenceSourcesAvailable = !referenceCatalogEnabled || Boolean(referenceCatalog.data)
   const sources = referenceCatalog.data?.sources
-  const machineReferenceAvailable = Boolean(selectedSandboxEnvironmentId && machineReferencePath && sources?.find(source => source.source === "sandbox")?.enabled !== false)
-  const canReferenceFiles = workspaces.length > 0 && sources?.find(source => source.source === "workspace")?.enabled !== false
+  const machineReferenceAvailable = referenceSourcesAvailable && Boolean(selectedSandboxEnvironmentId && machineReferencePath && sources?.find(source => source.source === "sandbox")?.enabled !== false)
+  const canReferenceFiles = referenceSourcesAvailable && workspaces.length > 0 && sources?.find(source => source.source === "workspace")?.enabled !== false
   const referenceSource = (preferredReferenceSource === "files" && !canReferenceFiles) || (preferredReferenceSource === "machine" && !machineReferenceAvailable)
     ? canReferenceFiles ? "files" : machineReferenceAvailable ? "machine" : "conversations"
     : preferredReferenceSource
@@ -694,6 +697,10 @@ export function ChatComposer({
         {inputDisabledReason && <Notice>{inputDisabledReason}</Notice>}
 
         {showFileMenu && referenceSourcesLoading && <p role="status" className="px-2 text-sm text-muted-foreground">{t("common.loading")}</p>}
+        {showFileMenu && referenceCatalog.state === "error" && <div className="flex items-center gap-2 px-2 text-sm text-muted-foreground">
+          <span role="status">{t("workbenchPlugins.sourcesUnavailable")}</span>
+          <Button type="button" size="sm" variant="ghost" onClick={() => void referenceCatalog.reload()}>{t("common.retry")}</Button>
+        </div>}
         {showFileMenu && trigger && !referenceSourcesLoading && <div className="flex gap-2 px-2">
           {canReferenceFiles && <Button type="button" variant={referenceSource === "files" ? "secondary" : "ghost"} size="sm" onClick={() => setReferenceSource("files")}>{t("workbench.files")}</Button>}
           {machineReferenceAvailable && <Button type="button" variant={referenceSource === "machine" ? "secondary" : "ghost"} size="sm" onClick={() => setReferenceSource("machine")}>{t("fileBrowser.machines")}</Button>}

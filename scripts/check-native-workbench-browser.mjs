@@ -23,7 +23,15 @@ const file = { object, version: { id: version, object_id: doc, version_no: 1, mi
 const identity = { id: conversation, title: "Native workbench receipt", status: "active", last_message_at: time }
 const fileUri = "workspace://" + workspace + "/" + doc + "/" + version
 const input = { id: "submission-1", conversation_id: conversation, message_seq: 1, role: "user", message_type: "input", content: "Older input [brief.docx](" + fileUri + ")", created_at: time }
-const answer = { id: "answer-2", conversation_id: conversation, message_seq: 2, role: "assistant", message_type: "output", content: "Latest canonical answer", created_at: time, run_id: run, run_status: "completed", sandbox_environment_id: machine }
+const execution = { run_id: run, run_status: "completed", sandbox_environment_id: machine }
+const answer = { id: "answer-2", conversation_id: conversation, message_seq: 2, role: "assistant", message_type: "output", content: "Latest canonical answer", created_at: time, ...execution }
+const guidance = { id: "submission-3", conversation_id: conversation, message_seq: 3, role: "user", message_type: "input", content: "Check the original file too", created_at: time, run_id: run }
+const afterGuidance = [
+  { id: "tool-call-4", conversation_id: conversation, message_seq: 4, role: "assistant", message_type: "tool_call", content: "", created_at: time, ...execution,
+    metadata_json: { tool_calls: [{ id: "call-4", name: "tools.call", input: {} }] } },
+  { id: "tool-result-5", conversation_id: conversation, message_seq: 5, role: "tool", message_type: "tool_result", content: "Completed before Stop", created_at: time, ...execution,
+    metadata_json: { tool_call_id: "call-4", tool_name: "tools.call", settlement_status: "succeeded" } },
+]
 const job = { id: command, title: "Observed shell write", status: "completed", environment: machine, has_workspace_observation: true, started_at: time, updated_at: time }
 const source = { source: "workspace", enabled: true, revision: null }
 let browser
@@ -37,6 +45,10 @@ try {
   let exportedOlderPage = false
   let rawReads = 0
   let reviewedRun = false
+  let toolOnlyTail = false
+  let catalogFailure = false
+  let revision = 0
+  let delayedEnable
   let feedback
   let machineOperation
   const routeNative = target => target.route("**/gateway/v1/**", async route => {
@@ -50,19 +62,29 @@ try {
       const exportRead = url.searchParams.get("limit") === "24"
       const before = url.searchParams.get("before")
       if (exportRead && before) exportedOlderPage = true
-      json = { messages: !exportRead ? [input, answer] : before ? [input] : [answer],
+      const recent = toolOnlyTail
+        ? [{ ...answer, run_status: "cancelled" }, guidance, ...afterGuidance.map(row => ({ ...row, run_status: "cancelled" }))]
+        : [answer]
+      json = { messages: !exportRead ? [input, ...recent] : before ? [input] : recent,
         page: { has_older: exportRead && !before, before: exportRead && !before ? "first-message" : null } }
     } else if (path.endsWith("/events")) json = { events: [], next_seq: 0 }
     else if (path.endsWith("/subscribe")) return route.fulfill({ contentType: "text/event-stream", body: ": ready\n\n" })
     else if (path.includes("/agent-iteration")) json = { requested: false, mode: "disabled" }
     else if (path.endsWith("/pending-inputs")) json = { pending_inputs: [] }
     else if (path.endsWith("/sandbox/environments")) json = { providers: [{ provider_id: machine, display_name: "Fixture machine", status: "online" }], environments: [{ environment_id: machine, provider_id: machine, status: "ready" }] }
-    else if (path.endsWith("/plugins/workbench")) json = { available: [], installed: [], sources: [source, { source: "sandbox", enabled: true, revision: null }] }
+    else if (path.endsWith("/plugins/workbench")) {
+      if (target === page && catalogFailure) return route.fulfill({ status: 503, json: { error: "Catalog unavailable" } })
+      json = { available: [], installed: [], sources: [source, { source: "sandbox", enabled: true, revision: null }] }
+    }
     else if (path.endsWith("/plugins/workbench/sources/workspace")) {
       assert.equal(request.postDataJSON().revision, source.revision)
       source.enabled = request.postDataJSON().enabled
-      source.revision = "source-revision"
-      json = source
+      source.revision = "source-" + ++revision
+      json = { ...source }
+      if (source.enabled && delayedEnable) {
+        delayedEnable.committed.resolve()
+        await delayedEnable.response.promise
+      }
     } else if (path.endsWith("/plugins/builtins")) json = { deployment: {}, subagent: { revision: 0, max_concurrency: null } }
     else if (path.endsWith("/plugins/delegation")) json = { items: [] }
     else if (path.endsWith("/conversations/activity")) {
@@ -151,15 +173,50 @@ try {
   await installShellFixture(pluginPage, false)
   await routeNative(pluginPage)
   await pluginPage.goto(serverBase + "/plugins")
+  catalogFailure = true
   await pluginPage.locator('[data-workbench-source="workspace"]').getByRole("button", { name: "Disable", exact: true }).click()
   await pluginPage.locator('[data-workbench-source="workspace"]').getByRole("button", { name: "Enable", exact: true }).waitFor()
+  await page.getByText("Could not load workbench source settings", { exact: true }).waitFor()
+  assert.equal(await page.getByText("Exact DOCX version", { exact: true }).count(), 0)
+  catalogFailure = false
+  await page.locator('[data-slot="resource-workbench"]').getByRole("button", { name: "Retry", exact: true }).click()
   await page.getByText("Source disabled", { exact: true }).waitFor()
   assert.equal(await page.getByText("Exact DOCX version", { exact: true }).count(), 0)
   assert.equal(rawReads, previousReads)
+
+  delayedEnable = { committed: Promise.withResolvers(), response: Promise.withResolvers() }
+  const enableResponse = pluginPage.waitForResponse(response => response.url().endsWith("/sources/workspace") && response.request().method() === "PUT")
+  await pluginPage.locator('[data-workbench-source="workspace"]').getByRole("button", { name: "Enable", exact: true }).click()
+  await delayedEnable.committed.promise
+  const winner = await context.newPage()
+  await installShellFixture(winner, false)
+  await routeNative(winner)
+  await winner.goto(serverBase + "/plugins")
+  await winner.locator('[data-workbench-source="workspace"]').getByRole("button", { name: "Disable", exact: true }).click()
+  await winner.locator('[data-workbench-source="workspace"]').getByRole("button", { name: "Enable", exact: true }).waitFor()
+  await pluginPage.locator('[data-workbench-source="workspace"]').getByRole("button", { name: "Enable", exact: true }).waitFor()
+  const refreshed = pluginPage.waitForResponse(response => response.url().endsWith("/plugins/workbench") && response.request().method() === "GET")
+  delayedEnable.response.resolve()
+  await enableResponse
+  await refreshed
+  await pluginPage.locator('[data-workbench-source="workspace"]').getByRole("button", { name: "Enable", exact: true }).waitFor()
+  assert.equal(source.enabled, false)
+
+  catalogFailure = true
   await page.goto(serverBase + "/chat/new")
   await composer.fill("@")
+  await page.getByText("Could not load workbench source settings", { exact: true }).waitFor()
   await page.getByRole("button", { name: "Conversations", exact: true }).waitFor()
   assert.equal(await page.getByRole("button", { name: "Files", exact: true }).count(), 0)
+
+  catalogFailure = false
+  toolOnlyTail = true
+  reviewedRun = false
+  await openChat()
+  await page.getByText("Check the original file too", { exact: true }).waitFor()
+  await page.getByText("Machine changes in this turn", { exact: true }).click()
+  await page.getByRole("button", { name: "Observed shell write", exact: true }).waitFor()
+  assert.equal(reviewedRun, true)
   assert.deepEqual(fixture.errors, [])
   console.log("Native workbench browser checks passed")
 } finally {

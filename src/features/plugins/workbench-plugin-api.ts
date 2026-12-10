@@ -39,7 +39,7 @@ function reloadCatalogs(staleOnly: boolean) {
       const entry = getApiResourceEntry(JSON.stringify(key))
       if (entry.inFlight || Date.now() - entry.getSnapshot().updatedAt < catalogStaleTime) continue
     }
-    invalidateApiResourceCache(key)
+    invalidateApiResourceCache(key, !staleOnly)
   }
 }
 
@@ -67,8 +67,8 @@ function watchCatalog(session: string) {
   }
 }
 
-export function updateWorkbenchPluginCatalog(session: string, update: (current: WorkbenchCatalog | null) => WorkbenchCatalog) {
-  getApiResourceEntry(JSON.stringify(catalogKey(session))).setData(update)
+export function refreshWorkbenchPluginCatalog(session: string) {
+  invalidateApiResourceCache(catalogKey(session), true)
   if (typeof BroadcastChannel === "function") {
     const sender = channel ?? new BroadcastChannel(catalogChannel)
     sender.postMessage("configuration-changed")
@@ -78,6 +78,10 @@ export function updateWorkbenchPluginCatalog(session: string, update: (current: 
 
 export function useWorkbenchPluginCatalog(enabled = true, observe = enabled) {
   const { accessToken, currentSessionId } = useAuthSession()
+  return useSessionWorkbenchPluginCatalog(accessToken, currentSessionId, enabled, observe)
+}
+
+export function useSessionWorkbenchPluginCatalog(accessToken: string | null, currentSessionId: string | null, enabled: boolean, observe: boolean) {
   useEffect(() => {
     if (!observe || !accessToken || !currentSessionId) return
     return watchCatalog(currentSessionId)
