@@ -8,6 +8,7 @@ import { normalizeAppError } from "@/lib/app/api-errors"
 import { dispatchWorkspaceObjectsChanged } from "@/lib/workspace-events"
 import type { WorkspaceFileReference } from "@/lib/workspace-file-reference"
 import { attachSandboxFile, SandboxAttachmentFailed } from "../api/sandbox-attachment"
+import { createAttachmentId } from "../model/attachment-id"
 import { MachineReferenceMenu } from "./machine-reference-menu"
 import { WorkspaceFileMenu } from "./workspace-file-menu"
 
@@ -106,10 +107,10 @@ export function ComposerAttachmentPicker({
   function fromMachine(environment: string, path: string) {
     if (!workspace) return
     const key = JSON.stringify([environment, path])
-    const id = attempts.get(key) ?? crypto.randomUUID()
-    attempts.set(key, id)
     setRetry({ environment, path })
     void choose(async (signal, ownsSelection) => {
+      const id = attempts.get(key) ?? createAttachmentId()
+      attempts.set(key, id)
       const { reference, mime } = await attachSandboxFile({ token, session, workspace, environment, path, operation: id, signal })
       if (await accept(reference, mime, signal, ownsSelection)) {
         attempts.delete(key)

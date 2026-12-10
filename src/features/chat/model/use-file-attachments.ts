@@ -4,6 +4,7 @@ import { createApiError, parseApiRequestError, requestApi } from "@/lib/api/base
 import { normalizeAppError } from "@/lib/app/api-errors"
 import { dispatchWorkspaceObjectsChanged } from "@/lib/workspace-events"
 import { isWorkspaceResourceId, type WorkspaceFileReference } from "@/lib/workspace-file-reference"
+import { createAttachmentId } from "./attachment-id"
 
 const maxBytes = 32 * 1024 * 1024
 const maxUploads = 4
@@ -72,7 +73,7 @@ export function useFileAttachments({ scope, token, session, workspace, selection
     empty: () => batch.items.size === 0,
     add(files: File[]) {
       for (const file of files.slice(0, maxUploads - batch.items.size)) {
-        const item = { id: `${batch.scope}/${crypto.randomUUID()}`, file }
+        const item = { id: `${batch.scope}/${createAttachmentId()}`, file }
         batch.items.set(item.id, item)
         void upload(item)
       }

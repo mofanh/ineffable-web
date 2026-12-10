@@ -45,7 +45,9 @@ try {
       else if(path.endsWith("conversations/list"))body={conversations:[...(created?[conversation("created")]:[]),...(["workspace-draft","human-none"].includes(scenario) ? [conversation("first")] : []),conversation("other")]}
       else if(path.endsWith("conversations/create")) {await new Promise(resolve=>{releaseCreate=resolve});created=true;body=conversation("created")}
       else if(path.endsWith("conversations/get"))body=conversation(url.searchParams.get("conversation_id"))
-      else if(path.endsWith("/directory"))body={objects:[],next_cursor:null}
+      else if(path.endsWith("/directory"))body={objects:scenario==="normal"?[
+        {id:remoteImage.object_id,workspace_id:personal,kind:"file",name:"saved.png",path:"saved.png",current_version_id:remoteImage.version_id,mime_type:remoteImage.mime_type},
+      ]:[],next_cursor:null}
       else if(path.endsWith("/messages"))body={messages: scenario === "human-none" ? [{id:"canonical-wait",conversation_id:"first",run_id:"existing-run",role:"assistant",message_type:"text",content:"Waiting for your answer",timeline_seq:1,timeline_unit_id:"canonical-wait",canonical_seq:1,metadata_json:{},created_at:"2026-09-29T00:00:00Z",updated_at:"2026-09-29T00:00:00Z"}] : idleInput && sends.length && url.searchParams.get("conversation_id")==="created" ? [{id:"message",conversation_id:"created",role:"user",message_type:"input",content:sends[0].content,timeline_seq:1,timeline_unit_id:"message:message",canonical_seq:1,metadata_json:{images:sends[0].images,input_progress:{message_id:"message",conversation_id:"created",kind:"pre_input",phase:"queued",queued_in_timeline:true}},created_at:"2026-10-28T00:00:00Z"}] : [],next_seq:0,page:{has_older:false,before:null}}
       else if(path.endsWith("models/profiles"))body={profiles:[{id:"vision",display_name:"Vision",supports_vision:true,is_default:true,enabled:true},{id:"vision-b",display_name:"Vision B",supports_vision:true,enabled:true}]}
       else if(path.endsWith("sandbox/environments"))body={providers:[{provider_id:"a",display_name:"Sandbox A",status:"online"},{provider_id:"b",display_name:"Sandbox B",status:"online"}],environments:[{environment_id:"sandbox-a",provider_id:"a",status:"ready"},{environment_id:"sandbox-b",provider_id:"b",status:"ready"}]}
@@ -67,6 +69,7 @@ try {
         const {operation_id,environment_id,source_path}=route.request().postDataJSON()
         assert.equal(route.request().headers()["x-tenant-id"],personal)
         assert.equal(environment_id,"sandbox-b")
+        assert.match(operation_id,/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
         assert.match(source_path,/^reports\/(report\.csv|photo\.png)$/)
         const previous = copies.get(operation_id)
         if (previous) assert.equal(previous.source,source_path)
@@ -178,6 +181,7 @@ try {
       await chooseModel("No model selected", "Vision")
       await page.getByRole("button", {name:/No Sandbox/}).click()
       await page.getByRole("option", {name:/Sandbox B/}).click()
+      await page.evaluate(() => Object.defineProperty(crypto, "randomUUID", { configurable: true, value: undefined }))
       const dialog=page.getByRole("dialog", {name:"Add attachments"})
       const openAttachments=async () => {
         await page.getByRole("button", {name:"Add attachments or run commands",exact:true}).click()
@@ -203,6 +207,7 @@ try {
       await openAttachments()
       await dialog.getByRole("option", {name:"photo.png",exact:true}).click()
       await page.getByRole("button", {name:"Remove attachment",exact:true}).waitFor()
+      await page.evaluate(() => { delete crypto.randomUUID })
       await composer.fill("Review both Sandbox attachments")
       await composer.press("Enter")
       await waitUntil(()=>releaseCreate,"the new conversation must reserve both attachments")
@@ -243,9 +248,10 @@ try {
         await dialog.waitFor()
         assert.equal(await composer.inputValue(), "", "the exact command only consumes its own token")
         await dialog.getByRole("button",{name:"Online spaces",exact:true}).click()
-        await dialog.getByText("No files to reference",{exact:true}).waitFor()
-        await page.keyboard.press("Escape")
+        await dialog.getByRole("option",{name:"saved.png",exact:true}).click()
         await dialog.waitFor({state:"hidden"})
+        await page.getByRole("button",{name:"Remove attachment",exact:true}).click()
+        assert.equal(uploads+copies.size,0,"choosing a Workspace image references the saved version directly")
         await add.click()
         await menu.getByRole("option",{name:"Add attachments",exact:true}).click()
         const chooser=page.waitForEvent("filechooser")
