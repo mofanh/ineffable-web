@@ -112,6 +112,7 @@ type ChatComposerProps = {
   onOpenTrajectory?: () => void
   onCompact?: () => boolean
   imageAttachments?: React.ReactNode
+  fileAttachments?: React.ReactNode
   attachedImages?: ImageReference[]
   imageCount?: number
   imagesReady?: boolean
@@ -119,6 +120,7 @@ type ChatComposerProps = {
   onAttachmentFiles?: (files: File[]) => void
   isFullScreen: boolean
   composer: string
+  historicalInput?: string
   isSending: boolean
   canStop?: boolean
   isSubmittingInput: boolean
@@ -184,9 +186,10 @@ type ChatComposerProps = {
 export function ChatComposer({
   planMode,
   todo,
-  attachedImages = [], onWorkspaceImageSelect, onAttachmentReference, onOpenTrajectory, onCompact, imageAttachments, imageCount = 0, imagesReady = true, onImageFiles, onAttachmentFiles,
+  attachedImages = [], onWorkspaceImageSelect, onAttachmentReference, onOpenTrajectory, onCompact, imageAttachments, fileAttachments, imageCount = 0, imagesReady = true, onImageFiles, onAttachmentFiles,
   draftDirectory,
   composer,
+  historicalInput,
   isSending,
   canStop = isSending,
   isSubmittingInput,
@@ -257,6 +260,7 @@ export function ChatComposer({
   const modelPickerRef = React.useRef<ComposerSingleSelectHandle>(null)
   const runSettingsRef = React.useRef<ComposerRunSettingsHandle>(null)
   const composing = React.useRef(false)
+  const recalled = React.useRef<{ scope: string; text: string } | null>(null)
   const unnamedSkill = t("chat.composer.skillReference")
   const draft = React.useMemo(() => splitChatInput(composer, unnamedSkill), [composer, unnamedSkill])
   const hasSkillReferences = draft.skillReferences.length > 0
@@ -412,6 +416,7 @@ export function ChatComposer({
   const isActionPending = (status?: PreInputQueueItem["status"]) =>
     status === "promoting" || status === "deleting"
   function updateText(value: string, position: number) {
+    recalled.current = null
     const next = applyChatInputEdit(draft, value, position)
     onComposerChange(joinChatInput(next))
     setCursor(position)
@@ -531,6 +536,27 @@ export function ChatComposer({
         event.preventDefault()
         if (unmodified && activeCommand) runCommand(activeCommand.id)
         return
+      }
+    }
+    if (editable && !showFileMenu && !showCommands && !fileAttachments && imageCount === 0 &&
+        !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.repeat) {
+      const { selectionStart, selectionEnd } = event.currentTarget
+      if (selectionStart === selectionEnd) {
+        if (event.key === "ArrowUp" && !composer && historicalInput) {
+          event.preventDefault()
+          onComposerChange(historicalInput)
+          recalled.current = { scope: draftScope, text: historicalInput }
+          setCursor(historicalInput.length)
+          focusComposer(historicalInput.length)
+          return
+        }
+        if (event.key === "ArrowDown" && selectionEnd === draft.text.length &&
+            recalled.current?.scope === draftScope && recalled.current.text === composer) {
+          event.preventDefault()
+          updateText("", 0)
+          focusComposer(0)
+          return
+        }
       }
     }
     if (blocksSend && event.key === "Enter" && !event.shiftKey) { event.preventDefault(); return }
@@ -774,6 +800,7 @@ export function ChatComposer({
         <Popover open={showCommands} onOpenChange={changeCommandMenu}>
           <PopoverAnchor asChild><InputGroup className="chat-composer-card h-auto">
           {imageCount > 0 ? <InputGroupAddon align="block-start" className="min-w-0 px-3 pt-3 pb-0">{imageAttachments}</InputGroupAddon> : null}
+          {fileAttachments && <InputGroupAddon align="block-start" className="min-w-0 px-3 pt-3 pb-0">{fileAttachments}</InputGroupAddon>}
           {visibleFileReferences.length > 0 && (
             <InputGroupAddon align="block-start" className="min-w-0 px-3 pt-3 pb-0">
               <WorkspaceFileTags references={visibleFileReferences} onRemove={editable ? uri =>

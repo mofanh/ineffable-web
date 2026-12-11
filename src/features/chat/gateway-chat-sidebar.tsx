@@ -10,7 +10,7 @@ import { IMAGE_REFERENCE_REQUEST, IMAGE_REFERENCE_TARGET_PROBE, IMAGE_REFERENCE_
 import { canAnalyzeImageInput } from "./model/capability-catalog-selection";
 import { terminalPageKey, terminalRunKey, useSidebarReadReceipt } from "./model/use-sidebar-read-receipt"
 import { captureConversationNavigation, conversationIdFromPath } from "@/routes/conversation-path"
-import { useComposerDraft } from "./model/use-composer-draft"
+import { useComposerDraft, useNewDraftGeneration } from "./model/use-composer-draft"
 import { useImageAttachments } from "@/features/chat/model/use-image-attachments"
 import { useFileAttachments } from "@/features/chat/model/use-file-attachments"
 import { FileAttachmentUploads } from "@/features/chat/components/file-attachment-uploads"
@@ -374,7 +374,14 @@ export function GatewayChatSidebar({
   // Storage for uploads is independent of the Agent's user-scoped Workspace access.
   const attachmentWorkspace = workspaces.find(space => space.workspace_type === "personal") ?? null
 
-  const [newDraftGeneration, setNewDraftGeneration] = React.useState(0)
+  const [newDraftGeneration, advanceNewDraft] = useNewDraftGeneration(currentSessionId)
+  React.useLayoutEffect(() => {
+    const reset = (event: Event) => {
+      if ((event as CustomEvent<string>).detail === currentSessionId) advanceNewDraft()
+    }
+    window.addEventListener("ineffable:draft:reset", reset)
+    return () => window.removeEventListener("ineffable:draft:reset", reset)
+  }, [currentSessionId, advanceNewDraft])
   const [draftWorkingDirectory, setDraftWorkingDirectory] = React.useState<{
     sessionId: string | null
     draftGeneration: number
@@ -453,7 +460,8 @@ export function GatewayChatSidebar({
   }
   const fileUploads = useFileAttachments({
     scope: `${currentSessionId}:${currentConversationId ?? `new:${newDraftGeneration}`}:${attachmentWorkspace?.id}`,
-    token: accessToken, workspace: attachmentWorkspace?.id, session: currentSessionId,
+    token: accessToken, workspace: attachmentWorkspace?.id, session: currentSessionId, conversation: currentConversationId,
+    draftGeneration: newDraftGeneration,
     selection: getConversationSelectionIdentity,
     accept: acceptAttachment,
   })
@@ -799,7 +807,7 @@ export function GatewayChatSidebar({
       sendViewRef.current = { ...sendViewRef.current, generation: sendViewRef.current.generation + 1, conversation: conversationId }
       if (conversationId === null) {
         setDraftWorkingDirectory(null)
-        setNewDraftGeneration(generation => generation + 1)
+        advanceNewDraft()
       }
       humanInputSubmissionGenerationRef.current += 1
       pendingInputRequestRef.current += 1
@@ -863,6 +871,7 @@ export function GatewayChatSidebar({
     },
     [
       applyConversationWindow,
+      advanceNewDraft,
       hasOlderMessages,
       olderMessagesCursor,
       renderedEntryLimit,
@@ -1670,6 +1679,16 @@ export function GatewayChatSidebar({
       }),
     [conversationEntries]
   )
+  const historicalInput = React.useMemo(() => {
+    for (let index = visibleEntries.length - 1; index >= 0; index--) {
+      const entry = visibleEntries[index]
+      if (entry.role === "user" && (entry.timelineSeq ?? 0) > 0 && !entry.humanInputResponse &&
+          !entry.inputMode && !isAgentReportInput(entry) && entry.content.trim() &&
+          (!entry.inputProgress || entry.inputProgress.phase === "accepted")) {
+        return splitChatInput(entry.content, i18n.t("chat.composer.skillReference")).text
+      }
+    }
+  }, [visibleEntries])
   const visibleInputIds = React.useMemo(
     () => new Set(visibleEntries.flatMap(entry => entry.role === "user" ? [entry.id] : [])),
     [visibleEntries]
@@ -4014,6 +4033,7 @@ export function GatewayChatSidebar({
         }))
         // The hook captures the submitted draft object, never the newer draft.
         composerDraft.moveTo(targetConversationId)
+        fileUploads.moveTo(`${submissionOwner.session}:${targetConversationId}:${attachmentWorkspace?.id}`, targetConversationId)
         imageDraft.moveTo(`${submissionOwner.session}:${targetConversationId}:${submissionOwner.workspace}`)
         if (isCurrentSubmission()) {
           // Preserve only this still-owned draft's DOM during canonical creation.
@@ -4257,6 +4277,7 @@ export function GatewayChatSidebar({
         detail: { sessionId, conversationId: id, draft: resourceDraft.draft },
       }))
       composerDraft.moveTo(id)
+      fileUploads.moveTo(`${sessionId}:${id}:${attachmentWorkspace?.id}`, id)
       imageDraft.moveTo(`${sessionId}:${id}:${attachmentWorkspace?.id}`)
       selectConversationTarget(id, true)
     } }
@@ -4883,6 +4904,7 @@ export function GatewayChatSidebar({
                     }} />
                 </div>
               ) : <ChatComposer
+                historicalInput={historicalInput}
                 conversations={conversations}
                 planMode={planning.mode}
                 todo={planning.todo}
@@ -4904,11 +4926,12 @@ export function GatewayChatSidebar({
                   if (currentConversationIdRef.current === currentConversationId) openTrajectory(currentConversationId)
                 } : undefined}
                 onCompact={canManuallyCompact ? handleManualCompaction : undefined}
-                imageAttachments={<><FileAttachmentUploads uploads={fileUploads} /><ImageAttachments items={imageDraft.items} accessToken={accessToken} onRemove={id => {
+                fileAttachments={fileUploads.items.length || fileUploads.rejected > 0 ? <FileAttachmentUploads uploads={fileUploads} /> : undefined}
+                imageAttachments={<ImageAttachments items={imageDraft.items} accessToken={accessToken} onRemove={id => {
                   const image = imageDraft.items.find(item => item.id === id)?.image
                   if (image) setComposer(removeImageFileReference(composer, image))
                   imageDraft.remove(id)
-                }} onRetry={(item) => { void imageDraft.retry(item) }} /></>}
+                }} onRetry={(item) => { void imageDraft.retry(item) }} />}
                 isFullScreen={isFullScreen}
                 composer={composer}
                 isSending={isSending}
