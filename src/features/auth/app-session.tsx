@@ -415,7 +415,7 @@ export function AppSessionProvider({
           const detail = await getConversation(token, selected)
           if (detail.id === selected) {
             if (detail.subagent_parent_id) child = detail
-            else items = [...items, detail]
+            else if (nextPage || hasLoadedEarlierConversations.current) items = [...items, detail]
           }
         } catch (error) {
           if (!(error instanceof ApiRequestError && (error.status === 403 || error.status === 404))) throw error
