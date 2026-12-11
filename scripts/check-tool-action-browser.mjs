@@ -44,6 +44,9 @@ try {
   assert.match(await title("skill-via-tools").innerText(), /加载技能\s+verify-release/)
   assert.match(await title("delegation").innerText(), /委派子智能体\s+Review the project/)
   assert.doesNotMatch(await title("delegation").innerText(), /three main modules/)
+  assert.match(await title("subagent-send").innerText(), /向子智能体发送消息\s+review-agent/)
+  assert.match(await title("subagent-wait-ready").innerText(), /等待下一步输入/)
+  assert.match(await title("subagent-wait-timeout").innerText(), /等待下一步输入/)
   assert.match(await title("codex").innerText(), /委派子智能体\s+只读概览项目/)
   await row("codex").click()
   assert.match(await shell("codex").innerText(), /Read the README/)
@@ -61,6 +64,10 @@ try {
   assert.equal(await shell("stat").getByRole("button", { name: "打开引用的版本" }).count(), 0)
   const identity = await row("command").evaluate(node => { window.originalToolNode = node; return node.dataset.toolCallId })
   await page.getByRole("button", { name: "settled", exact: true }).click()
+  assert.equal(await row("subagent-send").locator("[data-tool-summary]").innerText(), "已接收")
+  assert.equal(await row("subagent-wait-ready").locator("[data-tool-summary]").innerText(), "有新输入待处理")
+  assert.equal(await row("subagent-wait-timeout").locator("[data-tool-summary]").innerText(), "本次等待超时")
+  assert.equal(await title("subagent-wait-history").innerText(), "wait_agent")
   await page.waitForFunction(() => document.querySelector('[data-tool-call-id="command"]').dataset.toolStatus === "succeeded")
   assert.equal(await title("command").innerText(), runningTitle)
   assert.equal(await row("command").evaluate(node => node === window.originalToolNode), true, "settlement must update the original tool row")
@@ -88,7 +95,26 @@ try {
   assert.match(await row("unconfirmed").innerText(), /命令状态待确认.*同一句柄/s)
   assert.doesNotMatch(await row("unconfirmed").innerText(), /成功/)
   assert.match(await row("list-unconfirmed").innerText(), /命令状态待确认/)
-  assert.equal(await page.locator("[data-tool-call-id]").count(), 28)
+  assert.equal(await page.locator("[data-tool-call-id]").count(), 34)
+  assert.match(await row("skill-list").innerText(), /查看技能.*本页 3 项/s)
+  await row("skill-list").click()
+  const skills = shell("skill-list").locator("[data-tool-skill-catalog]")
+  assert.equal(await skills.locator("li").count(), 3)
+  assert.match(await skills.innerText(), /release-notes.*本地.*release-notes.*Sandbox.*directory-overview/s)
+  assert.doesNotMatch(await shell("skill-list").innerText(), /content_hash|fixture-hash/)
+  assert.equal(await shell("skill-list").locator("pre").count(), 0)
+  await shell("skill-list").getByText("查看原始结果", { exact: true }).click()
+  await shell("skill-list").locator("pre").filter({ hasText: "fixture-hash" }).waitFor()
+  await row("skill-list").click()
+  await row("long-output").click()
+  const longOutput = shell("long-output").getByLabel("输出", { exact: true })
+  assert.deepEqual(await longOutput.evaluate(node => ({
+    bounded: node.clientHeight <= 150,
+    scrollable: node.scrollHeight > node.clientHeight,
+    focusable: node.tabIndex === 0,
+    preserved: node.textContent.endsWith("END_OF_RECORDED_OUTPUT"),
+  })), { bounded: true, scrollable: true, focusable: true, preserved: true })
+  await row("long-output").click()
   assert.equal(await title("web-search").innerText(), runningWebTitle)
   assert.equal(await row("web-search").evaluate(node => node === window.originalWebToolNode), true, "web settlement preserves the open row")
   await shell("web-search").getByRole("link", { name: "Version guide" }).waitFor()
@@ -151,6 +177,7 @@ try {
     ["skill", /技能说明.*Summarize the changes/s, /skill_id/],
     ["skill-via-tools", /技能说明.*Verify the release/s, /skill_id/],
     ["delegation", /Report the three main modules.*Lane · 已接收/s, /已完成|agent_id/],
+    ["subagent-send", /Check the assigned module first\./, /agent_id|timed_out/],
     ["delegation-batch", /委派任务 1.*Only summarize and preserve references.*Review the docs.*委派任务 2.*Review the examples.*Use existing examples.*docs-agent · 运行中.*本次等待已结束.*第 2 项委派被拒绝 · Concurrency limit/s, /已完成|final_message/],
     ["delegation-filtered", /examples-agent · 已接收.*拒绝委派 · Concurrency limit/s, /第 \d+ 项委派被拒绝/],
     ["codex", /Read the README.*The project contains/s, /codex-session/],

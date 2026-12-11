@@ -47,6 +47,19 @@
   pointer-events: auto;
 }
 
+/* DeepSeek Harness GoalBar.module.css composer dock. Copyright (c) 2026
+ * DeepSeek, MIT. See third-party-notices.txt. */
+.conversation-goal-dock {
+  box-sizing: border-box;
+  width: calc(100% - 32px);
+  min-width: 0;
+  margin: 0 auto 8px;
+  --dsw-elevation-stroke-color: var(--dsw-alias-border-l1);
+  border-radius: var(--dsw-radius-md, 10px);
+  background: var(--dsw-specific-menu, var(--background));
+  box-shadow: var(--dsw-elevation-panel, 0 0 0 1px var(--border));
+}
+
 .chat-conversation:has([data-session-panel-docked]) .chat-scroll-body {
   padding-inline-end: max(0px, calc(696px - 100cqw + var(--chat-reading-width) + var(--chat-scrollbar-width, 0px)));
 }

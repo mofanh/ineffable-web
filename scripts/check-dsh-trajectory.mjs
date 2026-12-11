@@ -69,6 +69,7 @@ try {
     row(5, "tool", "tool_result", "second invocation result", { ...segment(2), tool_call_id: "read-42", tool_name: "workspace.read", settlement_status: "succeeded" }),
     row(6, "assistant", "output", "The report contains 17 lines.\n\n[Home service](http://" + previewHost + "/)", segment(3)),
   ]
+  const toolScenarioMessages = structuredClone(messages)
   const olderConversationMessages = Array.from({ length: 35 }, (_, index) => {
     const seq = index + 1
     const id = `history-${seq}`
@@ -359,17 +360,20 @@ try {
   await page.waitForFunction(node => document.activeElement === node, await chatTab.elementHandle())
   assert.equal(await composer.inputValue(), "Keep this draft")
   assert.equal(await ledger.count(), 0)
-  const assistant = page.locator('[data-chat-entry-role="assistant"]').last()
-  const toggle = assistant.locator("[data-chat-process-toggle]").first()
-  await toggle.waitFor()
-  if (await toggle.getAttribute("aria-expanded") === "false") await toggle.click()
-  for(const group of await assistant.locator("[data-process-group] [data-chat-process-toggle]").all()) {
-    if (await group.getAttribute("aria-expanded") === "false") await group.click()
+  async function findComparisonTool() {
+    const assistant = page.locator('[data-chat-entry-role="assistant"]').last()
+    const toggle = assistant.locator("[data-chat-process-toggle]").first()
+    await toggle.waitFor()
+    if (await toggle.getAttribute("aria-expanded") === "false") await toggle.click()
+    for (const group of await assistant.locator("[data-process-group] [data-chat-process-toggle]").all()) {
+      if (await group.getAttribute("aria-expanded") === "false") await group.click()
+    }
+    const call = assistant.locator("[data-tool-call-id]").filter({ hasText: "comparison.md" })
+    await call.waitFor()
+    const details = call.locator("..").locator('[data-slot="collapsible-content"]')
+    return { call, details, inspect: details.getByRole("button", { name: "Inspect", exact: true }) }
   }
-  const secondTool = assistant.locator("[data-tool-call-id]").filter({ hasText: "comparison.md" })
-  await secondTool.waitFor()
-  const toolDetails = secondTool.locator("..").locator('[data-slot="collapsible-content"]')
-  const inspect = toolDetails.getByRole("button", { name: "Inspect", exact: true })
+  const { call: secondTool, details: toolDetails, inspect } = await findComparisonTool()
   assert.equal(await inspect.count(), 0, "a folded tool must not carry its own trajectory button")
   await secondTool.click()
   await toolDetails.evaluate(node => Promise.all(node.getAnimations().map(animation => animation.finished)))
@@ -382,12 +386,6 @@ try {
   await page.mouse.move(1, 1)
   await page.waitForFunction(node => getComputedStyle(node).opacity === "0", inspectButton)
   assert.equal(await toolDetails.evaluate(node => node.offsetHeight), revealedHeight, "revealing Inspect must not shift the tool details")
-  const touch = await page.context().newCDPSession(page)
-  await touch.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 })
-  await page.waitForFunction(node => matchMedia("(hover: none)").matches && getComputedStyle(node).opacity === "1", inspectButton)
-  await touch.send("Emulation.setTouchEmulationEnabled", { enabled: false })
-  await touch.detach()
-  await page.waitForFunction(node => getComputedStyle(node).opacity === "0", inspectButton)
   await secondTool.focus()
   await page.keyboard.press("Tab")
   await page.waitForFunction(node => document.activeElement === node && getComputedStyle(node).opacity === "1", inspectButton)
@@ -464,16 +462,26 @@ try {
   let commandVisible = true
   let delegationStatus = "running"
   let delegationVisible = true
+  let runningActivity = { count: 0, pending: false }
+  let delayedActivity
+  const completedChild = { id: agent, run_id: run, title: "Review source notes", status: "completed", started_at: date, updated_at: date }
+  await page.route(`**/gateway/v1/conversations/*/children/${agent}`, route => {
+    assert.equal(route.request().method(), "GET")
+    return route.fulfill({ json: { child: completedChild, can_control: false, next_before: null,
+      messages: [{ sequence: 1, role: "assistant", content: "Child review is available.", truncated: false }] } })
+  })
   await page.route("**/gateway/v1/sandbox/execution-sessions/interrupt", route => {
     assert.deepEqual(route.request().postDataJSON(), { execution_session_id: delegation })
     delegationStatus = "interrupted"
     return route.fulfill({ json: { execution_session_id: delegation, status: delegationStatus } })
   })
-  await page.route("**/gateway/v1/conversations/activity?*", route => {
+  await page.route("**/gateway/v1/conversations/activity?*", async route => {
     const params = new URL(route.request().url()).searchParams
     const child = params.get("group") === "children"
+    const summary = params.get("group") === "active_commands"
+    if (summary && delayedActivity) await delayedActivity
     const background = commandVisible && params.get("group") === "commands"
-    const delegated = delegationVisible && params.get("group") === "commands"
+    const delegated = delegationVisible && (params.get("group") === "commands" || (params.get("group") === "active_commands" && delegationStatus === "running"))
     const commandRows = [
       ...(background ? [{ id: command, run_id: run, title: "Read preview service status", status: "exited", started_at: date, updated_at: "2026-11-24T06:10:02Z",
         result: params.get("focus") === command ? "Preview service is ready." : null, exit_code: 0 }] : []),
@@ -481,23 +489,37 @@ try {
         status: delegationStatus, started_at: date, updated_at: date, result: delegationStatus === "interrupted" ? "Delegation cancelled." : null }] : []),
     ].filter(row => !params.get("focus") || row.id === params.get("focus"))
     return route.fulfill({ json: {
-      items: child ? [{ id: agent, run_id: run, title: "Review source notes", status: "completed", started_at: date, updated_at: date, result: "Child review is available." }] :
+      items: child ? [completedChild] :
         commandRows,
       total: child ? 1 : commandRows.length, next: null, environment: null,
+      ...(summary ? { running_activity: runningActivity } : {}),
     } })
   })
   if (await page.locator('[data-slot="resource-workbench"]').isVisible()) {
     await page.getByRole("button", { name: "Hide resource", exact: true }).click()
   }
   const sessionPanel = page.getByRole("button", { name: "Session panel", exact: true })
+  const indicator = sessionPanel.locator(".session-panel-running-indicator")
   assert.equal(await sessionPanel.isDisabled(), true)
+  const externalActivity = page.waitForResponse(response =>
+    new URL(response.url()).searchParams.get("group") === "active_commands" && response.ok())
   await chatTab.click()
+  assert.equal((await (await externalActivity).json()).total, 1)
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  assert.equal(await indicator.count(), 0, "external Codex does not light the session panel button")
+  assert.equal(await sessionPanel.textContent(), "", "the header icon has no numeric badge")
   await sessionPanel.click()
-  await page.locator("[data-session-panel-docked]").getByText("Review source notes", { exact: true }).waitFor()
+  const dockedPanel = page.locator("[data-session-panel-docked]")
+  const subagents = dockedPanel.locator("section").filter({ has: page.getByRole("heading", { name: /^Subagents/ }) })
+  const backgroundTasks = dockedPanel.locator("section").filter({ has: page.getByRole("heading", { name: /^Background tasks/ }) })
+  await subagents.getByText("Review source notes", { exact: true }).waitFor()
+  await subagents.getByText("External tasks (1)", { exact: true }).waitFor()
+  await subagents.getByText("subagent_codex", { exact: true }).waitFor()
+  assert.equal(await backgroundTasks.getByText("subagent_codex", { exact: true }).count(), 0)
   const readingBounds = await page.locator("[data-chat-reading-message]").boundingBox()
   const dockedBounds = await page.locator("[data-session-panel-docked]").boundingBox()
   assert.ok(dockedBounds.x - (readingBounds.x + readingBounds.width) >= 38, "docked activity stays beside the reading width")
-  const commandRow = page.getByRole("button", { name: /Read preview service status/ })
+  const commandRow = backgroundTasks.getByRole("button", { name: /Read preview service status/ })
   assert.equal(await page.getByText("Preview service is ready.", { exact: true }).count(), 0)
   await commandRow.press("Enter")
   await page.getByText("Preview service is ready.", { exact: true }).waitFor()
@@ -505,14 +527,36 @@ try {
   commandVisible = false
   await page.getByText("Preview service is ready.", { exact: true }).waitFor({ state: "hidden", timeout: 10_000 })
   await commandRow.waitFor({ state: "hidden" })
-  await page.getByRole("button", { name: /subagent_codex/ }).click()
+  await subagents.getByRole("button", { name: /subagent_codex/ }).click()
   await page.getByText("subagent-codex v1.0.1", { exact: true }).waitFor()
   await page.getByRole("button", { name: "Stop delegation", exact: true }).click()
   await page.getByText("Delegation cancelled.", { exact: true }).waitFor()
   assert.equal(await page.getByRole("button", { name: "Stop delegation", exact: true }).count(), 0)
   delegationVisible = false
+  runningActivity = { count: 2, pending: false }
   await sessionPanel.click()
   await page.locator("[data-session-panel-docked]").waitFor({ state: "hidden" })
+  await indicator.waitFor()
+  assert.equal(await sessionPanel.textContent(), "")
+  assert.equal(await sessionPanel.getAttribute("aria-description"), "Running tasks (2)")
+  const [buttonBox, indicatorBox] = await Promise.all([sessionPanel.boundingBox(), indicator.boundingBox()])
+  assert.equal(indicatorBox.width, 6)
+  assert.equal(indicatorBox.height, 6)
+  assert.ok(indicatorBox.x > buttonBox.x + buttonBox.width / 2 && indicatorBox.y < buttonBox.y + buttonBox.height / 2)
+  await page.getByRole("tab", { name: "Trajectory", exact: true }).click()
+  await indicator.waitFor({ state: "hidden" })
+  runningActivity = { count: 0, pending: false }
+  const refreshActivity = Promise.withResolvers()
+  delayedActivity = refreshActivity.promise
+  const refreshing = page.waitForRequest(request => new URL(request.url()).searchParams.get("group") === "active_commands")
+  try {
+    await chatTab.click()
+    await refreshing
+    assert.equal(await indicator.count(), 0, "the previous blue dot does not flash while activity refreshes")
+  } finally {
+    delayedActivity = undefined
+    refreshActivity.resolve()
+  }
   const readingWidth = page.locator("[data-chat-reading-message]")
   const inputCard = page.locator('[data-slot="chat-workbench"] [data-slot="input-group"]')
   const startGrip = page.locator('[data-chat-width-handle="start"]')
@@ -885,6 +929,28 @@ try {
   await imageReply.locator("time").waitFor()
   assert.equal(await imageReply.locator("time").getAttribute("datetime"), date)
   assert.equal(await imageReply.getByRole("button", { name: "Copy", exact: true }).count(), 0)
+
+  // Keep the desktop interaction sequence in one document. Chromium only
+  // restores desktop pointer capabilities on navigation after touch emulation.
+  messages.splice(0, messages.length, ...toolScenarioMessages)
+  async function openInspectorWithIdlePointer() {
+    await page.reload()
+    await chatTab.click()
+    const comparison = await findComparisonTool()
+    await comparison.call.click()
+    await page.mouse.move(1, 1)
+    const button = await comparison.inspect.elementHandle()
+    await page.waitForFunction(node => matchMedia("(hover: hover)").matches && getComputedStyle(node).opacity === "0", button)
+    return button
+  }
+  const touchInspect = await openInspectorWithIdlePointer()
+  const touch = await page.context().newCDPSession(page)
+  await touch.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 })
+  await page.waitForFunction(node => matchMedia("(hover: none)").matches && getComputedStyle(node).opacity === "1", touchInspect)
+  await touch.send("Emulation.setTouchEmulationEnabled", { enabled: false })
+  await touch.detach()
+  await openInspectorWithIdlePointer()
+
   assert.deepEqual(fixture.errors, [])
   console.log("DSH trajectory, reading layout, exact versions, statistics, and reply branching passed.")
 } finally {

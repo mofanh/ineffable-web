@@ -39,7 +39,7 @@ import {
 } from "@/features/chat/components/agent-tool-renderers"
 import { ToolCallShell } from "@/features/chat/components/tool-call-shell"
 import { ToolActionIcon, ToolActionLabel } from "./tool-action-label"
-import { ToolDetailSections } from "./tool-detail-sections"
+import { RawToolDetails, ToolDetailSections, ToolSkillCatalog } from "./tool-detail-sections"
 import { WebToolResultDetails } from "./web-tool-result-details"
 import { ChatProcessRowIcon } from "./chat-process-row-icon"
 import {
@@ -926,6 +926,10 @@ export const ToolCallCard = React.memo(function ToolCallCard({
   if (previewResult) {
     return <SandboxPreviewResultCard result={previewResult} inspect={inspect} />
   }
+  const rawDetails = [
+    ...(tool.input.trim() ? [{ label: t("chat.agent.input"), content: tool.input }] : []),
+    ...(tool.output.trim() ? [{ label: t("chat.agent.output"), content: tool.output }] : []),
+  ]
 
   return (
     <ToolCallShell
@@ -952,42 +956,16 @@ export const ToolCallCard = React.memo(function ToolCallCard({
       {presentation.terminalCommand ? <TerminalCommandResult
         view={presentation.terminalCommand} failed={presentation.summaryTone === "error"}
       /> : presentation.webResult ? <>
-        {presentation.details.length ? <ToolDetailSections details={presentation.details} /> : null}
+        <ToolDetailSections details={presentation.details} />
         <WebToolResultDetails result={presentation.webResult} />
-      </>
-        : presentation.details.length ? <ToolDetailSections details={presentation.details} /> : <>
-        {tool.input.trim() ? (
-          <div className="space-y-1">
-            <p className="text-[10px] font-medium tracking-wide opacity-55">
-              {i18n.t("chat.agent.input")}
-            </p>
-            <pre className="overflow-x-auto whitespace-pre-wrap wrap-anywhere rounded-lg bg-background/50 px-2.5 py-1.5 text-[11px] leading-5">
-              {tool.input}
-            </pre>
-          </div>
-        ) : null}
-
-        {tool.output.trim() ? (
-          <div className={cn("space-y-1", tool.input.trim() ? "mt-2" : "")}>
-            <p className="text-[10px] font-medium tracking-wide opacity-55">
-              {i18n.t("chat.agent.output")}
-            </p>
-            {presentation.terminalList ? (
-              <>
-                <TerminalListResult result={presentation.terminalList} />
-                <details className="mt-2 min-w-0">
-                  <summary className="cursor-pointer text-[11px] text-foreground/65">{i18n.t("chat.agent.toolResults.rawResult")}</summary>
-                  <pre className="mt-1 max-h-72 overflow-auto whitespace-pre-wrap wrap-anywhere rounded-lg bg-background/50 px-2.5 py-1.5 text-[11px] leading-5">{tool.output}</pre>
-                </details>
-              </>
-            ) : (
-              <pre className="overflow-x-auto whitespace-pre-wrap wrap-anywhere rounded-lg bg-background/50 px-2.5 py-1.5 text-[11px] leading-5">
-                {tool.output}
-              </pre>
-            )}
-          </div>
-        ) : null}
-      </>}
+      </> : presentation.skillCatalog ? (
+        <ToolSkillCatalog skills={presentation.skillCatalog} rawDetails={rawDetails} nodeId={nodeId} />
+      ) : presentation.terminalList ? (
+        <>
+          <TerminalListResult result={presentation.terminalList} />
+          <RawToolDetails details={rawDetails} />
+        </>
+      ) : <ToolDetailSections details={presentation.details.length ? presentation.details : rawDetails} />}
       {publishedFile && <OpenResource className="text-xs underline" target={documentTarget(publishedFile)}>
         {i18n.t(publishedFile.pinned ? "chat.agent.openReferencedVersion" : "chat.agent.openCurrentVersion")}
       </OpenResource>}
@@ -1186,7 +1164,7 @@ export const WebNodeList = React.memo(function WebNodeList({
     duration: string | null
     lastInRun: boolean
     retries?: readonly (readonly ConversationModelAttempt[])[]
-    injections?: readonly ContextRecord[]
+    contextRecords?: readonly ContextRecord[]
   }
 }) {
   const [projectionCache] = React.useState(() => new WebNodeProjectionCache())
@@ -1221,7 +1199,7 @@ export const WebNodeList = React.memo(function WebNodeList({
   }).map(webNodeKey) : [], [activeHumanNeedId, nodes])
   const eligible = React.useCallback((node: (typeof nodes)[number]) =>
     !projectionCache.isDeclaredNode(pane, node) && DEFAULT_WEB_NODE_REGISTRY.resolve(node) !== null, [pane, projectionCache])
-  if (process) return <ChatProcessNodes entry={process.entry} nodes={nodes} injections={process.injections} accessToken={accessToken} eligible={eligible}
+  if (process) return <ChatProcessNodes entry={process.entry} nodes={nodes} contextRecords={process.contextRecords} accessToken={accessToken} eligible={eligible}
     forceOpen={process.forceOpen} duration={process.duration} lastInRun={process.lastInRun} retries={process.retries}
     pinnedKeys={pinnedKeys} activeNeedId={activeHumanNeedId}>
     {node => <WebNodeItem node={node} context={context} />}

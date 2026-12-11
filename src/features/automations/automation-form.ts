@@ -34,6 +34,7 @@ function numberArray(value: unknown) {
 
 export function initialForm(automation: Automation | null) {
   if (!automation) return {
+    fresh_conversation: false,
     name: "", description: "", message: "", trigger_kind: "manual", ...defaultOnceDateTime(),
     interval_preset: "60", interval_minutes: "60", interval_seconds: "60", calendar_frequency: "daily", calendar_time: "09:00:00",
     calendar_timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
@@ -45,6 +46,7 @@ export function initialForm(automation: Automation | null) {
   const calendarWeekdays = numberArray(automation.trigger_spec?.weekdays)
   const calendarMonthDays = numberArray(automation.trigger_spec?.month_days)
   return {
+    fresh_conversation: automation.fresh_conversation ?? false,
     name: automation.name,
     description: automation.description || "",
     message: automation.message,

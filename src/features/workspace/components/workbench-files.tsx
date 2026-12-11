@@ -19,16 +19,16 @@ import { readMachinePage, type MachineFileOperation, type MachineFilePage } from
 import { FileBrowserMessage, FileEntryIcon, FileRefreshButton } from "./file-browser-ui"
 import styles from "./file-browser.module.css"
 
-export function FileLocations({ terminalForeground }: { terminalForeground: boolean }) {
+export function FileLocations({ terminalForeground, workspaceAvailable = true, sandboxAvailable = true }: { terminalForeground: boolean; workspaceAvailable?: boolean; sandboxAvailable?: boolean }) {
   const { t } = useTranslation()
   const { accessToken, currentSessionId } = useAuthSession()
   const { workspaces } = useWorkspaceSession()
   const { conversations, currentConversationId, workingDirectories } = useConversationSession()
-  const terminal = useWorkbenchTerminal(undefined, terminalForeground)
+  const terminal = useWorkbenchTerminal(undefined, terminalForeground && sandboxAvailable)
   const [machineWorkspace, setMachineWorkspace] = useState("")
   const machineScope = workspaces.some(space => space.id === machineWorkspace) ? machineWorkspace : null
   const machines = useApiResource({
-    enabled: !!accessToken,
+    enabled: !!accessToken && sandboxAvailable,
     cacheKey: ["sandbox-environments", currentSessionId, machineScope],
     load: useCallback(() => listSandboxWorkspaceEnvironments(accessToken, machineScope), [accessToken, machineScope]),
   })
@@ -46,7 +46,7 @@ export function FileLocations({ terminalForeground }: { terminalForeground: bool
 
   return (
     <div className={styles.browser} data-file-locations>
-      <section className={styles.group} aria-label={t("fileBrowser.spaces")}>
+      {workspaceAvailable && <section className={styles.group} aria-label={t("fileBrowser.spaces")}>
         <div className={styles.groupHeader}>
           <h2>{t("fileBrowser.spaces")}</h2>
           <DropdownMenu>
@@ -78,8 +78,8 @@ export function FileLocations({ terminalForeground }: { terminalForeground: bool
           })}
         </ul>
         {workspaces.length === 0 && <FileBrowserMessage>{t("fileBrowser.emptySpaces")}</FileBrowserMessage>}
-      </section>
-      <section className={styles.group} aria-label={t("fileBrowser.machines")}>
+      </section>}
+      {sandboxAvailable && <section className={styles.group} aria-label={t("fileBrowser.machines")}>
         <div className={styles.groupHeader}>
           <h2 className="shrink-0">{t("fileBrowser.machines")}</h2>
           <div className={styles.groupActions}>
@@ -128,7 +128,8 @@ export function FileLocations({ terminalForeground }: { terminalForeground: bool
             ? <FileBrowserMessage>{t("common.loading")}</FileBrowserMessage>
             : environments.length === 0 && <FileBrowserMessage>{t("fileBrowser.emptyMachines")}</FileBrowserMessage>}
         {terminal.failure && <FileBrowserMessage error>{terminal.failure}</FileBrowserMessage>}
-      </section>
+      </section>}
+      {!workspaceAvailable && !sandboxAvailable && <FileBrowserMessage>{t("workbenchPlugins.sourceDisabled")}</FileBrowserMessage>}
     </div>
   )
 }

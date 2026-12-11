@@ -43,6 +43,13 @@ export function forkConversationHistory(token: string, id: string, messageSeq?: 
 
 const directoriesPath = "/gateway/v1/conversations/working-directories"
 
+export function archiveDirectoryConversations(token: string, session: string | null, directory: string | null) {
+  return requestApiJson<{ archived: number }>(directoriesPath + "/archive-conversations", {
+    method: "POST", accessToken: token, expectedSessionId: session ?? undefined,
+    body: directory ? { scope: "directory", working_directory_id: directory } : { scope: "default" },
+  })
+}
+
 export function addConversationDirectory(token: string, directory: Pick<ConversationWorkingDirectory, "environment_id" | "path" | "title">) {
   return requestApiJson<ConversationWorkingDirectory>(directoriesPath, {
     method: "POST", accessToken: token, body: directory,

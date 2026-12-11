@@ -1,4 +1,5 @@
-import { chatEntryIdentity, type AssistantEntry, type ChatEntry, type UserEntry } from "../gateway-chat-types"
+import { chatEntryIdentity, type AssistantEntry, type ChatEntry, type SystemEntry, type UserEntry } from "../gateway-chat-types"
+import { contextProcessOwner, type ContextRecord } from "./context-records"
 import type { AgentReport, InputProgress } from "./input-progress"
 
 type ReportInput = UserEntry & { inputProgress: InputProgress & { agent_report: AgentReport } }
@@ -71,15 +72,21 @@ export function projectAgentReportTurns(entries: ChatEntry[], interactingRows?: 
   if (!entries.some(isAgentReportInput)) return entries
   const visible: ChatEntry[] = []
   let parts: (AssistantEntry | ReportInput)[] = []
+  let pendingContext: { entry: SystemEntry; record: ContextRecord }[] = []
+  let attachedContext: ContextRecord[] = []
   let answer: AssistantEntry | undefined
   const flush = () => {
     if (parts.length > 1 && answer) {
       const first = parts[0]
       visible.push({ ...answer, id: first.timelineUnitId ?? first.id, timelineUnitId: first.timelineUnitId,
+        ...(attachedContext.length ? { processContextRecords: attachedContext } : {}),
         reportTurn: parts.map(part => part.role === "assistant" ? part :
           { role: "agent-report", id: part.id, report: part.inputProgress.agent_report }) })
     } else visible.push(...parts)
+    visible.push(...pendingContext.map(context => context.entry))
     parts = []
+    pendingContext = []
+    attachedContext = []
     answer = undefined
   }
   for (const entry of entries) {
@@ -93,14 +100,20 @@ export function projectAgentReportTurns(entries: ChatEntry[], interactingRows?: 
       continue
     }
     const previous = parts.at(-1)
-    if (isAgentReportInput(entry) && entry.inputProgress.phase === "accepted" &&
+    if (entry.role === "system" && entry.contextRecord && previous?.role === "user" && protectedRole !== "context" &&
+        contextProcessOwner(entry.contextRecord) === `run:${previous.inputProgress.run_id}:anchor:${previous.inputProgress.message_seq! + 1}`) {
+      // Retain the raw row until the following assistant section confirms ownership.
+      pendingContext.push({ entry, record: entry.contextRecord })
+    } else if (isAgentReportInput(entry) && entry.inputProgress.phase === "accepted" &&
         entry.inputProgress.run_id && Number.isSafeInteger(entry.inputProgress.message_seq)) {
-      if (!continuesRun(entry, previous)) flush()
+      if (pendingContext.length || !continuesRun(entry, previous)) flush()
       parts.push(entry)
     } else if (entry.role === "assistant") {
       if (!previous || previous.role !== "user" || !followsReport(entry, previous)) flush()
-      parts.push(entry)
+      for (const { record } of pendingContext) attachedContext.push(record)
+      pendingContext = []
       answer = entry
+      parts.push(answer)
     } else {
       flush()
       visible.push(entry)

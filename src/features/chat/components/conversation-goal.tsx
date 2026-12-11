@@ -14,7 +14,7 @@ export type ConversationGoalHandle = {
   command: (command: GoalCommand, submission: GoalSubmission) => Promise<void>
 }
 
-type GoalEdit = { objective: string; limit: string; snapshot: ConversationGoal }
+type GoalEdit = { objective: string; limit: string; agentLimit: string; snapshot: ConversationGoal }
 type GoalConversationReservation = { id: string; select: () => void }
 type GoalSubmission = { draft: object; revision: number; images?: ImageReference[]; onAccepted: () => void }
 type GoalAttempt = {
@@ -29,6 +29,7 @@ type GoalAttempt = {
 type GoalCommandOptions = {
   submission?: GoalSubmission
   roundLimit?: number
+  agentRoundLimit?: number
   shownGoal?: ConversationGoal
   fromEditor?: boolean
 }
@@ -115,7 +116,7 @@ export const ConversationGoalControls = React.forwardRef<ConversationGoalHandle,
     activeRead.current = null
   }, [])
 
-  async function command(input: GoalCommand, { submission, roundLimit, shownGoal, fromEditor }: GoalCommandOptions = {}) {
+  async function command(input: GoalCommand, { submission, roundLimit, agentRoundLimit, shownGoal, fromEditor }: GoalCommandOptions = {}) {
     if (!accessToken || !sessionId || mutation.current) return
     const ownsSelection = captureSelection()
     if (!ownsSelection()) return
@@ -197,7 +198,12 @@ export const ConversationGoalControls = React.forwardRef<ConversationGoalHandle,
             const limit = roundLimit ?? current.round_limit
             if (!Number.isInteger(limit) || limit < Math.max(1, current.rounds_started) ||
                 limit > MAX_GOAL_ROUNDS) throw new Error(t("goal.invalidLimit", { max: MAX_GOAL_ROUNDS }))
+            if (agentRoundLimit !== undefined && (!Number.isInteger(agentRoundLimit) ||
+                agentRoundLimit < limit || agentRoundLimit > MAX_GOAL_ROUNDS)) {
+              throw new Error(t("goal.invalidAgentLimit", { max: MAX_GOAL_ROUNDS }))
+            }
             change = { action: "edit", objective, round_limit: limit,
+              ...(agentRoundLimit !== undefined ? { agent_round_limit: agentRoundLimit } : {}),
               ...(submission?.images?.length || objective.includes("workspace://") || current.state === "completed" ? { runtime: runtime() } : {}) }
           }
           break
@@ -258,19 +264,25 @@ export const ConversationGoalControls = React.forwardRef<ConversationGoalHandle,
   const status = t(`goal.state.${displayGoalState(goal)}`)
   const progress = t("goal.progress", { count: goal.rounds_started, limit: goal.round_limit })
   const reason = goal.reason || (goal.reason_code && t(`goal.reason.${goal.reason_code}`, { defaultValue: "" }))
+  const detail = reason || (running ? goal.continuation?.next_action : null)
   const limitReached = goal.rounds_started >= goal.round_limit
 
   function editGoal(snapshot: ConversationGoal) {
     setError(null)
-    setEditor({ objective: snapshot.objective, limit: String(snapshot.round_limit), snapshot })
+    const agentLimit = snapshot.agent_round_limit
+    setEditor({ objective: snapshot.objective, limit: String(snapshot.round_limit),
+      agentLimit: agentLimit && agentLimit > snapshot.round_limit ? String(agentLimit) : "", snapshot })
   }
 
   if (editor && editor.snapshot.id === goal.id) {
-    return <form data-conversation-goal className="mb-2 min-w-0 rounded-lg border bg-muted/25 p-2"
+    return <form data-conversation-goal className="conversation-goal-dock p-2"
       onSubmit={event => {
         event.preventDefault()
+        const limit = Number(editor.limit)
+        const agentRoundLimit = editor.agentLimit ? Number(editor.agentLimit)
+          : editor.snapshot.agent_round_limit != null ? limit : undefined
         void command({ action: "edit", objective: editor.objective }, {
-          shownGoal: editor.snapshot, roundLimit: Number(editor.limit), fromEditor: true,
+          shownGoal: editor.snapshot, roundLimit: limit, agentRoundLimit, fromEditor: true,
         })
       }}
       onKeyDown={event => {
@@ -297,20 +309,29 @@ export const ConversationGoalControls = React.forwardRef<ConversationGoalHandle,
           <XIcon aria-hidden="true" />
         </Button>
       </div>
-      <label className="mt-1.5 flex items-center gap-2 text-xs text-muted-foreground">
-          {t("goal.limit")}
-          <Input type="number" className="w-20" min={Math.max(1, goal.rounds_started)}
-            max={MAX_GOAL_ROUNDS} required value={editor.limit} disabled={busy}
-            onChange={event => setEditor({ ...editor, limit: event.target.value })} />
-      </label>
+      <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-muted-foreground">
+        <label className="flex items-center gap-2">
+            {t("goal.limit")}
+            <Input type="number" className="w-20" min={Math.max(1, goal.rounds_started)}
+              max={MAX_GOAL_ROUNDS} required value={editor.limit} disabled={busy}
+              onChange={event => setEditor({ ...editor, limit: event.target.value })} />
+        </label>
+        <label className="flex items-center gap-2" title={t("goal.agentLimitHint")}>
+          {t("goal.agentLimit")}
+          <Input type="number" className="w-20" min={Number(editor.limit) || 1}
+            max={MAX_GOAL_ROUNDS} placeholder={editor.limit} value={editor.agentLimit} disabled={busy}
+            onChange={event => setEditor({ ...editor, agentLimit: event.target.value })} />
+        </label>
+      </div>
       {error && <p role="alert" className="pt-1 text-xs text-destructive">{error}</p>}
     </form>
   }
   return (
-    <div data-conversation-goal className="mb-2 min-w-0 rounded-lg border bg-muted/25 px-2.5 py-1.5">
+    <section data-conversation-goal aria-label={t("goal.title")} className="conversation-goal-dock py-1 ps-3 pe-1">
       <div className="flex min-w-0 items-center gap-1 sm:gap-2">
-        <div className="flex min-w-0 flex-1 items-center gap-2 text-sm">
-          <TargetIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+        <div className="flex min-w-0 flex-1 items-center gap-2 text-[13px] leading-5">
+          <TargetIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+          <span className="shrink-0 font-medium">{t("goal.title")}</span>
           <span className="truncate" title={goal.objective}>{goal.objective}</span>
         </div>
         <span className="shrink-0 text-xs text-muted-foreground tabular-nums" role="status">
@@ -330,7 +351,8 @@ export const ConversationGoalControls = React.forwardRef<ConversationGoalHandle,
           <Trash2Icon aria-hidden="true" />
         </Button>
       </div>
-      {reason && <p className="truncate ps-6 text-xs leading-5 text-muted-foreground" title={reason}>{reason}</p>}
-    </div>
+      {detail && <p className="truncate ps-6 text-xs leading-5 text-muted-foreground"
+        title={reason || [goal.continuation?.focus, detail].filter(Boolean).join("\n")}>{detail}</p>}
+    </section>
   )
 })

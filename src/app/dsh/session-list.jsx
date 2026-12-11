@@ -57,8 +57,8 @@ function SessionList({ items, selected, onSelect, onStartDirectory, token, sessi
   const { t, i18n } = useTranslation()
   const { key: locationKey, pathname } = useLocation()
   const labels = viewLocale(i18n.language, zh, en)
-  const { renameConversation, forkConversation, updateSidebar, workingDirectories, refreshConversations, hasMoreActiveConversations,
-    loadMoreActiveConversations, getConversationSelectionIdentity, selectionVersion } = useConversationSession()
+  const { renameConversation, forkConversation, updateSidebar, archiveDirectory, workingDirectories, refreshConversations, hasMoreActiveConversations,
+    loadMoreActiveConversations, getConversationSelectionIdentity, currentConversationId, selectionVersion } = useConversationSession()
   const dock = useContext(DockActions)
   const [query, setQuery] = useState("")
   const [searching, setSearching] = useState(false)
@@ -223,11 +223,12 @@ function SessionList({ items, selected, onSelect, onStartDirectory, token, sessi
   const directory = menu?.directory
   const defaultDirectory = t("sidebarDirectory.default")
   const folderActions = directory ? [
-    { id: "open", label: t("sidebarDirectory.open"), icon: <IconFolderOpenRegular /> },
-    { id: "rename", label: labels("rename"), icon: <IconEditOutlineRegular /> },
-    { type: "separator", id: "divider" },
-    { id: "remove", label: t("sidebarDirectory.remove"), icon: <IconTrashOutlineRegular />, danger: true },
-  ] : []
+    directory.id && { id: "open", label: t("sidebarDirectory.open"), icon: <IconFolderOpenRegular /> },
+    directory.id && { id: "rename", label: labels("rename"), icon: <IconEditOutlineRegular /> },
+    !archived && { id: "archive-conversations", label: t("directoryArchive.label"), icon: <IconArchiveOutlineRegular /> },
+    directory.id && { type: "separator", id: "divider" },
+    directory.id && { id: "remove", label: t("sidebarDirectory.remove"), icon: <IconTrashOutlineRegular />, danger: true },
+  ].filter(Boolean) : []
   const actions = target ? [
     !target.archived && { id: "pin", label: labels(target.pinned ? "menu.unpinSession" : "menu.pinSession"), icon: target.pinned ? <IconPinFillRegular /> : <IconPinOutlineRegular /> },
     !target.archived && { id: "rename", label: labels("rename"), icon: <IconEditOutlineRegular />, shortcut: sidebarShortcut("session.rename") },
@@ -328,14 +329,21 @@ function SessionList({ items, selected, onSelect, onStartDirectory, token, sessi
       dock?.openResource({ kind: "machine", environment: target.environment_id, path: target.path, directory: true })
     } else setDirectoryAction({ action, target })
   }
-  async function removeDirectory() {
+  async function applyDirectoryAction() {
     if (!directoryAction || removingDirectory) return
     const owns = captureAuthSession(token, session)
     setRemovingDirectory(true)
     try {
-      await removeConversationDirectory(token, directoryAction.target.id)
-      if (!owns()) return
-      await refreshConversations()
+      if (directoryAction.action === "archive-conversations") {
+        const count = await archiveDirectory(directoryAction.target.id)
+        if (!owns()) return
+        setRevision(value => value + 1)
+        notify.info({ title: t("directoryArchive.done", { count }) })
+      } else {
+        await removeConversationDirectory(token, directoryAction.target.id)
+        if (!owns()) return
+        await refreshConversations()
+      }
       if (owns()) setDirectoryAction(null)
     } catch (error) {
       if (owns()) notify.error({ title: normalizeAppError(error).message })
@@ -346,7 +354,7 @@ function SessionList({ items, selected, onSelect, onStartDirectory, token, sessi
   function conversationRow(item, content) {
     return <Fragment key={item.id}>
       {content}
-      {item.id === selected && !item.archived && <CurrentSidebarConversation id={item.id} />}
+      {item.id === currentConversationId && !item.archived && <CurrentSidebarConversation id={item.id} />}
     </Fragment>
   }
 
@@ -457,7 +465,15 @@ function SessionList({ items, selected, onSelect, onStartDirectory, token, sessi
       <p className="text-sm text-muted-foreground">{t("sidebarDirectory.removeHint")}</p>
       <AppDialogFooter>
         <Button variant="outline" disabled={removingDirectory} onClick={() => setDirectoryAction(null)}>{t("common.cancel")}</Button>
-        <Button variant="destructive" disabled={removingDirectory} onClick={() => void removeDirectory()}>{t("sidebarDirectory.remove")}</Button>
+        <Button variant="destructive" disabled={removingDirectory} onClick={() => void applyDirectoryAction()}>{t("sidebarDirectory.remove")}</Button>
+      </AppDialogFooter>
+    </AppDialog>}
+    {directoryAction?.action === "archive-conversations" && <AppDialog open title={t("directoryArchive.label")}
+      onOpenChange={open => { if (!open && !removingDirectory) setDirectoryAction(null) }}>
+      <p className="text-sm text-muted-foreground">{t("directoryArchive.confirm", { name: directoryAction.target.title })}</p>
+      <AppDialogFooter>
+        <Button variant="outline" disabled={removingDirectory} onClick={() => setDirectoryAction(null)}>{t("common.cancel")}</Button>
+        <Button disabled={removingDirectory} onClick={() => void applyDirectoryAction()}>{t("directoryArchive.label")}</Button>
       </AppDialogFooter>
     </AppDialog>}
     {renaming && <ConversationTitleEditor key={renaming.id} title={renaming.title} onDismiss={() => setRenaming(null)} onSave={async title => {

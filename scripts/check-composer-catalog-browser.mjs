@@ -148,7 +148,8 @@ try {
           }
           if (request.change.action === "edit" && goal) {
             goal = { ...goal, revision: goal.revision + 1,
-              objective: request.change.objective, round_limit: request.change.round_limit }
+              objective: request.change.objective, round_limit: request.change.round_limit,
+              agent_round_limit: request.change.agent_round_limit ?? null }
           } else {
             goal = {
               id: "goal", revision: 1, conversation_id: "first", objective: request.change.objective,
@@ -400,12 +401,24 @@ try {
       assert.equal(await limit.evaluate(input => input.validity.rangeOverflow), true)
       await goalCard.getByRole("button", { name: "Save", exact: true }).click()
       assert.equal(goalUpdates.length, 0, "values above the cap are not submitted")
+      const agentLimit = goalCard.getByRole("spinbutton", { name: "Agent may raise to" })
+      await limit.fill("16")
+      await agentLimit.fill("15")
+      assert.equal(await agentLimit.evaluate(input => input.validity.rangeUnderflow), true)
+      await agentLimit.fill("32")
+      await goalCard.getByRole("button", { name: "Save", exact: true }).click()
+      await resume.waitFor()
+      assert.equal(await resume.isEnabled(), true)
+      await goalCard.getByRole("button", { name: "Edit goal" }).click()
+      assert.equal(await agentLimit.inputValue(), "32")
+      await agentLimit.fill("")
       await limit.fill("1024")
       await goalCard.getByRole("button", { name: "Save", exact: true }).click()
       await resume.waitFor()
       assert.equal(await resume.isEnabled(), true)
       assert.deepEqual(goalUpdates.map(request => request.change), [
-        { action: "edit", objective: previousGoal.objective, round_limit: 1024 },
+        { action: "edit", objective: previousGoal.objective, round_limit: 16, agent_round_limit: 32 },
+        { action: "edit", objective: previousGoal.objective, round_limit: 1024, agent_round_limit: 1024 },
       ])
     } else if (goalStartRecovery) {
       await modelPicker.filter({ hasText: "Model One" }).waitFor()

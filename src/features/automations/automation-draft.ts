@@ -108,11 +108,13 @@ export class AutomationDraft {
             ...(form.name !== this.initial.name && { name: form.name }),
             ...(form.description !== this.initial.description && { description: form.description }),
             ...(form.message !== this.initial.message && { message: form.message }),
+            ...(form.fresh_conversation !== this.initial.fresh_conversation && { fresh_conversation: form.fresh_conversation }),
             ...(runtimeConfig !== rule.runtime_config && { runtime_config: runtimeConfig }),
             ...(triggerChanged && trigger),
           })
         : await createAutomation(token, { name: form.name, description: form.description, message: form.message,
-            runtime_config: runtimeConfig, ...trigger, ...(conversationTarget === "__new__" ? {} : { conversation_id: conversationTarget }) })
+            runtime_config: runtimeConfig, ...trigger, ...(conversationTarget === "__new__" ? {} : { conversation_id: conversationTarget }),
+            ...(form.fresh_conversation && { fresh_conversation: true }) })
       if (!ownsSession()) return false
       applyRule(this.session, saved, readRevision)
       this.saved = true

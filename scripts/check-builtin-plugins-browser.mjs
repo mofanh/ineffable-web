@@ -43,6 +43,7 @@ async function setup(page, role = "user") {
   let installPolls = 0
   let installError
   let unavailable = false
+  let targetName = "Home machine"
   let preference = { revision: 3, max_concurrency: null }
   let web = {
     revision: 2,
@@ -119,7 +120,7 @@ async function setup(page, role = "user") {
       return route.fulfill({ json: {
         plugins: installation ? [installation] : [],
         targets: [
-          { provider_id: "home", display_name: "Home machine", supported: true, online: true },
+          { provider_id: "home", display_name: targetName, supported: true, online: true },
           { provider_id: "offline", display_name: "Offline machine", supported: true, online: false },
         ],
       } })
@@ -177,6 +178,7 @@ async function setup(page, role = "user") {
     setInstallError: (error) => { installError = error },
     setUnavailable: (next) => { unavailable = next },
     markPluginMissing: () => { installation = { ...installation, installed_on_sandbox: false } },
+    renameTarget: (name) => { targetName = name },
   }
 }
 
@@ -245,16 +247,23 @@ try {
   await installer.getByRole("button", { name: "Install and enable" }).click()
   await installer.waitFor({ state: "hidden" })
   await settings.getByRole("status").getByText("Installing", { exact: true }).waitFor()
-  await settings.getByRole("button", { name: "Disable", exact: true }).click()
-  await settings.getByRole("button", { name: "Enable", exact: true }).click()
-  await settings.getByRole("status").getByText("Enabled", { exact: true }).waitFor()
+  await settings.getByRole("switch", { name: "Codex", exact: true, checked: true }).click()
+  await settings.getByRole("switch", { name: "Codex", exact: true, checked: false }).click()
+  await settings.getByRole("switch", { name: "Codex", exact: true, checked: true }).waitFor()
+  const originalViewport = page.viewportSize()
+  await page.setViewportSize({ width: 320, height: 760 })
+  fixture.renameTarget("Home machine in a workspace with a very long installation target name for mobile")
   fixture.markPluginMissing()
   await settings.getByRole("button", { name: "Refresh", exact: true }).click()
-  await settings.getByRole("status").getByText("Installation not detected", { exact: true }).waitFor()
+  const missingPlugin = settings.getByRole("status").getByText("Installation not detected", { exact: true })
+  await missingPlugin.waitFor()
+  assert.equal(await missingPlugin.evaluate(node => !node.closest("button, .line-clamp-2")), true)
+  await settings.getByRole("button", { name: "Codex", exact: true }).click()
   await settings.getByRole("button", { name: "Remove", exact: true }).click()
   const removal = page.getByRole("alertdialog", { name: "Remove Codex?" })
   await removal.getByRole("button", { name: "Remove", exact: true }).click()
-  await settings.getByRole("heading", { name: "Installed plugins" }).waitFor({ state: "hidden" })
+  await settings.locator("[data-delegation-plugin]").waitFor({ state: "detached" })
+  await page.setViewportSize(originalViewport)
   assert.deepEqual(fixture.pluginActions, ["disable", "enable", "remove"])
   await subagents.click()
   await page.getByRole("heading", { name: "Subagents", exact: true }).waitFor()
@@ -562,6 +571,155 @@ try {
   releaseSettings()
   await slow.getByRole("link", { name: /^Subagents/ }).and(slow.locator(":focus")).waitFor()
   await slow.close()
+
+  const native = await browser.newPage()
+  const nativeFixture = await setup(native)
+  const nativePath = "/gateway/v1/plugins/workbench"
+  const conversation = "ea11ec23-80f0-440d-8cb4-eaca88522d2f"
+  const manifest = {
+    schema_version: 1, id: "ineffable.conversation-activity", version: "1.0.0", name: "Conversation activity",
+    description: "Activity", views: [{ id: "tasks", name: "Background tasks", source: "background_tasks" }],
+  }
+  const customManifest = {
+    ...manifest, id: "fixture.review-queue", name: "Review queue plugin",
+    views: [{ id: "tasks", name: "Review queue", source: "background_tasks" }],
+  }
+  let installed
+  let custom
+  let revision = 0
+  const saveResponse = Promise.withResolvers()
+  const saveStarted = Promise.withResolvers()
+  await native.route(`**${nativePath}`, route => {
+    if (route.request().method() === "POST") {
+      const body = route.request().postDataJSON()
+      if (body.source === "manifest") {
+        assert.deepEqual(body.manifest, customManifest)
+        custom = { manifest: customManifest, revision: String(++revision), enabled: true, page_size: 10, digest: "custom" }
+        return route.fulfill({ json: custom })
+      }
+      assert.deepEqual(body, { source: "catalog", id: manifest.id })
+      installed = { manifest, revision: String(++revision), enabled: true, page_size: 10, digest: "fixture" }
+      return route.fulfill({ json: installed })
+    }
+    return route.fulfill({ json: { available: [manifest], installed: [installed, custom].filter(Boolean) } })
+  })
+  await native.route(`**${nativePath}/${manifest.id}`, async route => {
+    const change = route.request().postDataJSON()
+    assert.equal(change.revision, installed.revision)
+    if (route.request().method() === "DELETE") {
+      installed = undefined
+      return route.fulfill({ json: null })
+    }
+    if (change.page_size !== installed.page_size) {
+      saveStarted.resolve()
+      await saveResponse.promise
+    }
+    installed = { ...installed, enabled: change.enabled, page_size: change.page_size, revision: String(++revision) }
+    return route.fulfill({ json: installed })
+  })
+  let bundledViewReads = 0
+  await native.route(`**${nativePath}/${manifest.id}/views/tasks?*`, route => {
+    bundledViewReads++
+    return route.fulfill({ json: { items: [], next: null } })
+  })
+  let viewReads = 0
+  await native.route(`**${nativePath}/${customManifest.id}/views/tasks?*`, route => {
+    viewReads++
+    const query = new URL(route.request().url()).searchParams
+    assert.equal(query.get("conversation_id"), conversation)
+    if (!custom?.enabled || query.get("revision") !== custom.revision) return route.fulfill({ status: 404, json: { error: "disabled" } })
+    return route.fulfill({ json: { items: [{ id: "job", title: "Verified fixture job", status: "completed" }], next: null } })
+  })
+  const tasks = Array.from({ length: 4 }, (_, index) => ({
+    id: String(index + 1), title: `Panel task ${index + 1}`, status: "completed", operation: "command",
+    started_at: "2026-12-10T10:00:00Z", updated_at: "2026-12-10T10:00:01Z",
+  }))
+  await native.route("**/gateway/v1/conversations/activity?*", route => {
+    const params = new URL(route.request().url()).searchParams
+    assert.equal(params.get("conversation_id"), conversation)
+    const operation = params.get("operation")
+    const rows = params.get("group") === "commands" && operation === "command" ? tasks : []
+    const limit = Number(params.get("limit"))
+    const offset = Number(params.get("offset"))
+    return route.fulfill({ json: {
+      operation, items: rows.slice(offset, offset + limit), total: rows.length,
+      next: offset + limit < rows.length ? offset + limit : null, environment: null,
+    } })
+  })
+  await native.route("**/gateway/v1/conversations/list*", route => route.fulfill({ json: { conversations: [{ id: conversation, title: "Native fixture" }] } }))
+  await native.route("**/gateway/v1/conversations/get*", route => route.fulfill({ json: { id: conversation, title: "Native fixture" } }))
+  await native.route("**/gateway/v1/conversations/messages*", route => route.fulfill({ json: { messages: [], page: { has_older: false } } }))
+  await native.route("**/gateway/v1/conversations/*/pending-inputs*", route => route.fulfill({ json: { pending_inputs: [] } }))
+  await native.goto(base + "/plugins")
+  const manage = native.locator("[data-workbench-plugins]")
+  const plug = manage.locator("[data-workbench-plugin]")
+  async function chooseManifest(name, content = manifest) {
+    await native.getByRole("button", { name: "Plugin installation options", exact: true }).click()
+    const chooser = native.waitForEvent("filechooser")
+    await native.getByRole("menuitem", { name: "Import plugin manifest", exact: true }).click()
+    await (await chooser).setFiles({ name, mimeType: "application/json", buffer: Buffer.from(JSON.stringify(content)) })
+    await manage.getByText(name, { exact: true }).waitFor()
+  }
+  await chooseManifest("activity.json")
+  await manage.getByRole("button", { name: "Cancel", exact: true }).click()
+  await manage.getByRole("button", { name: "Install", exact: true }).click()
+  await plug.getByRole("button", { name: "Conversation activity", exact: true }).click()
+  await plug.getByRole("spinbutton", { name: "Rows per page" }).fill("3")
+  await plug.getByRole("button", { name: "Save", exact: true }).click()
+  await saveStarted.promise
+  await chooseManifest("activity-during-save.json")
+  const importButton = manage.getByRole("button", { name: "Install", exact: true })
+  assert.equal(await importButton.isDisabled(), true)
+  saveResponse.resolve()
+  await importButton.and(native.locator(":enabled")).waitFor()
+  await manage.getByText("activity-during-save.json", { exact: true }).waitFor()
+  await manage.getByRole("button", { name: "Cancel", exact: true }).click()
+  assert.equal(installed.page_size, 3)
+  await native.goto(base + `/chat/${conversation}`)
+  const views = native.getByRole("button", { name: "More conversation views" })
+  const sessionPanel = native.getByRole("button", { name: "Session panel", exact: true })
+  const panel = native.locator("[data-session-panel]")
+  const panelTask = (index) => panel.getByText(`Panel task ${index}`, { exact: true })
+  await sessionPanel.click()
+  const more = panel.getByRole("button", { name: "Show 1 more", exact: true })
+  await more.waitFor()
+  assert.equal(await views.count(), 0)
+  assert.equal(await panelTask(4).count(), 0)
+  await more.click()
+  await panelTask(4).waitFor()
+  await panel.getByRole("button", { name: "Collapse", exact: true }).click()
+  await more.waitFor()
+  assert.equal(await panelTask(4).count(), 0)
+  installed = { ...installed, enabled: false, revision: String(++revision) }
+  await native.reload()
+  await sessionPanel.click()
+  await panelTask(4).waitFor()
+  assert.equal(await views.count(), 0)
+  assert.equal(bundledViewReads, 0)
+  await native.goto(base + "/plugins")
+  await plug.getByRole("switch", { name: "Conversation activity", exact: true, checked: false }).click()
+  await plug.getByRole("switch", { name: "Conversation activity", exact: true, checked: true }).waitFor()
+  assert.equal(await plug.count(), 1)
+  await plug.getByRole("button", { name: "Conversation activity", exact: true }).click()
+  await plug.getByRole("button", { name: "Uninstall", exact: true }).click()
+  await plug.getByRole("button", { name: "Uninstall", exact: true }).click()
+  await manage.getByRole("button", { name: "Install", exact: true }).waitFor()
+  assert.equal(installed, undefined)
+
+  await chooseManifest("review-queue.json", customManifest)
+  await manage.getByText("review-queue.json", { exact: true }).locator("..").getByRole("button", { name: "Install", exact: true }).click()
+  await manage.getByRole("switch", { name: "Review queue plugin", exact: true, checked: true }).waitFor()
+  await native.goto(base + `/chat/${conversation}`)
+  await views.click()
+  await native.getByRole("menuitemcheckbox", { name: "Review queue", exact: true }).click()
+  await native.locator("[data-workbench-plugin-view]").getByText("Verified fixture job").waitFor()
+  const readsBeforeDisable = viewReads
+  custom = { ...custom, enabled: false, revision: String(++revision) }
+  await views.waitFor({ state: "hidden", timeout: 12000 })
+  await native.locator("[data-workbench-plugin-view]").waitFor({ state: "detached" })
+  assert.equal(viewReads, readsBeforeDisable + 1)
+  assert.deepEqual(nativeFixture.errors, [])
+  await native.close()
   console.log("Built-in plugin browser checks passed")
 } finally {
   await browser?.close()

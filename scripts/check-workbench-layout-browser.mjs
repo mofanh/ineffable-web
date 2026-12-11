@@ -126,6 +126,7 @@ try {
     const dirtyDialog = page.getByRole("dialog")
     await dirtyDialog.waitFor()
     await dirtyDialog.getByRole("button", { name: zh ? "取消" : "Cancel", exact: true }).click()
+    await dirtyDialog.waitFor({ state: "hidden" })
     assert.equal(await editor.textContent(), "UNSAVED_WORKSPACE_DRAFT")
     await page.screenshot({ path: join(output, language + "-" + (dark ? "dark" : "light") + "-desktop.png") })
     const beta = nav.getByRole("treeitem").filter({ hasText: "Beta task" })

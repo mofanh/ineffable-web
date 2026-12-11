@@ -42,7 +42,7 @@ function decode(value: unknown, operation: MachineFileOperation): MachineFilePag
   throw invalid()
 }
 
-function wait(signal: AbortSignal, ms: number) {
+export function waitForSandboxPoll(signal: AbortSignal, ms: number) {
   return new Promise<void>((resolve, reject) => {
     signal.throwIfAborted()
     const cancel = () => { clearTimeout(timer); reject(signal.reason) }
@@ -66,7 +66,7 @@ export async function readMachinePage(token: string, environment: string, operat
     if (session.status === "completed") return decode(session.metadata_json?.result, operation)
     if (session.status === "failed" || session.status === "interrupted") throw createApiError(session.failure_reason || i18n.t("common.loadFailed"))
     if (session.status === "recoverable_disconnected") break
-    await wait(signal, Math.min(1000, 100 * (poll + 1)))
+    await waitForSandboxPoll(signal, Math.min(1000, 100 * (poll + 1)))
   }
   return { kind: "pending", handle }
 }

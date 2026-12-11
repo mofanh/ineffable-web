@@ -3,6 +3,7 @@ import * as React from "react"
 import { useTranslation } from "react-i18next"
 import { type ImageReference, uploadImage } from "@/lib/api/images"
 import { normalizeAppError } from "@/lib/app/api-errors"
+import { createAttachmentId } from "./attachment-id"
 
 export type ImageDraft = { id: string; file?: File; image?: ImageReference; status: "uploading" | "ready" | "error"; error?: string }
 
@@ -55,7 +56,7 @@ export function useImageAttachments(scope: string, accessToken: string | null, w
   function addFiles(files: File[]) {
     const retainedFiles = [...drafts.current.values()].reduce((count, items) => count + items.items.filter((item) => item.file).length, 0)
     const next = files.slice(0, Math.max(0, Math.min(4 - retainedFiles, 4 - capturedDraft.items.length))).map((file): ImageDraft => ({
-      id: crypto.randomUUID(), file,
+      id: createAttachmentId(), file,
       status: ["image/png", "image/jpeg", "image/webp"].includes(file.type) && file.size > 0 && file.size <= 10 * 1024 * 1024 ? "uploading" : "error",
       error: t("images.limits"),
     }))
@@ -86,6 +87,6 @@ export function useImageAttachments(scope: string, accessToken: string | null, w
       rerender()
     },
     clear: (ids: string[]) => update((items) => items.filter((item) => !ids.includes(item.id))),
-    addReference: (image: ImageReference) => update((items) => items.length >= 4 ? items : [...items, { id: crypto.randomUUID(), image, status: "ready" }]),
+    addReference: (image: ImageReference) => update((items) => items.length >= 4 ? items : [...items, { id: createAttachmentId(), image, status: "ready" }]),
   }
 }

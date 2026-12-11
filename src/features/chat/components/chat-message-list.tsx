@@ -53,9 +53,10 @@ import { formatConversationDuration } from "../model/conversation-duration"
 import { modelRetryGroups, type ModelAttemptGroup, type ModelAttemptsByStep, type ModelAttemptsByAnchor } from "../model/conversation-model-measurements"
 import { ModelAttempts } from "./model-attempts"
 import { ContextRecordPageRow, ContextRecordRow } from "./context-record-row"
-import { projectChatContextInjections, type ContextRecord } from "../model/context-records"
+import { projectChatContext, type ContextRecord } from "../model/context-records"
 
 const EMPTY_DISPLAY_NAMES: Record<string, string> = {}
+const EMPTY_INTERACTING_ROWS: ReadonlyMap<string, string> = new Map()
 
 const inputStatusIcons = {
   "inputProgress.sending": Loader2Icon,
@@ -108,8 +109,10 @@ type ChatMessageListProps = {
   onImageReference?: (image: ImageReference) => void
   onInspectRun?: (runId: string, rowKey: string, call: string) => void
   onForkReply?: (messageSeq: number) => void
+  onReplyFeedback?: (messageSeq: number, helpful: boolean) => void
   forkingReplySeq?: number | null
   entries: ChatEntry[]
+  interactingRows?: ReadonlyMap<string, string>
   runUsage?: Readonly<Record<string, ConversationTokenReading>>
   modelAttempts?: ModelAttemptsByStep
   unrepresentedAttempts?: ModelAttemptsByAnchor
@@ -204,6 +207,7 @@ export const ChatMessageList = React.memo(function ChatMessageList({
   compactingRunId,
   accessToken, onImageReference,
   entries,
+  interactingRows = EMPTY_INTERACTING_ROWS,
   runUsage,
   modelAttempts,
   unrepresentedAttempts,
@@ -228,6 +232,7 @@ export const ChatMessageList = React.memo(function ChatMessageList({
   trialVerdict,
   onInspectRun,
   onForkReply,
+  onReplyFeedback,
   forkingReplySeq,
 }: ChatMessageListProps) {
   const { t } = useTranslation()
@@ -235,16 +240,15 @@ export const ChatMessageList = React.memo(function ChatMessageList({
   const today = useMessageDay()
   const messageContentRef = React.useRef<HTMLDivElement | null>(null)
   const messageWindow = React.useRef<ChatRowWindowHandle>(null)
-  const [focusedInjectionRow, setFocusedInjectionRow] = React.useState<string | null>(null)
-  const { rows, injections, owners } = React.useMemo(() => {
+  const { rows, recordsByRow, owners } = React.useMemo(() => {
     const reviews = new Set(entries.flatMap(entry => entry.role === "approval" && entry.planReview ? [entry.planReview.id] : []))
     const projected = reviews.size || activePlanReviewId ? entries.filter(entry => {
       if ((entry.role !== "system" && entry.role !== "approval") || !entry.planReview) return true
       if (entry.planReview.id === activePlanReviewId) return false
       return entry.role !== "system" || !reviews.has(entry.planReview.id)
     }) : entries
-    return projectChatContextInjections(projected, focusedInjectionRow)
-  }, [activePlanReviewId, entries, focusedInjectionRow])
+    return projectChatContext(projected, interactingRows)
+  }, [activePlanReviewId, entries, interactingRows])
   React.useImperativeHandle(rowWindowRef, () => ({
     restoreAnchor(key, top, child) {
       messageWindow.current?.restoreAnchor(owners.get(key) ?? key, top, child)
@@ -254,9 +258,11 @@ export const ChatMessageList = React.memo(function ChatMessageList({
   const pinnedRows = React.useMemo(() => {
     const pinned = activeHumanRunId ? rows.filter(entry => entry.role === "assistant" && entry.runId === activeHumanRunId &&
       Object.values(entry.pane.tools).some(tool => (tool.needId ?? tool.protocolId) === activeHumanNeedId)).map(entryKey) : []
-    if (focusedInjectionRow) pinned.push(focusedInjectionRow)
+    for (const [key, role] of interactingRows) {
+      if (role === "context") pinned.push(key)
+    }
     return pinned
-  }, [activeHumanRunId, activeHumanNeedId, focusedInjectionRow, rows])
+  }, [activeHumanRunId, activeHumanNeedId, interactingRows, rows])
   const { runRows, latestAnswer } = React.useMemo(() => {
     const rows = new Map<string, string>()
     let answer: AssistantEntry | undefined
@@ -349,7 +355,7 @@ export const ChatMessageList = React.memo(function ChatMessageList({
           {(entry, index) => <ChatMessageRow entry={entry} isLast={index === rows.length - 1}
             planningConversationId={planningConversationId}
             latestAnswer={entry === latestAnswer} today={today}
-            injections={injections.get(entryKey(entry))} onInjectionFocus={setFocusedInjectionRow}
+            contextRecords={recordsByRow.get(entryKey(entry))}
             lastInRun={entry.role === "assistant" && (!entry.runId || runRows.get(entry.runId) === entryKey(entry))}
             usage={entry.role === "assistant" && entry.runId && runRows.get(entry.runId) === entryKey(entry) &&
               canAutoCollapseAssistantProcess(entry) ? runUsage?.[entry.runId] : undefined}
@@ -359,7 +365,7 @@ export const ChatMessageList = React.memo(function ChatMessageList({
             onImageReference={onImageReference} modelDisplayNames={modelDisplayNames} sandboxDisplayNames={sandboxDisplayNames}
             onOpenConversation={onOpenConversation} onInspectRun={onInspectRun} onApproveApproval={onApproveApproval}
             onLoadOlderContextRecords={onLoadOlderContextRecords}
-            onForkReply={onForkReply} forkingReplySeq={forkingReplySeq}
+            onForkReply={onForkReply} forkingReplySeq={forkingReplySeq} onReplyFeedback={onReplyFeedback}
             onRejectApproval={onRejectApproval} activeHumanRunId={activeHumanRunId} activeHumanNeedId={activeHumanNeedId} activeHumanNeedKind={activeHumanNeedKind}
             onSubmitUserInput={onSubmitUserInput} prefersReducedMotion={prefersReducedMotion} />}
         </ChatRowWindow>
@@ -375,20 +381,19 @@ const estimateEntry = (entry: ChatEntry) => entry.role === "assistant" ? 320 : 8
 const ChatMessageRow = React.memo(function ChatMessageRow({
   planningConversationId,
   entry, isLast, lastInRun, latestAnswer, today, usage, modelAttempts, missingAttempts, trialVerdict, accessToken, onImageReference,
-  injections, onInjectionFocus,
+  contextRecords,
   modelDisplayNames = EMPTY_DISPLAY_NAMES, sandboxDisplayNames = EMPTY_DISPLAY_NAMES, onOpenConversation, onInspectRun,
-  onForkReply, forkingReplySeq, onLoadOlderContextRecords,
+  onForkReply, forkingReplySeq, onLoadOlderContextRecords, onReplyFeedback,
   onApproveApproval, onRejectApproval, activeHumanRunId, activeHumanNeedId, activeHumanNeedKind,
   onSubmitUserInput, prefersReducedMotion,
 }: Pick<ChatMessageListProps, "planningConversationId" | "trialVerdict" | "accessToken" | "onImageReference" |
   "modelDisplayNames" | "sandboxDisplayNames" | "onOpenConversation" | "onInspectRun" |
-  "onForkReply" | "forkingReplySeq" | "onLoadOlderContextRecords" |
+  "onForkReply" | "forkingReplySeq" | "onLoadOlderContextRecords" | "onReplyFeedback" |
   "onApproveApproval" | "onRejectApproval" | "activeHumanRunId" | "activeHumanNeedId" | "activeHumanNeedKind" | "onSubmitUserInput"> & {
     entry: ChatEntry; isLast: boolean; lastInRun: boolean; latestAnswer: boolean; today: number; prefersReducedMotion: boolean; usage?: ConversationTokenReading
     modelAttempts?: ModelAttemptsByStep
     missingAttempts?: readonly ModelAttemptGroup[]
-    injections?: readonly ContextRecord[]
-    onInjectionFocus: (key: string | null) => void
+    contextRecords?: readonly ContextRecord[]
   }) {
   const { t } = useTranslation()
   const retries = React.useMemo(() => entry.role === "assistant" && modelAttempts
@@ -480,12 +485,7 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
           }
 
           if (entry.role === "system" && entry.contextRecord) {
-            const injection = entry.contextRecord.kind === "injection"
-            return <div data-chat-row-key={entryKey(entry)} data-chat-entry-role="context"
-              onFocusCapture={injection ? () => onInjectionFocus(entryKey(entry)) : undefined}
-              onBlurCapture={injection ? event => {
-                if (!event.currentTarget.contains(event.relatedTarget)) onInjectionFocus(null)
-              } : undefined}>
+            return <div data-chat-row-key={entryKey(entry)} data-chat-entry-role="context">
               <ContextRecordRow record={entry.contextRecord} accessToken={accessToken} />
             </div>
           }
@@ -626,6 +626,7 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
 
           const completedAt = showAnswerFooter ? formatCompletionTime(entry.runCompletedAt) : null
           const reply = showAnswerFooter ? assistantCanonicalReply(entry) : undefined
+          const feedbackSequence = onReplyFeedback && reply && !showTrialVerdict ? reply.messageSeq : undefined
           const forkMessageSeq = onForkReply && lastInRun ? reply?.messageSeq : undefined
           const hasAnswerMetadata = Boolean(
             entry.sandboxEnvironmentId || entry.agentId ||
@@ -643,7 +644,7 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
                 <WebNodeList
                       accessToken={accessToken} onImageReference={onImageReference}
                   pane={entry.pane}
-                  process={{ entry, retries, lastInRun, injections,
+                  process={{ entry, retries, lastInRun, contextRecords,
                     forceOpen: entry.status === "error" || ["failed", "cancelled", "awaiting_human", "suspended"].includes(entry.runStatus ?? "") || Boolean(activeHumanRunId && entry.runId === activeHumanRunId),
                     duration: lastInRun ? duration : null }}
                   isStreaming={showStreamingTail}
@@ -657,6 +658,7 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
                   subagents={entry.subagents}
                 /></ToolTrajectoryLink.Provider>
 
+
                 {showAnswerFooter ? (
                   <div
                     className="chat-answer-footer flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 tabular-nums"
@@ -667,6 +669,12 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
                     {(answerText || showTrialVerdict || forkMessageSeq !== undefined) && (
                       <div className="flex shrink-0 items-center gap-1">
                         {answerText && <CopyAnswerButton text={answerText} />}
+                        {feedbackSequence !== undefined && <>
+                          <Button type="button" size="icon-sm" variant="ghost" className="chat-answer-action" aria-label={t("conversationFeedback.helpful")}
+                            onClick={() => onReplyFeedback?.(feedbackSequence, true)}><ThumbsUpIcon className="size-4" /></Button>
+                          <Button type="button" size="icon-sm" variant="ghost" className="chat-answer-action" aria-label={t("conversationFeedback.unhelpful")}
+                            onClick={() => onReplyFeedback?.(feedbackSequence, false)}><ThumbsDownIcon className="size-4" /></Button>
+                        </>}
                         {showTrialVerdict ? (
                           <>
                             <Button

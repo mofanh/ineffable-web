@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next"
 import { Button } from "@/components/ui/button"
 import { TrajectoryLedger } from "@/app/dsh/trajectory-ledger"
 import { trajectoryTurns, type TraceRecord } from "../model/trajectory-records"
+import { contextRecordEntry } from "../model/context-records"
 import { chatEntryIdentity, type ChatEntry } from "../gateway-chat-types"
 import { WebNodeList } from "./agent-pane"
 import { requestApiJson } from "@/lib/api/base-client"
@@ -30,15 +31,27 @@ type Props = {
   focus?: { row: string; call?: string }; selectRun(run?: string): void; returnTo(key: string): void
   attempts: ModelAttemptsByStep
   unrepresented: ModelAttemptsByAnchor
+  interactingRows: ReadonlyMap<string, string>
 }
 
-export function ConversationTrajectory({ entries, hasOlder, loadOlder, loading, initialLoading, accessToken, conversation, selectedRun, focus, selectRun, inspect, returnTo, attempts, unrepresented }: Props) {
+export function ConversationTrajectory({ entries, hasOlder, loadOlder, loading, initialLoading, accessToken, conversation, selectedRun, focus, selectRun, inspect, returnTo, attempts, unrepresented, interactingRows }: Props) {
   const { t, i18n } = useTranslation()
   const [selection, setSelection] = useState<TraceRecord | null>(null)
   const [nodeRun, setNodeRun] = useState<string | null>(null)
   const turns = useMemo(() => trajectoryTurns(entries, n => t("workbench.trajectoryStep", { n }), status => t(`trajectory.statuses.${status}`, { defaultValue: status }), attempts, unrepresented,
-    record => t(record.kind === "injection" ? "chat.contextRecords.injected" : record.data.changed === false ? "chat.contextRecords.noChange" : "chat.contextRecords.compacted")), [entries, t, attempts, unrepresented])
-  const rows = useMemo(() => new Map(entries.map(entry => [chatEntryIdentity(entry), entry])), [entries])
+    record => t(record.kind === "injection" ? "chat.contextRecords.injected" : record.data.changed === false ? "chat.contextRecords.noChange" : "chat.contextRecords.compacted"),
+    interactingRows), [entries, t, attempts, unrepresented, interactingRows])
+  const rows = useMemo(() => {
+    const rows = new Map(entries.map(entry => [chatEntryIdentity(entry), entry]))
+    for (const entry of entries) {
+      if (entry.role !== "assistant") continue
+      for (const record of entry.processContextRecords ?? []) {
+        const context = contextRecordEntry(record)
+        if (context) rows.set(chatEntryIdentity(context), context)
+      }
+    }
+    return rows
+  }, [entries])
   const selected = selection && rows.get(selection.row)
   const assistant = selected?.role === "assistant" ? selected : null
   const context = selected?.role === "system" ? selected.contextRecord : undefined

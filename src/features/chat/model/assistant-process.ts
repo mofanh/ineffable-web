@@ -3,8 +3,8 @@ import { reportSectionNodeId } from "./agent-report-turns"
 import type { WebNodeView } from "../web-node"
 import { DEFAULT_WEB_PLUGIN_ID } from "../web-node"
 import type { TextWebNodePayload, ToolWebNodePayload } from "../runtime/web-node-projection"
-import { contextInjectionOwner, type ContextRecord } from "./context-records"
-import { assistantStepKey, modelStepKey } from "./conversation-model-measurements"
+import type { ContextRecord } from "./context-records"
+import { assistantStepKey, contextPositionsForSection } from "./conversation-model-measurements"
 import { getToolProcessActivity, type ToolProcessActivity } from "./tool-call-presentation"
 
 export function assistantAnswerText(entry: AssistantEntry) {
@@ -61,20 +61,20 @@ export type AssistantProcessLayout = {
   completedGroup?: AssistantProcessGroup
 }
 
-type ProcessInjection = { nodeId: string; contextRecord: ContextRecord }
-export type AssistantProcessItem = WebNodeView | ProcessInjection
+type ProcessContext = { nodeId: string; contextRecord: ContextRecord }
+export type AssistantProcessItem = WebNodeView | ProcessContext
 
 /** Position public context events before the corresponding model step when it
  * is loaded. The record remains tied to its input even before that step renders. */
 export function projectAssistantProcessItems(
   entry: AssistantEntry,
   nodes: readonly WebNodeView[],
-  injections?: readonly ContextRecord[],
+  contextRecords?: readonly ContextRecord[],
 ): readonly AssistantProcessItem[] {
-  if (!injections?.length) return nodes
+  if (!contextRecords?.length) return nodes
 
   const positions = new Map(nodes.map((node, index) => [node.nodeId, index]))
-  const additions = new Map<number, ProcessInjection[]>()
+  const additions = new Map<number, ProcessContext[]>()
   const parts = entry.reportTurn ?? [entry]
   let nextSectionStart = nodes.length
   for (let partIndex = parts.length - 1; partIndex >= 0; partIndex--) {
@@ -90,24 +90,21 @@ export function projectAssistantProcessItems(
       }
     }
     const start = firstPosition(part)
-    const own = injections.filter(record => contextInjectionOwner(record) === part.timelineUnitId)
-    if (own.length) {
-      const steps = new Map<string, number>()
-      for (const segment of Object.values(part.segments ?? { current: part })) {
-        const step = assistantStepKey(segment)
-        const position = firstPosition(segment)
-        if (step && position !== undefined) steps.set(step, position)
+    const steps = new Map<string, number>()
+    for (const segment of Object.values(part.segments ?? { current: part })) {
+      const step = assistantStepKey(segment)
+      const position = firstPosition(segment)
+      if (step && position !== undefined) {
+        const earlier = steps.get(step)
+        if (earlier === undefined || position < earlier) steps.set(step, position)
       }
-      const fallback = part.status === "streaming" && steps.size ? nextSectionStart : start ?? nextSectionStart
-      for (const record of own) {
-        const { run_id: run, execution_epoch: epoch, data: { turn } } = record
-        const step = run && epoch != null && turn != null ? modelStepKey(run, epoch, turn) : null
-        const position = (step ? steps.get(step) : undefined) ?? fallback
-        const row = { nodeId: `context-record/${record.id}`, contextRecord: record }
-        const inserted = additions.get(position)
-        if (inserted) inserted.push(row)
-        else additions.set(position, [row])
-      }
+    }
+    const contextPositions = contextPositionsForSection(contextRecords, part, steps, start ?? nextSectionStart, nextSectionStart)
+    for (const [position, records] of contextPositions) {
+      const contextItems = records.map(record => ({ nodeId: `context-record/${record.id}`, contextRecord: record }))
+      const inserted = additions.get(position)
+      if (inserted) inserted.unshift(...contextItems)
+      else additions.set(position, contextItems)
     }
     nextSectionStart = start ?? nextSectionStart
   }
@@ -180,8 +177,12 @@ function processActivities(items: readonly AssistantProcessItem[]): AssistantPro
   const seen = new Set<string>()
   let hasReasoning = false
   let onlyContext = true
+  let hasCompaction = false
   for (const item of items) {
-    if ("contextRecord" in item) continue
+    if ("contextRecord" in item) {
+      hasCompaction ||= item.contextRecord.kind === "compaction"
+      continue
+    }
     onlyContext = false
     if (item.renderer === "reasoning") hasReasoning = true
     if (item.renderer === "tool" && !seen.has(item.nodeId)) {
@@ -194,7 +195,7 @@ function processActivities(items: readonly AssistantProcessItem[]): AssistantPro
     // Stable sorting retains first appearance when call counts tie.
     return [...counts].sort((left, right) => right[1] - left[1]).map(([activity]) => activity)
   }
-  if (onlyContext) return ["context"]
+  if (onlyContext && !hasCompaction) return ["context"]
   return hasReasoning ? ["analysis"] : undefined
 }
 

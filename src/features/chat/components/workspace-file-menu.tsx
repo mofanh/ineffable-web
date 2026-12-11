@@ -9,7 +9,7 @@ import { listWorkspaceDirectory, searchWorkspacePaths, type WorkspaceObject } fr
 import type { WorkspaceFileReference } from "@/lib/workspace-file-reference"
 import { WORKSPACE_OBJECTS_CHANGED_EVENT, type WorkspaceObjectsChangedEvent } from "@/lib/workspace-events"
 
-type Entry = Pick<WorkspaceObject, "id" | "workspace_id" | "path" | "name" | "kind" | "current_version_id">
+type Entry = Pick<WorkspaceObject, "id" | "workspace_id" | "path" | "name" | "kind" | "current_version_id" | "mime_type">
 export type FileMenuHandle = { keyDown: (event: React.KeyboardEvent<HTMLTextAreaElement>) => boolean }
 // In-flight reads only; no stale directory cache and no full-workspace scan.
 const flights = new Map<string, Promise<{ objects: Entry[]; next_cursor: string | null }>>()
@@ -35,7 +35,7 @@ function page(token: string, workspace: string, path: string, query: string, cur
 
 export const WorkspaceFileMenu = React.forwardRef<FileMenuHandle, {
   accessToken: string; workspaces: { id: string; name: string }[]; currentWorkspaceId?: string
-  query: string; onSelect: (ref: WorkspaceFileReference) => void
+  query: string; onSelect: (ref: WorkspaceFileReference, mime: string | null | undefined) => void
 }>(function WorkspaceFileMenu({ accessToken, workspaces, currentWorkspaceId, query, onSelect }, ref) {
   const { t } = useTranslation()
   const [workspaceId, setWorkspaceId] = React.useState(currentWorkspaceId || workspaces[0]?.id || "")
@@ -77,7 +77,7 @@ export const WorkspaceFileMenu = React.forwardRef<FileMenuHandle, {
   function choose(entry: Entry) {
     if (entry.kind === "folder") { setPath(entry.path); setCursor(undefined); return }
     if (!entry.current_version_id) return
-    onSelect({ workspaceId, objectId: entry.id, versionId: entry.current_version_id, label: `${workspaces.find(workspace => workspace.id === workspaceId)?.name ?? workspaceId}/${entry.path}` })
+    onSelect({ workspaceId, objectId: entry.id, versionId: entry.current_version_id, label: `${workspaces.find(workspace => workspace.id === workspaceId)?.name ?? workspaceId}/${entry.path}` }, entry.mime_type)
   }
   React.useImperativeHandle(ref, () => ({ keyDown(event) {
     if (!current || current.error || !current.objects.length) return false
@@ -106,10 +106,10 @@ export const WorkspaceFileMenu = React.forwardRef<FileMenuHandle, {
       </Select>
       {path && <Button type="button" size="sm" variant="ghost" onClick={() => { setPath(path.split("/").slice(0, -1).join("/")); setCursor(undefined) }}>{t("fileReferences.up")}</Button>}
     </div>
-    <p className="mb-1 truncate text-xs text-muted-foreground">{path || "/"} · {t("fileReferences.hint")}</p>
+    <p className="mb-1 truncate text-xs text-muted-foreground">{path || "/"}{ref ? ` · ${t("fileReferences.hint")}` : null}</p>
     {!workspaces.length ? <Notice>{t("fileReferences.empty")}</Notice> : !current ? <p role="status">{t("common.loading")}</p> : current.error ? <Notice tone="error">{current.error}<Button type="button" variant="ghost" onClick={retry}>{t("common.retry")}</Button></Notice> : <>
       <div ref={listRef} role="listbox" aria-label={t("fileReferences.title")} className="max-h-56 overflow-y-auto">
-        {current.objects.map((entry, index) => <button type="button" role="option" aria-selected={index === selected} key={entry.id} disabled={entry.kind !== "folder" && !entry.current_version_id} onMouseDown={event => event.preventDefault()} onClick={() => choose(entry)} className={`flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-sm hover:bg-accent ${index === selected ? "bg-accent" : ""}`}>
+        {current.objects.map((entry, index) => <button type="button" role="option" aria-selected={index === selected} key={entry.id} disabled={entry.kind !== "folder" && !entry.current_version_id} onMouseDown={ref ? event => event.preventDefault() : undefined} onClick={() => choose(entry)} className={`flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-sm hover:bg-accent ${index === selected ? "bg-accent" : ""}`}>
           {entry.kind === "folder" ? <FolderIcon className="size-4 shrink-0" /> : <FileIcon className="size-4 shrink-0" />}<span className="min-w-0 truncate" title={entry.path}>{entry.path}</span>
         </button>)}
       </div>

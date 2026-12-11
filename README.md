@@ -2,7 +2,7 @@
 
 ## 开发访问
 
-`npm run dev` 和 `npm run build` 使用 DSH 工作台，默认直接连接 Ineffable Gateway。部署 Workbench Host 时使用 `npm run build:workbench`，界面相同。通过局域网 HTTP 地址访问时，若浏览器缺少发送所需的安全上下文功能，点击发送会显示统一 toast，提示使用 HTTPS；本机可通过 localhost 访问。检查失败时保留草稿，不创建会话或进入发送中状态。
+`npm run dev` 和 `npm run build` 启动会话工作台，布局复用 DSH 组件，默认直接连接 Ineffable Gateway。工作台插件由 Gateway 管理清单、修订与权限，Web 从该目录装配原生 React 视图。部署 Workbench Host 时可使用 `npm run build:workbench` 通过原有传输适配访问同一界面。通过局域网 HTTP 地址访问时，若浏览器缺少发送所需的安全上下文功能，点击发送会显示统一 toast，提示使用 HTTPS；本机可通过 localhost 访问。检查失败时保留草稿，不创建会话或进入发送中状态。
 
 当前前端采用会话优先工作台：
 

@@ -4,6 +4,9 @@ import { getConversation } from "@/lib/api/api-client"
 import { useAuthSession, useConversationSession } from "@/features/auth/app-session"
 import { captureConversationNavigation } from "@/routes/conversation-path"
 import { notify } from "@/lib/app/notifications"
+import { targetOf } from "@/app/dsh/resource-address"
+import { OpenResource } from "@/app/dsh/resource-actions"
+import { isWorkspaceResourceId } from "@/lib/workspace-file-reference"
 
 export function ConversationReferenceMenu({ conversations, query, select }: {
   conversations: {id: string; title?: string | null}[]
@@ -37,11 +40,20 @@ function Reference({ id, label, open }: {id: string; label: string; open(id: str
   return <button type="button" disabled={busy} onClick={() => void follow()} className="text-primary underline">{label}</button>
 }
 export function ConversationReferenceText({ text, open }: {text: string; open?: (id: string) => void}) {
-  if (!open || !text.includes("](conversation://")) return text
+  if (!text.includes("](conversation://") && !text.includes("](dsh-resource://")) return text
   const parts: ReactNode[] = []
   let index = 0
-  for (const match of text.matchAll(/\[([^\]\n]*)\]\(conversation:\/\/([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})\)/gi)) {
-    parts.push(text.slice(index, match.index), <Reference key={match.index} id={match[2]} label={match[1] || match[2]} open={open} />)
+  const links = /\[([^\]\n]*)\]\((conversation:\/\/[\da-f-]+|dsh-resource:\/\/(?:sandbox-file|files\/machine)\/[^\s)]+)\)/gi
+  for (const match of text.matchAll(links)) {
+    const [, label, address] = match
+    const target = targetOf(address)
+    const conversation = address.slice("conversation://".length)
+    const link = target.kind === "machine" && isWorkspaceResourceId(target.environment)
+      ? <OpenResource key={match.index} target={target} className="text-start text-primary underline">{label || target.path}</OpenResource>
+      : open && address.startsWith("conversation://") && isWorkspaceResourceId(conversation)
+        ? <Reference key={match.index} id={conversation} label={label || conversation} open={open} /> : null
+    if (!link) continue
+    parts.push(text.slice(index, match.index), link)
     index = match.index + match[0].length
   }
   return <>{parts}{text.slice(index)}</>

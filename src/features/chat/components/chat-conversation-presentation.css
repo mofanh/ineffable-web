@@ -74,6 +74,10 @@
   opacity: 1;
 }
 
+.chat-command-hint {
+  color: var(--dsw-alias-label-tertiary, var(--muted-foreground));
+}
+
 .chat-scroll-body[data-empty="true"] .chat-composer-input {
   min-height: 52px;
 }
@@ -320,6 +324,73 @@ button.chat-turn-summary:not(:disabled) { cursor: pointer; }
   padding-inline-start: calc(22px + var(--dsh-content-font-delta, 0px));
   color: var(--dsw-alias-label-secondary, var(--muted-foreground));
   font-size: var(--dsh-content-font-size-secondary, 13px);
+}
+
+/* DeepSeek Harness ToolRow.module.css IN/OUT surface. Copyright (c) 2026
+   DeepSeek, MIT. See third-party-notices.txt. */
+.chat-tool-io {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  margin: 4px 0;
+  border: 0.5px solid var(--dsw-alias-border-l1, var(--border));
+  border-radius: 12px;
+  background: var(--dsw-alias-markdown-code-block, var(--muted));
+}
+
+.chat-tool-io-section {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  column-gap: 14px;
+  min-width: 0;
+  padding: 7px 12px;
+}
+
+.chat-tool-io-section + .chat-tool-io-section {
+  border-top: 0.5px solid var(--dsw-alias-border-l1, var(--border));
+}
+
+.chat-tool-io-section dt {
+  color: var(--dsw-alias-label-tertiary, var(--muted-foreground));
+  font-size: 11px;
+  line-height: 18px;
+}
+
+.chat-tool-io-section dd { min-width: 0; }
+
+.chat-tool-io-section pre {
+  max-height: 150px;
+  overflow: auto;
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  font: 11px/18px var(--dsw-font-mono, var(--font-mono));
+}
+
+.chat-tool-skill-catalog {
+  max-height: 260px;
+  overflow: auto;
+  margin: 4px 0;
+  border: 0.5px solid var(--dsw-alias-border-l1, var(--border));
+  border-radius: 12px;
+  padding: 3px 12px;
+  overflow-wrap: anywhere;
+}
+
+.chat-tool-skill-catalog li { padding-block: 7px; }
+
+.chat-tool-skill-catalog li + li {
+  border-top: 0.5px solid var(--dsw-alias-border-l1, var(--border));
+}
+
+.chat-tool-io-section pre:focus-visible,
+.chat-tool-skill-catalog:focus-visible {
+  outline: 1px solid var(--ring);
+  outline-offset: -1px;
+}
+
+@container tool (width < 380px) {
+  .chat-tool-io, .chat-tool-io-section { grid-template-columns: minmax(0, 1fr); }
 }
 
 @media (hover: hover) {

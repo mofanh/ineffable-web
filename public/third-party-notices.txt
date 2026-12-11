@@ -52,6 +52,19 @@ Implemented adaptation inventory:
      and chat-conversation-presentation.css: expanded tool details carry the
      hover/focus Inspect pill and the existing DSH sprite glyph.
 
+- DSH 0.2.3-alpha.2 workbench presentation (reference commit 4b399c39a6):
+  packages/client/ui-plugin-manager/src/client/PluginManagerPage.module.css
+  -> src/features/plugins/plugin-catalog-row.tsx: shared icon frame and row
+     geometry for Ineffable's native plugins and Sandbox installations.
+  packages/client/ui-tool/src/client/tool/components/ToolRow.module.css
+  -> src/features/chat/components/chat-conversation-presentation.css: bounded
+     input/output surface for the conversation tool renderer.
+  packages/client/ui-goal/src/client/GoalBar.module.css and
+  packages/client/ui-plan/src/client/PlanPreview.module.css
+  -> src/features/chat/components/chat-scroll-body.css and plan-review-card.tsx:
+     composer dock and document card. The Gateway planning and goal APIs own
+     the state and review operations.
+
 - Composer statistics: packages/client/ui-chat/src/client/chat/StatsPills.module.css
   and packages/client/ui-conversation/src/client/skeleton/ContextMeter.tsx
   -> src/features/chat/components/conversation-statistics.tsx and
