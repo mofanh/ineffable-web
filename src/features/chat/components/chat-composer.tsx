@@ -107,6 +107,7 @@ type ChatComposerProps = {
   getConversationSelectionIdentity?: ReturnType<typeof useConversationSession>["getConversationSelectionIdentity"]
   inputDisabledReason?: string
   sendDisabledReason?: string
+  retrySend?: boolean
   onWorkspaceImageSelect?: (image: ImageReference) => void
   onAttachmentReference?: (file: WorkspaceFileReference) => void
   onOpenTrajectory?: () => void
@@ -245,6 +246,7 @@ export function ChatComposer({
   onClearPreInputQueue,
   inputDisabledReason,
   sendDisabledReason,
+  retrySend = false,
   referenceCatalogSessionId = null,
   machineReferencePath,
 }: ChatComposerProps) {
@@ -721,7 +723,7 @@ export function ChatComposer({
         className="space-y-1.5"
         onSubmit={(event) => {
           event.preventDefault()
-          if (!blocksSend && !inputDisabledReason && !sendDisabledReason) onSend()
+          if (!inputDisabledReason && (retrySend || (!blocksSend && !sendDisabledReason))) onSend()
         }}
       >
         {imageCount > 0 && selectedModel && !selectedModel.supports_vision && auxiliaryVisionAvailable ? <Notice>{t("images.auxiliaryHint")}</Notice> : null}
@@ -925,14 +927,15 @@ export function ChatComposer({
                   </Button>
                 ) : null}
 
-                {(!canStop || Boolean(composer.trim()) || imageCount > 0 || isSubmittingInput) && <InputGroupButton
+                {(!canStop || Boolean(composer.trim()) || imageCount > 0 || isSubmittingInput || retrySend) && <InputGroupButton
                   type="submit"
                   size="icon-sm"
                   className="chat-composer-send rounded-full"
                   data-queueing={isSending || undefined}
                   data-submitting={isSubmittingInput || undefined}
-                  disabled={blocksSend || Boolean(inputDisabledReason || sendDisabledReason) || (!composer.trim() && imageCount === 0) || !imagesReady || isSubmittingInput || (imageCount > 0 && !supportsImageInput)}
-                  title={sendDisabledReason ?? (
+                  disabled={isSubmittingInput || Boolean(inputDisabledReason) || (!retrySend && (blocksSend ||
+                    Boolean(sendDisabledReason) || (!composer.trim() && imageCount === 0) || !imagesReady || (imageCount > 0 && !supportsImageInput)))}
+                  title={retrySend ? t("chat.gateway.retryPendingInput") : sendDisabledReason ?? (
                     isSubmittingInput
                       ? t("chat.composer.submitting")
                       : isSending
@@ -948,7 +951,9 @@ export function ChatComposer({
                   <span className="sr-only">
                     {isSubmittingInput
                       ? t("chat.composer.submitting")
-                      : isSending
+                      : retrySend
+                        ? t("chat.gateway.retryPendingInput")
+                        : isSending
                         ? t("chat.composer.joinQueue")
                         : t("chat.composer.send")}
                   </span>

@@ -2373,6 +2373,7 @@ export async function streamConversationSend(
   options: {
     signal?: AbortSignal
     idempotencyKey?: string
+    expectedSessionId?: string
     onEnvelope: (envelope: GatewayChatStreamEnvelope) => void
   }
 ) {
@@ -2391,11 +2392,12 @@ export async function streamConversationSend(
   const response = await requestApi("/gateway/v1/conversations/send", {
     method: "POST",
     accessToken,
+    expectedSessionId: options.expectedSessionId,
     headers: {
       Accept: "text/event-stream, application/json",
       "Content-Type": "application/json",
       "Idempotency-Key":
-        options.idempotencyKey ?? createIdempotencyKey("conversation-send"),
+        options.idempotencyKey ?? payload.input_request_id ?? createIdempotencyKey("conversation-send"),
     },
     body: JSON.stringify(payload),
     signal: options.signal,

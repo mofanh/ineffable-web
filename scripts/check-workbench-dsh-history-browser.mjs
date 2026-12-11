@@ -37,30 +37,47 @@ try {
   let releaseFirstBatch
   let firstBatch = new Promise(resolve => { releaseFirstBatch = resolve })
   let failOnce = true, olderReads = 0, exactReads = 0
-  let acceptedInput, releaseReceipt
+  let createTarget = acceptedConversation
+  const retryConversation = "66666666-6666-4666-8666-666666666667"
+  const admittedInputs = new Map()
+  let releaseReceipt
   const receiptBar = new Promise(resolve => { releaseReceipt = resolve })
-  let sendCount = 0
+  const sendAttempts = []
+  let dropNextSend = false
   await page.route("**/gateway/v1/**", async route => {
     const url = new URL(route.request().url())
     const path = url.pathname
     const source = url.searchParams.get("conversation_id")
     if (path.endsWith("/conversations/create") && route.request().method() === "POST") {
-      const created = { id: acceptedConversation, title: "Accepted before refresh", status: "active", last_message_at: time }
-      if (!sessions.some(session => session.id === acceptedConversation)) sessions.push(created)
+      const created = { id: createTarget, title: "Accepted before refresh", status: "active", last_message_at: time }
+      if (!sessions.some(session => session.id === createTarget)) sessions.push(created)
       return route.fulfill({ json: created })
     }
     if (path.endsWith("/conversations/send") && route.request().method() === "POST") {
-      sendCount++
-      acceptedInput = route.request().postDataJSON()
+      const submitted = route.request().postDataJSON()
+      sendAttempts.push(submitted)
+      if (dropNextSend) {
+        dropNextSend = false
+        return route.abort()
+      }
+      admittedInputs.set(submitted.conversation_id, submitted)
+      if (submitted.conversation_id === retryConversation) {
+        return route.fulfill({ json: {
+          input_request_id: submitted.input_request_id, conversation_id: retryConversation, canonical_seq: 1,
+          message_id: message(retryConversation, 1, submitted.content).id,
+          pending_id: 1, status: "consumed",
+        } })
+      }
       await receiptBar
       return route.abort().catch(() => {})
     }
     if (path.endsWith("/conversations/list")) return route.fulfill({ json: { conversations: sessions, working_directories: [] } })
     if (path.endsWith("/conversations/get")) return route.fulfill({ json: sessions.find(row => row.id === source) ?? null })
     if (path.endsWith("/conversations/messages")) {
-      if (source === acceptedConversation && acceptedInput) {
+      const acceptedInput = admittedInputs.get(source)
+      if (acceptedInput) {
         return route.fulfill({ json: { messages: [{
-          ...message(source, 1, acceptedInput.content),
+          ...message(source, source === a ? 3 : 1, acceptedInput.content),
           metadata_json: { input_request_id: acceptedInput.input_request_id },
         }], page: { has_older: false } } })
       }
@@ -235,10 +252,44 @@ try {
   await page.getByText("Send once across a reload", { exact: true }).waitFor()
   await input.waitFor()
   assert.equal(await input.inputValue(), "")
+  assert.equal(sendAttempts.length, 1)
+  console.log("H02 new draft: hard reload after durable admission recovers the original input once")
+
+  await page.goto(base + "/chat/" + a)
+  await input.fill("Saved conversation input across a reload")
+  const saved = page.waitForRequest(request => request.method() === "POST" && request.url().endsWith("/conversations/send"))
+  await input.press("Enter")
+  await saved
+  await page.reload()
+  await page.getByText("Saved conversation input across a reload", { exact: true }).waitFor()
+  await page.waitForFunction(() => {
+    const editor = document.querySelector("textarea")
+    return editor && editor.value === ""
+  })
   releaseReceipt()
-  assert.equal(sendCount, 1)
+  assert.equal(sendAttempts.length, 2)
+  console.log("H02 saved conversation: hard reload keeps its admitted input and clears the submitted draft")
+
+  createTarget = retryConversation
+  dropNextSend = true
+  await page.goto(base + "/chat/new")
+  await input.fill("Original request that never reached Gateway")
+  const dropped = page.waitForRequest(request => request.method() === "POST" && request.url().endsWith("/conversations/send"))
+  await input.press("Enter")
+  await dropped
+  await page.reload()
+  const retry = page.getByRole("button", { name: "Retry sending the previous message" })
+  await retry.waitFor()
+  assert.equal(await input.inputValue(), "Original request that never reached Gateway")
+  await input.fill("A newer unsent edit")
+  await retry.click()
+  await page.waitForURL("**/chat/" + retryConversation)
+  await page.getByText("Original request that never reached Gateway", { exact: true }).waitFor()
+  assert.equal(await input.inputValue(), "A newer unsent edit")
+  assert.equal(sendAttempts.length, 4)
+  assert.deepEqual(sendAttempts[2], sendAttempts[3], "retry replays the same target, request ID, body and preferences")
   assert.deepEqual(fixture.errors, [])
-  console.log("H02 hard reload after durable admission and before the browser receipt recovers the original input once")
+  console.log("H02 lost before admission: explicit retry replays the frozen request and keeps newer draft text")
 } finally {
   await browser?.close()
   await server.close()

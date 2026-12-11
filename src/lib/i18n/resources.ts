@@ -1507,8 +1507,8 @@ export const resources = {
           loadConversationFailedTitle: "加载会话失败",
           sendFailed: "发送失败。",
           sendFailedTitle: "发送失败",
-          sendReceiptUnknown: "首条消息的发送结果待确认",
-          checkOriginalConversation: "已打开刚创建的会话，请核对消息后再决定是否重发。",
+          sendReceiptUnknown: "消息的发送结果待确认",
+          retryPendingInput: "重试发送上一次的消息",
           httpsRequired: "当前连接不安全，无法发送消息。请通过 HTTPS 地址访问；本机开发可使用 localhost。",
           unsupportedBrowser: "当前浏览器不支持发送消息所需的功能，请更新浏览器后重试。",
           modelFailure: {
@@ -3978,8 +3978,8 @@ export const resources = {
           loadConversationFailedTitle: "Conversation load failed",
           sendFailed: "Unable to send.",
           sendFailedTitle: "Send failed",
-          sendReceiptUnknown: "First message delivery is unconfirmed",
-          checkOriginalConversation: "The conversation is open. Check whether the message appears before sending it again.",
+          sendReceiptUnknown: "Message delivery is unconfirmed",
+          retryPendingInput: "Retry sending the previous message",
           httpsRequired: "Messages cannot be sent over this insecure connection. Open an HTTPS address, or use localhost for development on this computer.",
           unsupportedBrowser: "This browser lacks a feature required to send messages. Update your browser and try again.",
           modelFailure: {

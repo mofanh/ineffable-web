@@ -1,11 +1,14 @@
 import { useCallback, useLayoutEffect, useMemo, useReducer, useSyncExternalStore } from "react"
 
+import type { streamConversationSend } from "@/features/chat/api/chat-api"
+
 const prefix = (session: string) => `ineffable.composer-draft.v1.${encodeURIComponent(session)}.`
 const textKey = (session: string, key: string) => prefix(session) + "text." + key
 const generationKey = (session: string) => prefix(session) + "generation"
 const draftKey = (session: string, key: string) => prefix(session) + "state." + key
 
-export type PendingDraftAdmission = { conversation: string; request: string; revision: number }
+export type SubmittedDraftInput = Parameters<typeof streamConversationSend>[1] & { input_request_id: string }
+export type PendingDraftAdmission = { payload: SubmittedDraftInput; revision: number }
 type StoredDraft = { text: string; revision: number; pending?: PendingDraftAdmission }
 
 function readDraft(session: string, key: string): StoredDraft | undefined {
@@ -13,7 +16,14 @@ function readDraft(session: string, key: string): StoredDraft | undefined {
   if (raw) {
     try {
       const state = JSON.parse(raw) as StoredDraft
-      if (typeof state.text === "string" && Number.isSafeInteger(state.revision)) return state
+      if (typeof state.text === "string" && Number.isSafeInteger(state.revision)) {
+        const pending = state.pending
+        if (!pending?.payload?.conversation_id || !pending.payload.input_request_id ||
+            typeof pending.payload.content !== "string" || !Number.isSafeInteger(pending.revision)) {
+          return { text: state.text, revision: state.revision }
+        }
+        return state
+      }
     } catch { /* Ignore malformed browser storage. */ }
   }
   const legacy = read(textKey(session, key))
@@ -109,19 +119,21 @@ class ComposerDraft {
   beginFirstInput = (receipt: PendingDraftAdmission) => {
     this.pending = receipt
     this.persist()
+    for (const changed of this.listeners) changed()
   }
   clearFirstInput = (request: string, admitted = false) => {
     const receipt = this.pending
-    if (receipt?.request !== request) return
+    if (receipt?.payload.input_request_id !== request) return
     this.pending = undefined
     if (admitted && receipt.revision === this.revision && this.text) {
       this.setText("")
     } else {
       this.persist()
+      for (const changed of this.listeners) changed()
     }
   }
   discard = () => {
-    this.pending = undefined
+    if (this.pending) this.clearFirstInput(this.pending.payload.input_request_id)
     this.setText("")
     if (this.store.session) {
       write(draftKey(this.store.session, this.key), "")
@@ -161,6 +173,7 @@ export function useComposerDraft(sessionId: string | null, key: string, initialT
     return created
   }, [key, store, initialText])
   const text = useSyncExternalStore(draft.subscribe, draft.getText)
+  const pending = useSyncExternalStore(draft.subscribe, draft.pendingFirstInput)
   useLayoutEffect(() => {
     store.open()
     function denied(event: Event) {
@@ -168,7 +181,7 @@ export function useComposerDraft(sessionId: string | null, key: string, initialT
       if (session !== store.session) return
       for (const draft of store.drafts.values()) {
         const pending = draft.pendingFirstInput()
-        if (pending?.conversation === conversation) draft.clearFirstInput(pending.request)
+        if (pending?.payload.conversation_id === conversation) draft.clearFirstInput(pending.payload.input_request_id)
       }
       store.drafts.get(conversation)?.discard()
       write(textKey(session, conversation), "")
@@ -192,5 +205,5 @@ export function useComposerDraft(sessionId: string | null, key: string, initialT
       window.removeEventListener("ineffable:session-ended", ended)
     }
   }, [store])
-  return { text, identity: draft, setText: draft.setText, moveTo: draft.moveTo, clearSubmitted: draft.clearSubmitted, revision: draft.revision }
+  return { text, pending, identity: draft, setText: draft.setText, moveTo: draft.moveTo, clearSubmitted: draft.clearSubmitted, revision: draft.revision }
 }
