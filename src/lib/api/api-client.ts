@@ -2796,7 +2796,8 @@ export type PendingInputItem = {
 export function getPendingInputs(
   accessToken: string,
   conversationId: string,
-  messageIds: string[] = []
+  messageIds: string[] = [],
+  options?: { expectedSessionId?: string; signal?: AbortSignal }
 ) {
   if (messageIds.length > 128) throw new Error("At most 128 message IDs are allowed")
   const query = messageIds.length ? `?message_ids=${encodeURIComponent(messageIds.join(","))}` : ""
@@ -2813,6 +2814,7 @@ export function getPendingInputs(
     `/gateway/v1/conversations/${conversationId}/pending-inputs${query}`,
     {
       accessToken,
+      ...options,
     }
   )
 }

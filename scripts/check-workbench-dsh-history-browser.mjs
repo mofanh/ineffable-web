@@ -10,6 +10,7 @@ assert.ok(chrome)
 const server = await createServer({ root: process.cwd(), logLevel: "error", server: { host: "127.0.0.1", port: 0 } })
 const a = "11111111-1111-4111-8111-111111111111"
 const b = "22222222-2222-4222-8222-222222222222"
+const acceptedConversation = "66666666-6666-4666-8666-666666666666"
 const objectId = "33333333-3333-4333-8333-333333333333"
 const pinnedVersion = "44444444-4444-4444-8444-444444444444"
 const latestVersion = "55555555-5555-4555-8555-555555555555"
@@ -36,13 +37,33 @@ try {
   let releaseFirstBatch
   let firstBatch = new Promise(resolve => { releaseFirstBatch = resolve })
   let failOnce = true, olderReads = 0, exactReads = 0
+  let acceptedInput, releaseReceipt
+  const receiptBar = new Promise(resolve => { releaseReceipt = resolve })
+  let sendCount = 0
   await page.route("**/gateway/v1/**", async route => {
     const url = new URL(route.request().url())
     const path = url.pathname
     const source = url.searchParams.get("conversation_id")
+    if (path.endsWith("/conversations/create") && route.request().method() === "POST") {
+      const created = { id: acceptedConversation, title: "Accepted before refresh", status: "active", last_message_at: time }
+      if (!sessions.some(session => session.id === acceptedConversation)) sessions.push(created)
+      return route.fulfill({ json: created })
+    }
+    if (path.endsWith("/conversations/send") && route.request().method() === "POST") {
+      sendCount++
+      acceptedInput = route.request().postDataJSON()
+      await receiptBar
+      return route.abort().catch(() => {})
+    }
     if (path.endsWith("/conversations/list")) return route.fulfill({ json: { conversations: sessions, working_directories: [] } })
     if (path.endsWith("/conversations/get")) return route.fulfill({ json: sessions.find(row => row.id === source) ?? null })
     if (path.endsWith("/conversations/messages")) {
+      if (source === acceptedConversation && acceptedInput) {
+        return route.fulfill({ json: { messages: [{
+          ...message(source, 1, acceptedInput.content),
+          metadata_json: { input_request_id: acceptedInput.input_request_id },
+        }], page: { has_older: false } } })
+      }
       if (url.searchParams.has("before")) {
         olderReads++
         return route.fulfill({ json: { messages: [message(source, 1, "A paged input")], page: { has_older: false } } })
@@ -202,8 +223,22 @@ try {
   await input.waitFor()
   assert.match(await input.inputValue(), /Ordinary unsent draft/)
   assert.equal(fixture.requests.filter(request => request.method === "POST" && request.path.endsWith("/automations")).length, 0)
-  assert.deepEqual(fixture.errors, [])
   console.log("H02/H03 new draft and exact-resource reload; H12 separate editable automation draft and no write before send")
+
+  await tags.getByRole("button", { name: /remove/i }).click()
+  await input.fill("Send once across a reload")
+  const sent = page.waitForRequest(request => request.method() === "POST" && request.url().endsWith("/conversations/send"))
+  await input.press("Enter")
+  await sent
+  await page.reload()
+  await page.waitForURL("**/chat/" + acceptedConversation)
+  await page.getByText("Send once across a reload", { exact: true }).waitFor()
+  await input.waitFor()
+  assert.equal(await input.inputValue(), "")
+  releaseReceipt()
+  assert.equal(sendCount, 1)
+  assert.deepEqual(fixture.errors, [])
+  console.log("H02 hard reload after durable admission and before the browser receipt recovers the original input once")
 } finally {
   await browser?.close()
   await server.close()

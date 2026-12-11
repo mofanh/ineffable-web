@@ -3,6 +3,22 @@ import { useCallback, useLayoutEffect, useMemo, useReducer, useSyncExternalStore
 const prefix = (session: string) => `ineffable.composer-draft.v1.${encodeURIComponent(session)}.`
 const textKey = (session: string, key: string) => prefix(session) + "text." + key
 const generationKey = (session: string) => prefix(session) + "generation"
+const draftKey = (session: string, key: string) => prefix(session) + "state." + key
+
+export type PendingDraftAdmission = { conversation: string; request: string; revision: number }
+type StoredDraft = { text: string; revision: number; pending?: PendingDraftAdmission }
+
+function readDraft(session: string, key: string): StoredDraft | undefined {
+  const raw = read(draftKey(session, key))
+  if (raw) {
+    try {
+      const state = JSON.parse(raw) as StoredDraft
+      if (typeof state.text === "string" && Number.isSafeInteger(state.revision)) return state
+    } catch { /* Ignore malformed browser storage. */ }
+  }
+  const legacy = read(textKey(session, key))
+  return legacy === null ? undefined : { text: legacy, revision: 0 }
+}
 
 function read(key: string) {
   try { return sessionStorage.getItem(key) } catch { return null }
@@ -24,6 +40,7 @@ export function useNewDraftGeneration(session: string | null) {
       advance() {
         if (session) {
           write(textKey(session, `new:${value}`), "")
+          write(draftKey(session, `new:${value}`), "")
           write(generationKey(session), String(value + 1))
         }
         value++
@@ -53,6 +70,8 @@ class ComposerDraft {
   private text: string
   private listeners = new Set<() => void>()
   revision = 0
+  private pending?: PendingDraftAdmission
+  readonly restoredAdmission?: PendingDraftAdmission
 
   private readonly store: DraftStore
   private key: string
@@ -60,7 +79,10 @@ class ComposerDraft {
   constructor(store: DraftStore, key: string, initialText: string) {
     this.store = store
     this.key = key
-    this.text = store.session ? read(textKey(store.session, key)) ?? initialText : initialText
+    const state = store.session ? readDraft(store.session, key) : undefined
+    this.text = state?.text ?? initialText
+    this.revision = state?.revision ?? 0
+    this.pending = this.restoredAdmission = state?.pending
   }
   getText = () => this.text
   subscribe = (listener: () => void) => {
@@ -71,29 +93,56 @@ class ComposerDraft {
     if (this.store.closed || this.store.drafts.get(this.key) !== this || text === this.text) return
     this.text = text
     this.revision++
-    const { session } = this.store
-    const currentGeneration = session ? Number(read(generationKey(session))) : 0
-    if (session && (!this.key.startsWith("new:") || this.key === `new:${currentGeneration}`)) {
-      if (this.key.startsWith("automation:")) this.persistAutomationDraft(session, text)
-      else write(textKey(session, this.key), text)
-    }
+    this.persist()
     for (const changed of this.listeners) changed()
   }
-  private persistAutomationDraft(session: string, text: string) {
-    try { sessionStorage.setItem(textKey(session, this.key), text) } catch { /* Storage is optional. */ }
+  private persist() {
+    const { session, closed } = this.store
+    if (!session || closed || this.store.drafts.get(this.key) !== this) return
+    if (this.key.startsWith("new:") && this.key !== `new:${Number(read(generationKey(session)))}`) return
+    write(draftKey(session, this.key), this.text || this.pending || this.key.startsWith("automation:")
+      ? JSON.stringify({ text: this.text, revision: this.revision, pending: this.pending })
+      : "")
+    write(textKey(session, this.key), "")
+  }
+  pendingFirstInput = () => this.pending
+  beginFirstInput = (receipt: PendingDraftAdmission) => {
+    this.pending = receipt
+    this.persist()
+  }
+  clearFirstInput = (request: string, admitted = false) => {
+    const receipt = this.pending
+    if (receipt?.request !== request) return
+    this.pending = undefined
+    if (admitted && receipt.revision === this.revision && this.text) {
+      this.setText("")
+    } else {
+      this.persist()
+    }
+  }
+  discard = () => {
+    this.pending = undefined
+    this.setText("")
+    if (this.store.session) {
+      write(draftKey(this.store.session, this.key), "")
+      write(textKey(this.store.session, this.key), "")
+    }
   }
   moveTo = (id: string) => {
     const { drafts, session, closed } = this.store
     if (closed || drafts.get(this.key) !== this || id === this.key ||
-        (drafts.get(id)?.getText() ?? (session && read(textKey(session, id))))) return
-    drafts.delete(this.key)
-    if (session) {
-      if (this.key.startsWith("automation:")) this.persistAutomationDraft(session, "")
-      else write(textKey(session, this.key), "")
-      write(textKey(session, id), this.text)
-    }
+        (drafts.get(id)?.getText() ?? (session && readDraft(session, id)?.text))) return
+    const previousKey = this.key
+    drafts.delete(previousKey)
     this.key = id
     drafts.set(id, this)
+    this.persist()
+    if (session) {
+      write(draftKey(session, previousKey), previousKey.startsWith("automation:")
+        ? JSON.stringify({ text: "", revision: this.revision })
+        : "")
+      write(textKey(session, previousKey), "")
+    }
   }
   clearSubmitted = (revision: number) => {
     if (this.revision === revision) this.setText("")
@@ -117,8 +166,13 @@ export function useComposerDraft(sessionId: string | null, key: string, initialT
     function denied(event: Event) {
       const { session, conversation } = (event as CustomEvent<{session: string; conversation: string}>).detail
       if (session !== store.session) return
-      store.drafts.get(conversation)?.setText("")
+      for (const draft of store.drafts.values()) {
+        const pending = draft.pendingFirstInput()
+        if (pending?.conversation === conversation) draft.clearFirstInput(pending.request)
+      }
+      store.drafts.get(conversation)?.discard()
       write(textKey(session, conversation), "")
+      write(draftKey(session, conversation), "")
     }
     function ended(event: Event) {
       const session = (event as CustomEvent<string>).detail

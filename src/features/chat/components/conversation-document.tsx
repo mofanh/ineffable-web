@@ -40,11 +40,16 @@ function ConversationHistory({ conversation, accessToken, session }: { conversat
         const page = await getConversationMessages(accessToken, conversation, { limit: 30, expectedSessionId: session, signal: controller.signal })
         if (!controller.signal.aborted && owns()) {
           setTitle(detail.title ?? undefined)
-          setPages([page])
+          setPages(current => current.length > 1 && current.at(-1)?.page?.before === page.page?.before
+            ? [...current.slice(0, -1), page] : [page])
         }
       } catch (cause) {
         if (controller.signal.aborted || !owns()) return
-        if (cause instanceof ApiRequestError && [401, 403, 404].includes(cause.status ?? 0)) setRestricted(true)
+        if (cause instanceof ApiRequestError && [401, 403, 404].includes(cause.status ?? 0)) {
+          setRestricted(true)
+          setPages([])
+          setTitle(undefined)
+        }
         setError(normalizeAppError(cause, { fallbackMessage: label }).message)
       }
     }
@@ -61,7 +66,12 @@ function ConversationHistory({ conversation, accessToken, session }: { conversat
     void load()
     return () => {
       controller.abort()
-      inFlight.current?.abort()
+      const older = inFlight.current
+      older?.abort()
+      if (older) {
+        inFlight.current = null
+        setLoading(false)
+      }
       window.removeEventListener("ineffable:conversation-denied", deny)
     }
   }, [accessToken, conversation, session, label, retry])

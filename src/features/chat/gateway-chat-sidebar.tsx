@@ -4070,6 +4070,7 @@ export function GatewayChatSidebar({
       if (accepted) return
       accepted = true
       input.state = "admitted"
+      composerDraft.identity.clearFirstInput(inputRequestId, true)
       handoffCreatedConversation(hasStreamReceipt)
       releaseSubmission()
       if (!priorInput && ownsSession() && typeof window !== "undefined") {
@@ -4139,7 +4140,14 @@ export function GatewayChatSidebar({
     try {
       // Navigating away and back can restore this draft while its original request is still in flight.
       if (priorInput) return await reconcileFirstInput()
-      if (reservation) reservation.input = input
+      if (reservation) {
+        reservation.input = input
+        composerDraft.identity.beginFirstInput({
+          conversation: targetConversationId,
+          request: inputRequestId,
+          revision: composerDraft.revision,
+        })
+      }
       await streamConversationSend(
         accessToken,
         {
@@ -4190,6 +4198,7 @@ export function GatewayChatSidebar({
       if (rejected && reservation?.input === input) {
         input.state = "rejected"
         input.clearSubmitted = undefined
+        composerDraft.identity.clearFirstInput(inputRequestId)
       }
       if (!isCurrentSubmission()) return false
       if (reservation && !controller.signal.aborted && !rejected) return await reconcileFirstInput()
@@ -4308,7 +4317,72 @@ export function GatewayChatSidebar({
     }
   }
 
+  async function recoverDraftAdmission(warn = false, signal?: AbortSignal) {
+    const draft = composerDraft.identity
+    const receipt = draft.pendingFirstInput()
+    if (!accessToken || !currentSessionId || !receipt) return
+    const session = currentSessionId
+    const selection = getConversationSelectionIdentity()
+    const navigation = captureConversationNavigation()
+    const owns = () => !signal?.aborted && navigation() &&
+      getConversationSelectionIdentity().version === selection.version &&
+      getConversationSelectionIdentity().sessionId === session &&
+      draft.pendingFirstInput() === receipt
+    const options = { expectedSessionId: session, signal }
+    try {
+      const waiting = await getPendingInputs(accessToken, receipt.conversation, [], options)
+      if (!owns()) return
+      const ids = waiting.pending_inputs.slice(0, 128).map(item => item.message_id)
+      const pending = ids.length ? await getPendingInputs(accessToken, receipt.conversation, ids, options) : null
+      if (!owns()) return
+      const found = pending?.input_progress?.some(value => {
+        const fact = parseInputProgress(value)
+        return fact?.conversation_id === receipt.conversation && fact.input_request_id === receipt.request
+      })
+      if (!found) {
+        const history = await getConversationMessages(accessToken, receipt.conversation, { ...options, limit: 20 })
+        if (!owns()) return
+        if (!history.messages.some(message => message.conversation_id === receipt.conversation &&
+            message.role === "user" && message.metadata_json?.input_request_id === receipt.request)) {
+          if (warn) notify.warning({ title: i18n.t("chat.gateway.sendReceiptUnknown") })
+          return
+        }
+      }
+      draft.clearFirstInput(receipt.request, true)
+      if (!currentConversationId) {
+        const resource: { draft?: string } = {}
+        window.dispatchEvent(new CustomEvent("ineffable:draft:capture", { detail: resource }))
+        if (resource.draft) window.dispatchEvent(new CustomEvent("ineffable:draft:accepted", {
+          detail: { sessionId: session, conversationId: receipt.conversation, draft: resource.draft },
+        }))
+        draft.moveTo(receipt.conversation)
+        fileUploads.moveTo(`${session}:${receipt.conversation}:${attachmentWorkspace?.id}`, receipt.conversation)
+        imageDraft.moveTo(`${session}:${receipt.conversation}:${attachmentWorkspace?.id}`)
+        selectConversationTarget(receipt.conversation, true)
+      }
+    } catch (cause) {
+      if (!owns()) return
+      const { status } = normalizeAppError(cause)
+      if (status === 403 || status === 404 || status === 410) draft.clearFirstInput(receipt.request)
+      if (warn) notify.warning({ title: i18n.t("chat.gateway.sendReceiptUnknown") })
+    }
+  }
+
+  const recoverRestoredAdmission = React.useEffectEvent(recoverDraftAdmission)
+  const restoredAdmission = composerDraft.identity.restoredAdmission
+  React.useEffect(() => {
+    if (!accessToken || !currentSessionId || !restoredAdmission) return
+    const controller = new AbortController()
+    void recoverRestoredAdmission(false, controller.signal)
+    return () => controller.abort()
+  }, [accessToken, currentSessionId, restoredAdmission])
+
   async function handleSend() {
+    if (isSubmittingInput) return
+    if (composerDraft.identity.pendingFirstInput()) {
+      await recoverDraftAdmission(true)
+      return
+    }
     if (!fileUploads.empty()) return
     const content = composer.trim()
     if (/^\/plan(?:\s|$)/.test(content)) {
