@@ -8,7 +8,11 @@ const generationKey = (session: string) => prefix(session) + "generation"
 const draftKey = (session: string, key: string) => prefix(session) + "state." + key
 
 export type SubmittedDraftInput = Parameters<typeof streamConversationSend>[1] & { input_request_id: string }
-export type PendingDraftAdmission = { payload: SubmittedDraftInput; revision: number }
+export type PendingDraftAdmission = {
+  payload: SubmittedDraftInput
+  revision: number
+  imageItemIds: string[]
+}
 type StoredDraft = { text: string; revision: number; pending?: PendingDraftAdmission }
 
 function readDraft(session: string, key: string): StoredDraft | undefined {
@@ -22,7 +26,15 @@ function readDraft(session: string, key: string): StoredDraft | undefined {
             typeof pending.payload.content !== "string" || !Number.isSafeInteger(pending.revision)) {
           return { text: state.text, revision: state.revision }
         }
-        return state
+        return {
+          ...state,
+          pending: {
+            ...pending,
+            imageItemIds: Array.isArray(pending.imageItemIds)
+              ? pending.imageItemIds.filter(id => typeof id === "string")
+              : [],
+          },
+        }
       }
     } catch { /* Ignore malformed browser storage. */ }
   }
@@ -115,13 +127,13 @@ class ComposerDraft {
       : "")
     write(textKey(session, this.key), "")
   }
-  pendingFirstInput = () => this.pending
-  beginFirstInput = (receipt: PendingDraftAdmission) => {
+  getPendingAdmission = () => this.pending
+  beginAdmission = (receipt: PendingDraftAdmission) => {
     this.pending = receipt
     this.persist()
     for (const changed of this.listeners) changed()
   }
-  clearFirstInput = (request: string, admitted = false) => {
+  clearAdmission = (request: string, admitted = false) => {
     const receipt = this.pending
     if (receipt?.payload.input_request_id !== request) return
     this.pending = undefined
@@ -133,7 +145,7 @@ class ComposerDraft {
     }
   }
   discard = () => {
-    if (this.pending) this.clearFirstInput(this.pending.payload.input_request_id)
+    if (this.pending) this.clearAdmission(this.pending.payload.input_request_id)
     this.setText("")
     if (this.store.session) {
       write(draftKey(this.store.session, this.key), "")
@@ -173,15 +185,15 @@ export function useComposerDraft(sessionId: string | null, key: string, initialT
     return created
   }, [key, store, initialText])
   const text = useSyncExternalStore(draft.subscribe, draft.getText)
-  const pending = useSyncExternalStore(draft.subscribe, draft.pendingFirstInput)
+  const pending = useSyncExternalStore(draft.subscribe, draft.getPendingAdmission)
   useLayoutEffect(() => {
     store.open()
     function denied(event: Event) {
       const { session, conversation } = (event as CustomEvent<{session: string; conversation: string}>).detail
       if (session !== store.session) return
       for (const draft of store.drafts.values()) {
-        const pending = draft.pendingFirstInput()
-        if (pending?.payload.conversation_id === conversation) draft.clearFirstInput(pending.payload.input_request_id)
+        const pending = draft.getPendingAdmission()
+        if (pending?.payload.conversation_id === conversation) draft.clearAdmission(pending.payload.input_request_id)
       }
       store.drafts.get(conversation)?.discard()
       write(textKey(session, conversation), "")

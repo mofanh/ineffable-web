@@ -3776,11 +3776,16 @@ export function GatewayChatSidebar({
     return false
   }
 
+  function clearAdmittedDraft(submitted: PendingDraftAdmission) {
+    composerDraft.identity.clearAdmission(submitted.payload.input_request_id, true)
+    imageDraft.clear(submitted.imageItemIds)
+  }
+
   // 普通输入始终交给后端裁决立即执行或入队；前端不再推断 run 是否活跃。
   async function sendContentToApi(
     content: string,
     mode?: "guided",
-    clearSubmitted?: () => void,
+    imageItemIds: string[] = [],
     images: ImageReference[] = [],
     retry?: PendingDraftAdmission,
   ) {
@@ -3947,7 +3952,7 @@ export function GatewayChatSidebar({
 
     const resourceDraft: { draft?: string } = {}
     if (!submissionConversationId) window.dispatchEvent(new CustomEvent("ineffable:draft:capture", { detail: resourceDraft }))
-    if (retry && (composerDraft.identity.pendingFirstInput() !== retry ||
+    if (retry && (composerDraft.identity.getPendingAdmission() !== retry ||
         (submissionConversationId && retry.payload.conversation_id !== submissionConversationId))) {
       releaseSubmission()
       return false
@@ -4023,9 +4028,10 @@ export function GatewayChatSidebar({
       runtime_overrides: submissionRuntimeOverrides,
       capability_exposure: submissionCapabilityExposure,
     }
+    const submitted = retry ?? { payload, revision: composerDraft.revision, imageItemIds }
     const inputRequestId = payload.input_request_id
     let accepted = false
-    const handoffCreatedConversation = (hasStreamReceipt: boolean) => {
+    const handoffCreatedConversation = () => {
       if (!submissionConversationId && ownsSession()) {
         if (isCurrentSubmission() && (!reservation || reservedDraft.current === reservation)) {
           reservedDraft.current = null
@@ -4042,10 +4048,10 @@ export function GatewayChatSidebar({
           // Preserve only this still-owned draft's DOM during canonical creation.
           // Menus keep the actual conversation scope; other selections still rekey.
           setComposerDomHandoff({ conversationId: targetConversationId, identity: newDraftIdentity })
-          if (hasStreamReceipt) skipNextConversationSyncRef.current = targetConversationId
+          skipNextConversationSyncRef.current = targetConversationId
           clearConversation()
           setIsSubmittingInput(true)
-          if (hasStreamReceipt && iterationRequestedForSubmission !== undefined) {
+          if (!retry && iterationRequestedForSubmission !== undefined) {
             const handoffTargetKey = agentNodeManagementTargetKey(
               targetConversationId,
               submissionAgentEvolutionWorkspaceId
@@ -4066,11 +4072,11 @@ export function GatewayChatSidebar({
         }
       }
     }
-    const acceptSubmission = (hasStreamReceipt = true, canonicalSeq?: number) => {
+    const acceptSubmission = (canonicalSeq?: number) => {
       if (accepted) return
       accepted = true
-      composerDraft.identity.clearFirstInput(inputRequestId, true)
-      handoffCreatedConversation(hasStreamReceipt)
+      clearAdmittedDraft(submitted)
+      handoffCreatedConversation()
       releaseSubmission()
       if (!retry && ownsSession() && typeof window !== "undefined") {
         commitAcceptedComposerRuntimeSelection(
@@ -4080,8 +4086,7 @@ export function GatewayChatSidebar({
           { updateRecent: canUpdateRecentSelection(), canonicalSeq }
         )
       }
-      clearSubmitted?.()
-      if (!isCurrentSubmission() || !hasStreamReceipt || retry) return
+      if (!isCurrentSubmission() || retry) return
       // Ordinary send persists this selection before acknowledging admission.
       // A newly created conversation skips initial history hydration; its ACK
       // must still establish a rollback baseline for later preference saves.
@@ -4104,8 +4109,8 @@ export function GatewayChatSidebar({
     }
 
     try {
-      if (retry && composerDraft.identity.pendingFirstInput() !== retry) return false
-      if (!retry) composerDraft.identity.beginFirstInput({ payload, revision: composerDraft.revision })
+      if (retry && composerDraft.identity.getPendingAdmission() !== retry) return false
+      if (!retry) composerDraft.identity.beginAdmission(submitted)
       await streamConversationSend(
         accessToken,
         payload,
@@ -4120,7 +4125,7 @@ export function GatewayChatSidebar({
             if (ownsSession()) runtimeStoreRef.current.dispatch(targetConversationId, {
               type: "admission-snapshot", admission: envelope.admission ?? null,
             })
-            acceptSubmission(true, envelope.canonical_seq ?? undefined)
+            acceptSubmission(envelope.canonical_seq ?? undefined)
             if (ownsSession()) void refreshConversations().catch(() => {})
             if (!isCurrentSubmission()) return
             pendingInputRequestRef.current += 1
@@ -4141,12 +4146,12 @@ export function GatewayChatSidebar({
       if (accepted) return true
       const { status } = normalizeAppError(sendError)
       const rejected = status != null && status >= 400 && status < 500 && status !== 408
-      if (rejected && !retry) composerDraft.identity.clearFirstInput(inputRequestId)
+      if (rejected && !retry) composerDraft.identity.clearAdmission(inputRequestId)
       if (!isCurrentSubmission()) return false
       if (!controller.signal.aborted && (!rejected || retry)) {
         if (await recoverDraftAdmission(controller.signal)) return true
         if (!isCurrentSubmission()) return false
-        if (retry && rejected) composerDraft.identity.clearFirstInput(inputRequestId)
+        if (retry && rejected) composerDraft.identity.clearAdmission(inputRequestId)
         if (!rejected) {
           notify.warning({
             title: i18n.t("chat.gateway.sendReceiptUnknown"),
@@ -4272,7 +4277,7 @@ export function GatewayChatSidebar({
 
   async function recoverDraftAdmission(signal?: AbortSignal): Promise<boolean> {
     const draft = composerDraft.identity
-    const receipt = draft.pendingFirstInput()
+    const receipt = draft.getPendingAdmission()
     if (!accessToken || !currentSessionId || !receipt) return false
     const { conversation_id: conversation, input_request_id: request } = receipt.payload
     if (currentConversationId && currentConversationId !== conversation) return false
@@ -4282,7 +4287,7 @@ export function GatewayChatSidebar({
     const owns = () => !signal?.aborted && navigation() &&
       getConversationSelectionIdentity().version === selection.version &&
       getConversationSelectionIdentity().sessionId === session &&
-      draft.pendingFirstInput() === receipt
+      draft.getPendingAdmission() === receipt
     const options = { expectedSessionId: session, signal }
     try {
       const waiting = await getPendingInputs(accessToken, conversation, [], options)
@@ -4302,7 +4307,7 @@ export function GatewayChatSidebar({
           return false
         }
       }
-      draft.clearFirstInput(request, true)
+      clearAdmittedDraft(receipt)
       if (!currentConversationId) {
         const resource: { draft?: string } = {}
         window.dispatchEvent(new CustomEvent("ineffable:draft:capture", { detail: resource }))
@@ -4323,7 +4328,7 @@ export function GatewayChatSidebar({
     } catch (cause) {
       if (!owns()) return false
       const { status } = normalizeAppError(cause)
-      if (status === 403 || status === 404 || status === 410) draft.clearFirstInput(request)
+      if (status === 403 || status === 404 || status === 410) draft.clearAdmission(request)
       return false
     }
   }
@@ -4339,13 +4344,9 @@ export function GatewayChatSidebar({
 
   async function handleSend() {
     if (isSubmittingInput) return
-    const retry = composerDraft.identity.pendingFirstInput()
+    const retry = composerDraft.identity.getPendingAdmission()
     if (retry) {
-      const previousImages = retry.payload.images ?? []
-      const submittedImageIds = composerDraft.revision === retry.revision
-        ? imageDraft.items.filter(item => previousImages.some(image => image.version_id === item.image?.version_id)).map(item => item.id)
-        : []
-      await sendContentToApi(retry.payload.content, undefined, () => imageDraft.clear(submittedImageIds), previousImages, retry)
+      await sendContentToApi(retry.payload.content, undefined, retry.imageItemIds, retry.payload.images ?? [], retry)
       return
     }
     if (!fileUploads.empty()) return
@@ -4398,11 +4399,7 @@ export function GatewayChatSidebar({
     const submittedImages = imageDraft.images
     const submittedImageIds = imageDraft.items.map((item) => item.id)
     if (submittedImages.length && !modelProfiles.find((model) => model.id === selectedModelProfileId)?.supports_vision && !auxiliaryVisionAvailable) { notify.error({ title: i18n.t("chat.gateway.sendFailedTitle"), description: i18n.t("images.visionRequired") }); return }
-    const submittedRevision = composerDraft.revision
-    await sendContentToApi(content, undefined, () => {
-      composerDraft.clearSubmitted(submittedRevision)
-      imageDraft.clear(submittedImageIds)
-    }, submittedImages)
+    await sendContentToApi(content, undefined, submittedImageIds, submittedImages)
   }
 
   function handleDraftWorkingDirectoryChange(directoryId: string) {
