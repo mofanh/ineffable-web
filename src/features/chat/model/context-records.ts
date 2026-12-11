@@ -55,10 +55,14 @@ export function isEarlierContextCursor(left: ContextRecordCursor, right: Context
     (left.before_anchor === right.before_anchor && left.before_seq < right.before_seq)
 }
 
+export function contextRecordIdentity(record: ContextRecord) {
+  return `context-record:${record.id}`
+}
+
 export function contextRecordEntry(record: ContextRecord): SystemEntry | null {
   if (!isWorkspaceResourceId(record.id) || !isWorkspaceResourceId(record.conversation_id) || !Number.isSafeInteger(record.seq) ||
       !Number.isSafeInteger(record.anchor_message_seq) || record.anchor_message_seq < 0) return null
-  const id = "context-record:" + record.id
+  const id = contextRecordIdentity(record)
   return { role: "system", id, timelineUnitId: id, timelineSeq: record.anchor_message_seq,
     content: "", contextRecord: record }
 }
@@ -73,16 +77,25 @@ export function contextInjectionOwner(record: ContextRecord) {
 export function projectChatContextInjections(entries: ChatEntry[], focusedRow: string | null) {
   const injections = new Map<string, ContextRecord[]>()
   const owners = new Map<string, string>()
+  const attach = (row: string, identity: string, record: ContextRecord) => {
+    owners.set(identity, row)
+    const attached = injections.get(row)
+    if (attached) attached.push(record)
+    else injections.set(row, [record])
+  }
   const records = entries.filter((entry): entry is SystemEntry & { contextRecord: ContextRecord } =>
     entry.role === "system" && entry.contextRecord?.kind === "injection" && chatEntryIdentity(entry) !== focusedRow)
-  if (!records.length) return { rows: entries, injections, owners }
 
   const sections = new Map<string, { runId: string; row: string }>()
   for (const entry of entries) {
     if (entry.role !== "assistant") continue
+    const row = chatEntryIdentity(entry)
     for (const part of entry.reportTurn ?? [entry]) {
       if (part.role === "assistant" && part.runId && part.timelineUnitId) {
-        sections.set(part.timelineUnitId, { runId: part.runId, row: chatEntryIdentity(entry) })
+        if (records.length) sections.set(part.timelineUnitId, { runId: part.runId, row })
+        for (const record of part.contextInjections ?? []) {
+          attach(row, contextRecordIdentity(record), record)
+        }
       }
     }
   }
@@ -91,12 +104,10 @@ export function projectChatContextInjections(entries: ChatEntry[], focusedRow: s
     const section = contextInjectionOwner(record)
     const owner = section ? sections.get(section) : undefined
     if (!owner || owner.runId !== record.run_id) continue
-    owners.set(chatEntryIdentity(entry), owner.row)
-    const attached = injections.get(owner.row)
-    if (attached) attached.push(record)
-    else injections.set(owner.row, [record])
+    attach(owner.row, chatEntryIdentity(entry), record)
   }
-  const rows = owners.size ? entries.filter(entry => !owners.has(chatEntryIdentity(entry))) : entries
+  for (const attached of injections.values()) attached.sort((left, right) => left.seq - right.seq)
+  const rows = records.length && owners.size ? entries.filter(entry => !owners.has(chatEntryIdentity(entry))) : entries
   return { rows, injections, owners }
 }
 

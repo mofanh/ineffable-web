@@ -4,8 +4,8 @@ import type { ImageReference } from "@/lib/image-reference"
 import { chatEntryIdentity, subagentNodeId, subagentToolNodeId, type AssistantEntry, type ChatEntry } from "../gateway-chat-types"
 import { getPaneBlocks, type ToolCallView } from "../chat-pane-state"
 import { opensConversationTurn } from "./conversation-turns"
-import { assistantStepKey, modelAttemptsDuration, modelStepKey, type ModelAttemptsByAnchor, type ModelAttemptsByStep } from "./conversation-model-measurements"
-import type { ContextRecord } from "./context-records"
+import { assistantStepKey, contextModelStepKey, modelAttemptsDuration, modelStepKey, type ModelAttemptsByAnchor, type ModelAttemptsByStep } from "./conversation-model-measurements"
+import { contextRecordIdentity, type ContextRecord } from "./context-records"
 
 type SourceBlock = { type: string; content: string; callId?: string; toolName?: string; attachment?: { id: string; name: string; mimeType: string; width: number; height: number; bytes: number; image: ImageReference } }
 type RecordState = "complete" | "running" | "error" | "waiting" | "cancelled" | "not_started"
@@ -126,6 +126,28 @@ export function trajectoryTurns(entries: ChatEntry[], stepLabel: (step: number) 
       const ordered = section.segments ? orderedAssistantSegments(section.segments) : []
       const segments = ordered.length ? ordered : [section]
       const sourceRow = chatEntryIdentity(section)
+      let injections: Map<string | null | undefined, ContextRecord[]> | undefined
+      if (section.contextInjections?.length) {
+        injections = new Map()
+        const steps = new Set(segments.map(assistantStepKey))
+        steps.delete(null)
+        const fallback = section.status === "streaming" && steps.size ? undefined : assistantStepKey(segments[0])
+        for (const record of section.contextInjections) {
+          const step = contextModelStepKey(record)
+          const anchor = steps.has(step) ? step : fallback
+          const records = injections.get(anchor)
+          if (records) records.push(record)
+          else injections.set(anchor, [record])
+        }
+      }
+      const appendInjections = (records?: ContextRecord[]) => {
+        for (const record of records ?? []) {
+          const identity = contextRecordIdentity(record)
+          const cell = textCell(identity, identity, "context", contextLabel?.(record) ?? "")
+          cell.sourceSeq = record.anchor_message_seq
+          exchange!.groups.push({ title: record.data.turn == null ? "" : stepLabel(record.data.turn), cells: [cell] })
+        }
+      }
       for (const segment of segments) {
         const recordId = segment.segmentIdentity ? JSON.stringify([sourceRow, segment.segmentIdentity.id]) : sourceRow
         const { blocks, calls } = assistantBlocks(segment, recordId, section, partIndex)
@@ -133,6 +155,8 @@ export function trajectoryTurns(entries: ChatEntry[], stepLabel: (step: number) 
         const thought = blocks.filter(b => b.type === "reasoning").map(b => b.content).join("\n")
         const last = segment === segments.at(-1) && partIndex === lastAssistant
         const modelStep = assistantStepKey(segment)
+        appendInjections(injections?.get(modelStep))
+        injections?.delete(modelStep)
         const outcome = modelStep ? attempts?.get(modelStep)?.at(-1) : undefined
         const runStatus = (last ? section.runStatus ?? (section.status === "error" ? "failed" : section.status === "streaming" ? "streaming" : undefined) : undefined) ?? outcome?.status
         const state = runStatus && runStates[runStatus]
@@ -159,6 +183,7 @@ export function trajectoryTurns(entries: ChatEntry[], stepLabel: (step: number) 
         }
         exchange.groups.push({ title: segment.segmentIdentity ? stepLabel(segment.segmentIdentity.turn) : "", cells })
       }
+      appendInjections(injections?.get(undefined))
       for (const id of section.subagentOrder) {
         const subagent = section.subagents[id]
         if (!subagent) continue

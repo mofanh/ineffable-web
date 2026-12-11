@@ -1,6 +1,7 @@
 import type { ConversationModelAttempt } from "@/lib/api/api-client"
 import { chatEntryIdentity, type AssistantEntry, type ChatEntry } from "../gateway-chat-types"
 import { isAgentReportInput } from "./agent-report-turns"
+import type { ContextRecord } from "./context-records"
 
 export type ModelAttemptGroup = readonly ConversationModelAttempt[]
 export type ModelAttemptsByStep = ReadonlyMap<string, ModelAttemptGroup>
@@ -8,6 +9,11 @@ export type ModelAttemptsByAnchor = ReadonlyMap<string, readonly ModelAttemptGro
 
 export function modelStepKey(run: string, epoch: number, turn: number) {
   return JSON.stringify([run, epoch, turn])
+}
+
+export function contextModelStepKey(record: ContextRecord) {
+  const { run_id: run, execution_epoch: epoch, data: { turn } } = record
+  return run && epoch != null && turn != null ? modelStepKey(run, epoch, turn) : null
 }
 
 export function indexModelAttempts(attempts?: readonly ConversationModelAttempt[]): ModelAttemptsByStep {

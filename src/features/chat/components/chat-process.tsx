@@ -37,7 +37,7 @@ export function useAgentReportTurns(entries: ChatEntry[], viewport: React.RefObj
         if (!node || !viewport.current?.contains(node)) return
         const element = node instanceof Element ? node : node.parentElement
         const row = element?.closest<HTMLElement>("[data-chat-entry-role][data-chat-row-key]")?.dataset
-        if (row?.chatRowKey && (row.chatEntryRole === "assistant" || row.chatEntryRole === "agent-report")) {
+      if (row?.chatRowKey && (row.chatEntryRole === "assistant" || row.chatEntryRole === "agent-report" || row.chatEntryRole === "context")) {
           rows.set(row.chatRowKey, row.chatEntryRole)
         }
       }

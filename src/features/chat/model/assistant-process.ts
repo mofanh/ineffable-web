@@ -4,7 +4,7 @@ import type { WebNodeView } from "../web-node"
 import { DEFAULT_WEB_PLUGIN_ID } from "../web-node"
 import type { TextWebNodePayload, ToolWebNodePayload } from "../runtime/web-node-projection"
 import { contextInjectionOwner, type ContextRecord } from "./context-records"
-import { assistantStepKey, modelStepKey } from "./conversation-model-measurements"
+import { assistantStepKey, contextModelStepKey } from "./conversation-model-measurements"
 import { getToolProcessActivity, type ToolProcessActivity } from "./tool-call-presentation"
 
 export function assistantAnswerText(entry: AssistantEntry) {
@@ -100,8 +100,7 @@ export function projectAssistantProcessItems(
       }
       const fallback = part.status === "streaming" && steps.size ? nextSectionStart : start ?? nextSectionStart
       for (const record of own) {
-        const { run_id: run, execution_epoch: epoch, data: { turn } } = record
-        const step = run && epoch != null && turn != null ? modelStepKey(run, epoch, turn) : null
+        const step = contextModelStepKey(record)
         const position = (step ? steps.get(step) : undefined) ?? fallback
         const row = { nodeId: `context-record/${record.id}`, contextRecord: record }
         const inserted = additions.get(position)

@@ -56,6 +56,32 @@ const processItems = projectAssistantProcessItems(turn, new WebNodeProjectionCac
 assert.deepEqual(processItems.map(item => item.contextRecord?.id ?? item.renderer),
   [firstInjection.contextRecord.id, "text", "agent-report", "text", "agent-report", lastInjection.contextRecord.id, "text"],
   "injections remain next to their own model step inside a joined report turn")
+const finalAfterReport = output(6,2,"final_answer")
+const followupInjection = injectionRecord(11,"r",2,6)
+const observedRows = reduceConversationTimeline(page([question,prefix,receipt,finalAfterReport]),
+  {type:"context-record",entry:followupInjection})
+assert.deepEqual(observedRows.map(entry=>entry.role),["user","assistant","user","system","assistant"])
+const observedTurn = projectChatContextInjections(projectAgentReportTurns(observedRows), null)
+assert.deepEqual(observedTurn.rows.map(entry=>entry.role),["user","assistant"],
+  "a context record before the next model step stays inside the report's parent turn")
+const [, joinedAnswer] = observedTurn.rows
+assert.deepEqual(joinedAnswer.reportTurn.map(part=>part.role),["assistant","agent-report","assistant"])
+assert.deepEqual(observedTurn.injections.get(chatEntryIdentity(joinedAnswer)),[followupInjection.contextRecord])
+const joinedNodes = new WebNodeProjectionCache().project(joinedAnswer.pane,
+  {streaming:false, canRespondToUserInput:false}, undefined, joinedAnswer.reportTurn)
+const joinedItems = projectAssistantProcessItems(joinedAnswer, joinedNodes, observedTurn.injections.get(chatEntryIdentity(joinedAnswer)))
+assert.deepEqual(joinedItems.map(item=>item.contextRecord?.id ?? item.renderer),
+  ["text", "agent-report", followupInjection.contextRecord.id, "text"])
+assert.equal(projectAssistantProcessLayout(joinedAnswer, joinedItems, ()=>true).consolidated,true)
+const [observedTrace] = trajectoryTurns(observedTurn.rows, String, String, undefined, undefined,
+  record => record.id)
+const traceCells = observedTrace.groups.flatMap(group=>group.cells)
+assert.deepEqual(traceCells.map(cell=>cell.previewMarkdown),
+  [envelope,"answer 4","report 2",followupInjection.contextRecord.id,"answer 6"])
+assert.equal(traceCells[3].row,followupInjection.id,"the context retains its detail and navigation key in the trace")
+const focused = projectAgentReportTurns(observedRows, new Map([[followupInjection.id,"context"]]))
+assert.equal(focused.at(-2),followupInjection,"an inspected context stays in its standalone position")
+assert.equal(focused.at(-1),observedRows.at(-1))
 const trace = list => trajectoryTurns(projectAgentReportTurns(list), String, String)
 const [exchange] = trace(rows)
 const contextPage = contextRecordPageEntry({ from_anchor: 0, before_anchor: 1, before_seq: 3, through_seq: 4 })

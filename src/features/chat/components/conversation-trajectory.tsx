@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next"
 import { Button } from "@/components/ui/button"
 import { TrajectoryLedger } from "@/app/dsh/trajectory-ledger"
 import { trajectoryTurns, type TraceRecord } from "../model/trajectory-records"
+import { contextRecordEntry } from "../model/context-records"
 import { chatEntryIdentity, type ChatEntry } from "../gateway-chat-types"
 import { WebNodeList } from "./agent-pane"
 import { requestApiJson } from "@/lib/api/base-client"
@@ -38,7 +39,20 @@ export function ConversationTrajectory({ entries, hasOlder, loadOlder, loading, 
   const [nodeRun, setNodeRun] = useState<string | null>(null)
   const turns = useMemo(() => trajectoryTurns(entries, n => t("workbench.trajectoryStep", { n }), status => t(`trajectory.statuses.${status}`, { defaultValue: status }), attempts, unrepresented,
     record => t(record.kind === "injection" ? "chat.contextRecords.injected" : record.data.changed === false ? "chat.contextRecords.noChange" : "chat.contextRecords.compacted")), [entries, t, attempts, unrepresented])
-  const rows = useMemo(() => new Map(entries.map(entry => [chatEntryIdentity(entry), entry])), [entries])
+  const rows = useMemo(() => {
+    const rows = new Map(entries.map(entry => [chatEntryIdentity(entry), entry]))
+    for (const entry of entries) {
+      if (entry.role !== "assistant") continue
+      for (const part of entry.reportTurn ?? [entry]) {
+        if (part.role !== "assistant") continue
+        for (const record of part.contextInjections ?? []) {
+          const context = contextRecordEntry(record)
+          if (context) rows.set(chatEntryIdentity(context), context)
+        }
+      }
+    }
+    return rows
+  }, [entries])
   const selected = selection && rows.get(selection.row)
   const assistant = selected?.role === "assistant" ? selected : null
   const context = selected?.role === "system" ? selected.contextRecord : undefined
