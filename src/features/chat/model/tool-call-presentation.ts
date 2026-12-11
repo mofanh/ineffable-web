@@ -318,7 +318,11 @@ function operationFor(key: string, input: JsonObject | null): ToolOperation | nu
     case "subagent_codex":
       return { activity: "subagent", title: "delegateAgent" }
     case "wait_agent":
+      return input?.id || input?.ids
+        ? { activity: "subagent" }
+        : { activity: "subagent", title: "waitAgentInput" }
     case "send_input":
+      return { activity: "subagent", title: "sendAgentInput", target: stringValue(input?.id) }
     case "close_agent":
     case "resume_agent":
     case "agent_stats":
@@ -509,7 +513,15 @@ export function getToolCallPresentation(tool: ToolCallView) {
   const webSummary = webResult && !("error" in webResult) && (
     webResult.kind === "web_search" ? i18n.t("chat.agent.web.sources", { count: webResult.results.length }) : webResult.title
   )
-  const outcome = webSummary || (settled ? (
+  const inboxOutcome = key === "wait_agent" && confirmed && result && Object.keys(result).length === 1
+    && typeof result.timed_out === "boolean"
+    ? i18n.t(result.timed_out ? "chat.agent.toolResults.inboxWaitTimedOut" : "chat.agent.toolResults.inboxInputPending")
+    : null
+  const sendStatus = key === "send_input" && confirmed ? stringValue(result?.status) : ""
+  const sendOutcome = sendStatus === "running" || sendStatus === "pending_init"
+    ? i18n.t("chat.agent.toolResults.delegationStatus.accepted")
+    : sendStatus === "not_found" ? i18n.t("chat.agent.toolResults.delegationStatus.notFound") : delegationStatus(sendStatus)
+  const outcome = webSummary || inboxOutcome || sendOutcome || (settled ? (
     terminalListPending
       ? i18n.t("chat.agent.toolResults.observationPending")
       : isDelegation && confirmed && result?.agent_id
@@ -534,6 +546,11 @@ export function getToolCallPresentation(tool: ToolCallView) {
     }
   }
   if (isDelegation) details = delegationDetails(key, tasks, confirmed ? result : null, confirmed ? text : "", error)
+  if (key === "send_input") {
+    const message = [taskText(input?.message), ...taskItems(input?.items)].filter(Boolean).join("\n")
+    if (message) details.push({ label: i18n.t("chat.agent.toolResults.agentInput"), content: message })
+    if (error) details.push({ label: i18n.t("chat.agent.output"), content: error })
+  }
   if (isSkill && confirmed && typeof result?.content === "string") {
     details = [{ label: i18n.t("chat.agent.toolResults.skillInstructions"), content: result.content }]
   }
