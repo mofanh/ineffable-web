@@ -4919,7 +4919,7 @@ export function GatewayChatSidebar({
         {activeFeedback && <ConversationFeedbackDialog key={`${activeFeedback.session}/${activeFeedback.conversation}/${activeFeedback.sequence}`}
           conversation={activeFeedback.conversation} sequence={activeFeedback.sequence} vote={activeFeedback.helpful} onClose={() => setFeedbackTarget(undefined)} />}
         {visible && readingDialogue && accessToken && currentConversationId && displayedConversationId === currentConversationId
-          && !planUnderReview?.planReview && <SelectedMessageQuote key={currentConversationId} viewport={scrollViewportRef} onQuote={text => {
+          && !planUnderReview?.planReview && <SelectedMessageQuote key={`quote:${currentConversationId}`} viewport={scrollViewportRef} onQuote={text => {
             if (currentConversationIdRef.current !== currentConversationId) return
             const draft = splitChatInput(composerDraft.identity.getText(), i18n.t("chat.composer.skillReference"))
             const separator = !draft.text || draft.text.endsWith("\n\n") ? "" : draft.text.endsWith("\n") ? "\n" : "\n\n"
@@ -4927,7 +4927,7 @@ export function GatewayChatSidebar({
             setComposer(joinChatInput({ ...draft, text: `${draft.text}${separator}${quote}\n\n` }))
           }} />}
         {visible && readingDialogue && currentConversationId && <ConversationTurnRail
-          key={currentConversationId} entries={renderedEntries} viewport={scrollViewportRef}
+          key={`turn-rail:${currentConversationId}`} entries={renderedEntries} viewport={scrollViewportRef}
           hasEarlier={hasOlderEntries} loading={isLoadingOlderEntries}
           onEarlier={loadOlderConversationMessagesPage} onJump={returnToChatRow} />}
         <ChatScrollBody
