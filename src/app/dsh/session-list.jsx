@@ -32,7 +32,7 @@ import { SessionSearchHeader } from "./session-search-header"
 import { SessionRows } from "./session-rows"
 import { WorkingDirectoryGroups } from "./working-directory-groups"
 import { WorkingDirectoryPicker } from "./working-directory-picker"
-import { DockActions } from "./resource-actions"
+import { ConversationDrag, DockActions } from "./resource-actions"
 import { useSidebarOrder } from "./sidebar-order"
 import { matchSidebarShortcut, sidebarShortcut } from "./sidebar-shortcuts"
 
@@ -60,6 +60,7 @@ function SessionList({ items, selected, onSelect, onStartDirectory, token, sessi
   const { renameConversation, forkConversation, updateSidebar, archiveDirectory, workingDirectories, refreshConversations, hasMoreActiveConversations,
     loadMoreActiveConversations, getConversationSelectionIdentity, currentConversationId, selectionVersion } = useConversationSession()
   const dock = useContext(DockActions)
+  const dockDrag = useContext(ConversationDrag)
   const [query, setQuery] = useState("")
   const [searching, setSearching] = useState(false)
   const [focusRequest, setFocusRequest] = useState(0)
@@ -121,11 +122,13 @@ function SessionList({ items, selected, onSelect, onStartDirectory, token, sessi
     return grouped ? directoryIds.has(item.workingDirectoryId) ? item.workingDirectoryId : "default" : "flat"
   }
   function rowDrag(item) {
-    if (preferences.mode !== "manual" || item.archived || term) return undefined
+    if (item.archived || term) return undefined
+    const reorder = preferences.mode === "manual"
+    if (!reorder && !dockDrag?.enabled) return undefined
     const key = orderKey(item)
-    const active = drag !== null && drag.key === key && drag.pinned === !!item.pinned
+    const active = reorder && drag !== null && drag.key === key && drag.pinned === !!item.pinned
     return {
-      start: () => setDrag({ id: item.id, key, pinned: !!item.pinned }),
+      start: () => { if (reorder) setDrag({ id: item.id, key, pinned: !!item.pinned }) },
       active,
       marker: active && drag.over === item.id ? drag.half : null,
       hover: half => setDrag(current => current && { ...current, over: item.id, half }),
@@ -382,10 +385,17 @@ function SessionList({ items, selected, onSelect, onStartDirectory, token, sessi
       pendingInteraction: state === "awaiting_human" ? (item.pendingNeed === "plan_review" ? "plan-review" : item.pendingNeed === "approval" ? "approval" : "question") : undefined }
     return conversationRow(item, <SessionNodeItem node={node} currentId={selected} now={now} onOpen={() => openItem(item)}
       drag={rowDrag(item)}
-      useContextMenu={() => ({ getTriggerProps: (_target, handlers) => ({ ...contextHandlers(item, handlers), onClick: event => clickRow(item, event) }) })}
+      useContextMenu={() => ({ getTriggerProps: (_target, handlers) => ({ ...contextHandlers(item, handlers), onClick: event => clickRow(item, event),
+        onDragStartCapture: event => {
+          if (!event.currentTarget.draggable || item.archived) return
+          cancelTitleClick()
+          dockDrag?.start(item.id, event)
+        },
+        onDragEndCapture: () => dockDrag?.end(),
+      }) })}
       useContextMenuTarget={select => select(menu?.item ? { kind: "session", value: { sessionId: menu.item.id } } : null)}
       useSessionAccess={(_id, action) => !item.archived &&
-        (action === "session/rename" || (action === "workspace/insertSessionBefore" && preferences.mode === "manual" && !term))}
+        (action === "session/rename" || (action === "workspace/insertSessionBefore" && !term && (preferences.mode === "manual" || dockDrag?.enabled)))}
       onRenameRequest={() => renameFromTitle(item)}
       renderFactorySlot={(name, props) => name === "contextMenu.button" && menuButton(item, props.className, props.label)}
       renderSlot={name => {

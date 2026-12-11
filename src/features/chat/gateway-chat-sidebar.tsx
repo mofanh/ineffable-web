@@ -295,6 +295,7 @@ type GatewayChatSidebarProps = {
   visible?: boolean
   headerTarget?: HTMLElement | null
   navigationTarget?: HTMLElement | null
+  automationDraft?: string | null
   onReveal?: (id?: string | null) => void
   onNewChat?: () => boolean | void | Promise<false | void>
   isFullScreen: boolean
@@ -338,6 +339,7 @@ function mergeAssistantVisualUpdate(
 
 export function GatewayChatSidebar({
   visible = true,
+  automationDraft,
   headerTarget,
   navigationTarget,
   onReveal,
@@ -375,6 +377,7 @@ export function GatewayChatSidebar({
   const attachmentWorkspace = workspaces.find(space => space.workspace_type === "personal") ?? null
 
   const [newDraftGeneration, advanceNewDraft] = useNewDraftGeneration(currentSessionId)
+  const newDraftIdentity = automationDraft ? `automation:${automationDraft}` : `new:${newDraftGeneration}`
   React.useLayoutEffect(() => {
     const reset = (event: Event) => {
       if ((event as CustomEvent<string>).detail === currentSessionId) advanceNewDraft()
@@ -384,15 +387,15 @@ export function GatewayChatSidebar({
   }, [currentSessionId, advanceNewDraft])
   const [draftWorkingDirectory, setDraftWorkingDirectory] = React.useState<{
     sessionId: string | null
-    draftGeneration: number
+    draftGeneration: string
     directoryId: string | null
     sandboxOverride: string | null
     locked?: boolean
   } | null>(null)
   const activeDraft = !currentConversationId && draftWorkingDirectory && draftWorkingDirectory.sessionId === currentSessionId &&
-    draftWorkingDirectory.draftGeneration === newDraftGeneration ? draftWorkingDirectory : null
+    draftWorkingDirectory.draftGeneration === newDraftIdentity ? draftWorkingDirectory : null
   const draftDirectory = workingDirectories.find(directory => directory.id === activeDraft?.directoryId)
-  const draftPermissionScope = `${currentSessionId}/${newDraftGeneration}`
+  const draftPermissionScope = `${currentSessionId}/${newDraftIdentity}`
   const [draftPermission, setDraftPermission] = React.useState<{ scope: string; readOnly: boolean }>()
   const draftReadOnly = draftPermission?.scope === draftPermissionScope && draftPermission.readOnly
   const [composerDomHandoff, setComposerDomHandoff] = React.useState<{ conversationId: string; identity: string } | null>(null)
@@ -425,7 +428,7 @@ export function GatewayChatSidebar({
     sendViewRef.current = { generation: sendViewRef.current.generation + (alreadySelected ? 0 : 1), session: currentSessionId, workspace: attachmentWorkspace?.id, conversation: currentConversationId }
     observedSendViewRef.current = { session: currentSessionId, workspace: attachmentWorkspace?.id, conversation: currentConversationId }
   }
-  const imageDraft = useImageAttachments(`${currentSessionId}:${currentConversationId ?? `new:${newDraftGeneration}`}:${attachmentWorkspace?.id}`, accessToken, attachmentWorkspace?.id, currentSessionId ?? "signed-out")
+  const imageDraft = useImageAttachments(`${currentSessionId}:${currentConversationId ?? newDraftIdentity}:${attachmentWorkspace?.id}`, accessToken, attachmentWorkspace?.id, currentSessionId ?? "signed-out")
   React.useEffect(() => {
     const ownsSelection = () => {
       const current = getConversationSelectionIdentity()
@@ -450,7 +453,8 @@ export function GatewayChatSidebar({
       window.removeEventListener(IMAGE_REFERENCE_TARGET_PROBE, probe)
     }
   }, [currentSessionId, getConversationSelectionIdentity, imageReferenceSelectionVersion, imageDraft, setOpen, onReveal])
-  const composerDraft = useComposerDraft(currentSessionId, currentConversationId ?? `new:${newDraftGeneration}`)
+  const composerDraft = useComposerDraft(currentSessionId, currentConversationId ?? newDraftIdentity,
+    !currentConversationId && automationDraft ? i18n.t("automation.fromConversationPrompt") : "")
   const { text: composer, setText: setComposer } = composerDraft
   function acceptAttachment(file: WorkspaceFileReference) {
     const draft = splitChatInput(composerDraft.identity.getText(), i18n.t("chat.composer.skillReference"))
@@ -459,7 +463,7 @@ export function GatewayChatSidebar({
     setComposer(joinChatInput({ ...draft, fileReferences: references }))
   }
   const fileUploads = useFileAttachments({
-    scope: `${currentSessionId}:${currentConversationId ?? `new:${newDraftGeneration}`}:${attachmentWorkspace?.id}`,
+    scope: `${currentSessionId}:${currentConversationId ?? newDraftIdentity}:${attachmentWorkspace?.id}`,
     token: accessToken, workspace: attachmentWorkspace?.id, session: currentSessionId, conversation: currentConversationId,
     draftGeneration: newDraftGeneration,
     selection: getConversationSelectionIdentity,
@@ -807,7 +811,6 @@ export function GatewayChatSidebar({
       sendViewRef.current = { ...sendViewRef.current, generation: sendViewRef.current.generation + 1, conversation: conversationId }
       if (conversationId === null) {
         setDraftWorkingDirectory(null)
-        advanceNewDraft()
       }
       humanInputSubmissionGenerationRef.current += 1
       pendingInputRequestRef.current += 1
@@ -871,8 +874,7 @@ export function GatewayChatSidebar({
     },
     [
       applyConversationWindow,
-      advanceNewDraft,
-      hasOlderMessages,
+       hasOlderMessages,
       olderMessagesCursor,
       renderedEntryLimit,
       selectConversation,
@@ -3479,6 +3481,7 @@ export function GatewayChatSidebar({
       ? workingDirectories.find(item => item.id === selectedConversation?.working_directory_id) ?? draftDirectory
       : directory
     const result = onNewChat?.()
+    if (!onNewChat) advanceNewDraft()
     if (result instanceof Promise ? await result === false : result === false) return
     const current = getConversationSelectionIdentity()
     if (identity.sessionId !== current.sessionId || identity.version !== current.version) return
@@ -3498,7 +3501,7 @@ export function GatewayChatSidebar({
     updateStreamStatus("idle")
     clearConversation()
     if (preferredDirectory) {
-      setDraftWorkingDirectory({ sessionId: identity.sessionId, draftGeneration: newDraftGeneration + 1,
+      setDraftWorkingDirectory({ sessionId: identity.sessionId, draftGeneration: `new:${newDraftGeneration + 1}`,
         directoryId: preferredDirectory.id, sandboxOverride: null })
     }
   }
@@ -3954,12 +3957,12 @@ export function GatewayChatSidebar({
     let targetConversationId = submissionConversationId
     let reservation: typeof reservedDraft.current = null
     if (!targetConversationId) {
-      const key = JSON.stringify([currentSessionId, newDraftGeneration])
+      const key = JSON.stringify([currentSessionId, newDraftIdentity])
       if (reservedDraft.current?.key !== key) {
         const workingDirectoryId = draftDirectory?.id
         setDraftWorkingDirectory({
           sessionId: submissionOwner.session,
-          draftGeneration: newDraftGeneration,
+          draftGeneration: newDraftIdentity,
           directoryId: workingDirectoryId ?? null,
           sandboxOverride: activeDraft?.sandboxOverride ?? null,
           locked: true,
@@ -3978,7 +3981,7 @@ export function GatewayChatSidebar({
         if (reservedDraft.current === reservation) {
           reservedDraft.current = null
           setDraftWorkingDirectory(current => current?.sessionId === submissionOwner.session &&
-            current.draftGeneration === newDraftGeneration ? { ...current, locked: false } : current)
+            current.draftGeneration === newDraftIdentity ? { ...current, locked: false } : current)
         }
         releaseSubmission()
         if (!isCurrentSubmission()) return false
@@ -4038,7 +4041,7 @@ export function GatewayChatSidebar({
         if (isCurrentSubmission()) {
           // Preserve only this still-owned draft's DOM during canonical creation.
           // Menus keep the actual conversation scope; other selections still rekey.
-          setComposerDomHandoff({ conversationId: targetConversationId, identity: `new:${newDraftGeneration}` })
+          setComposerDomHandoff({ conversationId: targetConversationId, identity: newDraftIdentity })
           if (hasStreamReceipt) skipNextConversationSyncRef.current = targetConversationId
           clearConversation()
           setIsSubmittingInput(true)
@@ -4240,12 +4243,12 @@ export function GatewayChatSidebar({
     const sessionId = currentSessionId
     const resourceDraft: { draft?: string } = {}
     window.dispatchEvent(new CustomEvent("ineffable:draft:capture", { detail: resourceDraft }))
-    const key = JSON.stringify([sessionId, newDraftGeneration])
+    const key = JSON.stringify([sessionId, newDraftIdentity])
     if (reservedDraft.current?.key !== key) {
       const workingDirectoryId = draftDirectory?.id
       setDraftWorkingDirectory({
         sessionId,
-        draftGeneration: newDraftGeneration,
+        draftGeneration: newDraftIdentity,
         directoryId: workingDirectoryId ?? null,
         sandboxOverride: activeDraft?.sandboxOverride ?? null,
         locked: true,
@@ -4263,7 +4266,7 @@ export function GatewayChatSidebar({
       if (reservedDraft.current === reservation) {
         reservedDraft.current = null
         setDraftWorkingDirectory(current => current?.sessionId === sessionId &&
-          current.draftGeneration === newDraftGeneration ? { ...current, locked: false } : current)
+          current.draftGeneration === newDraftIdentity ? { ...current, locked: false } : current)
       }
       throw error
     }
@@ -4372,7 +4375,7 @@ export function GatewayChatSidebar({
         !workingDirectories.some(directory => directory.id === directoryId))) return
     setDraftWorkingDirectory(directoryId ? {
       sessionId: identity.sessionId,
-      draftGeneration: newDraftGeneration,
+      draftGeneration: newDraftIdentity,
       directoryId,
       sandboxOverride: null,
     } : null)
@@ -4873,7 +4876,7 @@ export function GatewayChatSidebar({
             <>
               {!planning.todo && <AgentPlanPanel tool={currentPlanTool} />}
               <ConversationGoalControls
-                key={JSON.stringify([currentSessionId, currentConversationId, imageReferenceSelectionVersion, newDraftGeneration])}
+                key={JSON.stringify([currentSessionId, currentConversationId, imageReferenceSelectionVersion, newDraftIdentity])}
                 ref={goalControls}
                 sessionId={currentSessionId}
                 accessToken={accessToken}
@@ -4956,7 +4959,7 @@ export function GatewayChatSidebar({
                 fileReferenceScope={currentConversationId ?? "new"}
                 inputIdentity={composerDomHandoff?.conversationId === currentConversationId
                   ? composerDomHandoff.identity
-                  : currentConversationId ?? `new:${newDraftGeneration}`}
+                  : currentConversationId ?? newDraftIdentity}
                 modelProfiles={modelProfiles}
                 auxiliaryVisionAvailable={auxiliaryVisionAvailable}
                 isModelCatalogLoaded={isModelCatalogLoaded}

@@ -11,6 +11,12 @@ export type ResourceActions = {
   compare(before: FileTarget, after: FileTarget): void
 }
 export const DockActions = createContext<ResourceActions | null>(null)
+export const ConversationDrag = createContext<{
+  enabled: boolean
+  start(id: string, event: React.DragEvent<HTMLElement>): void
+  end(): void
+} | null>(null)
+
 export const DocumentAnchor = createContext<((jump: (hash: string) => boolean) => void) | null>(null)
 
 export function OpenResource({ target, onClick, disabled, ...props }: ComponentProps<"button"> & { target: FileTarget }) {

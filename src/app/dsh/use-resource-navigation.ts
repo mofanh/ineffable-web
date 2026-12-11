@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { useTranslation } from "react-i18next"
+import { useLocation } from "react-router-dom"
+import { draftPath } from "@/routes/conversation-path"
 import { findTabPane, type TabId } from "@deepseek-ai/dsh-client-ui-dockkit"
 import { createIdempotencyKey } from "@/lib/api/base-client"
 import { confirm } from "@/lib/app/confirm"
@@ -23,13 +25,17 @@ export function useResourceNavigation(tabs: WorkspaceTabs) {
   const { currentUser, currentSessionId } = useAuthSession()
   const { currentConversationId, getConversationSelectionIdentity } = useConversationSession()
   const prefix = "ineffable." + encodeURIComponent(currentUser!.id) + "."
+  const location = useLocation()
+  const automationDraft = location.pathname === draftPath && currentSessionId &&
+    location.state?.automationDraftSession === currentSessionId ? "automation-" + location.key : null
   const [selectedDraft, setDraft] = useState<{session: string | null; id: string}>()
-  const draft = useMemo(() => selectedDraft && selectedDraft.session === currentSessionId ? selectedDraft.id
+  const regularDraft = useMemo(() => selectedDraft && selectedDraft.session === currentSessionId ? selectedDraft.id
     : storedDraft(currentSessionId) ?? createIdempotencyKey("draft"), [selectedDraft, currentSessionId])
   useLayoutEffect(() => {
     if (!currentSessionId) return
-    try { sessionStorage.setItem(storageKey(currentSessionId), draft) } catch { /* Storage is optional. */ }
-  }, [currentSessionId, draft])
+    try { sessionStorage.setItem(storageKey(currentSessionId), regularDraft) } catch { /* Storage is optional. */ }
+  }, [currentSessionId, regularDraft])
+  const draft = automationDraft ?? regularDraft
   const scope = prefix + (currentConversationId ? "conversation." + currentConversationId : "draft." + draft)
   // The layout belongs to the selected scope, including before tabs.select commits it.
   const readLayout = useCallback(() => tabs.getSnapshot(scope), [tabs, scope])
@@ -119,6 +125,7 @@ export function useResourceNavigation(tabs: WorkspaceTabs) {
   }, [scope, tabs])
   const openResource = useCallback<ResourceActions["openResource"]>((target, options) => {
     if (activeScope.current !== scope) return false
+    if (target.kind === "conversation" && target.conversation === currentConversationId) return false
     if ((target.kind === "compaction" || target.kind === "plan" || target.kind === "machine-changes") && target.conversation !== currentConversationId) return false
     const layout = tabs.getSnapshot()
     if (!layout) return false
@@ -151,6 +158,6 @@ export function useResourceNavigation(tabs: WorkspaceTabs) {
     tabs.open(fileAddress(before))
     tabs.open(fileAddress(after), { preferNewPane: true, revealIfOpened: false })
   }, [scope, tabs])
-  return { tabs, scope, layout, anchor, consumeAnchor, registerReader, openResource, openFilesShortcut, compare, newDraft, reveal, hide }
+  return { tabs, scope, layout, automationDraft, anchor, consumeAnchor, registerReader, openResource, openFilesShortcut, compare, newDraft, reveal, hide }
 }
 export type ResourceNavigation = ReturnType<typeof useResourceNavigation>

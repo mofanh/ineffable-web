@@ -57,10 +57,10 @@ class ComposerDraft {
   private readonly store: DraftStore
   private key: string
 
-  constructor(store: DraftStore, key: string) {
+  constructor(store: DraftStore, key: string, initialText: string) {
     this.store = store
     this.key = key
-    this.text = store.session ? read(textKey(store.session, key)) ?? "" : ""
+    this.text = store.session ? read(textKey(store.session, key)) ?? initialText : initialText
   }
   getText = () => this.text
   subscribe = (listener: () => void) => {
@@ -74,9 +74,13 @@ class ComposerDraft {
     const { session } = this.store
     const currentGeneration = session ? Number(read(generationKey(session))) : 0
     if (session && (!this.key.startsWith("new:") || this.key === `new:${currentGeneration}`)) {
-      write(textKey(session, this.key), text)
+      if (this.key.startsWith("automation:")) this.persistAutomationDraft(session, text)
+      else write(textKey(session, this.key), text)
     }
     for (const changed of this.listeners) changed()
+  }
+  private persistAutomationDraft(session: string, text: string) {
+    try { sessionStorage.setItem(textKey(session, this.key), text) } catch { /* Storage is optional. */ }
   }
   moveTo = (id: string) => {
     const { drafts, session, closed } = this.store
@@ -84,7 +88,8 @@ class ComposerDraft {
         (drafts.get(id)?.getText() ?? (session && read(textKey(session, id))))) return
     drafts.delete(this.key)
     if (session) {
-      write(textKey(session, this.key), "")
+      if (this.key.startsWith("automation:")) this.persistAutomationDraft(session, "")
+      else write(textKey(session, this.key), "")
       write(textKey(session, id), this.text)
     }
     this.key = id
@@ -96,16 +101,16 @@ class ComposerDraft {
 }
 
 // Keep unsent text scoped to its conversation. The original buffer follows its first admitted conversation.
-export function useComposerDraft(sessionId: string | null, key: string) {
+export function useComposerDraft(sessionId: string | null, key: string, initialText = "") {
   const store = useMemo(() => new DraftStore(sessionId), [sessionId])
   // An upload can still complete for this draft while another conversation is visible.
   const draft = useMemo(() => {
     const existing = store.drafts.get(key)
     if (existing) return existing
-    const created = new ComposerDraft(store, key)
+    const created = new ComposerDraft(store, key, initialText)
     store.drafts.set(key, created)
     return created
-  }, [key, store])
+  }, [key, store, initialText])
   const text = useSyncExternalStore(draft.subscribe, draft.getText)
   useLayoutEffect(() => {
     store.open()
