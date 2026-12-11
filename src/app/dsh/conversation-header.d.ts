@@ -12,6 +12,7 @@ export function ConversationHeading(props: {
   target?: HTMLElement | null
   conversationId: string | null
   title: string
+  parentConversation?: { open: () => void; title?: string }
   agentLabel?: string | null
   activity?: ReactNode
   rename?: (id: string, title: string) => Promise<void>

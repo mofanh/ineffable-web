@@ -90,6 +90,7 @@ type WorkspaceSessionContextValue = {
 
 type ConversationSessionContextValue = {
   conversations: Conversation[]
+  currentSubagent: Conversation | null
   workingDirectories: ConversationWorkingDirectory[]
   manuallyUnreadRun: string | null
   hasMoreActiveConversations: boolean
@@ -224,6 +225,7 @@ export function AppSessionProvider({
   const [currentUser, setCurrentUser] = React.useState<AppUser | null>(null)
   const [workspaces, setWorkspaces] = React.useState<Workspace[]>([])
   const [conversations, setConversations] = React.useState<Conversation[]>([])
+  const [selectedSubagent, setSelectedSubagent] = React.useState<Conversation | null>(null)
   const conversationsRef = React.useRef(conversations)
   React.useLayoutEffect(() => { conversationsRef.current = conversations }, [conversations])
   const recentConversationIds = React.useRef(new Set<string>())
@@ -281,6 +283,7 @@ export function AppSessionProvider({
     setCurrentUser(null)
     setWorkspaces([])
     setConversations([])
+    setSelectedSubagent(null)
     setWorkingDirectories([])
     setManualUnread(null)
     setHasMoreActiveConversations(false)
@@ -304,6 +307,7 @@ export function AppSessionProvider({
     setCurrentUser(null)
     setWorkspaces([])
     setConversations([])
+    setSelectedSubagent(null)
     setWorkingDirectories([])
     writeStorage(STORAGE_KEYS.accessToken, null)
     writeStorage(STORAGE_KEYS.refreshToken, null)
@@ -368,6 +372,7 @@ export function AppSessionProvider({
 
       if (!token) {
         setConversations([])
+        setSelectedSubagent(null)
         setWorkingDirectories([])
         setHasMoreActiveConversations(false)
         nextActiveConversationPageRef.current = null
@@ -404,10 +409,14 @@ export function AppSessionProvider({
       const nextPage = nextConversationPage(response, 0)
       const nextActivePage = nextPage?.hasActive ? nextPage : null
       let inaccessible: string | null = null
-      if (selected && (nextPage || hasLoadedEarlierConversations.current) && !items.some(item => item.id === selected)) {
+      let child: Conversation | null = null
+      if (selected && !items.some(item => item.id === selected)) {
         try {
           const detail = await getConversation(token, selected)
-          if (detail.id === selected) items = [...items, detail]
+          if (detail.id === selected) {
+            if (detail.subagent_parent_id) child = detail
+            else items = [...items, detail]
+          }
         } catch (error) {
           if (!(error instanceof ApiRequestError && (error.status === 403 || error.status === 404))) throw error
           inaccessible = selected
@@ -435,15 +444,14 @@ export function AppSessionProvider({
         return next
       })
       setWorkingDirectories(response.working_directories ?? [])
+      setSelectedSubagent(child)
       if (!keepEarlier && !loadMoreRequest.current) {
         nextActiveConversationPageRef.current = nextActivePage
         setHasMoreActiveConversations(nextActivePage !== null)
       }
       const nextId = reconcileConversationSelection({
         currentConversationId: conversationSelectionRef.current.conversationId,
-        availableConversationIds: items.map(
-          (conversation) => conversation.id,
-        ),
+        availableConversationIds: child ? [...items.map(item => item.id), child.id] : items.map(item => item.id),
         preserveNewConversationDraft:
           readStorage(STORAGE_KEYS.newConversationDraft) === "true",
       })
@@ -735,7 +743,10 @@ export function AppSessionProvider({
 
   const restoreConversation = React.useCallback(
     (conversationId: string | null, verified?: Conversation) => {
-      if (verified && verified.id === conversationId) setConversations(items => items.some(item => item.id === conversationId) ? items : [...items, verified])
+      if (verified && verified.id === conversationId) {
+        if (verified.subagent_parent_id) setSelectedSubagent(verified)
+        else setConversations(items => items.some(item => item.id === conversationId) ? items : [...items, verified])
+      }
       updateConversationSelection({ conversationId }, true)
       writeStorage(STORAGE_KEYS.conversationId, conversationId)
       writeStorage(
@@ -894,6 +905,7 @@ export function AppSessionProvider({
     setConversations((current) => current.map((conversation) =>
       conversation.id === conversationId ? { ...conversation, title: saved.title } : conversation
     ))
+    setSelectedSubagent(current => current?.id === conversationId ? { ...current, title: saved.title } : current)
   }, [accessToken])
 
   const forkConversation = React.useCallback(async (conversationId: string, messageSeq?: number) => {
@@ -916,6 +928,7 @@ export function AppSessionProvider({
   const conversationValue = React.useMemo<ConversationSessionContextValue>(
     () => ({
       conversations,
+      currentSubagent: selectedSubagent?.id === currentConversationId ? selectedSubagent : null,
       workingDirectories,
       manuallyUnreadRun: manualUnread?.selectionVersion === selectionVersion ? manualUnread.key : null,
       hasMoreActiveConversations,
@@ -934,6 +947,7 @@ export function AppSessionProvider({
     }),
     [
       conversations,
+      selectedSubagent,
       workingDirectories,
       manualUnread,
       hasMoreActiveConversations,

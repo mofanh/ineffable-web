@@ -2,7 +2,7 @@ import { lazy, Suspense, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 import { useTranslation } from "react-i18next"
 import { IconCopyOutlineRegular, IconEditOutlineRegular, IconEllipsisOutlineRegular } from "@deepseek-ai/dsh-client-ui-primitives/src/icons/index.tsx"
-import { ArchiveIcon, OrbitIcon } from "lucide-react"
+import { ArchiveIcon, ChevronRight, OrbitIcon } from "lucide-react"
 import { Menu } from "@deepseek-ai/dsh-client-ui-primitives/src/Menu.tsx"
 import { ConversationTitleEditor } from "@/features/chat/components/conversation-title-editor"
 import { copyTextToClipboard } from "@/lib/app/clipboard"
@@ -14,13 +14,13 @@ export function ConversationNavigation({ selectedConversationId, conversations, 
     onSelect={onSelectConversation} onStartDirectory={onStartDirectory} /></Suspense>
 }
 
-export function ConversationHeading({ target, conversationId, title, agentLabel, activity, rename, exportConversation, exporting }) {
+export function ConversationHeading({ target, conversationId, title, parentConversation, agentLabel, activity, rename, exportConversation, exporting }) {
   if (!target || !conversationId) return null
-  return createPortal(<SessionHeading key={conversationId} id={conversationId} title={title} agentLabel={agentLabel}
+  return createPortal(<SessionHeading key={conversationId} id={conversationId} title={title} parentConversation={parentConversation} agentLabel={agentLabel}
     activity={activity} rename={rename} exportConversation={exportConversation} exporting={exporting} />, target)
 }
 
-function SessionHeading({ id, title, agentLabel, activity, rename, exportConversation, exporting }) {
+function SessionHeading({ id, title, parentConversation, agentLabel, activity, rename, exportConversation, exporting }) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   const [renaming, setRenaming] = useState(false)
@@ -34,7 +34,13 @@ function SessionHeading({ id, title, agentLabel, activity, rename, exportConvers
     ] : []),
   ]
   return <>
-    <div className="conversation-heading-group">
+    <div className="conversation-heading-group" data-subagent-heading={parentConversation ? "" : undefined}>
+      {parentConversation && <div className="conversation-parent-link">
+        <button type="button" onClick={parentConversation.open} aria-label={t("sessionPanel.returnToParent")}>
+          {parentConversation.title || t("sessionPanel.parentConversation")}
+        </button>
+        <ChevronRight size={13} aria-hidden="true" />
+      </div>}
       <h1 className="conversation-heading" title={title}>{title}</h1>
       {agentLabel && <span className="conversation-agent-label" title={agentLabel} data-conversation-agent>
         <OrbitIcon size={13} aria-hidden="true" />

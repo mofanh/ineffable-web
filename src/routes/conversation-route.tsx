@@ -15,10 +15,10 @@ type ConversationLookupIssue =
 export function ConversationRoute({ children }: { children: ReactNode }) {
   const { pathname, key } = useLocation()
   const { accessToken } = useAuthSession()
-  const { conversations, currentConversationId, restoreConversation, getConversationSelectionIdentity } = useConversationSession()
+  const { conversations, currentSubagent, currentConversationId, restoreConversation, getConversationSelectionIdentity } = useConversationSession()
   const target = conversationIdFromPath(pathname)
-  const conversation = target ? conversations.find(item => item.id === target) : undefined
-  const known = conversation !== undefined
+  const conversation = target === currentSubagent?.id ? currentSubagent : conversations.find(item => item.id === target)
+  const known = conversation != null
   const [lookupIssue, setLookupIssue] = useState<ConversationLookupIssue | null>(null)
   const currentIssue = lookupIssue?.key === key ? lookupIssue : null
   const unavailable = target !== null &&

@@ -205,6 +205,8 @@ export type ConversationUsageStatistics = ConversationTokenReading & {
 }
 
 export type Conversation = {
+  subagent_parent_id?: string | null
+  subagent_root_id?: string | null
   working_directory_id?: string | null
   sidebar_pinned?: boolean
   read_run_id?: string | null
@@ -2762,6 +2764,15 @@ export function stopConversationRun(
     body: {
       conversation_id: conversationId,
     },
+  })
+}
+
+export function stopConversationTree(accessToken: string, conversationId: string, signal?: AbortSignal) {
+  return requestApiJson<{ stopped_runs: number }>("/gateway/v1/conversations/stop-tree", {
+    method: "POST",
+    accessToken,
+    signal,
+    body: { conversation_id: conversationId },
   })
 }
 

@@ -357,6 +357,7 @@ export function GatewayChatSidebar({
     currentSessionId,
     workspaces,
     conversations,
+    currentSubagent,
     workingDirectories,
     manuallyUnreadRun,
     currentConversationId,
@@ -652,17 +653,18 @@ export function GatewayChatSidebar({
     () => runtimeStoreRef.current.getRunProjection(),
     () => runtimeStoreRef.current.getRunProjection()
   )
-  const projectedConversations = React.useMemo(() => conversations.map(conversation => {
+  const observedConversations = React.useMemo(() => currentSubagent ? [...conversations, currentSubagent] : conversations, [conversations, currentSubagent])
+  const projectedConversations = React.useMemo(() => observedConversations.map(conversation => {
     const run = runProjection.getRun(conversation.id)
     const admission = runProjection.getAdmission(conversation.id) ?? conversation.admission
     return { ...conversation, admission, ...(run ? { current_run: run, current_run_id: run.id } : {}) }
-  }), [conversations, runProjection])
+  }), [observedConversations, runProjection])
   const compactingRunId = selectedRuntime?.compacting ? selectedRuntime.runId : null
   React.useEffect(() => {
-    for (const conversation of conversations) runtimeStoreRef.current.dispatch(conversation.id, {
+    for (const conversation of observedConversations) runtimeStoreRef.current.dispatch(conversation.id, {
       type: "run-snapshot", run: conversation.current_run ?? null, admission: conversation.admission,
     })
-  }, [conversations])
+  }, [observedConversations])
   const entriesRef = React.useRef<ChatEntry[]>([])
   const displayedConversationIdRef = React.useRef<string | null>(null)
   const conversationWindowCacheRef = React.useRef(new ConversationWindowCache())
@@ -1603,7 +1605,7 @@ export function GatewayChatSidebar({
   }, [currentConversationId, currentSessionId, displayedConversationId, imageReferenceSelectionVersion])
   const headerConversations = React.useMemo(
     () =>
-      projectedConversations.map((conversation) => ({
+      projectedConversations.filter(conversation => !conversation.subagent_parent_id).map((conversation) => ({
         id: conversation.id,
         title: conversation.title || i18n.t("chat.gateway.unnamed"),
         updatedAt: conversation.updated_at ?? conversation.last_message_at ?? null,
@@ -4761,7 +4763,7 @@ export function GatewayChatSidebar({
     <div className="chat-conversation relative flex min-h-0 flex-1 flex-col">
       {navigationTarget ? createPortal(
         <ConversationNavigation
-          selectedConversationId={currentConversationId}
+          selectedConversationId={currentSubagent?.subagent_root_id ?? currentConversationId}
           conversations={headerConversations}
           onSelectConversation={(id) => { selectConversationTarget(id); onReveal?.(id) }}
           onStartDirectory={startNewChat}
@@ -4769,6 +4771,10 @@ export function GatewayChatSidebar({
         navigationTarget,
       ) : null}
       {visible && <ConversationHeading target={headerTarget} conversationId={currentConversationId} title={selectedConversationTitle}
+        parentConversation={currentSubagent?.subagent_parent_id ? {
+          open: () => selectConversationTarget(currentSubagent.subagent_parent_id!),
+          title: conversations.find(item => item.id === currentSubagent.subagent_parent_id)?.title,
+        } : undefined}
         agentLabel={agentLabel}
         activity={dock && <SessionPanel dockTarget={viewStack} active={readingDialogue && isPageActive} executing={isAwaitingVisibleResponse}
           pageSize={workbenchActivityPageSize(nativeCatalog.data)}

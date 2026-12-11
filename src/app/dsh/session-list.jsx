@@ -58,7 +58,7 @@ function SessionList({ items, selected, onSelect, onStartDirectory, token, sessi
   const { key: locationKey, pathname } = useLocation()
   const labels = viewLocale(i18n.language, zh, en)
   const { renameConversation, forkConversation, updateSidebar, archiveDirectory, workingDirectories, refreshConversations, hasMoreActiveConversations,
-    loadMoreActiveConversations, getConversationSelectionIdentity, selectionVersion } = useConversationSession()
+    loadMoreActiveConversations, getConversationSelectionIdentity, currentConversationId, selectionVersion } = useConversationSession()
   const dock = useContext(DockActions)
   const [query, setQuery] = useState("")
   const [searching, setSearching] = useState(false)
@@ -354,7 +354,7 @@ function SessionList({ items, selected, onSelect, onStartDirectory, token, sessi
   function conversationRow(item, content) {
     return <Fragment key={item.id}>
       {content}
-      {item.id === selected && !item.archived && <CurrentSidebarConversation id={item.id} />}
+      {item.id === currentConversationId && !item.archived && <CurrentSidebarConversation id={item.id} />}
     </Fragment>
   }
 

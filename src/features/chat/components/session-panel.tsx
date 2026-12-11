@@ -8,7 +8,9 @@ import { Contribution } from "@/app/dsh/frame-seats"
 import { type FileTarget } from "@/app/dsh/resource-address"
 import { useAuthSession, useConversationSession } from "@/features/auth/app-session"
 import { requestApiJson } from "@/lib/api/base-client"
+import { stopConversationTree } from "@/lib/api/api-client"
 import { normalizeAppError } from "@/lib/app/api-errors"
+import { notify } from "@/lib/app/notifications"
 import { isWorkspaceResourceId } from "@/lib/workspace-file-reference"
 import { useApiResource } from "@/lib/app/use-api-resource"
 import { DataState } from "@/components/app"
@@ -31,6 +33,7 @@ type Row = {
   exit_code?: number
   workspace_observation?: MachineWorkspaceObservation | null
   followup_conversation_id?: string | null
+  child_conversation_id?: string | null
 }
 type Page = {
   items: Row[]
@@ -246,7 +249,7 @@ function Contents({
   close(): void
 }) {
   const { accessToken } = useAuthSession()
-  const { getConversationSelectionIdentity } = useConversationSession()
+  const { currentSubagent, getConversationSelectionIdentity, selectConversation, refreshConversations } = useConversationSession()
   const { t } = useTranslation()
   const [pages, setPages] = useState<Partial<Record<Group, PanelPage>>>({})
   const [error, setError] = useState("")
@@ -359,6 +362,21 @@ function Contents({
     }
   }
   const env = pages.commands?.environment
+  async function stopTree() {
+    const signal = lifetime.current?.signal
+    if (!accessToken || !signal || signal.aborted || busy) return
+    setBusy(true)
+    try {
+      await stopConversationTree(accessToken, conversation, signal)
+      if (signal.aborted) return
+      notify.success({ title: t("sessionPanel.stopTreeRequested") })
+      await refreshConversations()
+    } catch (cause) {
+      if (!signal.aborted) setError(normalizeAppError(cause).message)
+    } finally {
+      if (!signal.aborted) setBusy(false)
+    }
+  }
   async function cancelDelegation(row: Row) {
     const signal = lifetime.current?.signal
     if (!accessToken || !signal || signal.aborted || busy) return
@@ -435,7 +453,8 @@ function Contents({
       )}
       {activityGroups.map((group) => {
         const page = pages[group]
-        if (!page || (!page.items.length && !page.hasMore)) return null
+        const canStopTree = group === "children" && Boolean(currentSubagent || page?.items.some(row => row.child_conversation_id))
+        if (!page || (!page.items.length && !page.hasMore && !canStopTree)) return null
         const remaining = page.total === null ? null : page.total - page.items.length
         const count = page.externalTotal ? t("sessionPanel.externalTasks", { count: page.externalTotal }) : page.total
         return (
@@ -460,9 +479,13 @@ function Contents({
                     type="button"
                     aria-expanded={isInternalChild ? undefined : Boolean(detail)}
                     className="session-activity-row"
+                    data-child-conversation={row.child_conversation_id || undefined}
                     title={row.title}
                     onClick={() => {
-                      if (isInternalChild) {
+                      if (row.child_conversation_id) {
+                        selectConversation(row.child_conversation_id)
+                        close()
+                      } else if (isInternalChild) {
                         window.dispatchEvent(
                           new CustomEvent("ineffable:inspect-child", {
                             detail: { conversation, agent: row.id },
@@ -480,8 +503,9 @@ function Contents({
                     />
                     <span className="min-w-0 flex-1 truncate">{row.title}</span>
                     {!isDelegation && elapsed && <small>{elapsed}</small>}
+                    {row.child_conversation_id && <ChevronRight size={14} aria-hidden="true" />}
                   </button>
-                  {group !== "mailboxes" && !isDelegation && (
+                  {group !== "mailboxes" && !isDelegation && !row.child_conversation_id && (
                     <Button
                       size="icon-sm"
                       variant="ghost"
@@ -525,6 +549,8 @@ function Contents({
               )}
               {visibleLimits.current[group] > pageSize && <Button size="sm" variant="ghost" className="session-activity-fold" disabled={busy}
                 onClick={() => collapse(group, page)}><ChevronDown className="rotate-180" aria-hidden="true" />{t("sessionPanel.collapse")}</Button>}
+              {canStopTree && <Button size="sm" variant="ghost" className="text-destructive" disabled={busy}
+                onClick={() => void stopTree()}>{t("sessionPanel.stopTree")}</Button>}
             </section>
           </Contribution>
         )

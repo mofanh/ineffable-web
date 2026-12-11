@@ -25,6 +25,7 @@ const checks = [
   ["check:logic-invariants"],
   ["check:admin-mobile"], ["check:admin-editor"], ["check:automation-runtime"],
   ["check:builtin-plugins"], ["check:native-workbench"],
+  ["check:subagent-conversations"],
   ["check:dsh-resource-dock"], ["check:code-preview"], ["check:dsh-host"],
   ["check:channels"], ["check:toast"], ["check:telemetry"], ["check:chunk-recovery"],
   // chat-browser already includes tool-actions/composer-catalog/chat-stream-layout/
