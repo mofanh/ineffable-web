@@ -1696,7 +1696,7 @@ export function GatewayChatSidebar({
     ? JSON.stringify([currentConversationId, currentSessionId, sendViewRef.current.generation, selectedRuntime?.admission?.revision, missingTimelineInputs])
     : null
   const pendingTimelineReadRef = React.useRef<string | null>(null)
-  const displayTurns = useAgentReportTurns(visibleEntries, scrollViewportRef)
+  const { turns: displayTurns, interactingRows } = useAgentReportTurns(visibleEntries, scrollViewportRef)
   const renderedEntries = React.useMemo(
     () => displayTurns.slice(Math.max(0, displayTurns.length - renderedEntryLimit)),
     [renderedEntryLimit, displayTurns]
@@ -4796,6 +4796,7 @@ export function GatewayChatSidebar({
               <ConversationTrajectory key={currentConversationId} initialLoading={isLoadingMessages && !renderedEntries.length}
                 attempts={modelAttempts}
                 unrepresented={unrepresentedAttempts}
+                interactingRows={interactingRows}
                 entries={renderedEntries} focus={selectedView?.focus} hasOlder={hasOlderEntries} loading={isLoadingOlderEntries}
                 loadOlder={() => {
                   if (!hasHiddenLoadedEntries) return loadOlderConversationMessagesPage()
@@ -5015,6 +5016,7 @@ export function GatewayChatSidebar({
             forkingReplySeq={forkingReply && forkingReply.sessionId === currentSessionId &&
               forkingReply.version === imageReferenceSelectionVersion ? forkingReply.messageSeq : null}
             entries={renderedEntries}
+            interactingRows={interactingRows}
             runUsage={statistics?.recent_runs}
             modelAttempts={modelAttempts}
             unrepresentedAttempts={unrepresentedAttempts}

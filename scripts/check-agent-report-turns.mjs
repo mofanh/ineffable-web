@@ -6,7 +6,7 @@ import { isAgentReportInput, needsReportSource, projectAgentReportTurns } from "
 import { bindAssistantToHumanBoundary } from "../src/features/chat/model/human-input-timeline.ts"
 import { projectConversationOutputEvent } from "../src/features/chat/runtime/conversation-event-projector.ts"
 import { reduceConversationTimeline } from "../src/features/chat/model/conversation-entry-reconciliation.ts"
-import { contextRecordEntry, contextRecordPageEntry, projectChatContextInjections } from "../src/features/chat/model/context-records.ts"
+import { contextRecordEntry, contextRecordPageEntry, projectChatContext } from "../src/features/chat/model/context-records.ts"
 import { projectAssistantProcessItems, projectAssistantProcessLayout, assistantAnswerText } from "../src/features/chat/model/assistant-process.ts"
 import { WebNodeProjectionCache } from "../src/features/chat/runtime/web-node-projection.ts"
 
@@ -36,52 +36,70 @@ assert.equal(human.content,envelope,"identical human wording stays a human messa
 assert.equal(isAgentReportInput(human),false)
 assert.equal(turn.reportTurn.length,5)
 assert.equal(assistantAnswerText(turn),"answer 6")
-const injectionRecord = (seq, runId, anchor, turnNumber) => contextRecordEntry({
-  id: `a0000000-0000-4000-8000-${String(seq).padStart(12,"0")}`, kind: "injection", seq,
+const contextRow = (seq, runId, anchor, turnNumber, kind = "injection", data = {}) => contextRecordEntry({
+  id: `a0000000-0000-4000-8000-${String(seq).padStart(12,"0")}`, kind, seq,
   conversation_id: "a0000000-0000-4000-8000-000000000001", run_id: runId, anchor_message_seq: anchor,
-  execution_epoch: 1, data: { turn: turnNumber, sources: [{ kind: "tool_catalog" }] }, summary_available: false,
+  execution_epoch: 1, data: { turn: turnNumber, sources: [{ kind: "tool_catalog" }], ...data }, summary_available: false,
 })
-const firstInjection = injectionRecord(7,"r",1,4)
-const lastInjection = injectionRecord(8,"r",3,6)
-const otherRunInjection = injectionRecord(9,"later",3,6)
-const unmatchedAnchor = injectionRecord(10,"r",8,6)
-const projected = projectChatContextInjections([human, firstInjection, lastInjection, otherRunInjection, unmatchedAnchor, turn], null)
+const firstInjection = contextRow(7,"r",1,4)
+const lastInjection = contextRow(8,"r",3,6)
+const otherRunInjection = contextRow(9,"later",3,6)
+const unmatchedAnchor = contextRow(10,"r",8,6)
+const projected = projectChatContext([human, firstInjection, lastInjection, otherRunInjection, unmatchedAnchor, turn])
 const turnKey = chatEntryIdentity(turn)
 assert.deepEqual(projected.rows, [human, otherRunInjection, unmatchedAnchor, turn], "injection placement requires the exact run and input")
 assert.equal(projected.owners.get(firstInjection.id), turnKey, "trajectory can return to the rendered owner")
-assert.equal(projectChatContextInjections([firstInjection, turn], firstInjection.id).rows[0], firstInjection,
+assert.equal(projectChatContext([firstInjection, turn], new Map([[firstInjection.id,"context"]])).rows[0], firstInjection,
   "a standalone record currently being inspected retains its row")
 const processItems = projectAssistantProcessItems(turn, new WebNodeProjectionCache().project(turn.pane,
-  {streaming:false, canRespondToUserInput:false}, {order:[],records:{}}, turn.reportTurn), projected.injections.get(turnKey))
+  {streaming:false, canRespondToUserInput:false}, {order:[],records:{}}, turn.reportTurn), projected.recordsByRow.get(turnKey))
 assert.deepEqual(processItems.map(item => item.contextRecord?.id ?? item.renderer),
   [firstInjection.contextRecord.id, "text", "agent-report", "text", "agent-report", lastInjection.contextRecord.id, "text"],
   "injections remain next to their own model step inside a joined report turn")
 const finalAfterReport = output(6,2,"final_answer")
-const followupInjection = injectionRecord(11,"r",2,6)
-const observedRows = reduceConversationTimeline(page([question,prefix,receipt,finalAfterReport]),
-  {type:"context-record",entry:followupInjection})
-assert.deepEqual(observedRows.map(entry=>entry.role),["user","assistant","user","system","assistant"])
-const observedTurn = projectChatContextInjections(projectAgentReportTurns(observedRows), null)
+const autoCompaction = contextRow(11,"r",2,6,"compaction")
+const followupInjection = contextRow(12,"r",2,6)
+const appendContext = (entries, entry) => reduceConversationTimeline(entries,{type:"context-record",entry})
+const observedRows = [followupInjection,autoCompaction].reduce(appendContext,page([question,prefix,receipt,finalAfterReport]))
+assert.deepEqual(observedRows.map(entry=>entry.role),["user","assistant","user","system","system","assistant"])
+const observedTurn = projectChatContext(projectAgentReportTurns(observedRows))
 assert.deepEqual(observedTurn.rows.map(entry=>entry.role),["user","assistant"],
-  "a context record before the next model step stays inside the report's parent turn")
+  "automatic compaction and injection before the next model step stay inside the report's parent turn")
 const [, joinedAnswer] = observedTurn.rows
 assert.deepEqual(joinedAnswer.reportTurn.map(part=>part.role),["assistant","agent-report","assistant"])
-assert.deepEqual(observedTurn.injections.get(chatEntryIdentity(joinedAnswer)),[followupInjection.contextRecord])
+assert.deepEqual(observedTurn.recordsByRow.get(chatEntryIdentity(joinedAnswer)),
+  [autoCompaction.contextRecord,followupInjection.contextRecord])
 const joinedNodes = new WebNodeProjectionCache().project(joinedAnswer.pane,
   {streaming:false, canRespondToUserInput:false}, undefined, joinedAnswer.reportTurn)
-const joinedItems = projectAssistantProcessItems(joinedAnswer, joinedNodes, observedTurn.injections.get(chatEntryIdentity(joinedAnswer)))
+const joinedItems = projectAssistantProcessItems(joinedAnswer, joinedNodes, observedTurn.recordsByRow.get(chatEntryIdentity(joinedAnswer)))
 assert.deepEqual(joinedItems.map(item=>item.contextRecord?.id ?? item.renderer),
-  ["text", "agent-report", followupInjection.contextRecord.id, "text"])
+  ["text", "agent-report", autoCompaction.contextRecord.id, followupInjection.contextRecord.id, "text"])
 assert.equal(projectAssistantProcessLayout(joinedAnswer, joinedItems, ()=>true).consolidated,true)
 const [observedTrace] = trajectoryTurns(observedTurn.rows, String, String, undefined, undefined,
   record => record.id)
 const traceCells = observedTrace.groups.flatMap(group=>group.cells)
 assert.deepEqual(traceCells.map(cell=>cell.previewMarkdown),
-  [envelope,"answer 4","report 2",followupInjection.contextRecord.id,"answer 6"])
-assert.equal(traceCells[3].row,followupInjection.id,"the context retains its detail and navigation key in the trace")
-const focused = projectAgentReportTurns(observedRows, new Map([[followupInjection.id,"context"]]))
+  [envelope,"answer 4","report 2",autoCompaction.contextRecord.id,followupInjection.contextRecord.id,"answer 6"])
+assert.equal(traceCells[4].row,followupInjection.id,"the context retains its detail and navigation key in the trace")
+const selection = new Map([[followupInjection.id,"context"]])
+const focused = projectChatContext(projectAgentReportTurns(observedRows,selection),selection).rows
 assert.equal(focused.at(-2),followupInjection,"an inspected context stays in its standalone position")
 assert.equal(focused.at(-1),observedRows.at(-1))
+const manualCompaction = contextRow(13,"r",2,6,"compaction",{manual:true})
+const manual = projectChatContext(projectAgentReportTurns(appendContext(observedRows,manualCompaction))).rows
+assert.ok(manual.includes(manualCompaction),"manual compaction remains a separate conversation action")
+const standaloneCompaction = contextRow(14,"r",1,4,"compaction")
+assert.ok(projectChatContext([human,standaloneCompaction,observedRows[1]]).rows.includes(standaloneCompaction),
+  "compaction outside a joined report retains its separate row")
+
+const secondPrefix = output(5,1,"commentary")
+const secondInjection = contextRow(15,"r",1,5)
+const steps = [firstInjection,secondInjection,followupInjection]
+  .reduce(appendContext,page([question,prefix,secondPrefix,receipt,finalAfterReport]))
+const [stepTrace] = trajectoryTurns(projectAgentReportTurns(steps),String,String,undefined,undefined,record=>record.id)
+assert.deepEqual(stepTrace.groups.flatMap(group=>group.cells.map(cell=>cell.previewMarkdown)),
+  [envelope,firstInjection.contextRecord.id,"answer 4",secondInjection.contextRecord.id,"answer 5",
+    "report 2",followupInjection.contextRecord.id,"answer 6"],"trace orders context by model step within the same input")
 const trace = list => trajectoryTurns(projectAgentReportTurns(list), String, String)
 const [exchange] = trace(rows)
 const contextPage = contextRecordPageEntry({ from_anchor: 0, before_anchor: 1, before_seq: 3, through_seq: 4 })

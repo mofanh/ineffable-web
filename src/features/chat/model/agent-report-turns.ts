@@ -1,5 +1,5 @@
 import { chatEntryIdentity, type AssistantEntry, type ChatEntry, type SystemEntry, type UserEntry } from "../gateway-chat-types"
-import { contextInjectionOwner, type ContextRecord } from "./context-records"
+import { contextProcessOwner, type ContextRecord } from "./context-records"
 import type { AgentReport, InputProgress } from "./input-progress"
 
 type ReportInput = UserEntry & { inputProgress: InputProgress & { agent_report: AgentReport } }
@@ -72,18 +72,21 @@ export function projectAgentReportTurns(entries: ChatEntry[], interactingRows?: 
   if (!entries.some(isAgentReportInput)) return entries
   const visible: ChatEntry[] = []
   let parts: (AssistantEntry | ReportInput)[] = []
-  let pendingInjections: { entry: SystemEntry; record: ContextRecord }[] = []
+  let pendingContext: { entry: SystemEntry; record: ContextRecord }[] = []
+  let attachedContext: ContextRecord[] = []
   let answer: AssistantEntry | undefined
   const flush = () => {
     if (parts.length > 1 && answer) {
       const first = parts[0]
       visible.push({ ...answer, id: first.timelineUnitId ?? first.id, timelineUnitId: first.timelineUnitId,
+        ...(attachedContext.length ? { processContextRecords: attachedContext } : {}),
         reportTurn: parts.map(part => part.role === "assistant" ? part :
           { role: "agent-report", id: part.id, report: part.inputProgress.agent_report }) })
     } else visible.push(...parts)
-    visible.push(...pendingInjections.map(injection => injection.entry))
+    visible.push(...pendingContext.map(context => context.entry))
     parts = []
-    pendingInjections = []
+    pendingContext = []
+    attachedContext = []
     answer = undefined
   }
   for (const entry of entries) {
@@ -98,17 +101,18 @@ export function projectAgentReportTurns(entries: ChatEntry[], interactingRows?: 
     }
     const previous = parts.at(-1)
     if (entry.role === "system" && entry.contextRecord && previous?.role === "user" && protectedRole !== "context" &&
-        contextInjectionOwner(entry.contextRecord) === `run:${previous.inputProgress.run_id}:anchor:${previous.inputProgress.message_seq! + 1}`) {
+        contextProcessOwner(entry.contextRecord) === `run:${previous.inputProgress.run_id}:anchor:${previous.inputProgress.message_seq! + 1}`) {
       // Retain the raw row until the following assistant section confirms ownership.
-      pendingInjections.push({ entry, record: entry.contextRecord })
+      pendingContext.push({ entry, record: entry.contextRecord })
     } else if (isAgentReportInput(entry) && entry.inputProgress.phase === "accepted" &&
         entry.inputProgress.run_id && Number.isSafeInteger(entry.inputProgress.message_seq)) {
-      if (pendingInjections.length || !continuesRun(entry, previous)) flush()
+      if (pendingContext.length || !continuesRun(entry, previous)) flush()
       parts.push(entry)
     } else if (entry.role === "assistant") {
       if (!previous || previous.role !== "user" || !followsReport(entry, previous)) flush()
-      answer = pendingInjections.length ? { ...entry, contextInjections: pendingInjections.map(injection => injection.record) } : entry
-      pendingInjections = []
+      for (const { record } of pendingContext) attachedContext.push(record)
+      pendingContext = []
+      answer = entry
       parts.push(answer)
     } else {
       flush()

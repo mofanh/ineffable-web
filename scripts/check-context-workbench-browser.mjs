@@ -321,7 +321,20 @@ try {
   await assistant.waitFor()
   assert.ok(await liveDisclosure.evaluate(el => el.isConnected && el === document.activeElement && el.parentElement.open),
     "the first assistant update preserves the disclosure being inspected")
-  await liveDisclosure.evaluate(el => el.blur())
+  const selectedSource = injected.getByText("Tool catalog", { exact: true })
+  await selectedSource.evaluate(el => {
+    document.activeElement.blur()
+    const range = document.createRange()
+    range.selectNodeContents(el)
+    const selection = window.getSelection()
+    selection.removeAllRanges()
+    selection.addRange(range)
+  })
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  assert.ok(await liveDisclosure.evaluate(el => el.isConnected && document.activeElement !== el && el.parentElement.open),
+    "a text selection keeps the standalone context disclosure mounted after it loses focus")
+  assert.equal(await page.evaluate(() => window.getSelection().toString()), "Tool catalog")
+  await page.evaluate(() => window.getSelection().removeAllRanges())
   await assistant.locator(injected).waitFor()
   assert.equal(await injected.count(), 1, "the live injection moves into its assistant process")
   publish(compaction, "compaction", { turn: 1, tokens_before: 24500, tokens_after: 13000 }, true)

@@ -83,7 +83,7 @@ export type CapabilityExposureSummary = {
 export type AssistantEntry = {
   canonicalReplyTo?: { id: string; seq: number }
   reportTurn?: readonly (AssistantEntry | { role: "agent-report"; id: string; report: AgentReport })[]
-  contextInjections?: readonly import("./model/context-records").ContextRecord[]
+  processContextRecords?: readonly import("./model/context-records").ContextRecord[]
   segmentIdentity?: import("./model/assistant-segments").TranscriptSegment
   segments?: Record<string, AssistantEntry>
   canonicalDraft?: AssistantEntry

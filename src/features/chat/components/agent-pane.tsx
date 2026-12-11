@@ -1164,7 +1164,7 @@ export const WebNodeList = React.memo(function WebNodeList({
     duration: string | null
     lastInRun: boolean
     retries?: readonly (readonly ConversationModelAttempt[])[]
-    injections?: readonly ContextRecord[]
+    contextRecords?: readonly ContextRecord[]
   }
 }) {
   const [projectionCache] = React.useState(() => new WebNodeProjectionCache())
@@ -1199,7 +1199,7 @@ export const WebNodeList = React.memo(function WebNodeList({
   }).map(webNodeKey) : [], [activeHumanNeedId, nodes])
   const eligible = React.useCallback((node: (typeof nodes)[number]) =>
     !projectionCache.isDeclaredNode(pane, node) && DEFAULT_WEB_NODE_REGISTRY.resolve(node) !== null, [pane, projectionCache])
-  if (process) return <ChatProcessNodes entry={process.entry} nodes={nodes} injections={process.injections} accessToken={accessToken} eligible={eligible}
+  if (process) return <ChatProcessNodes entry={process.entry} nodes={nodes} contextRecords={process.contextRecords} accessToken={accessToken} eligible={eligible}
     forceOpen={process.forceOpen} duration={process.duration} lastInRun={process.lastInRun} retries={process.retries}
     pinnedKeys={pinnedKeys} activeNeedId={activeHumanNeedId}>
     {node => <WebNodeItem node={node} context={context} />}

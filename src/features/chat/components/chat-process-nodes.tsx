@@ -31,10 +31,10 @@ function processRowGap(row: Row, previous?: Row) {
 
 /** One ordered window for nodes and their disclosure controls. Expanding keeps
  * original node identity/order and never remounts a second renderer hierarchy. */
-export function ChatProcessNodes({ entry, nodes, injections, accessToken, eligible, forceOpen, duration, lastInRun, retries, pinnedKeys, activeNeedId, children }: {
+export function ChatProcessNodes({ entry, nodes, contextRecords, accessToken, eligible, forceOpen, duration, lastInRun, retries, pinnedKeys, activeNeedId, children }: {
   entry: AssistantEntry
   nodes: WebNodeView[]
-  injections?: readonly ContextRecord[]
+  contextRecords?: readonly ContextRecord[]
   accessToken?: string | null
   eligible: (node: WebNodeView) => boolean
   forceOpen: boolean
@@ -46,7 +46,7 @@ export function ChatProcessNodes({ entry, nodes, injections, accessToken, eligib
   children: (node: WebNodeView) => React.ReactNode
 }) {
   const { t } = useTranslation()
-  const items = React.useMemo(() => projectAssistantProcessItems(entry, nodes, injections), [entry, nodes, injections])
+  const items = React.useMemo(() => projectAssistantProcessItems(entry, nodes, contextRecords), [entry, nodes, contextRecords])
   const requested = React.useMemo(() => projectAssistantProcessLayout(entry, items, eligible, activeNeedId), [entry, items, eligible, activeNeedId])
   const rootRef = React.useRef<HTMLDivElement>(null)
   const consolidate = useProcessConsolidation(requested.consolidated, rootRef)

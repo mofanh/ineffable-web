@@ -1,7 +1,7 @@
 import type { ConversationModelAttempt } from "@/lib/api/api-client"
 import { chatEntryIdentity, type AssistantEntry, type ChatEntry } from "../gateway-chat-types"
 import { isAgentReportInput } from "./agent-report-turns"
-import type { ContextRecord } from "./context-records"
+import { contextProcessOwner, type ContextRecord } from "./context-records"
 
 export type ModelAttemptGroup = readonly ConversationModelAttempt[]
 export type ModelAttemptsByStep = ReadonlyMap<string, ModelAttemptGroup>
@@ -32,6 +32,28 @@ export function indexModelAttempts(attempts?: readonly ConversationModelAttempt[
 export function assistantStepKey(entry: AssistantEntry) {
   const identity = entry.segmentIdentity
   return entry.runId && identity ? modelStepKey(entry.runId, identity.execution_epoch, identity.turn) : null
+}
+
+/** Place owned context at its exact model step when that step is visible.
+ * Before an upcoming model step renders, retain its context at the current tail. */
+export function contextPositionsForSection(
+  records: readonly ContextRecord[],
+  section: AssistantEntry,
+  steps: ReadonlyMap<string, number>,
+  firstPosition: number,
+  nextPosition: number,
+) {
+  const positions = new Map<number, ContextRecord[]>()
+  const fallback = section.status === "streaming" && steps.size ? nextPosition : firstPosition
+  for (const record of records) {
+    if (contextProcessOwner(record) !== section.timelineUnitId) continue
+    const step = contextModelStepKey(record)
+    const position = (step ? steps.get(step) : undefined) ?? fallback
+    const attached = positions.get(position)
+    if (attached) attached.push(record)
+    else positions.set(position, [record])
+  }
+  return positions
 }
 
 function stepsForAssistant(entry: AssistantEntry) {
