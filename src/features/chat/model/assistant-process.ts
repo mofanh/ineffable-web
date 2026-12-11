@@ -177,8 +177,12 @@ function processActivities(items: readonly AssistantProcessItem[]): AssistantPro
   const seen = new Set<string>()
   let hasReasoning = false
   let onlyContext = true
+  let hasCompaction = false
   for (const item of items) {
-    if ("contextRecord" in item) continue
+    if ("contextRecord" in item) {
+      hasCompaction ||= item.contextRecord.kind === "compaction"
+      continue
+    }
     onlyContext = false
     if (item.renderer === "reasoning") hasReasoning = true
     if (item.renderer === "tool" && !seen.has(item.nodeId)) {
@@ -191,7 +195,7 @@ function processActivities(items: readonly AssistantProcessItem[]): AssistantPro
     // Stable sorting retains first appearance when call counts tie.
     return [...counts].sort((left, right) => right[1] - left[1]).map(([activity]) => activity)
   }
-  if (onlyContext) return ["context"]
+  if (onlyContext && !hasCompaction) return ["context"]
   return hasReasoning ? ["analysis"] : undefined
 }
 

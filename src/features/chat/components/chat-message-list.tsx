@@ -56,6 +56,7 @@ import { ContextRecordPageRow, ContextRecordRow } from "./context-record-row"
 import { projectChatContext, type ContextRecord } from "../model/context-records"
 
 const EMPTY_DISPLAY_NAMES: Record<string, string> = {}
+const EMPTY_INTERACTING_ROWS: ReadonlyMap<string, string> = new Map()
 
 const inputStatusIcons = {
   "inputProgress.sending": Loader2Icon,
@@ -111,7 +112,7 @@ type ChatMessageListProps = {
   onReplyFeedback?: (messageSeq: number, helpful: boolean) => void
   forkingReplySeq?: number | null
   entries: ChatEntry[]
-  interactingRows: ReadonlyMap<string, string>
+  interactingRows?: ReadonlyMap<string, string>
   runUsage?: Readonly<Record<string, ConversationTokenReading>>
   modelAttempts?: ModelAttemptsByStep
   unrepresentedAttempts?: ModelAttemptsByAnchor
@@ -206,7 +207,7 @@ export const ChatMessageList = React.memo(function ChatMessageList({
   compactingRunId,
   accessToken, onImageReference,
   entries,
-  interactingRows,
+  interactingRows = EMPTY_INTERACTING_ROWS,
   runUsage,
   modelAttempts,
   unrepresentedAttempts,

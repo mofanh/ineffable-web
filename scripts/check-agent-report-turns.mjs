@@ -74,7 +74,10 @@ const joinedNodes = new WebNodeProjectionCache().project(joinedAnswer.pane,
 const joinedItems = projectAssistantProcessItems(joinedAnswer, joinedNodes, observedTurn.recordsByRow.get(chatEntryIdentity(joinedAnswer)))
 assert.deepEqual(joinedItems.map(item=>item.contextRecord?.id ?? item.renderer),
   ["text", "agent-report", autoCompaction.contextRecord.id, followupInjection.contextRecord.id, "text"])
-assert.equal(projectAssistantProcessLayout(joinedAnswer, joinedItems, ()=>true).consolidated,true)
+const joinedLayout = projectAssistantProcessLayout(joinedAnswer, joinedItems, ()=>true)
+assert.equal(joinedLayout.consolidated,true)
+assert.equal(joinedLayout.membership.get(`context-record/${autoCompaction.contextRecord.id}`).activities,undefined,
+  "a mixed context group uses the neutral process disclosure")
 const [observedTrace] = trajectoryTurns(observedTurn.rows, String, String, undefined, undefined,
   record => record.id)
 const traceCells = observedTrace.groups.flatMap(group=>group.cells)
