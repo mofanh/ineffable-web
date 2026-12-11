@@ -44,6 +44,7 @@ try {
   const receiptBar = new Promise(resolve => { releaseReceipt = resolve })
   const sendAttempts = []
   let dropNextSend = false
+  let observeSend
   await page.route("**/gateway/v1/**", async route => {
     const url = new URL(route.request().url())
     const path = url.pathname
@@ -58,9 +59,11 @@ try {
       sendAttempts.push(submitted)
       if (dropNextSend) {
         dropNextSend = false
+        observeSend?.(submitted)
         return route.abort()
       }
       admittedInputs.set(submitted.conversation_id, submitted)
+      observeSend?.(submitted)
       if (submitted.conversation_id === retryConversation) {
         return route.fulfill({ json: {
           input_request_id: submitted.input_request_id, conversation_id: retryConversation, canonical_seq: 1,
@@ -242,14 +245,21 @@ try {
   assert.equal(fixture.requests.filter(request => request.method === "POST" && request.path.endsWith("/automations")).length, 0)
   console.log("H02/H03 new draft and exact-resource reload; H12 separate editable automation draft and no write before send")
 
+  const submitBeforeReceipt = async (conversation) => {
+    const observed = new Promise(resolve => { observeSend = resolve })
+    const outgoing = page.waitForRequest(request => request.method() === "POST" && request.url().endsWith("/conversations/send"))
+    await input.press("Enter")
+    await outgoing
+    const submitted = await observed
+    assert.equal(submitted.conversation_id, conversation)
+  }
+  const received = page.locator("[data-user-message-text]")
   await tags.getByRole("button", { name: /remove/i }).click()
   await input.fill("Send once across a reload")
-  const sent = page.waitForRequest(request => request.method() === "POST" && request.url().endsWith("/conversations/send"))
-  await input.press("Enter")
-  await sent
+  await submitBeforeReceipt(acceptedConversation)
   await page.reload()
   await page.waitForURL("**/chat/" + acceptedConversation)
-  await page.getByText("Send once across a reload", { exact: true }).waitFor()
+  await received.getByText("Send once across a reload", { exact: true }).waitFor()
   await input.waitFor()
   assert.equal(await input.inputValue(), "")
   assert.equal(sendAttempts.length, 1)
@@ -257,11 +267,9 @@ try {
 
   await page.goto(base + "/chat/" + a)
   await input.fill("Saved conversation input across a reload")
-  const saved = page.waitForRequest(request => request.method() === "POST" && request.url().endsWith("/conversations/send"))
-  await input.press("Enter")
-  await saved
+  await submitBeforeReceipt(a)
   await page.reload()
-  await page.getByText("Saved conversation input across a reload", { exact: true }).waitFor()
+  await received.getByText("Saved conversation input across a reload", { exact: true }).waitFor()
   await page.waitForFunction(() => {
     const editor = document.querySelector("textarea")
     return editor && editor.value === ""
@@ -274,9 +282,7 @@ try {
   dropNextSend = true
   await page.goto(base + "/chat/new")
   await input.fill("Original request that never reached Gateway")
-  const dropped = page.waitForRequest(request => request.method() === "POST" && request.url().endsWith("/conversations/send"))
-  await input.press("Enter")
-  await dropped
+  await submitBeforeReceipt(retryConversation)
   await page.reload()
   const retry = page.getByRole("button", { name: "Retry sending the previous message" })
   await retry.waitFor()
@@ -284,7 +290,7 @@ try {
   await input.fill("A newer unsent edit")
   await retry.click()
   await page.waitForURL("**/chat/" + retryConversation)
-  await page.getByText("Original request that never reached Gateway", { exact: true }).waitFor()
+  await received.getByText("Original request that never reached Gateway", { exact: true }).waitFor()
   assert.equal(await input.inputValue(), "A newer unsent edit")
   assert.equal(sendAttempts.length, 4)
   assert.deepEqual(sendAttempts[2], sendAttempts[3], "retry replays the same target, request ID, body and preferences")
