@@ -18,7 +18,7 @@ const childDetail = {
 }
 const currentRun = { id: run, status: "streaming", version: 1, execution_epoch: 1, lifecycle_seq: 1,
   is_live: true, is_streaming: true, accepts_guided_input: true }
-const server = await createServer({ logLevel: "error", server: {
+const server = await createServer({ envDir: false, logLevel: "error", server: {
   host: "127.0.0.1", port: 0, fs: { allow: [process.cwd(), realpathSync("node_modules")] },
 } })
 let browser
