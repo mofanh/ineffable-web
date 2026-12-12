@@ -111,7 +111,7 @@ export function PackageHost({ children }: { children: ReactNode }) {
   function retry(id: string) {
     setAttempts(old => new Map(old).set(id, (old.get(id) ?? 0) + 1))
   }
-  const active = (catalog.data?.installed ?? []).filter(item => item.enabled && item.approved && item.active)
+  const active = (catalog.data?.installed ?? []).filter(item => !item.builtin && item.enabled && item.approved && item.active)
     .map(installation => {
       const { manifest, revision, digest } = installation
       const key = JSON.stringify([currentSessionId, manifest.id, revision, digest, locale, attempts.get(manifest.id)])

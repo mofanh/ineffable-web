@@ -15,6 +15,8 @@ export type Manifest = {
 }
 export type Release = { manifest: Manifest; digest: string; approved: boolean }
 export type Installation = Release & {
+  // Assigned only by the Gateway for host-distributed, immutable packages.
+  builtin?: string
   revision: string
   enabled: boolean
   active: boolean

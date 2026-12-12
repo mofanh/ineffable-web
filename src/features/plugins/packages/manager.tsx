@@ -112,7 +112,17 @@ export function usePackageManager(session: Session, selected: string | null) {
     if (!releases.has(id)) releases.set(id, [])
     releases.get(id)!.push(release)
   }
-  const installations = new Map((catalog?.installed ?? []).map(row => [row.manifest.id, row]))
+  const builtin = new Map<string, Installation>()
+  const installations = new Map<string, Installation>()
+  for (const row of catalog?.installed ?? []) {
+    if (row.builtin) {
+      if (row.active && row.enabled && row.approved && row.manifest.id === "ineffable.builtin." + row.builtin) {
+        builtin.set(row.builtin, row)
+      }
+    } else {
+      installations.set(row.manifest.id, row)
+    }
+  }
   for (const id of installations.keys()) if (!releases.has(id)) releases.set(id, [])
   for (const [id, versions] of releases) {
     versions.sort((a, b) => isUpgrade(a.manifest.version, b.manifest.version) ? -1 :
@@ -173,7 +183,7 @@ export function usePackageManager(session: Session, selected: string | null) {
     })
   }
   return {
-    entries, operations, resource: host?.catalog, upload: catalog?.admin ? () => open("upload") : undefined,
+    builtin, entries, operations, resource: host?.catalog, upload: catalog?.admin ? () => open("upload") : undefined,
     feedback: <>
       <ErrorState error={host?.catalog.error} onRetry={host?.catalog.reload} />
       {!target && operations.feedback}

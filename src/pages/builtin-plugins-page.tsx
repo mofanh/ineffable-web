@@ -311,8 +311,8 @@ function PluginManager({ accessToken, currentSessionId }: { accessToken: string;
   const selected = page === null ? params.get("plugin") : "page:" + page
   const session = { accessToken, expectedSessionId: currentSessionId }
   const packages = usePackageManager(session, selected)
-  const showPackages = selected === null || selected.startsWith("package:")
-  const builtin = plugins.find(plugin => plugin.id === selected)
+  const settings = plugins.filter(plugin => packages.builtin.has(plugin.id))
+  const builtin = settings.find(plugin => plugin.id === selected)
   const addPluginButton = useRef<HTMLButtonElement>(null)
   const [installerOpen, setInstallerOpen] = useState(false)
   useLayoutEffect(() => { setInstallerOpen(false) }, [selected])
@@ -335,7 +335,7 @@ function PluginManager({ accessToken, currentSessionId }: { accessToken: string;
       [accessToken, currentSessionId],
     ),
   })
-  const loading = (showPackages && !!packages.resource && !packages.resource.data && !packages.resource.error) ||
+  const loading = (!!packages.resource && !packages.resource.data && !packages.resource.error) ||
     (showWorkbench && !workbenchCatalog.data && !workbenchCatalog.error) ||
     (showMachines && !managed.data && !managed.error)
   const refreshing = managed.isRefreshing || workbenchCatalog.isRefreshing || packages.resource?.isRefreshing
@@ -360,8 +360,8 @@ function PluginManager({ accessToken, currentSessionId }: { accessToken: string;
       void managed.reload()
     },
   })
-  const builtins = plugins.map(({ id, title, summary, icon: Icon, tone }): PluginEntry => ({
-    id, kind: "builtin", title: t(title), description: t(summary), icon: <Icon className={tone} />,
+  const builtins = settings.map(({ id, title, summary, icon: Icon, tone }): PluginEntry => ({
+    id, kind: "builtin", attributes: { "data-host-package": packages.builtin.get(id)!.manifest.id }, title: t(title), description: t(summary), icon: <Icon className={tone} />,
     detail: {
       content: id === "web" ? <>
         <p className="text-sm text-muted-foreground">{t(currentUser?.role === "admin" ? "pluginHub.platformAdmin" : "pluginHub.platform")}</p>
@@ -377,14 +377,24 @@ function PluginManager({ accessToken, currentSessionId }: { accessToken: string;
     },
   }))
   if (page !== null) return <PackagePage id={page} session={session} operations={packages.operations} />
-  const extensions = [...packages.entries, ...workbench.entries, ...machines.entries]
+  const extensions = [...packages.entries, ...machines.entries]
+  for (const entry of workbench.entries) {
+    if (entry.kind !== "source") {
+      extensions.push(entry)
+      continue
+    }
+    const source = packages.builtin.get(entry.id === "source:sandbox" ? "machine" : "space")
+    if (source) builtins.push({
+      ...entry, attributes: { ...entry.attributes, "data-host-package": source.manifest.id },
+    })
+  }
   const dialogs = <>{packages.dialog}{workbench.dialogs}{machines.dialog}</>
   const error = workbenchCatalog.error
     ? <ErrorState error={workbenchCatalog.error} onRetry={workbenchCatalog.reload} /> : null
   if (selected !== null) {
     const entry = [...builtins, ...extensions].find(item => item.id === selected)
     return <PluginDetailPage key={selected} entry={entry} back={back} goBack={goBack}
-      loading={loading} error={selected.startsWith("package:") ? packages.feedback : error ?? machines.error}>
+      loading={loading} error={packages.resource?.error || selected.startsWith("package:") ? packages.feedback : error ?? machines.error}>
       {dialogs}
     </PluginDetailPage>
   }
