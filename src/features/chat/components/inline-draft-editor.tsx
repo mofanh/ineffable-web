@@ -177,7 +177,7 @@ export function InlineDraftEditor({ ref, ...props }: Props) {
       if (at !== undefined) editor.dispatch({ selection: { anchor: Math.min(at, editor.state.doc.length) }, scrollIntoView: true })
       editor.focus()
     },
-    composing: () => !!view.current?.composing,
+    composing: () => !!view.current?.compositionStarted,
   }), [])
   useLayoutEffect(() => { latest.current = props })
   useLayoutEffect(() => {

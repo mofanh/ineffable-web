@@ -578,7 +578,9 @@ export function ChatComposer({
   function handleComposerKeyDown(event: React.KeyboardEvent<HTMLElement>) {
     const guarded = composition.current?.guards(event.nativeEvent)
     if (event.defaultPrevented || composing.current || inlineRef.current?.composing() || event.nativeEvent.isComposing || event.keyCode === 229) return
-    if (guarded || !editable) {
+    // Active composition owns Escape. After compositionend the next Escape
+    // dismisses the menu, even if no keyup separated it from the IME.
+    if (!editable || (guarded && event.key !== "Escape")) {
       if (event.key === "Enter") event.preventDefault()
       return
     }
