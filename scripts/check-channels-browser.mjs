@@ -136,6 +136,11 @@ try {
  }
  assert.equal(await page.locator("[data-channel-create]").count(), 0)
  connections = []
+ const custom = installation("example.qq", "Private QQ adapter", "qqbot")
+ installed = [im, custom]
+ await page.goto(fixture + "?adapter=example.qq")
+ await page.locator('[data-channel-create="example.qq"]').waitFor()
+ assert.equal(await page.locator('[data-channel-create="ineffable.qq"]').count(), 0)
  installed = [im, qq, onebot]
  await page.goto(fixture + "?adapter=onebot_v11")
  await page.waitForFunction(() => document.querySelectorAll("select option").length === 3)

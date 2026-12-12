@@ -19,7 +19,7 @@ export type ChannelAdapter = {
 
 export function supportsAdapter(id: string, transport: string | undefined): transport is string {
   if (migrationTarget(id) || !transport) return false
-  if (id === qqPackage || transport === "qqbot") return id === qqPackage && transport === "qqbot"
+  if (id === qqPackage) return transport === "qqbot"
   if (id === onebotPackage || transport === "onebot_v11") return id === onebotPackage && transport === "onebot_v11"
   return true
 }

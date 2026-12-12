@@ -3,7 +3,7 @@ import { Link } from "react-router-dom"
 import { useTranslation } from "react-i18next"
 import { ErrorState, FormSection } from "@/components/app"
 import { Button } from "@/components/ui/button"
-import { isSocket, matchesAdapter, migrationTarget, onebotPackage, qqPackage } from "@/features/channels/adapters"
+import { isSocket, matchesAdapter, migrationTarget, onebotPackage } from "@/features/channels/adapters"
 import { listConnections } from "@/features/channels/api"
 import { useApiResource } from "@/lib/app/use-api-resource"
 import type { Installation, Session } from "./api"
@@ -36,7 +36,7 @@ export function ConnectionSummary({ installation, session }: { installation: Ins
         connected: active.filter(row => isSocket(row) && row.enabled && row.connected).length,
       })}</span>}
     </p>}
-    {id === qqPackage && active?.some(row => !row.webhook_verified_at) &&
+    {channel?.transport === "qqbot" && active?.some(row => !row.webhook_verified_at) &&
       <p className="text-sm">{t("channels.checkCallback")}</p>}
     {id === onebotPackage && active?.some(row => !row.enabled) &&
       <p className="text-sm">{t("channels.socketHint")}</p>}
