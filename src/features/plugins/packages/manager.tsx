@@ -209,8 +209,13 @@ export function usePackageManager(session: Session, selected: string | null) {
       {catalog && selected?.startsWith("package:") && !entries.some(entry => entry.id === selected) &&
         <p className="text-sm text-muted-foreground">{t("pluginHub.unavailable")}</p>}
     </>,
-    dialog: target && catalog && (target !== "upload" || catalog.admin)
-      ? <InstallDialog session={session} catalog={catalog} operations={operations} target={target} change={change}
+    renderDialog: (onInstall: () => void) => target && catalog && (target !== "upload" || catalog.admin)
+      ? <InstallDialog session={session} catalog={catalog} operations={operations} target={target}
+          change={async request => {
+            const saved = await change(request)
+            if (saved && request.action === "install" && selected === null) onInstall()
+            return saved
+          }}
           close={() => setTarget(undefined)} /> : null,
   }
 }

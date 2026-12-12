@@ -389,7 +389,10 @@ function PluginManager({ accessToken, currentSessionId }: { accessToken: string;
       ...entry, attributes: { ...entry.attributes, "data-host-package": source.manifest.id },
     })
   }
-  const dialogs = <>{packages.dialog}{machines.dialog}</>
+  const dialogs = <>
+    {packages.renderDialog(() => { setQuery(""); setFilter("all") })}
+    {machines.dialog}
+  </>
   const error = workbenchCatalog.error
     ? <ErrorState error={workbenchCatalog.error} onRetry={workbenchCatalog.reload} /> : null
   if (selected !== null) {
@@ -469,16 +472,18 @@ function PluginManager({ accessToken, currentSessionId }: { accessToken: string;
       {builtinRows.length > 0 && <section className="space-y-3">
         <h2 className="text-sm font-medium">{t("builtin.builtins")}</h2>
         <ul className="grid grid-cols-1 gap-0.5">
-          {builtinRows.map(entry => <Contribution key={entry.id} name="plugins.item" id={entry.id}>
-            <PluginCatalogRow entry={entry} {...row} />
-          </Contribution>)}
+          <Contribution name="plugins.item" id="catalog">
+            {builtinRows.map(entry => <PluginCatalogRow key={entry.id} entry={entry} {...row} />)}
+          </Contribution>
         </ul>
       </section>}
       {error}{machines.error}{packages.feedback}
       {extensionRows.length > 0 && <section data-workbench-plugins className="space-y-2">
         <h2 className="text-sm font-medium">{t("workbenchPlugins.title")}</h2>
         <ul className="grid grid-cols-1 gap-0.5">
-          {extensionRows.map(entry => <PluginCatalogRow key={entry.id} entry={entry} {...row} />)}
+          <Contribution name="plugins.item" id="catalog">
+            {extensionRows.map(entry => <PluginCatalogRow key={entry.id} entry={entry} {...row} />)}
+          </Contribution>
         </ul>
       </section>}
       {loading && <DataState state="loading">{null}</DataState>}

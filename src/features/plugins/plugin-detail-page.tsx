@@ -73,7 +73,7 @@ export function usePluginNavigation(session: string, selected: string | null, lo
     back, goBack, search, query, setQuery, filter, setFilter, filters,
     row: { listKey: location.key, remember },
     matches(entry: PluginEntry) {
-      return (filter === "all" || filter === entry.kind) &&
+      return (filter === "all" || filter === entry.kind || (filter === "builtin" && !!entry.attributes?.["data-host-package"])) &&
         (!term || [entry.title, entry.description, entry.id, ...(entry.keywords ?? [])]
           .some(value => value.toLocaleLowerCase().includes(term)))
     },

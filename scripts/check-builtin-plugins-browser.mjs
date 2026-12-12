@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { existsSync } from "node:fs"
 import { chromium } from "playwright-core"
 import { createServer, preview } from "vite"
-import { countPath, installShellFixture, team } from "./shell-performance-fixture.mjs"
+import { builtinPackages, countPath, installShellFixture, team } from "./shell-performance-fixture.mjs"
 
 const executablePath = [
   process.env.CHROME_PATH,
@@ -293,7 +293,6 @@ try {
   assert.equal(await page.getByRole("menuitem", { name: /Paste workbench plugin JSON|Import plugin manifest/ }).count(), 0)
   await page.keyboard.press("Escape")
   await page.getByRole("menu").waitFor({ state: "hidden" })
-  const add = settings.getByRole("button", { name: "Add plugin", exact: true })
   await openRunner(page)
   const installer = page.getByRole("dialog", { name: "Set up runner", exact: true })
   assert.equal(await installer.getByRole("textbox", { name: "Download proxy (optional)" }).count(), 0)
@@ -705,7 +704,7 @@ try {
     config: {}, previous_digest: null, issue: null,
   }
   await scoped.route("**/plugins/packages", route => route.fulfill({ json: {
-    admin: false, available: [], installed: [signedCodex],
+    admin: false, available: [], installed: [...builtinPackages(), signedCodex],
   } }))
   await scoped.route("**/plugins/packages/subagent-codex/module?*", route => route.fulfill({ json: {
     revision: signedCodex.revision, digest: signedCodex.digest,
@@ -759,7 +758,7 @@ try {
     installedView({ ...sampleManifest, id: "fixture.daily-" + n, name: "Daily activity " + n },
       n !== 0 || firstEnabled ? "installed-" + n : "new-revision", n !== 0 || firstEnabled))
   await history.route("**" + packagePath, route => route.fulfill({ json: {
-    admin: false, installed: historyViews(), available: historyViews().map(row => workbenchRelease(row.manifest)),
+    admin: false, installed: [...builtinPackages(), ...historyViews()], available: historyViews().map(row => workbenchRelease(row.manifest)),
   } }))
   await mockModules(history, historyViews)
   await history.route("**" + files + "/sources/workspace", route => {
@@ -894,7 +893,7 @@ try {
     return route.fulfill({ json: { exports: [oldManifest], sources: [] } })
   })
   await native.route("**" + packagePath, route => route.fulfill({ json: {
-    admin: false, available: [manifest, customManifest].map(workbenchRelease), installed: [installed, custom].filter(Boolean),
+    admin: false, available: [manifest, customManifest].map(workbenchRelease), installed: [...builtinPackages(), installed, custom].filter(Boolean),
   } }))
   await mockModules(native, () => [installed, custom].filter(Boolean))
   await native.route("**" + packagePath + "/change", async route => {

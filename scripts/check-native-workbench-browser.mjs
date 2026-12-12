@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises"
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate"
 import { chromium } from "playwright-core"
 import { createServer } from "vite"
-import { installShellFixture, workspace } from "./shell-performance-fixture.mjs"
+import { builtinPackages, installShellFixture, workspace } from "./shell-performance-fixture.mjs"
 
 const executablePath = [process.env.CHROME_PATH, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/chromium"].find(path => path && existsSync(path))
 assert.ok(executablePath)
@@ -39,6 +39,17 @@ const readOnly = { ...job, id: pwd, title: "sh -lc pwd" }
 const disconnected = { id: delegation, title: "Disconnected Codex task", operation: "delegation_plugin",
   delegation_controls: { can_append: false, can_resume_history: false, can_stop: false },
   status: "recoverable_disconnected", environment: machine, started_at: time, updated_at: time }
+const activity = {
+  manifest: {
+    api_version: 1, id: "ineffable.conversation-activity", version: "1.0.0", publisher: "example",
+    name: "Activity", description: "Session activity", dependencies: [], slots: ["detail", "activity"],
+    permissions: ["workbench.views"], actions: ["describe_workbench"],
+    workbench_views: [{ id: "tasks", name: "Tasks", source: "background_tasks" },
+      { id: "children", name: "Subagents", source: "subagents" },
+      { id: "mailboxes", name: "Inbox", source: "task_mailboxes" }],
+  },
+  digest: "c".repeat(64), revision: "activity-1", enabled: true, approved: true, active: true, config: { page_size: 10 },
+}
 const source = { source: "workspace", enabled: true, revision: null }
 let browser
 try {
@@ -79,9 +90,14 @@ try {
     else if (path.includes("/agent-iteration")) json = { requested: false, mode: "disabled" }
     else if (path.endsWith("/pending-inputs")) json = { pending_inputs: [] }
     else if (path.endsWith("/sandbox/environments")) json = { providers: [{ provider_id: machine, display_name: "Fixture machine", status: "online" }], environments: [{ environment_id: machine, provider_id: machine, status: "ready" }] }
+    else if (path.endsWith("/plugins/packages")) json = { admin: false, available: [], installed: [...builtinPackages(), activity] }
+    else if (path.endsWith("/plugins/packages/ineffable.conversation-activity/module")) {
+      assert.equal(url.searchParams.get("revision"), activity.revision)
+      json = { revision: activity.revision, digest: activity.digest, web: '() => ({ api_version: 1, title: "Activity", body: "" })' }
+    }
     else if (path.endsWith("/plugins/workbench")) {
       if (target === page && catalogFailure) return route.fulfill({ status: 503, json: { error: "Catalog unavailable" } })
-      json = { available: [], installed: [], sources: [source, { source: "sandbox", enabled: true, revision: null }] }
+      json = { exports: [], sources: [source, { source: "sandbox", enabled: true, revision: null }] }
     }
     else if (path.endsWith("/plugins/workbench/sources/workspace")) {
       assert.equal(request.postDataJSON().revision, source.revision)

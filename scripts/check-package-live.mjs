@@ -66,6 +66,37 @@ async function write(page, action, trigger) {
   console.log(JSON.stringify({ action, id: response.request().postDataJSON().id, operation: receipt.operation_id }))
 }
 
+async function verifyBuiltins(page) {
+  const loading = page.waitForResponse(response => new URL(response.url()).pathname === root && response.ok())
+  const { installed } = await catalog(page)
+  const catalogResponse = await loading
+  const headers = { authorization: await catalogResponse.request().headerValue("authorization") }
+  const url = catalogResponse.url()
+  const compact = await page.request.get(new URL("list", url).href, { headers })
+  assert.equal(compact.status(), 200)
+  const ids = installed.map(item => item.manifest.id).sort()
+  assert.deepEqual((await compact.json()).plugins.map(row => row.id).sort(), ids)
+  assert.deepEqual(installed.map(row => row.builtin).sort(), ["loop", "machine", "sandbox", "space", "subagents", "web"])
+  await page.getByRole("combobox", { name: "Filter plugins" }).selectOption("builtin")
+  for (const { manifest, digest, revision, enabled, active } of installed) {
+    assert.ok(enabled && active)
+    const link = page.locator('[data-host-package="' + manifest.id + '"] [data-plugin-link]')
+    await link.click()
+    await page.locator("[data-plugin-detail]").waitFor()
+    assert.equal(await page.locator("[data-package-remove], [data-package-revoke], [data-package-rollback]").count(), 0)
+    await page.goBack()
+    await link.waitFor()
+    for (const action of ["disable", "uninstall", "revoke", "install"]) {
+      const denied = await page.request.post(url + "/change", { headers, data: {
+        action, id: manifest.id, operation_id: crypto.randomUUID(), digest, revision: action === "revoke" ? null : revision,
+      } })
+      assert.equal(denied.status(), 403, action + " " + manifest.id)
+    }
+  }
+  assert.deepEqual((await catalog(page)).installed, installed)
+  console.log("Six native detail pages verified. All 24 lifecycle requests were refused by the server.")
+}
+
 async function upload(page, id, filename) {
   const bundle = JSON.parse(await readFile(join(bundles, filename), "utf8"))
   const { manifest } = JSON.parse(bundle.payload)
@@ -119,12 +150,15 @@ try {
   const first = await catalog(admin)
   assert.equal(first.admin, true)
   assert.equal(first.available.some(release => release.manifest.id === "file-report"), false, "requires a fresh test deployment")
+  await verifyBuiltins(admin)
   const other = await catalog(member)
   assert.equal(other.admin, false)
   await member.locator("[data-package-options]").click()
   await member.getByRole("menuitem").first().waitFor()
   assert.equal(await member.locator("[data-package-upload]").count(), 0)
   await member.keyboard.press("Escape")
+  // A successful upload must reveal the new item even from a filtered list.
+  await admin.getByRole("combobox", { name: "Filter plugins" }).selectOption("builtin")
   const v1 = await upload(admin, "file-report", "report.json")
   await open(admin, "file-report")
   const field = admin.locator("[data-package-config]")
@@ -202,7 +236,29 @@ try {
     await page.locator("[data-package-remove]").waitFor({ state: "hidden" })
   }
   await catalog(admin)
-  for (const name of ["im", "qq", "feishu"]) {
+  const activity = "ineffable.conversation-activity"
+  await upload(admin, activity, "conversation-activity.json")
+  await open(admin, activity)
+  await admin.locator('input[name="page_size"]').fill("17")
+  await write(admin, "configure", () => admin.locator('form:has(input[name="page_size"]) button[type=submit]').click())
+  assert.equal((await catalog(admin)).installed.find(entry => entry.manifest.id === activity).config.page_size, 17)
+  await open(admin, activity)
+  assert.equal(await admin.locator('input[name="page_size"]').inputValue(), "17")
+  await catalog(admin)
+  await upload(admin, "subagent-codex", "subagent-codex.json")
+  await open(admin, "subagent-codex")
+  await admin.getByRole("button", { name: "Set up runner", exact: true }).waitFor()
+  await catalog(admin)
+  for (const plugin of ["subagent-codex", activity]) {
+    await write(admin, "disable", () => row(admin, plugin).getByRole("switch", { checked: true }).click())
+    await write(admin, "enable", () => row(admin, plugin).getByRole("switch", { checked: false }).click())
+    await ready(admin, plugin)
+    await open(admin, plugin)
+    await admin.locator("[data-package-remove]").click()
+    await write(admin, "uninstall", () => confirm(admin))
+    assert.ok(!(await catalog(admin)).installed.some(entry => entry.manifest.id === plugin))
+  }
+  for (const name of ["im", "qq", "feishu", "onebot"]) {
     const id = "ineffable." + name
     await upload(admin, id, name + ".json")
     await open(admin, id)
@@ -211,11 +267,11 @@ try {
     if (name !== "im") {
       const create = admin.locator('[data-channel-create="' + id + '"]')
       await create.waitFor()
-      assert.equal((await create.innerText()).trim(), name === "feishu" ? "Connect Feishu bot" : "Connect QQ bot")
+      assert.equal((await create.innerText()).trim(), { feishu: "Connect Feishu bot", qq: "Connect QQ bot", onebot: "Connect OneBot" }[name])
       await create.click()
       const editor = admin.getByRole("dialog")
-      await editor.locator("input[type=password]").first().waitFor()
-      assert.equal(await editor.locator("input[type=password]").count(), name === "feishu" ? 3 : 1)
+      await editor.locator("input").first().waitFor()
+      assert.equal(await editor.locator("input[type=password]").count(), { feishu: 3, qq: 1, onebot: 0 }[name])
       await editor.getByRole("button", { name: "Close", exact: true }).click()
     }
     await catalog(admin)
