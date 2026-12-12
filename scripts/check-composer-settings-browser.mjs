@@ -192,6 +192,15 @@ try {
     const policy = { allowed_modes: ["smart", "full"], exposure_budget: { max_count: 12 } }
     await page.route("**/gateway/v1/conversations/capability-exposure/policy*", route => route.fulfill({ json: { selection: { mode: "smart" }, capability_exposure_policy: { policy } } }))
     await page.route("**/gateway/v1/sandbox/environments*", route => route.fulfill({ json: { providers: [{ provider_id: "remote-b", display_name: "Remote B", status: "online" }], environments: [{ environment_id: "b", provider_id: "remote-b", status: "ready" }] } }))
+    let delegationReads = 0
+    await page.route("**/gateway/v1/plugins/delegation", route => {
+      if (route.request().method() !== "GET") return route.fallback()
+      delegationReads++
+      return route.fulfill({ json: {
+        targets: [{ provider_id: "remote-b", display_name: "Remote B", online: true, supported: true }],
+        plugins: [],
+      } })
+    })
     let skillsGate
     if (variant === "attachments") await page.route("**/gateway/v1/conversations/capability-catalog*", async route => {
       await skillsGate
@@ -254,7 +263,11 @@ try {
     await page.getByRole("option", { name: /Fixture model/ }).tap()
     if (!switchDuringFocusRestore) await sandbox.tap()
     await page.getByRole("option", { name: /Remote B/ }).tap()
+    assert.equal(delegationReads, 0, "choosing a sandbox alone does not load managed plugins")
+    const pluginList = page.waitForResponse(r => r.url().endsWith("/plugins/delegation") && r.ok())
     await settings.tap()
+    await pluginList
+    assert.equal(await settingsDialog.locator("[data-delegation-availability]").count(), 0, "an empty supported target adds no plugin controls")
     await capability.tap()
     await page.getByRole("menuitemradio", { name: "All tools", exact: true }).tap()
     await page.getByRole("menu").waitFor({ state: "hidden" })
