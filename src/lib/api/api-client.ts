@@ -205,6 +205,7 @@ export type ConversationUsageStatistics = ConversationTokenReading & {
 }
 
 export type Conversation = {
+  subagent_activity?: { running: number; queued: number; attention: number } | null
   subagent_parent_id?: string | null
   subagent_root_id?: string | null
   working_directory_id?: string | null
@@ -2373,6 +2374,7 @@ export async function streamConversationSend(
   options: {
     signal?: AbortSignal
     idempotencyKey?: string
+    expectedSessionId?: string
     onEnvelope: (envelope: GatewayChatStreamEnvelope) => void
   }
 ) {
@@ -2391,11 +2393,12 @@ export async function streamConversationSend(
   const response = await requestApi("/gateway/v1/conversations/send", {
     method: "POST",
     accessToken,
+    expectedSessionId: options.expectedSessionId,
     headers: {
       Accept: "text/event-stream, application/json",
       "Content-Type": "application/json",
       "Idempotency-Key":
-        options.idempotencyKey ?? createIdempotencyKey("conversation-send"),
+        options.idempotencyKey ?? payload.input_request_id ?? createIdempotencyKey("conversation-send"),
     },
     body: JSON.stringify(payload),
     signal: options.signal,
@@ -2796,7 +2799,8 @@ export type PendingInputItem = {
 export function getPendingInputs(
   accessToken: string,
   conversationId: string,
-  messageIds: string[] = []
+  messageIds: string[] = [],
+  options?: { expectedSessionId?: string; signal?: AbortSignal }
 ) {
   if (messageIds.length > 128) throw new Error("At most 128 message IDs are allowed")
   const query = messageIds.length ? `?message_ids=${encodeURIComponent(messageIds.join(","))}` : ""
@@ -2813,6 +2817,7 @@ export function getPendingInputs(
     `/gateway/v1/conversations/${conversationId}/pending-inputs${query}`,
     {
       accessToken,
+      ...options,
     }
   )
 }

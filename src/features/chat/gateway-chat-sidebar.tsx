@@ -10,10 +10,12 @@ import { IMAGE_REFERENCE_REQUEST, IMAGE_REFERENCE_TARGET_PROBE, IMAGE_REFERENCE_
 import { canAnalyzeImageInput } from "./model/capability-catalog-selection";
 import { terminalPageKey, terminalRunKey, useSidebarReadReceipt } from "./model/use-sidebar-read-receipt"
 import { captureConversationNavigation, conversationIdFromPath } from "@/routes/conversation-path"
-import { useComposerDraft } from "./model/use-composer-draft"
+import { useComposerDraft, useNewDraftGeneration, type PendingDraftAdmission, type SubmittedDraftInput } from "./model/use-composer-draft"
 import { useImageAttachments } from "@/features/chat/model/use-image-attachments"
 import { useFileAttachments } from "@/features/chat/model/use-file-attachments"
 import { FileAttachmentUploads } from "@/features/chat/components/file-attachment-uploads"
+import { quotePrompt, recallQuotedInput } from "@/lib/message-quotes"
+import type { ComposerQuoteTarget } from "./components/chat-composer"
 import { SelectedMessageQuote } from "@/features/chat/components/selected-message-quote"
 import { useConversationExport } from "@/features/chat/model/use-conversation-export"
 import { ConversationFeedbackDialog } from "@/features/chat/components/conversation-feedback-dialog"
@@ -284,17 +286,11 @@ function findToolInEntries(entries: ChatEntry[], toolId: string, runId: string) 
   return null
 }
 
-type DraftInputSubmission = {
-  key: string
-  id: string
-  state: "submitted" | "admitted" | "rejected"
-  clearSubmitted?: () => void
-}
-
 type GatewayChatSidebarProps = {
   visible?: boolean
   headerTarget?: HTMLElement | null
   navigationTarget?: HTMLElement | null
+  automationDraft?: string | null
   onReveal?: (id?: string | null) => void
   onNewChat?: () => boolean | void | Promise<false | void>
   isFullScreen: boolean
@@ -338,6 +334,7 @@ function mergeAssistantVisualUpdate(
 
 export function GatewayChatSidebar({
   visible = true,
+  automationDraft,
   headerTarget,
   navigationTarget,
   onReveal,
@@ -374,25 +371,32 @@ export function GatewayChatSidebar({
   // Storage for uploads is independent of the Agent's user-scoped Workspace access.
   const attachmentWorkspace = workspaces.find(space => space.workspace_type === "personal") ?? null
 
-  const [newDraftGeneration, setNewDraftGeneration] = React.useState(0)
+  const [newDraftGeneration, advanceNewDraft] = useNewDraftGeneration(currentSessionId)
+  const newDraftIdentity = automationDraft ? `automation:${automationDraft}` : `new:${newDraftGeneration}`
+  React.useLayoutEffect(() => {
+    const reset = (event: Event) => {
+      if ((event as CustomEvent<string>).detail === currentSessionId) advanceNewDraft()
+    }
+    window.addEventListener("ineffable:draft:reset", reset)
+    return () => window.removeEventListener("ineffable:draft:reset", reset)
+  }, [currentSessionId, advanceNewDraft])
   const [draftWorkingDirectory, setDraftWorkingDirectory] = React.useState<{
     sessionId: string | null
-    draftGeneration: number
+    draftGeneration: string
     directoryId: string | null
     sandboxOverride: string | null
     locked?: boolean
   } | null>(null)
   const activeDraft = !currentConversationId && draftWorkingDirectory && draftWorkingDirectory.sessionId === currentSessionId &&
-    draftWorkingDirectory.draftGeneration === newDraftGeneration ? draftWorkingDirectory : null
+    draftWorkingDirectory.draftGeneration === newDraftIdentity ? draftWorkingDirectory : null
   const draftDirectory = workingDirectories.find(directory => directory.id === activeDraft?.directoryId)
-  const draftPermissionScope = `${currentSessionId}/${newDraftGeneration}`
+  const draftPermissionScope = `${currentSessionId}/${newDraftIdentity}`
   const [draftPermission, setDraftPermission] = React.useState<{ scope: string; readOnly: boolean }>()
   const draftReadOnly = draftPermission?.scope === draftPermissionScope && draftPermission.readOnly
   const [composerDomHandoff, setComposerDomHandoff] = React.useState<{ conversationId: string; identity: string } | null>(null)
   const reservedDraft = React.useRef<{
     key: string
     conversation: Promise<{ id: string }>
-    input?: DraftInputSubmission
   } | null>(null)
   const submissionLifecycleRef = React.useRef(0)
   const [forkingReply, setForkingReply] = React.useState<{
@@ -418,7 +422,7 @@ export function GatewayChatSidebar({
     sendViewRef.current = { generation: sendViewRef.current.generation + (alreadySelected ? 0 : 1), session: currentSessionId, workspace: attachmentWorkspace?.id, conversation: currentConversationId }
     observedSendViewRef.current = { session: currentSessionId, workspace: attachmentWorkspace?.id, conversation: currentConversationId }
   }
-  const imageDraft = useImageAttachments(`${currentSessionId}:${currentConversationId ?? `new:${newDraftGeneration}`}:${attachmentWorkspace?.id}`, accessToken, attachmentWorkspace?.id, currentSessionId ?? "signed-out")
+  const imageDraft = useImageAttachments(`${currentSessionId}:${currentConversationId ?? newDraftIdentity}:${attachmentWorkspace?.id}`, accessToken, attachmentWorkspace?.id, currentSessionId ?? "signed-out")
   React.useEffect(() => {
     const ownsSelection = () => {
       const current = getConversationSelectionIdentity()
@@ -443,7 +447,8 @@ export function GatewayChatSidebar({
       window.removeEventListener(IMAGE_REFERENCE_TARGET_PROBE, probe)
     }
   }, [currentSessionId, getConversationSelectionIdentity, imageReferenceSelectionVersion, imageDraft, setOpen, onReveal])
-  const composerDraft = useComposerDraft(currentSessionId, currentConversationId ?? `new:${newDraftGeneration}`)
+  const composerDraft = useComposerDraft(currentSessionId, currentConversationId ?? newDraftIdentity,
+    !currentConversationId && automationDraft ? i18n.t("automation.fromConversationPrompt") : "")
   const { text: composer, setText: setComposer } = composerDraft
   function acceptAttachment(file: WorkspaceFileReference) {
     const draft = splitChatInput(composerDraft.identity.getText(), i18n.t("chat.composer.skillReference"))
@@ -452,8 +457,9 @@ export function GatewayChatSidebar({
     setComposer(joinChatInput({ ...draft, fileReferences: references }))
   }
   const fileUploads = useFileAttachments({
-    scope: `${currentSessionId}:${currentConversationId ?? `new:${newDraftGeneration}`}:${attachmentWorkspace?.id}`,
-    token: accessToken, workspace: attachmentWorkspace?.id, session: currentSessionId,
+    scope: `${currentSessionId}:${currentConversationId ?? newDraftIdentity}:${attachmentWorkspace?.id}`,
+    token: accessToken, workspace: attachmentWorkspace?.id, session: currentSessionId, conversation: currentConversationId,
+    draftGeneration: newDraftGeneration,
     selection: getConversationSelectionIdentity,
     accept: acceptAttachment,
   })
@@ -723,6 +729,7 @@ export function GatewayChatSidebar({
     workspaceObservationsRef.current = { session: currentSessionId, seen: new Set<string>() }
   }
   const observedWorkspaceChanges = workspaceObservationsRef.current.seen
+  const quoteTarget = React.useRef<ComposerQuoteTarget>(null)
   const scrollViewportRef = React.useRef<HTMLDivElement | null>(null)
   const rowWindowRef = React.useRef<ChatRowWindowHandle>(null)
   const autoStickToBottomRef = React.useRef(true)
@@ -799,7 +806,6 @@ export function GatewayChatSidebar({
       sendViewRef.current = { ...sendViewRef.current, generation: sendViewRef.current.generation + 1, conversation: conversationId }
       if (conversationId === null) {
         setDraftWorkingDirectory(null)
-        setNewDraftGeneration(generation => generation + 1)
       }
       humanInputSubmissionGenerationRef.current += 1
       pendingInputRequestRef.current += 1
@@ -863,7 +869,7 @@ export function GatewayChatSidebar({
     },
     [
       applyConversationWindow,
-      hasOlderMessages,
+       hasOlderMessages,
       olderMessagesCursor,
       renderedEntryLimit,
       selectConversation,
@@ -1400,6 +1406,7 @@ export function GatewayChatSidebar({
       return provider?.status === "online" && ["bound", "ready", "busy"].includes(environment.status)
     }).map(environment => ({
       environmentId: environment.environment_id,
+      providerId: environment.provider_id,
       label: sandboxOptionLabel(environment, providersById.get(environment.provider_id)),
       status: environment.status,
     }))
@@ -1443,7 +1450,8 @@ export function GatewayChatSidebar({
 
   const hasUnfinishedConversation = projectedConversations.some(
     (conversation) => ["active", "awaiting_human", "suspended"].includes(getConversationRunLifecycle(conversation)) ||
-      hasUnsettledConversationInput(conversation.admission)
+      hasUnsettledConversationInput(conversation.admission) ||
+      Boolean(conversation.subagent_activity?.running || conversation.subagent_activity?.queued || conversation.subagent_activity?.attention)
   )
   const isPageActive = usePageActive()
   const readStatisticsRun = React.useCallback((id: string) => runtimeStoreRef.current.get(id).currentRun, [])
@@ -1610,6 +1618,7 @@ export function GatewayChatSidebar({
         title: conversation.title || i18n.t("chat.gateway.unnamed"),
         updatedAt: conversation.updated_at ?? conversation.last_message_at ?? null,
         runtimeStatus: getConversationRuntimeStatus(conversation),
+        subagentActivity: conversation.subagent_activity,
         pinned: conversation.sidebar_pinned === true,
         archived: conversation.status === "archived",
         workingDirectoryId: conversation.working_directory_id,
@@ -1670,6 +1679,16 @@ export function GatewayChatSidebar({
       }),
     [conversationEntries]
   )
+  const historicalInput = React.useMemo(() => {
+    for (let index = visibleEntries.length - 1; index >= 0; index--) {
+      const entry = visibleEntries[index]
+      if (entry.role === "user" && (entry.timelineSeq ?? 0) > 0 && !entry.humanInputResponse &&
+          !entry.inputMode && !isAgentReportInput(entry) && entry.content.trim() &&
+          (!entry.inputProgress || entry.inputProgress.phase === "accepted")) {
+        return recallQuotedInput(splitChatInput(entry.content, i18n.t("chat.composer.skillReference")).text)
+      }
+    }
+  }, [visibleEntries])
   const visibleInputIds = React.useMemo(
     () => new Set(visibleEntries.flatMap(entry => entry.role === "user" ? [entry.id] : [])),
     [visibleEntries]
@@ -3460,6 +3479,7 @@ export function GatewayChatSidebar({
       ? workingDirectories.find(item => item.id === selectedConversation?.working_directory_id) ?? draftDirectory
       : directory
     const result = onNewChat?.()
+    if (!onNewChat) advanceNewDraft()
     if (result instanceof Promise ? await result === false : result === false) return
     const current = getConversationSelectionIdentity()
     if (identity.sessionId !== current.sessionId || identity.version !== current.version) return
@@ -3479,7 +3499,7 @@ export function GatewayChatSidebar({
     updateStreamStatus("idle")
     clearConversation()
     if (preferredDirectory) {
-      setDraftWorkingDirectory({ sessionId: identity.sessionId, draftGeneration: newDraftGeneration + 1,
+      setDraftWorkingDirectory({ sessionId: identity.sessionId, draftGeneration: `new:${newDraftGeneration + 1}`,
         directoryId: preferredDirectory.id, sandboxOverride: null })
     }
   }
@@ -3762,35 +3782,41 @@ export function GatewayChatSidebar({
     return false
   }
 
+  function clearAdmittedDraft(submitted: PendingDraftAdmission) {
+    composerDraft.identity.clearAdmission(submitted.payload.input_request_id, true)
+    imageDraft.clear(submitted.imageItemIds)
+  }
+
   // 普通输入始终交给后端裁决立即执行或入队；前端不再推断 run 是否活跃。
   async function sendContentToApi(
     content: string,
     mode?: "guided",
-    clearSubmitted?: () => void,
-    images: ImageReference[] = []
+    imageItemIds: string[] = [],
+    images: ImageReference[] = [],
+    retry?: PendingDraftAdmission,
   ) {
     if (!accessToken || (!content.trim() && images.length === 0)) {
       return
     }
-    if (awaitingRuntimeSelection) return false
-    if (!requireRequestIdSupport("chat.gateway.sendFailedTitle")) return false
-    if (selectedModelProfileId && !isModelCatalogLoaded) {
+    if (!retry && awaitingRuntimeSelection) return false
+    if (!retry && !requireRequestIdSupport("chat.gateway.sendFailedTitle")) return false
+    if (!retry && selectedModelProfileId && !isModelCatalogLoaded) {
       notify.error({ title: i18n.t("chat.gateway.sendFailedTitle"), description: i18n.t(modelCatalog.error ? "chat.composer.modelCatalogFailed" : "chat.composer.catalogLoading") })
       return false
     }
-    if (selectedModelProfileId && !modelProfiles.some(model => model.id === selectedModelProfileId)) {
+    if (!retry && selectedModelProfileId && !modelProfiles.some(model => model.id === selectedModelProfileId)) {
       notify.error({ title: i18n.t("chat.gateway.sendFailedTitle"), description: i18n.t("interaction.unavailableModel") })
       return false
     }
-    if (selectedReasoningEffort && !modelProfiles.find(model => model.id === selectedModelProfileId)?.reasoning?.efforts.includes(selectedReasoningEffort)) {
+    if (!retry && selectedReasoningEffort && !modelProfiles.find(model => model.id === selectedModelProfileId)?.reasoning?.efforts.includes(selectedReasoningEffort)) {
       notify.error({ title: i18n.t("chat.gateway.sendFailedTitle"), description: i18n.t("chat.composer.reasoningEffortUnavailable") })
       return false
     }
-    if (selectedSandboxEnvironmentId && !isSandboxCatalogLoaded) {
+    if (!retry && selectedSandboxEnvironmentId && !isSandboxCatalogLoaded) {
       notify.error({ title: i18n.t("chat.gateway.sendFailedTitle"), description: i18n.t(sandboxCatalog.error ? "chat.composer.sandboxCatalogFailed" : "chat.composer.catalogLoading") })
       return false
     }
-    if (selectedSandboxEnvironmentId && !sandboxOptions.some(option => option.environmentId === selectedSandboxEnvironmentId)) {
+    if (!retry && selectedSandboxEnvironmentId && !sandboxOptions.some(option => option.environmentId === selectedSandboxEnvironmentId)) {
       notify.error({ title: i18n.t("chat.gateway.sendFailedTitle"), description: i18n.t("interaction.unavailableEnvironment") })
       return false
     }
@@ -3932,15 +3958,20 @@ export function GatewayChatSidebar({
 
     const resourceDraft: { draft?: string } = {}
     if (!submissionConversationId) window.dispatchEvent(new CustomEvent("ineffable:draft:capture", { detail: resourceDraft }))
-    let targetConversationId = submissionConversationId
+    if (retry && (composerDraft.identity.getPendingAdmission() !== retry ||
+        (submissionConversationId && retry.payload.conversation_id !== submissionConversationId))) {
+      releaseSubmission()
+      return false
+    }
+    let targetConversationId = retry?.payload.conversation_id ?? submissionConversationId
     let reservation: typeof reservedDraft.current = null
     if (!targetConversationId) {
-      const key = JSON.stringify([currentSessionId, newDraftGeneration])
+      const key = JSON.stringify([currentSessionId, newDraftIdentity])
       if (reservedDraft.current?.key !== key) {
         const workingDirectoryId = draftDirectory?.id
         setDraftWorkingDirectory({
           sessionId: submissionOwner.session,
-          draftGeneration: newDraftGeneration,
+          draftGeneration: newDraftIdentity,
           directoryId: workingDirectoryId ?? null,
           sandboxOverride: activeDraft?.sandboxOverride ?? null,
           locked: true,
@@ -3959,7 +3990,7 @@ export function GatewayChatSidebar({
         if (reservedDraft.current === reservation) {
           reservedDraft.current = null
           setDraftWorkingDirectory(current => current?.sessionId === submissionOwner.session &&
-            current.draftGeneration === newDraftGeneration ? { ...current, locked: false } : current)
+            current.draftGeneration === newDraftIdentity ? { ...current, locked: false } : current)
         }
         releaseSubmission()
         if (!isCurrentSubmission()) return false
@@ -3990,22 +4021,25 @@ export function GatewayChatSidebar({
     }
 
     if (!ownsSession()) { releaseSubmission(); return false }
-    const previousInput = reservation?.input
-    const priorInput = previousInput?.state === "rejected" ? undefined : previousInput
-    const inputKey = reservation
-      ? JSON.stringify([content, images, mode, submissionModelProfileId, sandboxPayload, iterationRequestedForSubmission, submissionRuntimeOverrides, submissionCapabilityExposure])
-      : ""
-    const input: DraftInputSubmission = priorInput ?? {
-      key: inputKey,
-      id: previousInput?.key === inputKey ? previousInput.id : crypto.randomUUID(),
-      state: "submitted",
-      clearSubmitted,
+    const payload: SubmittedDraftInput = retry?.payload ?? {
+      conversation_id: targetConversationId,
+      input_request_id: crypto.randomUUID(),
+      content,
+      images,
+      stream: true,
+      channel: "web",
+      model_profile_id: submissionModelProfileId || undefined,
+      sandbox: sandboxPayload,
+      agent_iteration_requested: iterationRequestedForSubmission,
+      runtime_overrides: submissionRuntimeOverrides,
+      capability_exposure: submissionCapabilityExposure,
     }
-    const inputRequestId = input.id
+    const submitted = retry ?? { payload, revision: composerDraft.revision, imageItemIds }
+    const inputRequestId = payload.input_request_id
     let accepted = false
-    const handoffCreatedConversation = (hasStreamReceipt: boolean) => {
-      if (reservation && ownsSession()) {
-        if (isCurrentSubmission() && reservedDraft.current === reservation) {
+    const handoffCreatedConversation = () => {
+      if (!submissionConversationId && ownsSession()) {
+        if (isCurrentSubmission() && (!reservation || reservedDraft.current === reservation)) {
           reservedDraft.current = null
           setDraftWorkingDirectory(null)
         }
@@ -4014,15 +4048,16 @@ export function GatewayChatSidebar({
         }))
         // The hook captures the submitted draft object, never the newer draft.
         composerDraft.moveTo(targetConversationId)
+        fileUploads.moveTo(`${submissionOwner.session}:${targetConversationId}:${attachmentWorkspace?.id}`, targetConversationId)
         imageDraft.moveTo(`${submissionOwner.session}:${targetConversationId}:${submissionOwner.workspace}`)
         if (isCurrentSubmission()) {
           // Preserve only this still-owned draft's DOM during canonical creation.
           // Menus keep the actual conversation scope; other selections still rekey.
-          setComposerDomHandoff({ conversationId: targetConversationId, identity: `new:${newDraftGeneration}` })
-          if (hasStreamReceipt) skipNextConversationSyncRef.current = targetConversationId
+          setComposerDomHandoff({ conversationId: targetConversationId, identity: newDraftIdentity })
+          skipNextConversationSyncRef.current = targetConversationId
           clearConversation()
           setIsSubmittingInput(true)
-          if (hasStreamReceipt && iterationRequestedForSubmission !== undefined) {
+          if (!retry && iterationRequestedForSubmission !== undefined) {
             const handoffTargetKey = agentNodeManagementTargetKey(
               targetConversationId,
               submissionAgentEvolutionWorkspaceId
@@ -4043,13 +4078,13 @@ export function GatewayChatSidebar({
         }
       }
     }
-    const acceptSubmission = (hasStreamReceipt = true, canonicalSeq?: number) => {
+    const acceptSubmission = (canonicalSeq?: number) => {
       if (accepted) return
       accepted = true
-      input.state = "admitted"
-      handoffCreatedConversation(hasStreamReceipt)
+      clearAdmittedDraft(submitted)
+      handoffCreatedConversation()
       releaseSubmission()
-      if (!priorInput && ownsSession() && typeof window !== "undefined") {
+      if (!retry && ownsSession() && typeof window !== "undefined") {
         commitAcceptedComposerRuntimeSelection(
           window.localStorage,
           targetConversationId,
@@ -4057,10 +4092,7 @@ export function GatewayChatSidebar({
           { updateRecent: canUpdateRecentSelection(), canonicalSeq }
         )
       }
-      const clearAdmittedDraft = input.clearSubmitted
-      input.clearSubmitted = undefined
-      clearAdmittedDraft?.()
-      if (!isCurrentSubmission() || !hasStreamReceipt) return
+      if (!isCurrentSubmission() || retry) return
       // Ordinary send persists this selection before acknowledging admission.
       // A newly created conversation skips initial history hydration; its ACK
       // must still establish a rollback baseline for later preference saves.
@@ -4082,59 +4114,23 @@ export function GatewayChatSidebar({
       )
     }
 
-    const reconcileFirstInput = async () => {
-      const waiting = input.state === "admitted" ? null : await getPendingInputs(accessToken, targetConversationId).catch(() => null)
-      if (!isCurrentSubmission()) return false
-      // The queue provides the message IDs. Gateway only includes input progress for requested IDs.
-      const messageIds = waiting?.pending_inputs?.slice(0, 128).map(item => item.message_id) ?? []
-      const progress = messageIds.length ? await getPendingInputs(accessToken, targetConversationId, messageIds).catch(() => null) : null
-      if (!isCurrentSubmission()) return false
-      const foundInQueue = progress?.input_progress?.some(value => {
-        const fact = parseInputProgress(value)
-        return fact?.conversation_id === targetConversationId && fact.input_request_id === inputRequestId
-      })
-      const history = foundInQueue || input.state === "admitted" ? null
-        : await getConversationMessages(accessToken, targetConversationId, { limit: 20 }).catch(() => null)
-      if (!isCurrentSubmission()) return false
-      const foundInHistory = history?.messages?.some(message =>
-        message.conversation_id === targetConversationId && message.role === "user" &&
-        message.metadata_json?.input_request_id === inputRequestId
-      )
-      if (input.state === "admitted" || foundInQueue || foundInHistory) {
-        acceptSubmission(false)
-        return true
-      }
-      if (input.state === "rejected") return false
-      handoffCreatedConversation(false)
-      notify.warning({
-        title: i18n.t("chat.gateway.sendReceiptUnknown"),
-        description: i18n.t("chat.gateway.checkOriginalConversation"),
-      })
-      return false
-    }
-
     try {
-      // Navigating away and back can restore this draft while its original request is still in flight.
-      if (priorInput) return await reconcileFirstInput()
-      if (reservation) reservation.input = input
+      if (retry) {
+        // The first POST can still be waiting for its receipt after navigation.
+        // Consult durable progress before replaying the frozen input.
+        const ownsRetry = () => isCurrentSubmission() && composerDraft.identity.getPendingAdmission() === retry
+        if (!ownsRetry()) return false
+        if (await recoverDraftAdmission(controller.signal, ownsRetry)) return true
+        if (!ownsRetry()) return false
+      } else {
+        composerDraft.identity.beginAdmission(submitted)
+      }
       await streamConversationSend(
         accessToken,
-        {
-          conversation_id: targetConversationId,
-          input_request_id: inputRequestId,
-          content,
-          images,
-          stream: true,
-          channel: "web",
-          input_mode: mode, // 仅引导模式显式传递；其他情况由后端根据活跃状态自动决定
-          model_profile_id: submissionModelProfileId || undefined,
-          sandbox: sandboxPayload,
-          agent_iteration_requested: iterationRequestedForSubmission,
-          runtime_overrides: submissionRuntimeOverrides,
-          capability_exposure: submissionCapabilityExposure,
-        },
+        payload,
         {
           signal: controller.signal,
+          expectedSessionId: submissionOwner.session ?? undefined,
           onEnvelope: (envelope) => {
             if (envelope.type !== "receipt" || envelope.conversation_id !== targetConversationId || envelope.input_request_id !== inputRequestId) {
               throw new Error("Invalid conversation input receipt")
@@ -4143,7 +4139,7 @@ export function GatewayChatSidebar({
             if (ownsSession()) runtimeStoreRef.current.dispatch(targetConversationId, {
               type: "admission-snapshot", admission: envelope.admission ?? null,
             })
-            acceptSubmission(true, envelope.canonical_seq ?? undefined)
+            acceptSubmission(envelope.canonical_seq ?? undefined)
             if (ownsSession()) void refreshConversations().catch(() => {})
             if (!isCurrentSubmission()) return
             pendingInputRequestRef.current += 1
@@ -4164,12 +4160,20 @@ export function GatewayChatSidebar({
       if (accepted) return true
       const { status } = normalizeAppError(sendError)
       const rejected = status != null && status >= 400 && status < 500 && status !== 408
-      if (rejected && reservation?.input === input) {
-        input.state = "rejected"
-        input.clearSubmitted = undefined
-      }
+      if (rejected && !retry) composerDraft.identity.clearAdmission(inputRequestId)
       if (!isCurrentSubmission()) return false
-      if (reservation && !controller.signal.aborted && !rejected) return await reconcileFirstInput()
+      if (!controller.signal.aborted && (!rejected || retry)) {
+        if (await recoverDraftAdmission(controller.signal)) return true
+        if (!isCurrentSubmission()) return false
+        if (retry && rejected) composerDraft.identity.clearAdmission(inputRequestId)
+        if (!rejected) {
+          notify.warning({
+            title: i18n.t("chat.gateway.sendReceiptUnknown"),
+            description: i18n.t("chat.gateway.retryPendingInput"),
+          })
+          return false
+        }
+      }
       reconcileAgentIterationHandoff(targetConversationId, submissionAgentEvolutionWorkspaceId)
       if (!controller.signal.aborted) reportChatError(
         sendError,
@@ -4220,12 +4224,12 @@ export function GatewayChatSidebar({
     const sessionId = currentSessionId
     const resourceDraft: { draft?: string } = {}
     window.dispatchEvent(new CustomEvent("ineffable:draft:capture", { detail: resourceDraft }))
-    const key = JSON.stringify([sessionId, newDraftGeneration])
+    const key = JSON.stringify([sessionId, newDraftIdentity])
     if (reservedDraft.current?.key !== key) {
       const workingDirectoryId = draftDirectory?.id
       setDraftWorkingDirectory({
         sessionId,
-        draftGeneration: newDraftGeneration,
+        draftGeneration: newDraftIdentity,
         directoryId: workingDirectoryId ?? null,
         sandboxOverride: activeDraft?.sandboxOverride ?? null,
         locked: true,
@@ -4243,7 +4247,7 @@ export function GatewayChatSidebar({
       if (reservedDraft.current === reservation) {
         reservedDraft.current = null
         setDraftWorkingDirectory(current => current?.sessionId === sessionId &&
-          current.draftGeneration === newDraftGeneration ? { ...current, locked: false } : current)
+          current.draftGeneration === newDraftIdentity ? { ...current, locked: false } : current)
       }
       throw error
     }
@@ -4257,6 +4261,7 @@ export function GatewayChatSidebar({
         detail: { sessionId, conversationId: id, draft: resourceDraft.draft },
       }))
       composerDraft.moveTo(id)
+      fileUploads.moveTo(`${sessionId}:${id}:${attachmentWorkspace?.id}`, id)
       imageDraft.moveTo(`${sessionId}:${id}:${attachmentWorkspace?.id}`)
       selectConversationTarget(id, true)
     } }
@@ -4284,11 +4289,88 @@ export function GatewayChatSidebar({
     }
   }
 
+  async function recoverDraftAdmission(signal?: AbortSignal, stillCurrent?: () => boolean): Promise<boolean> {
+    const draft = composerDraft.identity
+    const receipt = draft.getPendingAdmission()
+    if (!accessToken || !currentSessionId || !receipt) return false
+    const { conversation_id: conversation, input_request_id: request } = receipt.payload
+    if (currentConversationId && currentConversationId !== conversation) return false
+    const session = currentSessionId
+    const selection = getConversationSelectionIdentity()
+    const navigation = captureConversationNavigation()
+    const owns = () => !signal?.aborted && navigation() && (stillCurrent?.() ?? true) &&
+      getConversationSelectionIdentity().version === selection.version &&
+      getConversationSelectionIdentity().sessionId === session &&
+      draft.getPendingAdmission() === receipt
+    const options = { expectedSessionId: session, signal }
+    try {
+      const waiting = await getPendingInputs(accessToken, conversation, [], options)
+      if (!owns()) return false
+      const ids = waiting.pending_inputs.slice(0, 128).map(item => item.message_id)
+      const pending = ids.length ? await getPendingInputs(accessToken, conversation, ids, options) : null
+      if (!owns()) return false
+      const found = pending?.input_progress?.some(value => {
+        const fact = parseInputProgress(value)
+        return fact?.conversation_id === conversation && fact.input_request_id === request
+      })
+      if (!found) {
+        const history = await getConversationMessages(accessToken, conversation, { ...options, limit: 20 })
+        if (!owns()) return false
+        if (!history.messages.some(message => message.conversation_id === conversation &&
+            message.role === "user" && message.metadata_json?.input_request_id === request)) {
+          return false
+        }
+      }
+      clearAdmittedDraft(receipt)
+      if (!currentConversationId) {
+        if (reservedDraft.current?.key === JSON.stringify([session, newDraftIdentity])) {
+          reservedDraft.current = null
+          setDraftWorkingDirectory(null)
+        }
+        const resource: { draft?: string } = {}
+        window.dispatchEvent(new CustomEvent("ineffable:draft:capture", { detail: resource }))
+        if (resource.draft) window.dispatchEvent(new CustomEvent("ineffable:draft:accepted", {
+          detail: { sessionId: session, conversationId: conversation, draft: resource.draft },
+        }))
+        draft.moveTo(conversation)
+        fileUploads.moveTo(`${session}:${conversation}:${attachmentWorkspace?.id}`, conversation)
+        imageDraft.moveTo(`${session}:${conversation}:${attachmentWorkspace?.id}`)
+        selectConversationTarget(conversation, true)
+      } else {
+        void Promise.all([
+          refreshPendingInputsForConversation(conversation),
+          syncLatestConversationMessagesPage(conversation, null, "fresh"),
+        ]).catch(() => {})
+      }
+      return true
+    } catch (cause) {
+      if (!owns()) return false
+      const { status } = normalizeAppError(cause)
+      if (status === 403 || status === 404 || status === 410) draft.clearAdmission(request)
+      return false
+    }
+  }
+
+  const recoverRestoredAdmission = React.useEffectEvent(recoverDraftAdmission)
+  const restoredAdmission = composerDraft.identity.restoredAdmission
+  React.useEffect(() => {
+    if (!accessToken || !currentSessionId || !restoredAdmission) return
+    const controller = new AbortController()
+    void recoverRestoredAdmission(controller.signal)
+    return () => controller.abort()
+  }, [accessToken, currentSessionId, restoredAdmission])
+
   async function handleSend() {
+    if (isSubmittingInput) return
+    const retry = composerDraft.identity.getPendingAdmission()
+    if (retry) {
+      await sendContentToApi(retry.payload.content, undefined, retry.imageItemIds, retry.payload.images ?? [], retry)
+      return
+    }
     if (!fileUploads.empty()) return
-    const content = composer.trim()
+    const content = quotePrompt(composer)
     if (/^\/plan(?:\s|$)/.test(content)) {
-      const draft = splitChatInput(composer, i18n.t("chat.composer.skillReference"))
+      const draft = splitChatInput(content, i18n.t("chat.composer.skillReference"))
       const command = draft.text.trim()
       const hasAttachments = imageDraft.items.length > 0 || draft.fileReferences.length > 0 || draft.skillReferences.length > 0
       const off = /^\/plan\s+off$/.test(command)
@@ -4303,7 +4385,7 @@ export function GatewayChatSidebar({
       }
     }
     if (GOAL_COMMAND_PREFIX.test(content)) {
-      const draft = splitChatInput(composer, i18n.t("chat.composer.skillReference"))
+      const draft = splitChatInput(content, i18n.t("chat.composer.skillReference"))
       const goalCommand = readGoalCommand(draft.text)
       if (goalCommand) {
         if ((currentConversationId || goalCommand.action !== "show") && !requireRequestIdSupport("goal.updateFailed")) return
@@ -4335,11 +4417,7 @@ export function GatewayChatSidebar({
     const submittedImages = imageDraft.images
     const submittedImageIds = imageDraft.items.map((item) => item.id)
     if (submittedImages.length && !modelProfiles.find((model) => model.id === selectedModelProfileId)?.supports_vision && !auxiliaryVisionAvailable) { notify.error({ title: i18n.t("chat.gateway.sendFailedTitle"), description: i18n.t("images.visionRequired") }); return }
-    const submittedRevision = composerDraft.revision
-    await sendContentToApi(content, undefined, () => {
-      composerDraft.clearSubmitted(submittedRevision)
-      imageDraft.clear(submittedImageIds)
-    }, submittedImages)
+    await sendContentToApi(content, undefined, submittedImageIds, submittedImages)
   }
 
   function handleDraftWorkingDirectoryChange(directoryId: string) {
@@ -4351,7 +4429,7 @@ export function GatewayChatSidebar({
         !workingDirectories.some(directory => directory.id === directoryId))) return
     setDraftWorkingDirectory(directoryId ? {
       sessionId: identity.sessionId,
-      draftGeneration: newDraftGeneration,
+      draftGeneration: newDraftIdentity,
       directoryId,
       sandboxOverride: null,
     } : null)
@@ -4686,7 +4764,7 @@ export function GatewayChatSidebar({
   const dismissPlan = React.useEffectEvent(handleDismissPlan)
   const onDismissPlan = React.useCallback((entryId: string) => { void dismissPlan(entryId) }, [])
 
-  function handleComposerKeyDown(event: React.KeyboardEvent<HTMLTextAreaElement>) {
+  function handleComposerKeyDown(event: React.KeyboardEvent<HTMLElement>) {
     if (
       event.defaultPrevented ||
       event.repeat ||
@@ -4821,13 +4899,12 @@ export function GatewayChatSidebar({
         {activeFeedback && <ConversationFeedbackDialog key={`${activeFeedback.session}/${activeFeedback.conversation}/${activeFeedback.sequence}`}
           conversation={activeFeedback.conversation} sequence={activeFeedback.sequence} vote={activeFeedback.helpful} onClose={() => setFeedbackTarget(undefined)} />}
         {visible && readingDialogue && accessToken && currentConversationId && displayedConversationId === currentConversationId
-          && !planUnderReview?.planReview && <SelectedMessageQuote key={`quote:${currentConversationId}`} viewport={scrollViewportRef} onQuote={text => {
-            if (currentConversationIdRef.current !== currentConversationId) return
-            const draft = splitChatInput(composerDraft.identity.getText(), i18n.t("chat.composer.skillReference"))
-            const separator = !draft.text || draft.text.endsWith("\n\n") ? "" : draft.text.endsWith("\n") ? "\n" : "\n\n"
-            const quote = text.split(/\r?\n/).map(line => line ? `> ${line}` : ">").join("\n")
-            setComposer(joinChatInput({ ...draft, text: `${draft.text}${separator}${quote}\n\n` }))
-          }} />}
+          && !isSubmittingInput && !planUnderReview?.planReview && <SelectedMessageQuote
+            key={currentConversationId + "/" + imageReferenceSelectionVersion} viewport={scrollViewportRef} onQuote={text => {
+              const owner = getConversationSelectionIdentity()
+              return currentConversationIdRef.current === currentConversationId && owner.sessionId === currentSessionId &&
+                owner.version === imageReferenceSelectionVersion && !!quoteTarget.current?.insert(text)
+            }} />}
         {visible && readingDialogue && currentConversationId && <ConversationTurnRail
           key={`turn-rail:${currentConversationId}`} entries={renderedEntries} viewport={scrollViewportRef}
           hasEarlier={hasOlderEntries} loading={isLoadingOlderEntries}
@@ -4852,7 +4929,7 @@ export function GatewayChatSidebar({
             <>
               {!planning.todo && <AgentPlanPanel tool={currentPlanTool} />}
               <ConversationGoalControls
-                key={JSON.stringify([currentSessionId, currentConversationId, imageReferenceSelectionVersion, newDraftGeneration])}
+                key={JSON.stringify([currentSessionId, currentConversationId, imageReferenceSelectionVersion, newDraftIdentity])}
                 ref={goalControls}
                 sessionId={currentSessionId}
                 accessToken={accessToken}
@@ -4883,6 +4960,9 @@ export function GatewayChatSidebar({
                     }} />
                 </div>
               ) : <ChatComposer
+                quoteTarget={quoteTarget}
+                childConversation={!!currentSubagent}
+                historicalInput={historicalInput}
                 conversations={conversations}
                 planMode={planning.mode}
                 todo={planning.todo}
@@ -4904,16 +4984,18 @@ export function GatewayChatSidebar({
                   if (currentConversationIdRef.current === currentConversationId) openTrajectory(currentConversationId)
                 } : undefined}
                 onCompact={canManuallyCompact ? handleManualCompaction : undefined}
-                imageAttachments={<><FileAttachmentUploads uploads={fileUploads} /><ImageAttachments items={imageDraft.items} accessToken={accessToken} onRemove={id => {
+                fileAttachments={fileUploads.items.length || fileUploads.rejected > 0 ? <FileAttachmentUploads uploads={fileUploads} /> : undefined}
+                imageAttachments={<ImageAttachments items={imageDraft.items} accessToken={accessToken} onRemove={id => {
                   const image = imageDraft.items.find(item => item.id === id)?.image
                   if (image) setComposer(removeImageFileReference(composer, image))
                   imageDraft.remove(id)
-                }} onRetry={(item) => { void imageDraft.retry(item) }} /></>}
+                }} onRetry={(item) => { void imageDraft.retry(item) }} />}
                 isFullScreen={isFullScreen}
                 composer={composer}
                 isSending={isSending}
                 canStop={canStop}
                 isSubmittingInput={isSubmittingInput}
+                retrySend={Boolean(composerDraft.pending)}
                 sendDisabledReason={awaitingRuntimeSelection ? i18n.t("chat.composer.conversationRuntimeUnconfirmed")
                   : fileUploads.items.length ? i18n.t("fileAttachments.wait") : undefined}
                 canPromoteToGuided={
@@ -4931,9 +5013,10 @@ export function GatewayChatSidebar({
                   && directory.id === (selectedConversation?.working_directory_id ?? draftDirectory?.id))?.path ?? "."}
                 currentWorkspaceId={attachmentWorkspace?.id}
                 fileReferenceScope={currentConversationId ?? "new"}
+                draftSessionId={currentSessionId}
                 inputIdentity={composerDomHandoff?.conversationId === currentConversationId
                   ? composerDomHandoff.identity
-                  : currentConversationId ?? `new:${newDraftGeneration}`}
+                  : currentConversationId ?? newDraftIdentity}
                 modelProfiles={modelProfiles}
                 auxiliaryVisionAvailable={auxiliaryVisionAvailable}
                 isModelCatalogLoaded={isModelCatalogLoaded}

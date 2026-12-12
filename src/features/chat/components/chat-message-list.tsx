@@ -7,6 +7,7 @@ import { ConversationReferenceText } from "./conversation-references"
 import { OpenResource } from "@/app/dsh/resource-actions"
 import { isWorkspaceResourceId } from "@/lib/workspace-file-reference"
 import { WorkspaceFileTags } from "./workspace-file-tags"
+import { QuotedText } from "./quote-preview"
 import { SkillReferenceText } from "./skill-reference-text"
 import { copyTextToClipboard } from "@/lib/app/clipboard"
 import { ImageGallery } from "@/components/app/image-gallery"
@@ -432,7 +433,7 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
             const { text, fileReferences, skillReferences } = splitChatInput(entry.content, t("chat.composer.skillReference"))
             const visibleFiles = fileReferences.filter(ref => !entry.images?.some(image => image.version_id === ref.versionId))
             const messageBody = <SkillReferenceText text={text} references={skillReferences}
-              renderText={value => <ConversationReferenceText text={value} open={onOpenConversation} />} />
+              renderText={value => <QuotedText text={value} render={part => <ConversationReferenceText text={part} open={onOpenConversation} />} />} />
             const progressLabel = inputProgressLabel(entry.inputProgress, entry.deliveryStatus)
             return (
               <div
@@ -642,7 +643,8 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
               <div className="w-full min-w-0 space-y-3 pb-1 text-foreground">
                 <ToolTrajectoryLink.Provider value={entry.runId && onInspectRun ? (id) => onInspectRun(entry.runId!, entryKey(entry), id) : null}>
                 <WebNodeList
-                      accessToken={accessToken} onImageReference={onImageReference}
+                  sandboxDisplayNames={sandboxDisplayNames}
+                  accessToken={accessToken} onImageReference={onImageReference}
                   pane={entry.pane}
                   process={{ entry, retries, lastInRun, contextRecords,
                     forceOpen: entry.status === "error" || ["failed", "cancelled", "awaiting_human", "suspended"].includes(entry.runStatus ?? "") || Boolean(activeHumanRunId && entry.runId === activeHumanRunId),

@@ -1,4 +1,5 @@
 /** Canonical content is the only draft/persistence owner for file references. */
+import { quotedOffsets } from "./message-quotes.ts"
 import type { ImageReference } from "./image-reference"
 export type WorkspaceFileReference = {
   workspaceId: string
@@ -40,7 +41,9 @@ export function mergeReferences(...groups: WorkspaceFileReference[][]) {
 export function splitFileReferences(content: string) {
   const references: WorkspaceFileReference[] = []
   const rawReferences: string[] = []
-  const text = content.replace(/\[((?:\\.|[^\]\\])*)\]\((workspace:\/\/[^\s)]+)\)/g, (whole, label: string, uri: string) => {
+  const quoted = quotedOffsets(content)
+  const text = content.replace(/\[((?:\\.|[^\]\\\r\n])*)\]\((workspace:\/\/[^\s)]+)\)/g, (whole, label: string, uri: string, at: number) => {
+    if (quoted(at, whole.length)) return whole
     const ref = parseReferenceUri(uri, label.replace(/\\([\\[\]])/g, "$1"))
     if (!ref) return whole
     references.push(ref)

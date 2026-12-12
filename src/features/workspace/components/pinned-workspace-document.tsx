@@ -107,6 +107,8 @@ function VersionContent({ file, source }: { file: WorkspaceFileReference; source
       leading: <PathLabel path={ready.object.path} />,
       trailing: <div className="flex shrink-0 items-center gap-1">
         <span className="text-xs text-muted-foreground">{t("fileReferences.version", { version: ready.version.version_no })}</span>
+        {ready.object.current_version_id && ready.object.current_version_id !== versionId &&
+          <span className="text-xs text-muted-foreground">{t("fileReferences.versionChanged")}</span>}
         <AddFileToConversation file={{ ...file, label: ready.object.name }} />
         <OpenResource
           className="inline-flex size-7 items-center justify-center rounded hover:bg-muted focus-visible:outline-ring"
@@ -119,7 +121,7 @@ function VersionContent({ file, source }: { file: WorkspaceFileReference; source
       </div>,
     })
     return () => setHeaderContent(null)
-  }, [ready, file, workspaceId, objectId, download, refresh, setHeaderContent, t])
+  }, [ready, file, workspaceId, objectId, versionId, download, refresh, setHeaderContent, t])
   if (!ready || actionError) {
     const loading = !actionError && (awaitingCheck || ((snapshot.status === "loading" || snapshot.status === "none") && !value))
     const unavailable = actionError === "unavailable" || value?.state === "unavailable"

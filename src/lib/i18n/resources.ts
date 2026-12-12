@@ -2,9 +2,9 @@ export const resources = {
   "zh-CN": {
     translation: {
       workbenchPlugins: { title: "扩展插件", sourceDisabled: "来源已停用", sourcesUnavailable: "暂时无法读取工作台来源设置", activity: "会话活动", activityDescription: "设置会话面板中每组活动的每页条数。", addOptions: "插件安装选项", import: "导入插件清单", invalidManifest: "请选择有效的插件 JSON 清单，最大 16 KiB。", install: "安装", enable: "启用", disable: "停用", rowsPerPage: "每页条数", update: "更新至 {{version}}", remove: "卸载", removePrompt: "卸载 {{name}}？", back: "返回列表", details: "查看详情", previous: "上一页", next: "下一页" },
-      chatSelection: { quote: "引用到输入框" },
+      chatSelection: { quote: "引用到输入框", remove: "移除引用", view: "查看完整引用", tooLong: "所选内容超过 16,000 个字符，请缩短选区" },
       guidedQueue: { all: "引导当前轮次", remaining: "部分输入仍在队列中，可继续引导" },
-      fileAttachments: { add: "添加附件", device: "从当前设备选择", sandbox: "选择 Sandbox", sandboxPending: "Sandbox 仍在上传。点击重试查看进度。", sourceUnavailable: "附件来源已不可用", limit: "单个附件最多 32 MiB。", failed: "文件上传失败", uploading: "正在上传", remove: "移除", wait: "请等待文件上传完成，或移除失败的附件" },
+      fileAttachments: { add: "添加附件", device: "从当前设备选择", sandbox: "选择 Sandbox", sandboxPending: "Sandbox 仍在上传。点击重试查看进度。", sourceUnavailable: "附件来源已不可用", limit: "单个附件最多 32 MiB。", failed: "文件上传失败", uploading: "正在上传", queued: "等待上传", queueFull: "上传队列已满，{{count}} 个文件未加入。", remove: "移除", wait: "请等待文件上传完成，或移除失败的附件" },
       officePreview: { truncated: "当前只显示文档的一部分", sheet: "工作表 {{number}}", slide: "幻灯片 {{number}}" },
       machineReferences: { useDirectory: "引用此目录" },
       childFollowup: { start: "在独立会话继续", open: "打开后续会话" },
@@ -60,6 +60,8 @@ export const resources = {
         move: "移动到工作目录", showArchived: "显示已归档",
       },
       delegationPlugins: {
+        manage: "管理插件", disabled: "本账号未启用", unsupported: "此沙箱不支持账号管理插件",
+        listed: "已列入当前工具目录", absent: "未列入当前工具目录", checkFailed: "无法读取插件状态",
         add: "添加插件",
         addDescription: "粘贴公开的 GitHub 仓库链接或指定版本的发布链接。",
         link: "插件链接",
@@ -171,7 +173,12 @@ export const resources = {
         disabled: "未启用",
         unavailable: "不可用",
       },
-      sessionPanel:{mailboxes:"外部任务信箱",noReport:"尚无发给会话的回报",title:"会话面板",running:"{{count}} 个任务正在运行",lastEnvironment:"环境",collapse:"收起",children:"子智能体",parentConversation:"父会话",returnToParent:"返回父会话",stopTree:"停止整棵任务树",stopTreeRequested:"已请求停止任务树",externalTasks:"{{count}} 外部任务",commands:"后台任务",terminal:"打开终端",inspect:"在右栏查看",follow:"跟读输出",exit:"退出码 {{code}}",more:"显示其余 {{count}} 个",moreUnknown:"显示更多",empty:"当前会话还没有执行记录",unavailable:"执行记录不可访问",pending:"仍在等待原执行回执",inputLimit:"一次终端输入最多 16 KiB",stopDelegation:"停止委派",childInput:"子智能体输入",childReply:"子智能体回复",childInputPlaceholder:"给这个子智能体补充要求…",childSend:"发送",childStop:"停止子智能体",childInputAccepted:"已接纳补充输入",childStopRequested:"已请求停止，等待执行结算",childOlder:"更早的消息",childNewer:"更新的消息",childTruncated:"正文已截断"},
+      sessionPanel:{
+        childPlaceholder: "独立提问只留在这里，追加原任务请回父会话",
+        singleTask: "单次委派，不能追加或续接历史",
+        taskState: { queued: "排队中", pending_init: "等待启动", running: "运行中", completed: "已完成", failed: "失败", interrupted: "已中断",
+          cancelled: "已取消", stopping: "正在停止", awaiting_human: "等待你处理", suspended: "已暂停", recoverable_disconnected: "连接中断", outcome_unknown: "结果未确认" },
+        delegationPlugins:"委派插件",inspectChild:"在右栏查看子会话",childrenRunning:"{{count}} 个子任务运行中",childrenQueued:"{{count}} 个子任务排队中",childrenAttention:"{{count}} 个子任务待处理",conversationHistory:"会话历史",dropConversation:"拖到这里，在右栏查看会话",mailboxes:"外部任务信箱",noReport:"尚无发给会话的回报",title:"会话面板",running:"{{count}} 个任务正在运行",lastEnvironment:"环境",collapse:"收起",children:"子智能体",parentConversation:"父会话",returnToParent:"返回父会话",stopTree:"停止整棵任务树",stopTreeRequested:"已请求停止任务树",externalTasks:"{{count}} 外部任务",commands:"后台任务",terminal:"打开终端",inspect:"在右栏查看",follow:"跟读输出",exit:"退出码 {{code}}",more:"显示其余 {{count}} 个",moreUnknown:"显示更多",empty:"当前会话还没有执行记录",unavailable:"执行记录不可访问",pending:"仍在等待原执行回执",inputLimit:"一次终端输入最多 16 KiB",stopDelegation:"停止委派",childInput:"子智能体输入",childReply:"子智能体回复",childInputPlaceholder:"给这个子智能体补充要求…",childSend:"发送",childStop:"停止子智能体",childInputAccepted:"已接纳补充输入",childStopRequested:"已请求停止，等待执行结算",childOlder:"更早的消息",childNewer:"更新的消息",childTruncated:"正文已截断"},
       terminalView:{
         title:"Sandbox 终端", new:"新建终端", loading:"正在读取终端", connecting:"正在连接",
         reconnect:"重新连接", connectingTerminal:"正在连接终端", disconnected:"连接已中断", creating:"正在创建终端",
@@ -232,6 +239,9 @@ export const resources = {
       },
 
       fileReferences: {
+        versionChanged: "与当前版本不同", missingSource: "这条回答没有可核实的沙箱来源", unsafePath: "路径无效或不属于这条回答的沙箱", confirmRead: "打开这个沙箱文件？", openFile: "打开文件",
+        readAbsolute: "将从沙箱 {{environment}} 读取 {{path}}。请核对路径后打开。",
+        readRelative: "将从沙箱 {{environment}} 的默认目录读取 {{path}}。请核对相对路径后打开。",
         unavailable: "文件引用已失效或无访问权限", version: "引用版本：{{version}}", previewUnavailable: "此版本暂时无法预览（可能不是文本格式）。", openCurrent: "打开当前文件",
         title: "Workspace 文件", workspace: "选择空间", up: "上一级", firstPage: "第一页",
         hint: "输入 @ 搜索文件；文件夹可展开", empty: "没有可引用的文件", remove: "移除引用 {{name}}",
@@ -733,6 +743,8 @@ export const resources = {
         },
       },
       automation: {
+        fromConversation: "从会话创建",
+        fromConversationPrompt: "请帮我创建一项自动任务。\n任务内容：\n运行时间（含时区）：",
         runtime: { title: "运行配置", description: "每次按保存的配置执行；权限和可用性会重新检查。", workspace: "Workspace", none: "不使用", loadFailed: "加载运行配置失败。", unavailable: "{{name}}（当前不可用）" },
         interval: {
           every15Minutes: "每 15 分钟",
@@ -1505,8 +1517,8 @@ export const resources = {
           loadConversationFailedTitle: "加载会话失败",
           sendFailed: "发送失败。",
           sendFailedTitle: "发送失败",
-          sendReceiptUnknown: "首条消息的发送结果待确认",
-          checkOriginalConversation: "已打开刚创建的会话，请核对消息后再决定是否重发。",
+          sendReceiptUnknown: "消息的发送结果待确认",
+          retryPendingInput: "重试发送上一次的消息",
           httpsRequired: "当前连接不安全，无法发送消息。请通过 HTTPS 地址访问；本机开发可使用 localhost。",
           unsupportedBrowser: "当前浏览器不支持发送消息所需的功能，请更新浏览器后重试。",
           modelFailure: {
@@ -2448,9 +2460,9 @@ export const resources = {
   "en-US": {
     translation: {
       workbenchPlugins: { title: "Extensions", sourceDisabled: "Source disabled", sourcesUnavailable: "Could not load workbench source settings", activity: "Conversation activity", activityDescription: "Set the page size for each activity group in the session panel.", addOptions: "Plugin installation options", import: "Import plugin manifest", invalidManifest: "Choose a valid plugin JSON manifest up to 16 KiB.", install: "Install", enable: "Enable", disable: "Disable", rowsPerPage: "Rows per page", update: "Update to {{version}}", remove: "Uninstall", removePrompt: "Uninstall {{name}}?", back: "Back to list", details: "View details", previous: "Previous page", next: "Next page" },
-      chatSelection: { quote: "Quote in composer" },
+      chatSelection: { quote: "Quote in composer", remove: "Remove quote", view: "View full quote", tooLong: "Select up to 16,000 characters to quote" },
       guidedQueue: { all: "Guide with queued inputs", remaining: "Some inputs are still queued. You can guide again." },
-      fileAttachments: { add: "Add attachments", device: "Choose from this device", sandbox: "Choose Sandbox", sandboxPending: "The Sandbox is still uploading. Retry to check progress.", sourceUnavailable: "The attachment source is unavailable", limit: "Each attachment can be up to 32 MiB.", failed: "File upload failed", uploading: "Uploading", remove: "Remove", wait: "Wait for uploads to finish or remove failed attachments" },
+      fileAttachments: { add: "Add attachments", device: "Choose from this device", sandbox: "Choose Sandbox", sandboxPending: "The Sandbox is still uploading. Retry to check progress.", sourceUnavailable: "The attachment source is unavailable", limit: "Each attachment can be up to 32 MiB.", failed: "File upload failed", uploading: "Uploading", queued: "Waiting to upload", queueFull: "The upload queue is full. Files skipped: {{count}}.", remove: "Remove", wait: "Wait for uploads to finish or remove failed attachments" },
       officePreview: { truncated: "Showing part of this document", sheet: "Sheet {{number}}", slide: "Slide {{number}}" },
       machineReferences: { useDirectory: "Reference this folder" },
       childFollowup: { start: "Continue in a new conversation", open: "Open follow-up conversation" },
@@ -2506,6 +2518,8 @@ export const resources = {
         move: "Move to working directory", showArchived: "Show archived",
       },
       delegationPlugins: {
+        manage: "Manage plugins", disabled: "Disabled for this account", unsupported: "Account-managed plugins are unavailable on this sandbox",
+        listed: "In current catalog", absent: "Absent from current catalog", checkFailed: "Plugin status unavailable",
         add: "Add plugin",
         addDescription: "Paste a public GitHub repository or versioned release link.",
         link: "Plugin link",
@@ -2617,7 +2631,12 @@ export const resources = {
         disabled: "Disabled",
         unavailable: "Unavailable",
       },
-      sessionPanel:{mailboxes:"External task mailboxes",noReport:"No report to this conversation yet",title:"Session panel",running:"Running tasks ({{count}})",lastEnvironment:"Environment",collapse:"Collapse",children:"Subagents",parentConversation:"Parent conversation",returnToParent:"Return to parent conversation",stopTree:"Stop task tree",stopTreeRequested:"Task tree stop requested",externalTasks:"External tasks ({{count}})",commands:"Background tasks",terminal:"Open terminal",inspect:"Open in sidebar",follow:"Follow output",exit:"Exit code {{code}}",more:"Show {{count}} more",moreUnknown:"Show more",empty:"No execution records for this conversation yet",unavailable:"Execution unavailable",pending:"Waiting for the original execution receipt",inputLimit:"Terminal input is limited to 16 KiB",stopDelegation:"Stop delegation",childInput:"Subagent input",childReply:"Subagent reply",childInputPlaceholder:"Add instructions for this subagent…",childSend:"Send",childStop:"Stop subagent",childInputAccepted:"Input accepted",childStopRequested:"Stop requested. Waiting for execution to settle.",childOlder:"Older messages",childNewer:"Newer messages",childTruncated:"Content truncated"},
+      sessionPanel:{
+        childPlaceholder: "New questions stay here. Return to the parent to update the assignment.",
+        singleTask: "One-time task. No follow-ups or history resumption.",
+        taskState: { queued: "Queued", pending_init: "Waiting to start", running: "Running", completed: "Completed", failed: "Failed", interrupted: "Interrupted",
+          cancelled: "Cancelled", stopping: "Stopping", awaiting_human: "Waiting for you", suspended: "Paused", recoverable_disconnected: "Disconnected", outcome_unknown: "Outcome unknown" },
+        delegationPlugins:"Delegation plugins",inspectChild:"Open child conversation in sidebar",childrenRunning:"Running subtasks ({{count}})",childrenQueued:"Queued subtasks ({{count}})",childrenAttention:"Subtasks needing attention ({{count}})",conversationHistory:"Conversation history",dropConversation:"Drop here to open the conversation in the sidebar",mailboxes:"External task mailboxes",noReport:"No report to this conversation yet",title:"Session panel",running:"Running tasks ({{count}})",lastEnvironment:"Environment",collapse:"Collapse",children:"Subagents",parentConversation:"Parent conversation",returnToParent:"Return to parent conversation",stopTree:"Stop task tree",stopTreeRequested:"Task tree stop requested",externalTasks:"External tasks ({{count}})",commands:"Background tasks",terminal:"Open terminal",inspect:"Open in sidebar",follow:"Follow output",exit:"Exit code {{code}}",more:"Show {{count}} more",moreUnknown:"Show more",empty:"No execution records for this conversation yet",unavailable:"Execution unavailable",pending:"Waiting for the original execution receipt",inputLimit:"Terminal input is limited to 16 KiB",stopDelegation:"Stop delegation",childInput:"Subagent input",childReply:"Subagent reply",childInputPlaceholder:"Add instructions for this subagent…",childSend:"Send",childStop:"Stop subagent",childInputAccepted:"Input accepted",childStopRequested:"Stop requested. Waiting for execution to settle.",childOlder:"Older messages",childNewer:"Newer messages",childTruncated:"Content truncated"},
       terminalView:{
         title:"Sandbox terminal", new:"New terminal", loading:"Reading terminal", connecting:"Connecting",
         reconnect:"Reconnect", connectingTerminal:"Connecting to terminal", disconnected:"Disconnected", creating:"Creating terminal",
@@ -2678,6 +2697,9 @@ export const resources = {
       },
 
       fileReferences: {
+        versionChanged: "Differs from current version", missingSource: "This answer has no verified sandbox", unsafePath: "The path is invalid or belongs to another sandbox", confirmRead: "Open this sandbox file?", openFile: "Open file",
+        readAbsolute: "Read {{path}} on sandbox {{environment}}. Only open paths you trust.",
+        readRelative: "Read {{path}} relative to the default directory of sandbox {{environment}}. Only open paths you trust.",
         unavailable: "File reference is unavailable or access was denied", version: "Referenced version: {{version}}", previewUnavailable: "This version cannot be previewed here (it may not be text).", openCurrent: "Open current file",
         title: "Workspace files", workspace: "Select workspace", up: "Up", firstPage: "First page",
         hint: "Type @ to search; open folders to browse", empty: "No files to reference", remove: "Remove reference {{name}}",
@@ -3182,6 +3204,8 @@ export const resources = {
         },
       },
       automation: {
+        fromConversation: "Create from chat",
+        fromConversationPrompt: "Help me create an automated task.\nTask instructions:\nSchedule and time zone:",
         runtime: { title: "Runtime configuration", description: "Each run uses the saved choices and rechecks access and availability.", workspace: "Workspace", none: "None", loadFailed: "Failed to load runtime configuration.", unavailable: "{{name}} (unavailable)" },
         interval: {
           every15Minutes: "Every 15 minutes",
@@ -3974,8 +3998,8 @@ export const resources = {
           loadConversationFailedTitle: "Conversation load failed",
           sendFailed: "Unable to send.",
           sendFailedTitle: "Send failed",
-          sendReceiptUnknown: "First message delivery is unconfirmed",
-          checkOriginalConversation: "The conversation is open. Check whether the message appears before sending it again.",
+          sendReceiptUnknown: "Message delivery is unconfirmed",
+          retryPendingInput: "Retry sending the previous message",
           httpsRequired: "Messages cannot be sent over this insecure connection. Open an HTTPS address, or use localhost for development on this computer.",
           unsupportedBrowser: "This browser lacks a feature required to send messages. Update your browser and try again.",
           modelFailure: {

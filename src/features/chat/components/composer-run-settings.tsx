@@ -5,12 +5,14 @@ import { SlidersHorizontalIcon } from "lucide-react"
 import { FormField, ToggleField } from "@/components/app/form"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { DelegationAvailability, type DelegationScope } from "./delegation-availability"
 import { CapabilityExposurePicker } from "./capability-exposure-picker"
 
 export type ComposerRunSettingsHandle = { open: () => void }
 
 type ComposerRunSettingsProps = React.ComponentProps<typeof CapabilityExposurePicker> & {
   ref?: React.Ref<ComposerRunSettingsHandle>
+  delegationScope?: DelegationScope
   agentIterationRequested: boolean
   agentIterationMode: "disabled" | "declarative_only" | "artifact_allowed" | "runtime_lab_allowed"
   isAgentIterationLoading: boolean
@@ -21,6 +23,8 @@ type ComposerRunSettingsProps = React.ComponentProps<typeof CapabilityExposurePi
 
 export function ComposerRunSettings({
   ref,
+  delegationScope,
+  onCatalogOpenChange,
   agentIterationRequested,
   agentIterationMode,
   isAgentIterationLoading,
@@ -31,10 +35,14 @@ export function ComposerRunSettings({
 }: ComposerRunSettingsProps) {
   const { t } = useTranslation()
   const [open, setOpen] = React.useState(false)
-  React.useImperativeHandle(ref, () => ({ open: () => setOpen(true) }), [])
+  const showSettings = (value: boolean) => {
+    setOpen(value)
+    if (delegationScope || !value) onCatalogOpenChange?.(value)
+  }
+  React.useImperativeHandle(ref, () => ({ open: () => showSettings(true) }))
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover open={open} onOpenChange={showSettings}>
       <PopoverTrigger asChild>
         <Button type="button" variant="ghost" size="sm" className="size-8 shrink-0 gap-1.5 rounded-full px-0 text-xs text-foreground @[480px]/chat-composer:w-auto @[480px]/chat-composer:px-2" aria-label={t("chat.composer.runSettings")} title={t("chat.composer.runSettings")}>
           <SlidersHorizontalIcon className="size-3.5" />
@@ -51,8 +59,10 @@ export function ComposerRunSettings({
       >
         {open && conversationPermissions}
         <FormField label={t("chat.composer.capabilityModeLabel")}>
-          <CapabilityExposurePicker {...capabilityProps} className="h-auto min-h-10 w-full max-w-none justify-start rounded-lg border border-input px-3 text-sm text-foreground" />
+          <CapabilityExposurePicker {...capabilityProps} onCatalogOpenChange={delegationScope ? undefined : onCatalogOpenChange} className="h-auto min-h-10 w-full max-w-none justify-start rounded-lg border border-input px-3 text-sm text-foreground" />
         </FormField>
+        {open && delegationScope && <DelegationAvailability scope={delegationScope}
+          catalog={capabilityProps.capabilityCatalog} status={capabilityProps.capabilityCatalogStatus} />}
         <div className="space-y-1.5">
           <ToggleField
             label={`${t("chat.composer.nodeIteration")} · ${t(`chat.composer.iterationMode.${agentIterationMode}`)}`}

@@ -202,7 +202,10 @@ export function MachineFiles({ target, depth = 0 }: { target: Machine; depth?: n
     previousToken.current = accessToken
     previousOperation.current = request.operation
     if (accessToken) {
-      void readMachinePage(accessToken, target.environment, request.operation, controller.signal, request.handle)
+      // A mount may be discarded in this commit. Let cleanup abort it before
+      // readMachinePage checks the signal and creates a server execution.
+      void Promise.resolve().then(() =>
+        readMachinePage(accessToken, target.environment, request.operation, controller.signal, request.handle))
         .then(result => {
           if (controller.signal.aborted) return
           if (result.kind === "pending") setHandle(result.handle)

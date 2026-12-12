@@ -23,7 +23,7 @@ export interface ProductFrame {
 }
 
 export interface WorkspaceTabs {
-  select(scope: string, draft: boolean): void
+  select(scope: string): void
   subscribe(listener: () => void): () => void
   getSnapshot(scope?: string): import("@deepseek-ai/dsh-client-ui-dockkit").LayoutState | null
   active(): import("@deepseek-ai/dsh-client-ui-dockkit").TabRecord | undefined

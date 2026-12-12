@@ -9,6 +9,7 @@ export type FileTarget =
   | { kind: "preview"; exposure: string }
   | { kind: "automation"; id: string }
   | { kind: "child"; conversation: string; agent: string }
+  | { kind: "conversation"; conversation: string }
   | { kind: "machine-changes"; conversation: string; execution: string }
   | { kind: "compaction"; conversation: string; record: string }
   | { kind: "plan"; conversation: string; review: string }
@@ -27,6 +28,7 @@ export function fileAddress(target: FileTarget): string {
     case "terminal": return root + "terminal/" + target.environment + "/" + target.session
     case "automation": return root + "automation/" + segment(target.id)
     case "preview": return root + "preview/" + target.exposure
+    case "conversation": return root + "conversation/" + segment(target.conversation)
     case "child": return root + "child/" + target.conversation + "/" + target.agent
     case "machine-changes": return root + "machine-changes/" + target.conversation + "/" + target.execution
     case "compaction": return root + "compaction/" + target.conversation + "/" + target.record
@@ -60,6 +62,8 @@ export function targetOf(address: string): FileTarget {
       if (environment && environment.length <= 256 && path && path.length <= 4096 && !path.includes("\0") && extra === undefined)
         return { kind: "machine", environment, path, directory }
     }
+    if (url.host === "conversation" && parts.length === 1 && isWorkspaceResourceId(parts[0]) && !url.search)
+      return { kind: "conversation", conversation: parts[0] }
     if (url.host === "automation" && parts.length === 1 && isWorkspaceResourceId(parts[0]) && !url.search)
       return { kind: "automation", id: parts[0] }
     if (url.host === "preview" && parts.length === 1 && isWorkspaceResourceId(parts[0]) && !url.search)

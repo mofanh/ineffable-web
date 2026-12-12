@@ -14,7 +14,7 @@ import { AppPage, AppPageNavigationContext } from "@/components/app/app-page"
 import { RouteLoading } from "@/components/app/route-loading"
 import { Button } from "@/components/ui/button"
 import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar"
-import { useConversationSession, useWorkspaceSession } from "@/features/auth/app-session"
+import { useAuthSession, useConversationSession, useWorkspaceSession } from "@/features/auth/app-session"
 import { cn } from "@/lib/utils"
 import { conversationPath } from "@/routes/conversation-path"
 import { getRouteKind, getRouteMeta } from "@/routes/navigation"
@@ -23,7 +23,7 @@ import { SettingsOverlayProvider } from "@/app/shell/settings-overlay-context"
 
 import { useWorkbenchProfile } from "@/app/dsh/workbench-profile"
 import { ConversationListScroller, ConversationReturnContext, FrameSeats, NewSessionAction, type ConversationNavigationSeat, type SidebarGeometry } from "@/app/dsh/frame-seats"
-import { DockActions, type ResourceActions } from "@/app/dsh/resource-actions"
+import { ConversationDrag, DockActions, type ResourceActions } from "@/app/dsh/resource-actions"
 import { ResourceDock } from "@/app/dsh/resource-dock"
 import { matchSidebarShortcut } from "@/app/dsh/sidebar-shortcuts.js"
 import { useResourceNavigation, type ResourceNavigation } from "@/app/dsh/use-resource-navigation"
@@ -70,7 +70,8 @@ function WorkbenchContent({ frame, dock, geometry }: {
   const kind = getRouteKind(pathname)
   const { drawer, columns, navigationExpanded } = geometry
   const { currentWorkspace, workspaces } = useWorkspaceSession()
-  const { currentConversationId } = useConversationSession()
+  const { currentSessionId } = useAuthSession()
+  const { currentConversationId, conversations, getConversationSelectionIdentity, selectionVersion } = useConversationSession()
   const [headerTarget, setHeaderTarget] = useState<HTMLDivElement | null>(null)
   const [navigationSeat, setNavigationSeat] = useState<ConversationNavigationSeat | null>(null)
   const [sidebarConversationId, setSidebarConversationId] = useState<string | null>(null)
@@ -124,13 +125,13 @@ function WorkbenchContent({ frame, dock, geometry }: {
   }, [focusPageNavigation, navigationKey, navigationType])
 
   const revealChat = useCallback((id: string | null = currentConversationId) => {
-    if (global && window.location.pathname === pathname) {
+    if ((global || (dock.automationDraft && id === null)) && window.location.pathname === pathname) {
       void navigate(conversationPath(id), { state: { showCompactChat: true } })
     }
     if (dock.layout?.mode === "fullscreen") dock.tabs.action("setMode", "push")
     setCompactChat(navigationKey)
     if (drawer && navigationExpanded) frame.toggleSidebar()
-  }, [navigationKey, global, navigate, drawer, frame, navigationExpanded, currentConversationId, pathname, dock.layout?.mode, dock.tabs])
+  }, [navigationKey, global, navigate, drawer, frame, navigationExpanded, currentConversationId, pathname, dock.automationDraft, dock.layout?.mode, dock.tabs])
 
   useEffect(() => {
     const show = () => revealChat()
@@ -166,6 +167,21 @@ function WorkbenchContent({ frame, dock, geometry }: {
     },
   }), [openInDock, compareInDock, global, currentConversationId, navigate])
 
+  const [draggedConversation, setDraggedConversation] = useState<{id: string; session: string; selection: number} | null>(null)
+  const dragEnabled = !global && !drawer && !compact && !resourceFocused && !!currentSessionId
+  const dropTarget = dragEnabled && draggedConversation?.session === currentSessionId &&
+    draggedConversation.selection === selectionVersion && draggedConversation.id !== currentConversationId &&
+    conversations.some(item => item.id === draggedConversation.id && item.status !== "archived") ? draggedConversation : null
+  const dragActions = {
+    enabled: dragEnabled,
+    start(id: string, event: React.DragEvent<HTMLElement>) {
+      if (!dragEnabled || !currentSessionId || id === currentConversationId) return
+      event.dataTransfer.setData("application/x-ineffable-conversation", id)
+      setDraggedConversation({ id, session: currentSessionId, selection: getConversationSelectionIdentity().version })
+    },
+    end() { setDraggedConversation(null) },
+  }
+
   useEffect(() => {
     if (global) return
     const openFiles = (event: KeyboardEvent) => {
@@ -196,13 +212,13 @@ function WorkbenchContent({ frame, dock, geometry }: {
             <header data-slot="workbench-conversation-header" className="conversation-header">
               {drawer && showChat ? <SidebarTrigger data-sidebar-opener="" aria-label={t("shell.sidebar.toggle")} title={t("shell.sidebar.toggle")} /> : null}
               <div ref={setHeaderTarget} data-slot="conversation-header-content" className="flex min-w-0 flex-1 items-center gap-1" />
-              {!showResource && <button ref={resourceOpener} type="button" className="conversation-header-action" onClick={openResource}
+              {!showResource && <button ref={resourceOpener} type="button" data-resource-opener="" className="conversation-header-action" onClick={openResource}
                 aria-label={t("workbench.resources")} title={t("workbench.resources")}>
                 <PanelRightIcon size={17} aria-hidden="true" />
               </button>}
             </header>
             <ConversationListScroller.Provider value={navigationSeat?.bindScrollerRef ?? null}>
-              <ChatWorkbench visible={showChat} headerTarget={headerTarget} navigationTarget={navigationSeat?.target ?? null} onReveal={revealChat} onNewChat={revealNewChat} />
+              <ChatWorkbench visible={showChat} automationDraft={dock.automationDraft} headerTarget={headerTarget} navigationTarget={navigationSeat?.target ?? null} onReveal={revealChat} onNewChat={revealNewChat} />
             </ConversationListScroller.Provider>
           </section>)
   const returnLabel = t(global
@@ -265,10 +281,33 @@ function WorkbenchContent({ frame, dock, geometry }: {
               </div>
             </> : <ResourceDock navigation={dock} chrome={resourceChrome} visible={showResource} />}
           </section>)
-  return <DockActions.Provider value={actions}><NewSessionAction.Provider value={newSessionAction}><ConversationReturnContext.Provider value={conversationReturn}><FrameSeats.Provider value={{ sidebar: (geometry: SidebarGeometry) =>
+  return <DockActions.Provider value={actions}><ConversationDrag.Provider value={dragActions}><NewSessionAction.Provider value={newSessionAction}><ConversationReturnContext.Provider value={conversationReturn}><FrameSeats.Provider value={{ sidebar: (geometry: SidebarGeometry) =>
     <Suspense fallback={null}><DshSidebar {...geometry} onNavigationSeat={setNavigationSeat} toggleSidebar={frame.toggleSidebar} startSession={() => newSessionAction.current?.()} /></Suspense>, main: <>{chat}{global && resource}</>, rightbar: global ? null : resource, fullscreen: resourceFocused, visible: showResource && !global }}>
-    <div data-slot="dsh-workbench" className="isolate h-full min-h-0 w-full min-w-0">{frame.root}</div>
-  </FrameSeats.Provider></ConversationReturnContext.Provider></NewSessionAction.Provider></DockActions.Provider>
+    <div data-slot="dsh-workbench" className="relative isolate h-full min-h-0 w-full min-w-0"
+      onDragStart={event => {
+        if (event.dataTransfer.types.includes("application/x-ineffable-conversation")) event.dataTransfer.effectAllowed = "copyMove"
+      }}>
+      {frame.root}
+      {dropTarget && <div data-slot="conversation-drop-zone" role="region" aria-label={t("sessionPanel.dropConversation")}
+        className="absolute inset-y-2 right-2 z-40 grid w-[min(24rem,36%)] place-content-center rounded-lg border-2 border-dashed border-primary bg-background/95 px-5 text-center text-sm text-foreground shadow-lg"
+        onDragOver={event => {
+          if (!event.dataTransfer.types.includes("application/x-ineffable-conversation")) return
+          event.preventDefault()
+          event.dataTransfer.dropEffect = "copy"
+        }}
+        onDrop={event => {
+          event.preventDefault()
+          setDraggedConversation(null)
+          const identity = getConversationSelectionIdentity()
+          if (identity.sessionId === dropTarget.session && identity.version === dropTarget.selection &&
+              event.dataTransfer.getData("application/x-ineffable-conversation") === dropTarget.id) {
+            actions.openResource({ kind: "conversation", conversation: dropTarget.id }, { focus: true })
+          }
+        }}>
+        {t("sessionPanel.dropConversation")}
+      </div>}
+    </div>
+  </FrameSeats.Provider></ConversationReturnContext.Provider></NewSessionAction.Provider></ConversationDrag.Provider></DockActions.Provider>
 }
 
 // Retain workspace-specific context when a page does not supply its own crumbs.

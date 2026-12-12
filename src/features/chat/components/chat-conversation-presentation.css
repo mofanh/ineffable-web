@@ -33,6 +33,34 @@
   caret-color: var(--dsw-alias-state-business-primary, var(--foreground));
 }
 
+.chat-rich-input {
+  cursor: text;
+  max-width: 100%;
+}
+.chat-rich-input .cm-editor { background: transparent; color: inherit; font: inherit; }
+.chat-rich-input .cm-editor.cm-focused { outline: none; }
+.chat-rich-input .cm-editor .cm-scroller {
+  font: inherit;
+  line-height: inherit;
+  overflow: visible;
+}
+.chat-rich-input .cm-editor .cm-content { padding: 0; min-width: 0; caret-color: inherit; }
+.chat-rich-input .cm-editor .cm-line { padding: 0; }
+.chat-rich-input .cm-editor .cm-placeholder { color: var(--dsw-alias-label-tertiary, var(--muted-foreground)); }
+.chat-quote-anchor { cursor: pointer; }
+.chat-inline-mention {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: min(300px, 80%);
+  padding: 0 6px;
+  border-radius: 6px;
+  vertical-align: middle;
+  color: var(--dsw-alias-state-business-primary, var(--primary));
+  background: var(--muted);
+}
+.chat-inline-mention button { cursor: pointer; }
+
 .chat-composer-highlight-layer {
   position: absolute;
   inset: 0;

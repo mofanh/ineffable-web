@@ -4,9 +4,8 @@ import { getConversation } from "@/lib/api/api-client"
 import { useAuthSession, useConversationSession } from "@/features/auth/app-session"
 import { captureConversationNavigation } from "@/routes/conversation-path"
 import { notify } from "@/lib/app/notifications"
-import { targetOf } from "@/app/dsh/resource-address"
+import { inputLinks } from "../model/chat-input-links"
 import { OpenResource } from "@/app/dsh/resource-actions"
-import { isWorkspaceResourceId } from "@/lib/workspace-file-reference"
 
 export function ConversationReferenceMenu({ conversations, query, select }: {
   conversations: {id: string; title?: string | null}[]
@@ -37,24 +36,19 @@ function Reference({ id, label, open }: {id: string; label: string; open(id: str
     } catch { if (current()) notify.error({ title: t("workbench.unavailableConversation") }) }
     finally { setBusy(false) }
   }
-  return <button type="button" disabled={busy} onClick={() => void follow()} className="text-primary underline">{label}</button>
+  return <button data-message-link type="button" disabled={busy} onClick={() => void follow()} className="text-primary underline">{label}</button>
 }
 export function ConversationReferenceText({ text, open }: {text: string; open?: (id: string) => void}) {
   if (!text.includes("](conversation://") && !text.includes("](dsh-resource://")) return text
   const parts: ReactNode[] = []
   let index = 0
-  const links = /\[([^\]\n]*)\]\((conversation:\/\/[\da-f-]+|dsh-resource:\/\/(?:sandbox-file|files\/machine)\/[^\s)]+)\)/gi
-  for (const match of text.matchAll(links)) {
-    const [, label, address] = match
-    const target = targetOf(address)
-    const conversation = address.slice("conversation://".length)
-    const link = target.kind === "machine" && isWorkspaceResourceId(target.environment)
-      ? <OpenResource key={match.index} target={target} className="text-start text-primary underline">{label || target.path}</OpenResource>
-      : open && address.startsWith("conversation://") && isWorkspaceResourceId(conversation)
-        ? <Reference key={match.index} id={conversation} label={label || conversation} open={open} /> : null
-    if (!link) continue
-    parts.push(text.slice(index, match.index), link)
-    index = match.index + match[0].length
+  for (const { from, to, text: label, target } of inputLinks(text)) {
+    if (target.kind === "machine") {
+      parts.push(text.slice(index, from), <OpenResource data-message-link key={from} target={target} className="text-start text-primary underline">{label}</OpenResource>)
+    } else if (open) {
+      parts.push(text.slice(index, from), <Reference key={from} id={target.conversation} label={label} open={open} />)
+    } else continue
+    index = to
   }
   return <>{parts}{text.slice(index)}</>
 }

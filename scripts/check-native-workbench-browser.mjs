@@ -37,6 +37,7 @@ const afterGuidance = [
 const job = { id: command, title: "Observed shell write", operation: "command", status: "completed", environment: machine, has_workspace_observation: true, started_at: time, updated_at: time }
 const readOnly = { ...job, id: pwd, title: "sh -lc pwd" }
 const disconnected = { id: delegation, title: "Disconnected Codex task", operation: "delegation_plugin",
+  delegation_controls: { can_append: false, can_resume_history: false, can_stop: false },
   status: "recoverable_disconnected", environment: machine, started_at: time, updated_at: time }
 const source = { source: "workspace", enabled: true, revision: null }
 let browser
@@ -139,7 +140,7 @@ try {
   const openChat = () => page.goto(serverBase + "/chat/" + conversation)
   await openChat()
   const latestAnswer = page.getByText(answer.content, { exact: true })
-  const composer = page.locator("textarea").first()
+  const composer = page.locator("textarea.chat-composer-input, [data-inline-draft] .cm-content").first()
   const quote = page.getByRole("button", { name: "Quote in composer", exact: true })
   const waitForPaint = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
   const selectedText = () => page.evaluate(() => document.getSelection().toString())
@@ -194,8 +195,17 @@ try {
   await quote.click()
   await quote.waitFor({ state: "detached" })
   assert.equal(await selectedText(), "")
-  assert.equal(await composer.inputValue(), `Keep this draft\n\n> ${answer.content}\n\n`)
-  await composer.fill("")
+  const inline = page.locator("[data-inline-draft] .cm-content")
+  const chip = inline.locator("[data-quote-preview]")
+  await chip.waitFor()
+  assert.equal(await chip.innerText(), answer.content)
+  assert.ok((await inline.innerText()).startsWith("Keep this draft"))
+  assert.equal(await inline.evaluate(el => el === document.activeElement), true)
+  await chip.getByRole("button", { name: "Remove quote" }).click()
+  await chip.waitFor({ state: "detached" })
+  assert.equal((await inline.innerText()).trim(), "Keep this draft")
+  await page.keyboard.press("ControlOrMeta+a")
+  await page.keyboard.press("Backspace")
   await page.getByRole("button", { name: "brief.docx", exact: true }).click()
   await page.getByText("Exact DOCX version", { exact: true }).waitFor()
 
@@ -213,6 +223,7 @@ try {
   const panel = page.locator("[data-session-panel]")
   const subagents = panel.locator("section").filter({ has: page.getByRole("heading", { name: /^Subagents/ }) })
   await subagents.getByRole("button", { name: /Disconnected Codex task/ }).click()
+  await subagents.getByText("One-time task. No follow-ups or history resumption.").waitFor()
   await subagents.getByText("Connection lost before completion", { exact: true }).waitFor()
   assert.equal(await subagents.getByRole("button", { name: "Stop delegation", exact: true }).count(), 0,
     "a settled disconnected delegation cannot be interrupted")
@@ -238,7 +249,12 @@ try {
   await composer.fill("@")
   await page.getByRole("button", { name: "Machine directories", exact: true }).click()
   await page.getByRole("option", { name: "docs", exact: true }).click()
-  assert.match(await composer.inputValue(), /dsh-resource:\/\/files\/machine\/a082afed.*path=%2Ffixture%2Fdocs/)
+  await page.locator("[data-composer-mention]").waitFor()
+  assert.match(await composer.innerText(), /@\/fixture\/docs/)
+  await context.grantPermissions(["clipboard-read", "clipboard-write"])
+  await composer.press("ControlOrMeta+a")
+  await composer.press("ControlOrMeta+c")
+  assert.match(await page.evaluate(() => navigator.clipboard.readText()), /dsh-resource:\/\/files\/machine\/a082afed.*path=%2Ffixture%2Fdocs/)
 
   await page.getByRole("button", { name: "brief.docx", exact: true }).click()
   await page.getByText("Exact DOCX version", { exact: true }).waitFor()

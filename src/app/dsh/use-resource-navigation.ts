@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react"
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { useTranslation } from "react-i18next"
+import { useLocation } from "react-router-dom"
+import { draftPath } from "@/routes/conversation-path"
 import { findTabPane, type TabId } from "@deepseek-ai/dsh-client-ui-dockkit"
 import { createIdempotencyKey } from "@/lib/api/base-client"
 import { confirm } from "@/lib/app/confirm"
@@ -11,6 +13,11 @@ import type { ResourceActions } from "./resource-actions"
 
 export type ResourceAnchor = { scope: string; tabId: string; address: string; hash: string }
 
+const storageKey = (session: string) => `ineffable.dock-draft.v1.${encodeURIComponent(session)}`
+function storedDraft(session: string | null) {
+  try { return session ? sessionStorage.getItem(storageKey(session)) : null } catch { return null }
+}
+
 export function useResourceNavigation(tabs: WorkspaceTabs) {
   const book = useDocumentBook()
   const { t } = useTranslation()
@@ -18,7 +25,17 @@ export function useResourceNavigation(tabs: WorkspaceTabs) {
   const { currentUser, currentSessionId } = useAuthSession()
   const { currentConversationId, getConversationSelectionIdentity } = useConversationSession()
   const prefix = "ineffable." + encodeURIComponent(currentUser!.id) + "."
-  const [draft, setDraft] = useState(() => createIdempotencyKey("draft"))
+  const location = useLocation()
+  const automationDraft = location.pathname === draftPath && currentSessionId &&
+    location.state?.automationDraftSession === currentSessionId ? "automation-" + location.key : null
+  const [selectedDraft, setDraft] = useState<{session: string | null; id: string}>()
+  const regularDraft = useMemo(() => selectedDraft && selectedDraft.session === currentSessionId ? selectedDraft.id
+    : storedDraft(currentSessionId) ?? createIdempotencyKey("draft"), [selectedDraft, currentSessionId])
+  useLayoutEffect(() => {
+    if (!currentSessionId) return
+    try { sessionStorage.setItem(storageKey(currentSessionId), regularDraft) } catch { /* Storage is optional. */ }
+  }, [currentSessionId, regularDraft])
+  const draft = automationDraft ?? regularDraft
   const scope = prefix + (currentConversationId ? "conversation." + currentConversationId : "draft." + draft)
   // The layout belongs to the selected scope, including before tabs.select commits it.
   const readLayout = useCallback(() => tabs.getSnapshot(scope), [tabs, scope])
@@ -26,9 +43,9 @@ export function useResourceNavigation(tabs: WorkspaceTabs) {
   const activeScope = useRef("")
   useLayoutEffect(() => {
     activeScope.current = scope
-    tabs.select(scope, !currentConversationId)
+    tabs.select(scope)
     return () => { activeScope.current = "" }
-  }, [scope, currentConversationId, tabs])
+  }, [scope, tabs])
   const [anchor, setAnchor] = useState<ResourceAnchor | null>(null)
   const consumeAnchor = useCallback((request: ResourceAnchor) => {
     setAnchor(current => current === request ? null : current)
@@ -52,12 +69,13 @@ export function useResourceNavigation(tabs: WorkspaceTabs) {
       if (!currentConversationId) (e as CustomEvent<{ draft?: string }>).detail.draft = draft
     }
     function endLogin(e: Event) {
-      if ((e as CustomEvent).detail !== currentSessionId) return
+      if (!currentSessionId || (e as CustomEvent).detail !== currentSessionId) return
       for (const reader of readers.current) if (reader.scope.startsWith(prefix)) reader.revoke()
       setAnchor(null)
       book.dispose()
       tabs.discard(scope)
       try {
+        sessionStorage.removeItem(storageKey(currentSessionId))
         for (const key of Object.keys(localStorage)) {
           if (key.startsWith("dsh.sidebar-right.v1." + prefix) || key.startsWith("ineffable.read." + prefix)) localStorage.removeItem(key)
         }
@@ -86,7 +104,8 @@ export function useResourceNavigation(tabs: WorkspaceTabs) {
     const reset = () => {
       book.dropScope(abandoned)
       tabs.discard(abandoned)
-      setDraft(createIdempotencyKey("draft"))
+      setDraft({ session: currentSessionId, id: createIdempotencyKey("draft") })
+      window.dispatchEvent(new CustomEvent("ineffable:draft:reset", { detail: currentSessionId }))
       return true
     }
     if (!book.hasUnsaved(abandoned)) return reset()
@@ -106,6 +125,7 @@ export function useResourceNavigation(tabs: WorkspaceTabs) {
   }, [scope, tabs])
   const openResource = useCallback<ResourceActions["openResource"]>((target, options) => {
     if (activeScope.current !== scope) return false
+    if (target.kind === "conversation" && target.conversation === currentConversationId) return false
     if ((target.kind === "compaction" || target.kind === "plan" || target.kind === "machine-changes") && target.conversation !== currentConversationId) return false
     const layout = tabs.getSnapshot()
     if (!layout) return false
@@ -138,6 +158,6 @@ export function useResourceNavigation(tabs: WorkspaceTabs) {
     tabs.open(fileAddress(before))
     tabs.open(fileAddress(after), { preferNewPane: true, revealIfOpened: false })
   }, [scope, tabs])
-  return { tabs, scope, layout, anchor, consumeAnchor, registerReader, openResource, openFilesShortcut, compare, newDraft, reveal, hide }
+  return { tabs, scope, layout, automationDraft, anchor, consumeAnchor, registerReader, openResource, openFilesShortcut, compare, newDraft, reveal, hide }
 }
 export type ResourceNavigation = ReturnType<typeof useResourceNavigation>

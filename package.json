@@ -30,7 +30,7 @@
     "check:admin-usage-timeseries": "tsx scripts/check-admin-usage-timeseries.mjs",
     "check:automation-runtime": "node scripts/check-automation-runtime-browser.mjs",
     "check:builtin-plugins": "node scripts/check-builtin-plugins-browser.mjs",
-    "check:native-workbench": "node scripts/check-native-workbench-browser.mjs",
+    "check:native-workbench": "node scripts/check-native-workbench-browser.mjs && node scripts/check-workbench-dsh-history-browser.mjs && node scripts/check-quote-composer-browser.mjs",
     "check:subagent-conversations": "node scripts/check-subagent-conversation-browser.mjs",
     "check:chat-browser": "node scripts/check-live-refresh-browser.mjs && node scripts/check-chat-scroll-boundary-browser.mjs && node scripts/check-chat-stream-layout-browser.mjs && node scripts/check-compaction-browser.mjs && node scripts/check-context-workbench-browser.mjs && node scripts/check-conversation-browser.mjs && node scripts/check-pending-queue-browser.mjs && node scripts/check-chat-presentation-browser.mjs && node scripts/check-tool-action-browser.mjs && node scripts/check-chat-process-browser.mjs && node scripts/check-chat-process-lifecycle-browser.mjs && node scripts/check-chat-submission-browser.mjs && node scripts/check-chat-feedback-browser.mjs && node scripts/check-chat-feedback-history-browser.mjs && node scripts/check-human-answer-feedback-browser.mjs && node scripts/check-composer-catalog-browser.mjs && node scripts/check-conversation-planning-browser.mjs && node scripts/check-input-reconciliation-browser.mjs && node scripts/check-canonical-run-browser.mjs && node scripts/check-chat-admission-browser.mjs && node scripts/check-pending-lifecycle-browser.mjs",
     "check:workspace-rule": "node scripts/check-workspace-rule-browser.mjs",
@@ -81,6 +81,9 @@
   },
   "dependencies": {
     "@base-ui/react": "^1.2.0",
+    "@codemirror/commands": "^6.10.3",
+    "@codemirror/state": "^6.6.0",
+    "@codemirror/view": "^6.43.0",
     "@codemirror/lang-html": "^6.4.11",
     "@codemirror/lang-javascript": "^6.2.5",
     "@codemirror/lang-json": "^6.0.2",

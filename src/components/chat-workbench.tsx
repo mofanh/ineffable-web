@@ -7,6 +7,7 @@ const chatModule = createDeferredModule(() => import("@/features/chat/gateway-ch
 
 type ChatWorkbenchProps = {
   visible: boolean
+  automationDraft?: string | null
   headerTarget: HTMLElement | null
   navigationTarget: HTMLElement | null
   onReveal: (id?: string | null) => void

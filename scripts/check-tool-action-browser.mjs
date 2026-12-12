@@ -42,6 +42,7 @@ try {
   await row("list-unconfirmed").click()
   assert.match(await title("skill").innerText(), /加载技能\s+release-notes/)
   assert.match(await title("skill-via-tools").innerText(), /加载技能\s+verify-release/)
+  assert.match(await title("delegation-batch").innerText(), /文档核对 · 示例验证/)
   assert.match(await title("delegation").innerText(), /委派子智能体\s+Review the project/)
   assert.doesNotMatch(await title("delegation").innerText(), /three main modules/)
   assert.match(await title("subagent-send").innerText(), /向子智能体发送消息\s+review-agent/)
@@ -178,7 +179,7 @@ try {
     ["skill-via-tools", /技能说明.*Verify the release/s, /skill_id/],
     ["delegation", /Report the three main modules.*Lane · 已接收/s, /已完成|agent_id/],
     ["subagent-send", /Check the assigned module first\./, /agent_id|timed_out/],
-    ["delegation-batch", /委派任务 1.*Only summarize and preserve references.*Review the docs.*委派任务 2.*Review the examples.*Use existing examples.*docs-agent · 运行中.*本次等待已结束.*第 2 项委派被拒绝 · Concurrency limit/s, /已完成|final_message/],
+    ["delegation-batch", /委派任务 1 · 文档核对.*Only summarize and preserve references.*Review the docs.*委派任务 2 · 示例验证.*Review the examples.*Use existing examples.*docs-agent · 运行中.*本次等待已结束.*第 2 项委派被拒绝 · Concurrency limit/s, /已完成|final_message/],
     ["delegation-filtered", /examples-agent · 已接收.*拒绝委派 · Concurrency limit/s, /第 \d+ 项委派被拒绝/],
     ["codex", /Read the README.*The project contains/s, /codex-session/],
   ]) {
