@@ -23,7 +23,7 @@ export function ConnectionSummary({ installation, session }: { installation: Ins
     <ErrorState error={resource.error} onRetry={resource.reload} />
     {rows && <p className="text-sm text-muted-foreground">{t("packages.connections", {
       total: rows.length, bound: rows.filter(row => row.owner_external_id).length,
-      enabled: rows.filter(row => row.enabled && row.adapter_active !== false).length, connected: rows.filter(row => row.connected).length,
+      enabled: rows.filter(row => row.enabled && row.adapter_active !== false).length, verified: rows.filter(row => row.webhook_verified_at).length,
     })}</p>}
     <Button asChild variant="outline"><Link to={adapter ? "/channels?adapter=" + encodeURIComponent(id) : "/channels"}>
       {t("packages.manage")}

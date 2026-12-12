@@ -11,6 +11,7 @@ export type Manifest = {
   permissions: string[]
   slots: string[]
   actions: string[]
+  channel?: { transport: string; endpoints?: { base: string } }
 }
 export type Release = { manifest: Manifest; digest: string; approved: boolean }
 export type Installation = Release & {

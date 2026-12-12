@@ -22,6 +22,9 @@ export function ReleaseFacts({ release }: { release: Release }) {
   return <PluginFacts rows={[
     [t("pluginHub.identity"), manifest.id],
     [t("packages.publisher"), manifest.publisher],
+    ...(manifest.channel?.endpoints?.base
+      ? [[t("packages.endpoint"), manifest.channel.endpoints.base] as [string, string]]
+      : []),
     [t("packages.digest"), <code className="text-xs">{digest}</code>],
     [t("packages.permissions"), manifest.permissions.map(key => {
       const label = permissionKeys.get(key)

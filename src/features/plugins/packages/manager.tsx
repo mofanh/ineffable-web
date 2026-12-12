@@ -34,13 +34,16 @@ function Configuration({ installation, busy, save }: {
       save(config)
     } catch { setError(t("packages.invalidConfig")) }
   }
-  return <form className="space-y-3" onSubmit={event => { event.preventDefault(); submit() }}>
+  const form = <form className="space-y-3" onSubmit={event => { event.preventDefault(); submit() }}>
     <FormField label={t("packages.config")} description={t("packages.configHint")} error={error}>
       <FormControl><Textarea data-package-config className="font-mono" value={value} spellCheck={false} disabled={busy}
         onChange={event => { setValue(event.target.value); setError("") }} /></FormControl>
     </FormField>
     <Button type="submit" variant="outline" size="sm" disabled={busy || value === original}>{t("common.save")}</Button>
   </form>
+  return installation.manifest.permissions.some(p => p === "channels.manage" || p === "channels.adapter")
+    ? <details className="space-y-3 text-sm"><summary className="cursor-pointer">{t("packages.advanced")}</summary>{form}</details>
+    : form
 }
 
 // Gateway only accepts a newer SemVer for install. An older version is
@@ -145,7 +148,8 @@ export function usePackageManager(session: Session, selected: string | null) {
             onClick={() => void remove(current, current)}>{t("workbenchPlugins.remove")}</Button>
         </>,
         content: selected === entryId && <>
-          {module && manifest.slots.includes("detail") && <p className="text-sm wrap-anywhere whitespace-pre-line">{module.view.body}</p>}
+          {module && manifest.slots.includes("detail") && module.view.body && module.view.body.trim() !== manifest.description.trim() &&
+            <p className="text-sm wrap-anywhere whitespace-pre-line">{module.view.body}</p>}
           {active && module === null && <Button variant="outline" size="sm" onClick={() => host?.retry(id)}>{t("packages.retryWeb")}</Button>}
           {active && current && <ConnectionSummary installation={current} session={session} />}
           <ReleaseFacts release={release} />
