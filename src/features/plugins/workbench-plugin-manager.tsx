@@ -12,19 +12,25 @@ import {
   pluginNameKey, refreshWorkbenchPluginCatalog, useWorkbenchPluginCatalog, workbenchPluginsPath,
   type WorkbenchManifest, type WorkbenchSource,
 } from "./workbench-plugin-api"
+import { WorkbenchInstallDialog, type InstallSource } from "./workbench-install-dialog"
+import { WorkbenchFacts, type PluginFilter } from "./plugin-details"
 import { PluginCatalogRow } from "./plugin-catalog-row"
 
-export function WorkbenchPluginManager({ catalog, fileInput }: {
+export function WorkbenchPluginManager({ catalog, fileInput, paste, onClosePaste, matches }: {
+  paste: boolean
+  onClosePaste: () => void
+  matches: PluginFilter
   catalog: ReturnType<typeof useWorkbenchPluginCatalog>
   fileInput: RefObject<HTMLInputElement | null>
 }) {
   const { accessToken, currentSessionId } = useAuthSession()
   const { t } = useTranslation()
   const lock = useRef(false)
-  const importAttempt = useRef(0)
+  const updateInput = useRef<HTMLInputElement>(null)
+  const target = useRef<{ id: string; revision: string } | null>(null)
+  const [installSource, setInstallSource] = useState<InstallSource>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
-  const [pendingImport, setPendingImport] = useState<{ filename: string; manifest: WorkbenchManifest }>()
   const [removing, setRemoving] = useState<string>()
   const [expanded, setExpanded] = useState<string>()
   const installed = catalog.data?.installed ?? []
@@ -33,13 +39,13 @@ export function WorkbenchPluginManager({ catalog, fileInput }: {
     return key ? t(key) : manifest.name
   }
 
-  async function change(method: "POST" | "PUT" | "DELETE", body: unknown, id?: string) {
+  async function change(method: "PUT" | "DELETE", body: unknown, id: string) {
     if (!currentSessionId || lock.current) return false
     const currentSession = captureAuthSession(accessToken, currentSessionId)
     lock.current = true
     setBusy(true)
     setError("")
-    const path = id ? `${workbenchPluginsPath}/${encodeURIComponent(id)}` : workbenchPluginsPath
+    const path = `${workbenchPluginsPath}/${encodeURIComponent(id)}`
     try {
       await requestApiJson(path, {
         method, body, accessToken, expectedSessionId: currentSessionId,
@@ -83,69 +89,47 @@ export function WorkbenchPluginManager({ catalog, fileInput }: {
     }
   }
 
-  async function importManifest(file: File) {
-    const attempt = ++importAttempt.current
-    const ownsSession = captureAuthSession(accessToken, currentSessionId ?? undefined)
-    setError("")
-    setPendingImport(undefined)
-    if (file.size > 16 * 1024) {
-      setError(t("workbenchPlugins.invalidManifest"))
-      return
-    }
-    try {
-      const manifest = JSON.parse(await file.text()) as WorkbenchManifest
-      if (!manifest || typeof manifest.id !== "string" || typeof manifest.name !== "string"
-        || typeof manifest.version !== "string") throw new Error()
-      if (attempt !== importAttempt.current || !ownsSession()) return
-      setPendingImport({ filename: file.name, manifest })
-    } catch {
-      if (attempt !== importAttempt.current || !ownsSession()) return
-      setError(t("workbenchPlugins.invalidManifest"))
-    }
-  }
-
+  const source = paste ? "paste" : installSource
+  const visible = (manifest: WorkbenchManifest, kind: "installed" | "available") =>
+    matches(kind, name(manifest), manifest.id, description(manifest), ...manifest.views.map(view => view.name))
   const description = (manifest: WorkbenchManifest) => pluginNameKey(manifest.id)
     ? t("workbenchPlugins.activityDescription") : manifest.description
 
   return <>
     <li hidden>
+      <input hidden ref={updateInput} type="file" accept=".json,application/json" onChange={event => {
+        const file = event.currentTarget.files?.[0]
+        event.currentTarget.value = ""
+        if (file && target.current) setInstallSource({ file, expected: target.current })
+        target.current = null
+      }} />
       <input hidden ref={fileInput} type="file" accept=".json,application/json" onChange={event => {
         const file = event.currentTarget.files?.[0]
         event.currentTarget.value = ""
-        if (file) void importManifest(file)
+        if (file) setInstallSource({ file })
       }} />
     </li>
     {error && <li role="alert" className="mb-2 text-sm text-destructive">{error}</li>}
-    {pendingImport && <li className="mb-2 space-y-2 rounded-lg border p-3 text-sm">
-      <p className="break-words">{pendingImport.manifest.name} · {pendingImport.manifest.version}</p>
-      <p className="break-words text-muted-foreground">{pendingImport.filename}</p>
-      <div className="flex flex-wrap gap-2">
-        <Button type="button" size="sm" disabled={busy} onClick={() => {
-          void change("POST", {
-            source: "manifest", manifest: pendingImport.manifest,
-            revision: installed.find(row => row.manifest.id === pendingImport.manifest.id)?.revision,
-          }).then(saved => {
-            if (saved) setPendingImport(current => current === pendingImport ? undefined : current)
-          })
-        }}>{t("workbenchPlugins.install")}</Button>
-        <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => setPendingImport(undefined)}>{t("common.cancel")}</Button>
-      </div>
-    </li>}
+    {source && <WorkbenchInstallDialog locked={busy} source={source} close={() => { setInstallSource(undefined); onClosePaste() }} />}
     {!catalog.data && <li><DataState state={catalog.state} error={catalog.error} onRetry={catalog.reload}>{null}</DataState></li>}
     {catalog.data && catalog.error && <li><ErrorState error={catalog.error} onRetry={catalog.reload} /></li>}
     {catalog.data?.sources?.map(source => {
       const title = t(source.source === "sandbox" ? "fileBrowser.machines" : "fileBrowser.spaces")
-      return <PluginCatalogRow key={source.source} title={title} data-workbench-source={source.source}
+      const hint = t(source.source === "sandbox" ? "pluginHub.machineSource" : "pluginHub.spaceSource")
+      if (!matches("source", title, hint)) return null
+      return <PluginCatalogRow key={source.source} description={hint} title={title} data-workbench-source={source.source}
         icon={source.source === "sandbox" ? <FolderOpen className="text-sky-700 dark:text-sky-400" /> : <Cloud className="text-indigo-600 dark:text-indigo-400" />}
         action={<Switch aria-label={title} checked={source.enabled} disabled={busy}
           onCheckedChange={() => void toggleSource(source)} />} />
     })}
-    {catalog.data?.available.filter(manifest => !installed.some(row => row.manifest.id === manifest.id)).map(manifest =>
+    {catalog.data?.available.filter(manifest => visible(manifest, "available") && !installed.some(row => row.manifest.id === manifest.id)).map(manifest =>
       <PluginCatalogRow key={manifest.id} title={name(manifest)} description={description(manifest)}
-        icon={<Activity className="text-teal-700 dark:text-teal-400" />}
+        version={manifest.version} icon={<Activity className="text-teal-700 dark:text-teal-400" />}
+        disclosure={{ open: expanded === manifest.id, toggle: () => setExpanded(expanded === manifest.id ? undefined : manifest.id),
+          content: <WorkbenchFacts manifest={manifest} /> }}
         action={<Button size="sm" type="button" variant="outline" disabled={busy}
-          onClick={() => void change("POST", { source: "catalog", id: manifest.id })}>{t("workbenchPlugins.install")}</Button>} />)}
-    {installed.map(row => {
+          onClick={() => setInstallSource({ catalog: manifest.id })}>{t("workbenchPlugins.install")}</Button>} />)}
+    {installed.filter(row => visible(row.manifest, "installed")).map(row => {
       const { manifest, revision, enabled, page_size } = row
       const title = name(manifest)
       const update = catalog.data?.available.find(available => available.id === manifest.id && available.version !== manifest.version)
@@ -156,6 +140,7 @@ export function WorkbenchPluginManager({ catalog, fileInput }: {
         action={<Switch aria-label={title} checked={enabled} disabled={busy}
           onCheckedChange={checked => void change("PUT", { revision, enabled: checked, page_size }, manifest.id)} />}
         disclosure={{ open, toggle: () => { setExpanded(open ? undefined : manifest.id); setRemoving(undefined) }, content: <>
+          <WorkbenchFacts manifest={manifest} />
           <form key={revision} className="flex flex-wrap items-center gap-2" onSubmit={event => {
             event.preventDefault()
             const page_size = Number(new FormData(event.currentTarget).get("page_size"))
@@ -167,7 +152,9 @@ export function WorkbenchPluginManager({ catalog, fileInput }: {
             </label>
             <Button size="sm" type="submit" variant="outline" disabled={busy}>{t("common.save")}</Button>
             {update && <Button size="sm" type="button" variant="outline" disabled={busy}
-              onClick={() => void change("POST", { source: "catalog", id: manifest.id, revision })}>{t("workbenchPlugins.update", { version: update.version })}</Button>}
+              onClick={() => setInstallSource({ catalog: manifest.id })}>{t("workbenchPlugins.update", { version: update.version })}</Button>}
+            {!pluginNameKey(manifest.id) && <Button size="sm" type="button" variant="outline" disabled={busy}
+              onClick={() => { target.current = { id: manifest.id, revision }; updateInput.current?.click() }}>{t("pluginHub.importUpdate")}</Button>}
             {removing !== manifest.id && <Button size="sm" type="button" variant="ghost" disabled={busy}
               className="text-destructive" onClick={() => setRemoving(manifest.id)}>{t("workbenchPlugins.remove")}</Button>}
           </form>

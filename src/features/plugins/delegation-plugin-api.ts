@@ -13,6 +13,11 @@ export type DelegationPluginRelease = {
   release_url: string
   manifest: DelegationPluginManifest
   manifest_digest: string
+  installations: Array<{
+    provider_id: string
+    revision: string
+    action: "repair" | "update" | "busy" | "different_source" | "not_newer"
+  }>
 }
 
 export type DelegationPluginInstallation = {
@@ -24,9 +29,11 @@ export type DelegationPluginInstallation = {
   enabled: boolean
   state: "installing" | "installed" | "install_failed" | "removing" | "remove_failed"
   installed_on_sandbox?: boolean
+  update_failed: boolean
 }
 
 export type DelegationPluginTarget = {
+  environment_id: string | null
   provider_id: string
   display_name: string
   supported: boolean
@@ -56,6 +63,7 @@ export function installDelegationPlugin(
       provider_id: providerId,
       release_url: release.release_url,
       manifest_digest: release.manifest_digest,
+      expected_revision: release.installations.find(item => item.provider_id === providerId)?.revision,
       proxy_url: proxyUrl,
     },
   })

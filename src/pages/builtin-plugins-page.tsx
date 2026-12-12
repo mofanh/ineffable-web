@@ -2,6 +2,8 @@ import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "
 import { useTranslation } from "react-i18next"
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom"
 import { ArrowLeft, Boxes, ChevronDown, Globe2, Plus, RotateCw, Terminal, Workflow } from "lucide-react"
+import { draftPath } from "@/routes/conversation-path"
+import type { PluginFilter } from "@/features/plugins/plugin-details"
 import { Contribution } from "@/app/dsh/frame-seats"
 import { AppPage, DataState, ErrorState, FormField, FormSection } from "@/components/app"
 import { FormControl } from "@/components/app/form"
@@ -54,6 +56,7 @@ function DeploymentSettings({ values }: { values: [string, ReactNode][] }) {
   const { t } = useTranslation()
   return (
     <FormSection title={t("builtin.deployment")}>
+      <p className="text-sm text-muted-foreground">{t("pluginHub.deploy")}</p>
       <dl className="grid gap-x-8 gap-y-4 @min-[20rem]/app-page:grid-cols-2">
         {values.map(([label, value]) => (
           <div key={label} className="min-w-0 space-y-1 wrap-anywhere">
@@ -114,6 +117,7 @@ function LimitEditor({ token, session, data, onSaved, reload }: {
 
   return (
     <form onSubmit={(event) => { event.preventDefault(); void save() }} className="max-w-lg space-y-4">
+      <p className="text-sm text-muted-foreground">{t("pluginHub.personal")}</p>
       <FormField label={t("builtin.personalLimit")} description={t("builtin.limitHelp", { max })}>
         <FormControl>
           <Input
@@ -273,7 +277,7 @@ function PluginSettings({ id, data, token, session, onSaved, reload }: {
     case "loop":
       return <DeploymentSettings values={[
         [t("builtin.parallel"), d.tool_parallel],
-        [t("builtin.turns"), d.max_turns],
+        [t("builtin.turns"), d.max_turns === 0 ? t("pluginHub.unlimited") : d.max_turns],
       ]} />
     case "sandbox":
       return (
@@ -304,6 +308,12 @@ export function BuiltinPluginsPage() {
   const previousPlugin = useRef<BuiltinId | null>(null)
   const addPluginButton = useRef<HTMLButtonElement>(null)
   const manifestInput = useRef<HTMLInputElement>(null)
+  const [pasteSession, setPasteSession] = useState<string | null>(null)
+  const [query, setQuery] = useState("")
+  const [filter, setFilter] = useState("all")
+  const search = query.trim().toLocaleLowerCase()
+  const matches: PluginFilter = (kind, ...terms) => (filter === "all" || filter === kind) &&
+    (!search || terms.some(term => term.toLocaleLowerCase().includes(search)))
   const [installerSession, setInstallerSession] = useState<string | null>(null)
   const workbenchCatalog = useWorkbenchPluginCatalog(!selected)
   const resource = useApiResource({
@@ -368,18 +378,37 @@ export function BuiltinPluginsPage() {
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
+                <DropdownMenuItem onSelect={() => setInstallerSession(currentSessionId)}>
+                  {t("pluginHub.fromGithub")}
+                </DropdownMenuItem>
                 <DropdownMenuItem disabled={!workbenchCatalog.data} onSelect={() => manifestInput.current?.click()}>
                   {t("workbenchPlugins.import")}
                 </DropdownMenuItem>
+                <DropdownMenuItem disabled={!workbenchCatalog.data} onSelect={() => setPasteSession(currentSessionId)}>
+                  {t("pluginHub.paste")}
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => void navigate(draftPath, {
+                  state: { showCompactChat: true, pluginDraftSession: currentSessionId },
+                })}>{t("pluginHub.create")}</DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
           </div>
         </>
       )}
     >
+      {!selected && <div className="flex min-w-0 items-center gap-2">
+        <Input type="search" aria-label={t("pluginHub.search")} placeholder={t("pluginHub.search")} value={query}
+          className="min-w-0 flex-1" onChange={event => setQuery(event.target.value)} />
+        <select className="h-9 max-w-[46%] rounded-lg border border-input bg-background px-2 text-sm max-md:h-11"
+          value={filter} aria-label={t("pluginHub.filter")} onChange={event => setFilter(event.target.value)}>
+          {(["all", "builtin", "installed", "available", "source"] as const).map(kind =>
+            <option key={kind} value={kind}>{t(`pluginHub.${kind}`)}</option>)}
+        </select>
+      </div>}
       {resource.data && <ErrorState error={resource.error} onRetry={resource.reload} />}
       {webSelected ? accessToken && currentSessionId && (
         <div className="max-w-2xl">
+          <p className="mb-4 text-sm text-muted-foreground">{t(currentUser?.role === "admin" ? "pluginHub.platformAdmin" : "pluginHub.platform")}</p>
           <WebPluginSettings key={currentSessionId}
             token={accessToken} session={currentSessionId} admin={currentUser?.role === "admin"} />
         </div>
@@ -400,10 +429,10 @@ export function BuiltinPluginsPage() {
             />
           </div>
         ) : (
-          <section className="space-y-3">
+          <section className="space-y-3 has-[ul:empty]:hidden">
             <h2 className="text-sm font-medium">{t("builtin.builtins")}</h2>
             <ul ref={list} className="grid grid-cols-1 gap-0.5">
-              {plugins.map(({ id, title, summary, icon: Icon, tone }) => (
+              {plugins.filter(plugin => matches("builtin", plugin.id, t(plugin.title), t(plugin.summary))).map(({ id, title, summary, icon: Icon, tone }) => (
                 <Contribution key={id} name="plugins.item" id={id}>
                   <PluginCatalogRow title={t(title)} description={t(summary)} icon={<Icon className={tone} />}
                     link={{ to: `/plugins?plugin=${id}`, state: { fromPluginList: true }, "data-builtin-plugin": id }} />
@@ -414,11 +443,13 @@ export function BuiltinPluginsPage() {
         )}
       </DataState>}
       {!selected && accessToken && currentSessionId && (
-        <section key={currentSessionId} data-workbench-plugins className="space-y-2">
+        <section key={currentSessionId} data-workbench-plugins className="space-y-2 [&:not(:has(ul>li:not([hidden])))>h2]:hidden [&:has(ul>li:not([hidden]))>p]:hidden">
           <h2 className="text-sm font-medium">{t("workbenchPlugins.title")}</h2>
           <ul className="grid grid-cols-1 gap-0.5">
-            <WorkbenchPluginManager catalog={workbenchCatalog} fileInput={manifestInput} />
+            <WorkbenchPluginManager catalog={workbenchCatalog} fileInput={manifestInput} matches={matches}
+              paste={pasteSession === currentSessionId} onClosePaste={() => setPasteSession(null)} />
             <DelegationPluginManager
+              matches={matches}
               token={accessToken}
               session={currentSessionId}
               canConfigureProxy={currentUser?.role === "admin"}
@@ -443,6 +474,9 @@ export function BuiltinPluginsPage() {
               }}
             />
           </ul>
+          {!workbenchCatalog.isLoading && !managed.isLoading && !resource.isLoading &&
+            !plugins.some(plugin => matches("builtin", plugin.id, t(plugin.title), t(plugin.summary))) &&
+            <p className="py-8 text-center text-sm text-muted-foreground">{t("pluginHub.empty")}</p>}
         </section>
       )}
     </AppPage>

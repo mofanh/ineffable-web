@@ -122,7 +122,7 @@ class ComposerDraft {
     const { session, closed } = this.store
     if (!session || closed || this.store.drafts.get(this.key) !== this) return
     if (this.key.startsWith("new:") && this.key !== `new:${Number(read(generationKey(session)))}`) return
-    write(draftKey(session, this.key), this.text || this.pending || this.key.startsWith("automation:")
+    write(draftKey(session, this.key), this.text || this.pending || (this.key.startsWith("automation:") || this.key.startsWith("plugin:"))
       ? JSON.stringify({ text: this.text, revision: this.revision, pending: this.pending })
       : "")
     write(textKey(session, this.key), "")
@@ -162,7 +162,7 @@ class ComposerDraft {
     drafts.set(id, this)
     this.persist()
     if (session) {
-      write(draftKey(session, previousKey), previousKey.startsWith("automation:")
+      write(draftKey(session, previousKey), (previousKey.startsWith("automation:") || previousKey.startsWith("plugin:"))
         ? JSON.stringify({ text: "", revision: this.revision })
         : "")
       write(textKey(session, previousKey), "")

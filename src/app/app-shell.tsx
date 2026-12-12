@@ -22,7 +22,7 @@ import { getRouteKind, getRouteMeta } from "@/routes/navigation"
 import { SettingsOverlayProvider } from "@/app/shell/settings-overlay-context"
 
 import { useWorkbenchProfile } from "@/app/dsh/workbench-profile"
-import { ConversationListScroller, ConversationReturnContext, FrameSeats, NewSessionAction, type ConversationNavigationSeat, type SidebarGeometry } from "@/app/dsh/frame-seats"
+import { createChatSelection, ConversationListScroller, ConversationReturnContext, FrameSeats, NewSessionAction, type ConversationNavigationSeat, type SidebarGeometry } from "@/app/dsh/frame-seats"
 import { ConversationDrag, DockActions, type ResourceActions } from "@/app/dsh/resource-actions"
 import { ResourceDock } from "@/app/dsh/resource-dock"
 import { matchSidebarShortcut } from "@/app/dsh/sidebar-shortcuts.js"
@@ -77,6 +77,7 @@ function WorkbenchContent({ frame, dock, geometry }: {
   const [sidebarConversationId, setSidebarConversationId] = useState<string | null>(null)
   const [hasDraft, setHasDraft] = useState(false)
   const conversationReturn = useMemo(() => ({
+    selection: createChatSelection(),
     registerSidebarConversation(id: string) {
       setSidebarConversationId(id)
       return () => setSidebarConversationId(current => current === id ? null : current)
@@ -125,13 +126,13 @@ function WorkbenchContent({ frame, dock, geometry }: {
   }, [focusPageNavigation, navigationKey, navigationType])
 
   const revealChat = useCallback((id: string | null = currentConversationId) => {
-    if ((global || (dock.automationDraft && id === null)) && window.location.pathname === pathname) {
+    if ((global || (dock.presetDraft && id === null)) && window.location.pathname === pathname) {
       void navigate(conversationPath(id), { state: { showCompactChat: true } })
     }
     if (dock.layout?.mode === "fullscreen") dock.tabs.action("setMode", "push")
     setCompactChat(navigationKey)
     if (drawer && navigationExpanded) frame.toggleSidebar()
-  }, [navigationKey, global, navigate, drawer, frame, navigationExpanded, currentConversationId, pathname, dock.automationDraft, dock.layout?.mode, dock.tabs])
+  }, [navigationKey, global, navigate, drawer, frame, navigationExpanded, currentConversationId, pathname, dock.presetDraft, dock.layout?.mode, dock.tabs])
 
   useEffect(() => {
     const show = () => revealChat()
@@ -218,7 +219,7 @@ function WorkbenchContent({ frame, dock, geometry }: {
               </button>}
             </header>
             <ConversationListScroller.Provider value={navigationSeat?.bindScrollerRef ?? null}>
-              <ChatWorkbench visible={showChat} automationDraft={dock.automationDraft} headerTarget={headerTarget} navigationTarget={navigationSeat?.target ?? null} onReveal={revealChat} onNewChat={revealNewChat} />
+              <ChatWorkbench visible={showChat} presetDraft={dock.presetDraft} headerTarget={headerTarget} navigationTarget={navigationSeat?.target ?? null} onReveal={revealChat} onNewChat={revealNewChat} />
             </ConversationListScroller.Provider>
           </section>)
   const returnLabel = t(global

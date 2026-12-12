@@ -290,7 +290,7 @@ type GatewayChatSidebarProps = {
   visible?: boolean
   headerTarget?: HTMLElement | null
   navigationTarget?: HTMLElement | null
-  automationDraft?: string | null
+  presetDraft?: string | null
   onReveal?: (id?: string | null) => void
   onNewChat?: () => boolean | void | Promise<false | void>
   isFullScreen: boolean
@@ -334,7 +334,7 @@ function mergeAssistantVisualUpdate(
 
 export function GatewayChatSidebar({
   visible = true,
-  automationDraft,
+  presetDraft,
   headerTarget,
   navigationTarget,
   onReveal,
@@ -372,7 +372,8 @@ export function GatewayChatSidebar({
   const attachmentWorkspace = workspaces.find(space => space.workspace_type === "personal") ?? null
 
   const [newDraftGeneration, advanceNewDraft] = useNewDraftGeneration(currentSessionId)
-  const newDraftIdentity = automationDraft ? `automation:${automationDraft}` : `new:${newDraftGeneration}`
+  const pluginDraft = presetDraft?.startsWith("plugin-")
+  const newDraftIdentity = presetDraft ? `${pluginDraft ? "plugin" : "automation"}:${presetDraft}` : `new:${newDraftGeneration}`
   React.useLayoutEffect(() => {
     const reset = (event: Event) => {
       if ((event as CustomEvent<string>).detail === currentSessionId) advanceNewDraft()
@@ -448,7 +449,7 @@ export function GatewayChatSidebar({
     }
   }, [currentSessionId, getConversationSelectionIdentity, imageReferenceSelectionVersion, imageDraft, setOpen, onReveal])
   const composerDraft = useComposerDraft(currentSessionId, currentConversationId ?? newDraftIdentity,
-    !currentConversationId && automationDraft ? i18n.t("automation.fromConversationPrompt") : "")
+    !currentConversationId && presetDraft ? i18n.t(pluginDraft ? "pluginHub.prompt" : "automation.fromConversationPrompt") : "")
   const { text: composer, setText: setComposer } = composerDraft
   function acceptAttachment(file: WorkspaceFileReference) {
     const draft = splitChatInput(composerDraft.identity.getText(), i18n.t("chat.composer.skillReference"))
@@ -513,7 +514,8 @@ export function GatewayChatSidebar({
   const capabilityCatalogRequestRef = React.useRef(0)
   const capabilityExposurePolicyRequestRef = React.useRef(0)
   const capabilityExposureDraftDirtyRef = React.useRef(false)
-  const reportConversationDraft = React.useContext(ConversationReturnContext)?.setHasDraft
+  const conversationReturn = React.useContext(ConversationReturnContext)
+  const reportConversationDraft = conversationReturn?.setHasDraft
   const hasDraftContent = Boolean(composer || imageDraft.items.length || fileUploads.items.length || activeDraft)
   React.useLayoutEffect(() => {
     reportConversationDraft?.(!currentConversationId && (hasDraftContent || capabilityExposureDraftDirtyRef.current))
@@ -1411,6 +1413,17 @@ export function GatewayChatSidebar({
       status: environment.status,
     }))
   }, [sandboxCatalog.data])
+
+  // Publish exactly the request selection, including the draft directory override.
+  React.useLayoutEffect(() => {
+    if (!currentSessionId || (currentConversationId && hydratedConversationId !== currentConversationId)) return
+    return conversationReturn?.selection.publish({
+      session: currentSessionId, conversation: currentConversationId, draft: currentConversationId ? null : newDraftIdentity,
+      environment: selectedSandboxEnvironmentId || null, model: selectedModelProfileId || null,
+      label: sandboxOptions.find(option => option.environmentId === selectedSandboxEnvironmentId)?.label,
+    })
+  }, [conversationReturn, currentSessionId, currentConversationId, hydratedConversationId,
+    newDraftIdentity, selectedSandboxEnvironmentId, selectedModelProfileId, sandboxOptions])
 
   React.useEffect(() => {
     if (!accessToken) setModelSelection({ modelProfileId: "" })

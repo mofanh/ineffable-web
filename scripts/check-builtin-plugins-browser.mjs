@@ -24,6 +24,7 @@ const catalogPath = "/gateway/v1/conversations/capability-catalog"
 const delegationPath = "/gateway/v1/plugins/delegation"
 const source = "https://github.com/ineffable-test/subagent-codex"
 const release = {
+  installations: [],
   release_url: `${source}/releases/tag/v1.0.0`,
   manifest_digest: "sha256:" + "b".repeat(64),
   manifest: {
@@ -40,6 +41,27 @@ async function setup(page, role = "user") {
   const pluginInspections = []
   const pluginInstalls = []
   let installation
+  let planned
+  let workbench
+  let manifestWrites = 0
+  const path = "/gateway/v1/plugins/workbench"
+  await page.route("**" + path + "/inspect", route => {
+    const { manifest } = route.request().postDataJSON()
+    if (manifest.id.startsWith("ineffable.")) return route.fulfill({ status: 400,
+      json: { error: "Ineffable plugin IDs are reserved for catalog releases" } })
+    if (manifest.version === "0.9.0") return route.fulfill({ status: 409, json: { error: "plugin_version_not_newer" } })
+    return route.fulfill({ json: { manifest, current: workbench ?? null, digest: "verified",
+      action: workbench ? workbench.manifest.version === manifest.version ? "unchanged" : "update" : "install" } })
+  })
+  await page.route("**" + path, route => {
+    if (route.request().method() === "GET") return route.fulfill({ json: { available: [], installed: workbench ? [workbench] : [] } })
+    const body = route.request().postDataJSON()
+    assert.equal(body.expected_digest, "verified")
+    assert.equal(body.revision, workbench?.revision)
+    manifestWrites++
+    workbench = { manifest: body.manifest, revision: "revision-" + manifestWrites, page_size: 10, enabled: false }
+    return route.fulfill({ json: workbench })
+  })
   let installPolls = 0
   let installError
   let unavailable = false
@@ -107,7 +129,14 @@ async function setup(page, role = "user") {
     assert.equal(body.source, source)
     if (role === "user") assert.deepEqual(body, { source })
     pluginInspections.push(body)
-    return route.fulfill({ json: release })
+    const preview = planned ? { ...release,
+      manifest: { ...release.manifest, package: { ...release.manifest.package, version: "1.1.0" } },
+      release_url: source + "/releases/tag/v1.1.0",
+      installations: [{ provider_id: "home", revision: installation.revision, action: planned }],
+    } : installation ? { ...release, installations: [
+      { provider_id: "home", revision: installation.revision, action: "repair" },
+    ] } : release
+    return route.fulfill({ json: preview })
   })
   await page.route(`**${delegationPath}`, (route) => {
     const request = route.request()
@@ -120,7 +149,7 @@ async function setup(page, role = "user") {
       return route.fulfill({ json: {
         plugins: installation ? [installation] : [],
         targets: [
-          { provider_id: "home", display_name: targetName, supported: true, online: true },
+          { provider_id: "home", environment_id: "home-env", display_name: targetName, supported: true, online: true },
           { provider_id: "offline", display_name: "Offline machine", supported: true, online: false },
         ],
       } })
@@ -129,14 +158,17 @@ async function setup(page, role = "user") {
     if (request.method() === "POST") {
       const proxyUrl = pluginInspections.at(-1)?.proxy_url
       assert.deepEqual(body, {
-        provider_id: "home", release_url: release.release_url, manifest_digest: release.manifest_digest,
+        provider_id: "home", release_url: planned ? source + "/releases/tag/v1.1.0" : release.release_url,
+        manifest_digest: release.manifest_digest,
+        ...(installation ? { expected_revision: installation.revision } : {}),
         ...(proxyUrl ? { proxy_url: proxyUrl } : {}),
       })
       pluginInstalls.push(body)
       if (installError) return route.fulfill(installError)
+      installPolls = 0
       installation = {
         provider_id: "home", plugin_id: release.manifest.package.id, manifest_json: release.manifest,
-        release_url: release.release_url, revision: "pending", enabled: true, state: "installing",
+        release_url: body.release_url, revision: "pending", enabled: installation?.enabled ?? true, state: "installing",
       }
     } else {
       assert.equal(request.method(), "PUT")
@@ -173,6 +205,8 @@ async function setup(page, role = "user") {
   })
   return {
     ...fixture, writes, catalogScopes, pluginActions, pluginInspections, pluginInstalls, webSaves, webProbes,
+    planRelease: action => { planned = action },
+    manifestWrites: () => manifestWrites,
     bumpWebRevision: () => { web = { ...web, revision: web.revision + 1 } },
     changePreference: (next) => { preference = next },
     setInstallError: (error) => { installError = error },
@@ -223,6 +257,53 @@ try {
   await page.waitForLoadState("networkidle")
   assert.ok(countPath(fixture.requests, environmentPath) <= 1, "plugin index does not add to the shell's environment warmup")
   assert.equal(countPath(fixture.requests, catalogPath), 0, "plugin index does not query capabilities")
+  const search = settings.getByRole("searchbox")
+  await search.fill("not-found-plugin")
+  await settings.getByText("No matching plugins", { exact: true }).waitFor()
+  await search.fill("")
+  const filter = settings.getByRole("combobox", { name: "Filter plugins" })
+  await filter.selectOption("installed")
+  await subagents.waitFor({ state: "hidden" })
+  await filter.selectOption("all")
+  await subagents.waitFor()
+  const sampleManifest = { schema_version: 1, id: "example.activity", version: "1.0.0", name: "Daily activity",
+    description: "Active tasks", views: [{ id: "tasks", name: "Tasks", source: "background_tasks" }] }
+  const pasteManifest = async () => {
+    await settings.getByRole("button", { name: "Plugin installation options" }).click()
+    await page.getByRole("menuitem", { name: "Paste workbench plugin JSON" }).click()
+  }
+  const inspectManifest = async value => {
+    await dialog.getByRole("textbox").fill(JSON.stringify(value))
+    await dialog.getByRole("button", { name: "Check manifest" }).click()
+  }
+  const dialog = page.getByRole("dialog", { name: "Install workbench plugin" })
+  await pasteManifest()
+  await inspectManifest({ ...sampleManifest, id: "ineffable.reserved" })
+  await dialog.getByText(/namespace is reserved/).waitFor()
+  await inspectManifest(sampleManifest)
+  await dialog.getByText(/Displays only session activity/).waitFor()
+  assert.equal(fixture.manifestWrites(), 0)
+  await dialog.getByRole("button", { name: "Install", exact: true }).click()
+  await settings.getByRole("button", { name: sampleManifest.name, exact: true }).click()
+  const chooseUpdate = page.waitForEvent("filechooser")
+  await settings.getByRole("button", { name: "Import update" }).click()
+  await (await chooseUpdate).setFiles({ name: "update.json", mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify({ ...sampleManifest, version: "0.9.0" })) })
+  await dialog.getByRole("button", { name: "Check manifest" }).click()
+  await dialog.getByText(/Downgrades/).waitFor()
+  await inspectManifest({ ...sampleManifest, id: "other.activity", version: "1.1.0" })
+  await dialog.getByText(/plugin ID differs/).waitFor()
+  assert.equal(fixture.manifestWrites(), 1)
+  await inspectManifest({ ...sampleManifest, version: "1.1.0" })
+  await dialog.getByText(/Stays off/).waitFor()
+  await dialog.getByRole("button", { name: "Confirm update" }).click()
+  await dialog.waitFor({ state: "hidden" })
+  assert.equal(fixture.manifestWrites(), 2)
+  await pasteManifest()
+  await inspectManifest({ ...sampleManifest, version: "1.1.0" })
+  await dialog.getByText(/exact version is already installed/).waitFor()
+  await dialog.getByRole("button", { name: "Close", exact: true }).last().click()
+  assert.equal(fixture.manifestWrites(), 2)
   const add = settings.getByRole("button", { name: "Add plugin", exact: true })
   await add.click()
   const installer = page.getByRole("dialog", { name: "Add plugin", exact: true })
@@ -248,6 +329,28 @@ try {
   await installer.waitFor({ state: "hidden" })
   await settings.getByRole("status").getByText("Installing", { exact: true }).waitFor()
   await settings.getByRole("switch", { name: "Codex", exact: true, checked: true }).click()
+  const details = settings.getByRole("button", { name: "Codex", exact: true })
+  await details.click()
+  await settings.locator("[data-plugin-availability]").getByText(/Choose this machine/).waitFor()
+  const updateDialog = page.getByRole("dialog", { name: "Check for updates" })
+  for (const plan of ["not_newer", "update"]) {
+    fixture.planRelease(plan)
+    await settings.getByRole("button", { name: "Check for updates" }).click()
+    await updateDialog.getByRole("button", { name: "Check link" }).click()
+    if (plan === "not_newer") {
+      await updateDialog.getByText(/Downgrades/).waitFor()
+      assert.equal(await updateDialog.getByRole("button", { name: "Install and enable" }).isDisabled(), true)
+      await updateDialog.getByRole("button", { name: "Cancel" }).click()
+    } else {
+      await updateDialog.getByText(/Stays off/).waitFor()
+      await updateDialog.getByRole("button", { name: "Confirm update" }).click()
+      await updateDialog.waitFor({ state: "hidden" })
+      assert.equal(fixture.pluginInstalls.at(-1).expected_revision, "disable")
+      await settings.getByRole("switch", { name: "Codex", checked: false }).and(page.locator(":enabled")).waitFor()
+    }
+  }
+  fixture.planRelease(undefined)
+  await details.click()
   await settings.getByRole("switch", { name: "Codex", exact: true, checked: false }).click()
   await settings.getByRole("switch", { name: "Codex", exact: true, checked: true }).waitFor()
   const originalViewport = page.viewportSize()
@@ -347,6 +450,7 @@ try {
     { source, proxy_url: installProxy },
   ])
   assert.equal(managedWeb.pluginInstalls.at(-1).proxy_url, installProxy)
+  await admin.getByRole("switch", { name: "Codex", checked: true }).and(admin.locator(":enabled")).waitFor()
   await adminAdd.click()
   assert.equal(await proxy.inputValue(), "")
   await adminInstaller.getByRole("textbox", { name: "Plugin link" }).fill(source)
@@ -354,7 +458,7 @@ try {
   await checkLink.click()
   await checkedRelease.waitFor()
   managedWeb.setInstallError({ status: 403, json: { error: "plugin_release_proxy_forbidden" } })
-  await adminInstaller.getByRole("button", { name: "Install and enable" }).click()
+  await adminInstaller.getByRole("button", { name: "Reinstall" }).click()
   await adminInstaller.getByText("Only platform administrators can specify a download proxy.", { exact: true }).waitFor()
   await proxy.waitFor({ state: "hidden" })
   await checkLink.click()
@@ -560,6 +664,45 @@ try {
     assert.deepEqual(spec.unexpected, [])
     await compact.close()
   }
+  const scoped = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+  const scopedFixture = await setup(scoped)
+  const observedScopes = []
+  let selected = "home-env"
+  let toolName = "unrelated_tool"
+  await scoped.route("**/gateway/v1/conversations/preferences*", route => route.fulfill({
+    json: { timezone: "UTC", version: 1, defaults_json: { model_profile_id: "model", sandbox: { environment_id: selected } } },
+  }))
+  await scoped.route("**" + delegationPath, route => route.fulfill({ json: {
+    targets: [{ provider_id: "home", environment_id: "home-env", display_name: "Home", online: true, supported: true }],
+    plugins: [{ provider_id: "home", plugin_id: release.manifest.package.id, manifest_json: release.manifest,
+      release_url: release.release_url, enabled: true, state: "installed", installed_on_sandbox: true, revision: "snapshot" }],
+  } }))
+  await scoped.route("**" + catalogPath + "*", route => {
+    const query = new URL(route.request().url()).searchParams
+    observedScopes.push([query.get("sandbox_environment_id"), query.get("model_profile_id")])
+    return route.fulfill({ json: { items: [
+      { key: { provider_id: "delegation-plugin/subagent-codex", capability_id: toolName } },
+      { key: { provider_id: "delegation-plugin/another", capability_id: "subagent_codex" } },
+    ] } })
+  })
+  await scoped.goto(base + "/plugins")
+  const codexDetails = scoped.getByRole("button", { name: "Codex", exact: true })
+  await codexDetails.click()
+  const availability = scoped.locator("[data-plugin-availability]")
+  await availability.getByText(/Absent from current catalog/).waitFor()
+  assert.deepEqual(observedScopes.at(-1), ["home-env", "model"])
+  toolName = "subagent_codex"
+  await availability.getByRole("button", { name: "Check again" }).click()
+  await availability.getByText(/In current catalog/).waitFor()
+  const beforeSwitch = observedScopes.length
+  selected = "different-machine"
+  await scoped.reload()
+  await codexDetails.click()
+  await availability.getByText(/uses a different environment/).waitFor()
+  assert.equal(observedScopes.length, beforeSwitch, "mismatched environments never inherit another machine's tools")
+  assert.deepEqual(scopedFixture.errors, [])
+  await scoped.close()
+
   const slow = await browser.newPage({ viewport: { width: 390, height: 760 }, isMobile: true, hasTouch: true })
   await setup(slow)
   let releaseSettings
@@ -597,7 +740,7 @@ try {
         custom = { manifest: customManifest, revision: String(++revision), enabled: true, page_size: 10, digest: "custom" }
         return route.fulfill({ json: custom })
       }
-      assert.deepEqual(body, { source: "catalog", id: manifest.id })
+      assert.deepEqual(body, { source: "catalog", id: manifest.id, expected_digest: "fixture" })
       installed = { manifest, revision: String(++revision), enabled: true, page_size: 10, digest: "fixture" }
       return route.fulfill({ json: installed })
     }
@@ -616,6 +759,11 @@ try {
     }
     installed = { ...installed, enabled: change.enabled, page_size: change.page_size, revision: String(++revision) }
     return route.fulfill({ json: installed })
+  })
+  await native.route("**" + nativePath + "/inspect", route => {
+    const body = route.request().postDataJSON()
+    const selected = body.source === "catalog" ? manifest : body.manifest
+    return route.fulfill({ json: { manifest: selected, current: null, digest: "fixture", action: "install" } })
   })
   let bundledViewReads = 0
   await native.route(`**${nativePath}/${manifest.id}/views/tasks?*`, route => {
@@ -653,27 +801,30 @@ try {
   await native.goto(base + "/plugins")
   const manage = native.locator("[data-workbench-plugins]")
   const plug = manage.locator("[data-workbench-plugin]")
+  const importDialog = native.getByRole("dialog", { name: "Install workbench plugin" })
   async function chooseManifest(name, content = manifest) {
     await native.getByRole("button", { name: "Plugin installation options", exact: true }).click()
     const chooser = native.waitForEvent("filechooser")
     await native.getByRole("menuitem", { name: "Import plugin manifest", exact: true }).click()
     await (await chooser).setFiles({ name, mimeType: "application/json", buffer: Buffer.from(JSON.stringify(content)) })
-    await manage.getByText(name, { exact: true }).waitFor()
+    await importDialog.getByText(name, { exact: true }).waitFor()
   }
   await chooseManifest("activity.json")
-  await manage.getByRole("button", { name: "Cancel", exact: true }).click()
+  await importDialog.getByRole("button", { name: "Cancel", exact: true }).click()
   await manage.getByRole("button", { name: "Install", exact: true }).click()
+  await importDialog.getByRole("button", { name: "Check manifest" }).click()
+  await importDialog.getByRole("button", { name: "Install", exact: true }).click()
   await plug.getByRole("button", { name: "Conversation activity", exact: true }).click()
   await plug.getByRole("spinbutton", { name: "Rows per page" }).fill("3")
   await plug.getByRole("button", { name: "Save", exact: true }).click()
   await saveStarted.promise
   await chooseManifest("activity-during-save.json")
-  const importButton = manage.getByRole("button", { name: "Install", exact: true })
+  const importButton = importDialog.getByRole("button", { name: "Check manifest", exact: true })
   assert.equal(await importButton.isDisabled(), true)
   saveResponse.resolve()
   await importButton.and(native.locator(":enabled")).waitFor()
-  await manage.getByText("activity-during-save.json", { exact: true }).waitFor()
-  await manage.getByRole("button", { name: "Cancel", exact: true }).click()
+  await importDialog.getByText("activity-during-save.json", { exact: true }).waitFor()
+  await importDialog.getByRole("button", { name: "Cancel", exact: true }).click()
   assert.equal(installed.page_size, 3)
   await native.goto(base + `/chat/${conversation}`)
   const views = native.getByRole("button", { name: "More conversation views" })
@@ -707,7 +858,8 @@ try {
   assert.equal(installed, undefined)
 
   await chooseManifest("review-queue.json", customManifest)
-  await manage.getByText("review-queue.json", { exact: true }).locator("..").getByRole("button", { name: "Install", exact: true }).click()
+  await importButton.click()
+  await importDialog.getByRole("button", { name: "Install", exact: true }).click()
   await manage.getByRole("switch", { name: "Review queue plugin", exact: true, checked: true }).waitFor()
   await native.goto(base + `/chat/${conversation}`)
   await views.click()

@@ -26,8 +26,9 @@ export function useResourceNavigation(tabs: WorkspaceTabs) {
   const { currentConversationId, getConversationSelectionIdentity } = useConversationSession()
   const prefix = "ineffable." + encodeURIComponent(currentUser!.id) + "."
   const location = useLocation()
-  const automationDraft = location.pathname === draftPath && currentSessionId &&
-    location.state?.automationDraftSession === currentSessionId ? "automation-" + location.key : null
+  const presetDraft = location.pathname !== draftPath || !currentSessionId ? null
+    : location.state?.pluginDraftSession === currentSessionId ? "plugin-" + location.key
+    : location.state?.automationDraftSession === currentSessionId ? "automation-" + location.key : null
   const [selectedDraft, setDraft] = useState<{session: string | null; id: string}>()
   const regularDraft = useMemo(() => selectedDraft && selectedDraft.session === currentSessionId ? selectedDraft.id
     : storedDraft(currentSessionId) ?? createIdempotencyKey("draft"), [selectedDraft, currentSessionId])
@@ -35,7 +36,7 @@ export function useResourceNavigation(tabs: WorkspaceTabs) {
     if (!currentSessionId) return
     try { sessionStorage.setItem(storageKey(currentSessionId), regularDraft) } catch { /* Storage is optional. */ }
   }, [currentSessionId, regularDraft])
-  const draft = automationDraft ?? regularDraft
+  const draft = presetDraft ?? regularDraft
   const scope = prefix + (currentConversationId ? "conversation." + currentConversationId : "draft." + draft)
   // The layout belongs to the selected scope, including before tabs.select commits it.
   const readLayout = useCallback(() => tabs.getSnapshot(scope), [tabs, scope])
@@ -158,6 +159,6 @@ export function useResourceNavigation(tabs: WorkspaceTabs) {
     tabs.open(fileAddress(before))
     tabs.open(fileAddress(after), { preferNewPane: true, revealIfOpened: false })
   }, [scope, tabs])
-  return { tabs, scope, layout, automationDraft, anchor, consumeAnchor, registerReader, openResource, openFilesShortcut, compare, newDraft, reveal, hide }
+  return { tabs, scope, layout, presetDraft, anchor, consumeAnchor, registerReader, openResource, openFilesShortcut, compare, newDraft, reveal, hide }
 }
 export type ResourceNavigation = ReturnType<typeof useResourceNavigation>
