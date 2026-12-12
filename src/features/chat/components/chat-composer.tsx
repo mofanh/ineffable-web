@@ -619,13 +619,13 @@ export function ChatComposer({
         if (event.key === "ArrowUp" && !composer && historicalInput) {
           event.preventDefault()
           onComposerChange(historicalInput)
-          recalled.current = { scope: draftScope, text: historicalInput }
+          recalled.current = { scope: editorIdentity, text: historicalInput }
           setCursor(historicalInput.length)
           focusComposer(historicalInput.length)
           return
         }
         if (event.key === "ArrowDown" && selectionEnd === draft.text.length &&
-            recalled.current?.scope === draftScope && recalled.current.text === composer) {
+            recalled.current?.scope === editorIdentity && recalled.current.text === composer) {
           event.preventDefault()
           updateText("", 0)
           focusComposer(0)

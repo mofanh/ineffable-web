@@ -213,6 +213,12 @@ try {
   await plain.press("ArrowUp")
   await chips.nth(1).waitFor()
   await quotes(prose, code)
+  await page.evaluate(() => {
+    localStorage.setItem("ineffable.auth.access_token", "fixture-recall-refreshed")
+    window.dispatchEvent(new StorageEvent("storage", { key: "ineffable.auth.access_token" }))
+  })
+  await paint()
+  await quotes(prose, code)
   await page.keyboard.press("ArrowDown")
   await plain.waitFor()
   assert.equal(await plain.inputValue(), "")
