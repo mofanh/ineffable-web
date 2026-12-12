@@ -413,6 +413,7 @@ export const resources = {
       },
       channels: {
         navigation: "渠道",
+        revisionChanged: "连接设置已变更。请关闭窗口，重新打开连接并核对开关和授权范围后再保存。",
         deliveryReason: {
           invalid_message: "消息格式不受支持",
           reply_expired: "回复时限已过",
@@ -3034,6 +3035,7 @@ export const resources = {
       },
       channels: {
         navigation: "Channels",
+        revisionChanged: "Connection settings changed. Close and reopen the connection to review its status and authorized chats before saving.",
         deliveryReason: {
           invalid_message: "Unsupported message format",
           reply_expired: "Reply window expired",

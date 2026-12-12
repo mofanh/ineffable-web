@@ -62,15 +62,17 @@ function Connections({ token, session, adapters, selected }: {
     errorMessage: t("channels.error"),
   })
   const [draft, setDraft] = React.useState<ConnectionDraft | null>(null)
-  const [editing, setEditing] = React.useState<string | null>(null)
+  // Keep the exact row that populated the form. A background refresh must
+  // never lend a newer authorization version to the older draft.
+  const [editing, setEditing] = React.useState<ChannelConnection | null>(null)
   const [issued, setIssued] = React.useState<IssuedConnection | null>(null)
   const [detail, setDetail] = React.useState<{ connection: ChannelConnection; value: ConnectionDetails } | null>(null)
   const [busy, setBusy] = React.useState(false)
   const [uncertain, setUncertain] = React.useState(false)
   const [binding, setBinding] = React.useState<OwnerBinding | null>(null)
   const rows = resource.data?.filter(row => row.protocol !== "onebot_v11" && (!selected || selected === row.protocol))
-  const connection = resource.data?.find(row => row.id === editing)
-  const protocol = connection?.protocol ?? createProtocol
+  const connection = resource.data?.find(row => row.id === editing?.id)
+  const protocol = editing?.protocol ?? createProtocol
   const adapter = adapters.get(protocol)
   const needsKeys = adapter && adapter.fields.length > 0
   const updateKeys = !editing || draft?.client_secret || adapter?.fields.some(field => draft?.[field])
@@ -81,6 +83,8 @@ function Connections({ token, session, adapters, selected }: {
     return () => window.clearTimeout(timeout)
   }, [binding])
   const [error, setError] = React.useState<AppError | null>(null)
+  const changed = Boolean(editing && (error?.status === 409 ||
+    connection?.credential_version !== editing.credential_version || connection?.package_revision !== editing.package_revision))
   const generation = React.useRef(0)
   async function startCreate() {
     const request = ++generation.current
@@ -101,11 +105,11 @@ function Connections({ token, session, adapters, selected }: {
     } finally { if (mounted.current && request === generation.current) setBusy(false) }
   }
   function edit(connection: ChannelConnection) {
-    generation.current += 1; setError(null); setUncertain(false); setEditing(connection.id)
+    generation.current += 1; setError(null); setUncertain(false); setEditing(connection)
     setDraft({ display_name: connection.display_name, account_id: connection.account_id, enabled: connection.enabled, allowed_private_ids: connection.allowed_private_ids, allowed_group_ids: connection.allowed_group_ids, runtime_config: connection.runtime_config_json })
   }
   async function save() {
-    if (!draft || busy || uncertain || (editing && !connection) || !available(protocol) || (connection && !manageable(connection))) return
+    if (!draft || busy || uncertain || changed || (editing && !connection) || !available(protocol) || (connection && !manageable(connection))) return
     const request = generation.current
     setBusy(true); setError(null)
     try {
@@ -123,6 +127,7 @@ function Connections({ token, session, adapters, selected }: {
       // An unacknowledged create or update must be inspected before resubmission.
       const failure = normalizeChannelError(e)
       setUncertain(channelSaveOutcomeUncertain(failure.status)); setError(failure)
+      if (editing && failure.status === 409) void resource.reload()
     } finally { if (mounted.current && request === generation.current) setBusy(false) }
   }
   async function action(row: ChannelConnection, kind: "bind" | "unbind" | "delete" | "details") {
@@ -227,12 +232,12 @@ function Connections({ token, session, adapters, selected }: {
     <AppDialog open={draft !== null} title={editing ? t("channels.edit") : createLabel} description={t("channels.configHint")}
       onOpenChange={open => { if (!open && !busy) { generation.current += 1; setDraft(null); setError(null) } }}
       footer={<AppDialogFooter>
-        <Button disabled={busy || uncertain || !draft?.runtime_config.model_profile_id || !draft?.account_id || !draft?.display_name ||
+        <Button disabled={busy || uncertain || changed || !draft?.runtime_config.model_profile_id || !draft?.account_id || !draft?.display_name ||
           (!editing && !draft?.client_secret) || Boolean(missingKeys) || (!!editing && (!connection || !manageable(connection)))}
           onClick={() => void save()}>{t("channels.save")}</Button>
       </AppDialogFooter>}>
       {draft && <div className="space-y-5">
-        <fieldset disabled={busy || uncertain} className="space-y-4">
+        <fieldset disabled={busy || uncertain || changed} className="space-y-4">
           <FormField label={t("channels.name")}><FormControl><Input value={draft.display_name} maxLength={80}
             onChange={e => setDraft({ ...draft, display_name: e.target.value })} /></FormControl></FormField>
           <FormField label={t("channels.account")}><FormControl><Input inputMode={needsKeys ? "text" : "numeric"}
@@ -261,7 +266,7 @@ function Connections({ token, session, adapters, selected }: {
               onCheckedChange={enabled => setDraft({ ...draft, enabled })} />
           </> : <Notice>{t("packages.botHint")}</Notice>}
         </fieldset>
-        <ErrorState error={error} />
+        <ErrorState error={changed ? t("channels.revisionChanged") : error} />
         {uncertain && <Notice tone="warning">{t("channels.uncertain")}</Notice>}
       </div>}
     </AppDialog>

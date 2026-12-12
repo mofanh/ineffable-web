@@ -8,16 +8,17 @@ const server=await createServer({root:process.cwd(),logLevel:"error",server:{hos
 let browser
 try {
  await server.listen();browser=await chromium.launch({executablePath,headless:true})
- const page=await browser.newPage({viewport:{width:390,height:844}})
+ const context=await browser.newContext({viewport:{width:390,height:844}})
+ const page=await context.newPage()
  const errors=[];page.on("pageerror",e=>errors.push(e.message))
- await page.addInitScript(()=>{
+ await context.addInitScript(()=>{
   localStorage.setItem("ineffable.auth.access_token","test-token")
   localStorage.setItem("ineffable.auth.session_id","test-session")
   localStorage.setItem("ineffable.auth.access_expires_at",String(Date.now()/1000+3600))
  })
  const runtime={model_profile_id:"model-a",workspace_id:null,sandbox:{environment_id:"sandbox-offline"},capability_exposure:{mode:"smart"}}
  let nextSaveStatus=400;let connections=[];let saved;let patches=0;let delayedRefresh=false;let releaseRefresh;let refreshStarted=false
- await page.route("**/gateway/v1/**",async route=>{
+ await context.route("**/gateway/v1/**",async route=>{
   const req=route.request(),url=new URL(req.url());let body={}
   if(url.pathname.endsWith("/channel-connections")&&req.method()==="POST") {
    if(nextSaveStatus) {
@@ -28,8 +29,9 @@ try {
    }
    saved=req.postDataJSON();assert.equal(saved.enabled,undefined);assert.equal(saved.protocol,"qqbot");assert.equal(saved.client_secret,"fixture-secret")
    assert.equal(saved.owner_user_id,undefined)
+   assert.equal(saved.expected_credential_version,undefined)
    assert.deepEqual(saved.runtime_config,{...runtime,sandbox:null})
-   const connection={id:"12a45678-1234-4234-9234-123456789abc",...saved,runtime_config_json:saved.runtime_config,enabled:false,connected:false,webhook_verified_at:new Date().toISOString(),last_received_at:null}
+   const connection={id:"12a45678-1234-4234-9234-123456789abc",...saved,credential_version:1,runtime_config_json:saved.runtime_config,enabled:false,connected:false,webhook_verified_at:new Date().toISOString(),last_received_at:null}
    connections=[connection];body={connection,token:"one-time-test-credential"}
   } else if(url.pathname.endsWith("/channel-connections")) body=connections
   else if(url.pathname.endsWith("/binding")&&req.method()==="POST"){
@@ -37,8 +39,12 @@ try {
     body={code:"fixture-only",expires_in_seconds:120}
   }
   else if(url.pathname.includes("/channel-connections/")&&req.method()==="PATCH") {
-   patches++;saved=req.postDataJSON();assert.deepEqual(Object.keys(saved).sort(),["allowed_group_ids","allowed_private_ids","display_name","enabled","runtime_config"])
-   connections=[{...connections[0],...saved,runtime_config_json:saved.runtime_config}];body=connections[0]
+   patches++;saved=req.postDataJSON()
+   assert.deepEqual(Object.keys(saved).sort(),["allowed_group_ids","allowed_private_ids","display_name","enabled","expected_credential_version","runtime_config"])
+   if(saved.expected_credential_version!==connections[0].credential_version) {
+    return route.fulfill({status:409,json:{error:"channel connection revision changed"}})
+   }
+   connections=[{...connections[0],...saved,credential_version:saved.expected_credential_version+1,runtime_config_json:saved.runtime_config}];body=connections[0]
   } else if(url.pathname.includes("/channel-connections/")) body={chats:[{chat_type:"private",external_chat_id:"456",conversation_id:"qq-conversation"}],deliveries:[
    {status:"outcome_unknown",count:1,error_category:"outcome_unknown",retryable:false,recovery_action:"verify_delivery"},
    {status:"failed",count:2,error_category:"reply_expired",retryable:false,recovery_action:"view_conversation"},
@@ -103,12 +109,14 @@ try {
  await page.getByRole("dialog").getByRole("button",{name:"Close",exact:true}).click()
  await page.locator("[data-channel-bind]").click()
  await page.getByText("/bind fixture-only",{exact:true}).waitFor()
- connections=[{...connections[0],owner_external_id:"456"}]
+ connections=[{...connections[0],owner_external_id:"456",credential_version:2}]
  await page.getByRole("dialog").getByRole("button",{name:"Refresh",exact:true}).click()
  await page.getByText("Bound to 456",{exact:true}).waitFor()
  assert.equal(await page.getByText("/bind fixture-only",{exact:true}).count(),0)
  await page.getByRole("button",{name:"Edit connection",exact:true}).click()
  dialog=page.getByRole("dialog",{name:"Edit connection",exact:true})
+ await dialog.getByRole("button",{name:"Allow my direct messages"}).click()
+ await dialog.locator("textarea").nth(1).fill("789")
  await dialog.getByRole("switch").click()
  await dialog.getByRole("button",{name:"Save",exact:true}).click()
  await dialog.waitFor({state:"hidden"})
@@ -116,6 +124,38 @@ try {
  await page.getByText("Enabled",{exact:true}).waitFor()
  await page.getByText("Callback verified",{exact:true}).waitFor()
  await page.getByText("Last received: No messages yet",{exact:true}).waitFor()
+ const other=await context.newPage()
+ other.on("pageerror",e=>errors.push(e.message))
+ await other.goto(page.url())
+ for (const disable of [false,true]) {
+  const initial=connections[0]
+  assert.equal(initial.enabled,true)
+  for(const tab of [page,other]) await tab.getByRole("button",{name:"Edit connection",exact:true}).click()
+  await dialog.locator("input").first().fill("Only a rename")
+  const winning=other.getByRole("dialog")
+  if(disable) await winning.getByRole("switch").click()
+  else await winning.locator("textarea").nth(1).fill("")
+  const winnerReload=other.waitForResponse(r=>r.url().endsWith("/channel-connections")&&r.request().method()==="GET")
+  await winning.getByRole("button",{name:"Save",exact:true}).click()
+  await winnerReload
+  await winning.waitFor({state:"hidden"})
+  const staleReload=page.waitForResponse(r=>r.url().endsWith("/channel-connections")&&r.request().method()==="GET")
+  await dialog.getByRole("button",{name:"Save",exact:true}).click()
+  await dialog.getByText("Connection settings changed.",{exact:false}).waitFor()
+  await staleReload
+  assert.equal(saved.expected_credential_version,initial.credential_version)
+  assert.equal(saved.display_name,"Only a rename")
+  assert.equal(saved.enabled,true)
+  assert.deepEqual(saved.allowed_group_ids,initial.allowed_group_ids)
+  assert.equal(connections[0].credential_version,initial.credential_version+1)
+  assert.equal(connections[0].enabled,!disable)
+  assert.deepEqual(connections[0].allowed_group_ids,[])
+  assert.equal(connections[0].display_name,"My QQ")
+  assert.equal(await dialog.getByRole("button",{name:"Save",exact:true}).isEnabled(),false)
+  await dialog.getByRole("button",{name:"Close",exact:true}).click()
+ }
+ await other.close()
+ await page.getByText("Disabled",{exact:true}).waitFor()
  await page.getByRole("button",{name:"Chats and delivery"}).click()
  await page.getByText("Unknown outcome · 1",{exact:true}).waitFor()
  await page.getByText("Reply window expired",{exact:true}).waitFor()

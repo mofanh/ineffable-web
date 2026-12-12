@@ -37,6 +37,9 @@ async function login(role) {
 }
 
 async function catalog(page) {
+  // Finish leaving the old document before observing its replacement. A
+  // mutation can still be refreshing the previous document's catalog.
+  await page.goto("about:blank")
   const loaded = page.waitForResponse(r => new URL(r.url()).pathname === root && r.ok())
   await page.goto(base + "/plugins")
   const data = await (await loaded).json()

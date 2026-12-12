@@ -5,6 +5,7 @@ export type ChannelConnection = {
   id: string
   protocol: string
   package_revision: string | null
+  credential_version: number
   adapter_active: boolean
   adapter_profile: 'qqbot' | 'lark' | null
   owner_external_id: string | null
@@ -55,10 +56,16 @@ export function createConnection(accessToken: string, expectedSessionId: string,
   void _
   return requestApiJson<IssuedConnection>(root, { accessToken, expectedSessionId, method: "POST", body: { ...body, protocol } })
 }
-export function updateConnection(accessToken: string, expectedSessionId: string, id: string, draft: ConnectionDraft) {
+export function updateConnection(
+  accessToken: string, expectedSessionId: string,
+  original: Pick<ChannelConnection, "id" | "credential_version" | "package_revision">, draft: ConnectionDraft,
+) {
   const { account_id: _, ...body } = draft
   void _
-  return requestApiJson<ChannelConnection>(`${root}/${encodeURIComponent(id)}`, { accessToken, expectedSessionId, method: "PATCH", body })
+  return requestApiJson<ChannelConnection>(`${root}/${encodeURIComponent(original.id)}`, {
+    accessToken, expectedSessionId, method: "PATCH",
+    body: { ...body, package_revision: original.package_revision ?? undefined, expected_credential_version: original.credential_version },
+  })
 }
 export function rotateConnection(accessToken: string, expectedSessionId: string, id: string) {
   return requestApiJson<IssuedConnection>(`${root}/${encodeURIComponent(id)}/rotate-token`, { accessToken, expectedSessionId, method: "POST" })
