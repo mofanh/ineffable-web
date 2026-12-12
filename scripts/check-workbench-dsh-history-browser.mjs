@@ -46,6 +46,7 @@ try {
   let createTarget = acceptedConversation
   const retryConversation = "66666666-6666-4666-8666-666666666667"
   const pluginConversation = "66666666-6666-4666-8666-666666666668"
+  const simultaneous = new Map()
   const admittedInputs = new Map()
   let releaseReceipt
   const receiptBar = new Promise(resolve => { releaseReceipt = resolve })
@@ -72,9 +73,15 @@ try {
         observeSend?.(submitted)
         return route.abort()
       }
+      const race = simultaneous.get(submitted.conversation_id)
+      if (race) {
+        const attempt = race[sendAttempts.filter(row => row.conversation_id === submitted.conversation_id).length - 1]
+        attempt.started.resolve(submitted)
+        await attempt.reply.promise
+      }
       admittedInputs.set(submitted.conversation_id, submitted)
       observeSend?.(submitted)
-      if ([retryConversation, pluginConversation].includes(submitted.conversation_id)) {
+      if (race || [retryConversation, pluginConversation].includes(submitted.conversation_id)) {
         return route.fulfill({ json: {
           input_request_id: submitted.input_request_id, conversation_id: submitted.conversation_id, canonical_seq: 1,
           message_id: message(submitted.conversation_id, 1, submitted.content).id,
@@ -411,8 +418,64 @@ try {
   assert.equal(sendAttempts.at(-1).agent_iteration_requested, undefined)
   assert.equal(sendAttempts.at(-1).sandbox.environment_id, directories[1].environment_id)
   assert.equal(await recent(), beforePreset, "preset ACK does not change the ordinary draft environment")
-  assert.deepEqual(fixture.errors, [])
   console.log("H12 preset submission keeps machine and iteration choices local to the new conversation")
+
+  for (const winner of [0, 1]) {
+    createTarget = "66666666-6666-4666-8666-66666666667" + winner
+    const race = [0, 1].map(() => ({ started: Promise.withResolvers(), reply: Promise.withResolvers() }))
+    simultaneous.set(createTarget, race)
+    await page.goto(base + "/chat/new")
+    await input.waitFor()
+    await page.evaluate(() => {
+      window.admittedDrafts = []
+      window.addEventListener("ineffable:draft:accepted", e => window.admittedDrafts.push(e.detail.conversationId))
+    })
+    const switchToPlugin = async () => {
+      await settings.click()
+      await page.getByRole("link", { name: "Manage plugins" }).click()
+      await page.getByRole("button", { name: "Plugin installation options" }).click()
+      await page.getByRole("menuitem", { name: "Create a plugin with Agent" }).click()
+      await page.waitForURL("**/chat/new")
+      await page.waitForFunction(() => history.state?.usr?.pluginDraftSession)
+    }
+    const restoreOrdinary = async () => {
+      await page.getByRole("button", { name: "New session", exact: true }).filter({ hasText: "New Session" }).click()
+      await page.waitForFunction(() => !history.state?.usr?.pluginDraftSession)
+    }
+    await settings.click()
+    await permissions.click()
+    await page.getByRole("option", { name: "Read-only", exact: true }).click()
+    await page.keyboard.press("Escape")
+    await input.fill("Two requests for one input")
+    await input.press("Enter")
+    const first = await race[0].started.promise
+    await switchToPlugin()
+    await restoreOrdinary()
+    await retry.click()
+    const second = await race[1].started.promise
+    assert.deepEqual(second, first)
+    await switchToPlugin()
+    race[winner].reply.resolve()
+    await page.waitForFunction(() => window.admittedDrafts.length === 1)
+    await restoreOrdinary()
+    await directory.click()
+    await page.getByRole("option", { name: /Research.*projects/ }).click()
+    await input.fill("Unrelated new draft")
+    await settings.click()
+    await iteration.click()
+    assert.equal(await iteration.isChecked(), true)
+    const late = page.waitForResponse(response => response.url().endsWith("/conversations/send"))
+    race[1 - winner].reply.resolve()
+    await (await late).finished()
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+    assert.deepEqual(await page.evaluate(() => window.admittedDrafts), [createTarget])
+    assert.equal(await iteration.isChecked(), true)
+    await page.keyboard.press("Escape")
+    assert.equal(await input.inputValue(), "Unrelated new draft")
+    assert.match(await directory.innerText(), /Research/)
+  }
+  assert.deepEqual(fixture.errors, [])
+  console.log("H12 original and retry ACK in either order transfer a draft exactly once")
 } finally {
   await browser?.close()
   await server.close()

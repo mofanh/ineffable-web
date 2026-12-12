@@ -4188,8 +4188,14 @@ export function GatewayChatSidebar({
             if (envelope.type !== "receipt" || envelope.conversation_id !== targetConversationId || envelope.input_request_id !== inputRequestId) {
               throw new Error("Invalid conversation input receipt")
             }
-            // ACK is durable input admission, never a synthetic run or stream.
-            if (ownsSession()) runtimeStoreRef.current.dispatch(targetConversationId, {
+            // A retry may have the same frozen request in flight. Only the
+            // response still owning that input may promote the draft or project
+            // its receipt. The other HTTP call has also succeeded.
+            if (accepted || !ownsSession() || composerDraft.identity.getPendingAdmission() !== submitted) {
+              accepted = true
+              return
+            }
+            runtimeStoreRef.current.dispatch(targetConversationId, {
               type: "admission-snapshot", admission: envelope.admission ?? null,
             })
             acceptSubmission(envelope.canonical_seq ?? undefined)
@@ -4211,6 +4217,7 @@ export function GatewayChatSidebar({
     } catch (sendError) {
       // Once acknowledged, observation errors cannot undo admission or resend it.
       if (accepted) return true
+      if (composerDraft.identity.getPendingAdmission() !== submitted) return false
       const { status } = normalizeAppError(sendError)
       const rejected = status != null && status >= 400 && status < 500 && status !== 408
       if (rejected && !retry) composerDraft.identity.clearAdmission(inputRequestId)
