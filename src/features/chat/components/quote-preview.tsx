@@ -11,6 +11,7 @@ export function QuoteChip({ text, remove, labels }: {
   labels: { remove: string; view: string }
 }) {
   const [open, setOpen] = useState(false)
+  const returnFocus = useRef(false)
   const anchor = useRef<HTMLSpanElement>(null)
   return <Popover open={open} onOpenChange={setOpen}>
     <PopoverAnchor asChild>
@@ -27,7 +28,18 @@ export function QuoteChip({ text, remove, labels }: {
       </span>
     </PopoverAnchor>
     {open && <PopoverContent aria-label={labels.view} className="max-h-[45dvh] w-fit max-w-[min(90vw,32rem)] overflow-auto whitespace-pre-wrap break-words text-sm"
-      onCloseAutoFocus={event => { event.preventDefault(); anchor.current?.querySelector<HTMLButtonElement>("button[aria-expanded]")?.focus({ preventScroll: true }) }}
+      onEscapeKeyDown={() => { returnFocus.current = true }}
+      onCloseAutoFocus={event => {
+        event.preventDefault()
+        const escape = returnFocus.current
+        returnFocus.current = false
+        const current = document.activeElement
+        if (!escape || !anchor.current?.isConnected ||
+            (current && current !== document.body && !(event.currentTarget as HTMLElement).contains(current))) return
+        const target = anchor.current.closest<HTMLElement>('[data-slot="input-group-control"]') ??
+          anchor.current.querySelector<HTMLButtonElement>("button[aria-expanded]")
+        target?.focus({ preventScroll: true })
+      }}
       data-chat-quote-detail="" onKeyDown={event => event.stopPropagation()}>{text}</PopoverContent>}
   </Popover>
 }

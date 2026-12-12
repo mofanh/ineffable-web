@@ -1,5 +1,6 @@
 import type { ComponentPropsWithoutRef, ComponentType, ForwardRefExoticComponent, RefAttributes } from "react"
 
+export function observeComposition(document: Document): { guards(event: KeyboardEvent): boolean; dispose(): void }
 export const QuotePreview: ComponentType<{ text: string; removal?: { label: string; onRemove: () => void } }>
 export const PathLabel: ComponentType<{ path: string; className?: string }>
 export const ShortcutKeys: ComponentType<{ keys: readonly string[] }>

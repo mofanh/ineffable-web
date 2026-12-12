@@ -5013,6 +5013,7 @@ export function GatewayChatSidebar({
                   && directory.id === (selectedConversation?.working_directory_id ?? draftDirectory?.id))?.path ?? "."}
                 currentWorkspaceId={attachmentWorkspace?.id}
                 fileReferenceScope={currentConversationId ?? "new"}
+                draftSessionId={currentSessionId}
                 inputIdentity={composerDomHandoff?.conversationId === currentConversationId
                   ? composerDomHandoff.identity
                   : currentConversationId ?? newDraftIdentity}

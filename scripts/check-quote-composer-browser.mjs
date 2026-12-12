@@ -14,9 +14,10 @@ const identity = { id, title: "Quote fixture", status: "active", last_message_at
 const second = { ...identity, id: other, title: "Other draft" }
 const prose = "跨年回归需要同时检查年末与次年首日。\n请保留原始记录，再核对缺失交易日。"
 const code = "def rollover(year):\n    return year + 1"
-const input = { id: "submission", conversation_id: id, message_seq: 1, role: "user", message_type: "input", content: "Original message", created_at }
+const input = { id: "submission", conversation_id: id, message_seq: 1, role: "user", message_type: "input", content: "对照 [甲](conversation://" + other + ") 与乙", created_at }
 const answer = { id: "result", conversation_id: id, message_seq: 2, role: "assistant", message_type: "output",
   content: prose.replace("\n", "\n\n") + "\n\n```python\n" + code + "\n```\n\n|A|B|\n|-|-|\n|x|y|", created_at }
+const skills = " [同名]($<provider-a::skill-1>) [同名]($<provider-b::skill-2>)"
 const messages = [input, answer]
 const sends = []
 let browser, page
@@ -41,7 +42,7 @@ try {
     })), page: { has_older: false } }
     else if (path.endsWith("/activity")) json = { items: [], total: 0, next: null }
     else if (path.endsWith("/goal")) json = null
-    else if (path.endsWith("/planning")) json = { active: false }
+    else if (path.endsWith("/planning")) json = { mode: { revision: 0, active: false, pending: null, entered: false }, todo: null }
     else if (path.endsWith("/events")) json = { events: [], next_seq: 0 }
     else if (path.endsWith("/subscribe")) return route.fulfill({ contentType: "text/event-stream", body: ": ready\n\n" })
     else if (path.includes("/agent-iteration")) json = { requested: false, mode: "disabled" }
@@ -79,6 +80,14 @@ try {
     assert.deepEqual(await chips.allTextContents(), expected)
     assert.ok(await inline.evaluate(el => el === document.activeElement), "typing resumes at the insertion point")
   }
+  const confirmIME = async editor => {
+    await editor.dispatchEvent("compositionstart")
+    await editor.dispatchEvent("compositionend")
+    await editor.dispatchEvent("keydown", { key: "Enter", keyCode: 13, isComposing: false })
+    await editor.dispatchEvent("keyup", { key: "Enter", keyCode: 13 })
+    await paint()
+    assert.equal(sends.length, 0, "the late confirming Enter belongs to the IME")
+  }
   const para = ".chat-markdown p"
   await page.goto(url + id)
   await page.locator(".chat-markdown pre code").waitFor()
@@ -87,6 +96,7 @@ try {
   await select(".chat-code-header span")
   assert.equal(await quote.count(), 0)
   await plain.fill("开头结尾")
+  await confirmIME(plain)
   await plain.press("ArrowLeft")
   await plain.press("ArrowLeft")
   assert.equal(await plain.evaluate(el => el.selectionStart), 2)
@@ -139,11 +149,37 @@ try {
   assert.equal(await detail.textContent(), prose)
   await page.keyboard.press("Escape")
   await detail.waitFor({ state: "detached" })
+  await quotes(prose, code)
+  await chips.first().click()
+  await detail.waitFor()
+  await inline.click({ position: { x: 6, y: 8 } })
+  await detail.waitFor({ state: "detached" })
+  await quotes(prose, code)
   await page.setViewportSize({ width: 390, height: 780 })
   await paint()
   assert.ok(await inline.evaluate(el => el.scrollWidth <= el.clientWidth + 1))
   await page.setViewportSize({ width: 1280, height: 800 })
   await inline.focus()
+  await inline.press("Control+End")
+  await inline.evaluate((node, text) => {
+    const clipboardData = new DataTransfer()
+    clipboardData.setData("text/plain", text)
+    node.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }))
+  }, skills)
+  const labels = inline.locator("[data-chat-skill-reference]")
+  await labels.nth(1).waitFor()
+  await inline.press("Control+z")
+  await paint()
+  assert.equal(await labels.count(), 0)
+  await inline.press("Control+Shift+z")
+  await labels.nth(1).waitFor()
+  await inline.press("Control+a")
+  await inline.press("Backspace")
+  await quotes()
+  await inline.press("Control+z")
+  await quotes(prose, code)
+  assert.deepEqual(await labels.allTextContents(), ["/同名", "/同名"])
+  await confirmIME(inline)
   await inline.dispatchEvent("keydown", { key: "Enter", isComposing: true })
   await paint()
   assert.equal(sends.length, 0, "IME confirmation must not submit")
@@ -158,10 +194,12 @@ try {
   assert.equal(sends.length, 2)
   assert.notEqual(sends[0].input_request_id, sends[1].input_request_id)
   assert.equal(sends[0].content, sends[1].content)
-  assert.equal(sends[0].content, "开头\n\n> " + prose.replace("\n", "\n> ") + "\n\n接着看\n\n> " + code.replace("\n", "\n> ") + "\n\n结尾")
+  assert.equal(sends[0].content, "开头\n\n> " + prose.replace("\n", "\n> ") + "\n\n接着看\n\n> " + code.replace("\n", "\n> ") + "\n\n结尾" + skills)
   assert.equal(sends[0].conversation_id, id)
   release()
   await plain.waitFor()
+  await paint()
+  assert.equal(await plain.evaluate(el => el === document.activeElement), true, "keyboard send returns to the cleared composer")
   await page.locator("[data-quote-preview-text]").nth(1).waitFor()
   assert.equal(await plain.inputValue(), "")
   assert.equal(await chips.count(), 0)
@@ -178,8 +216,33 @@ try {
   await page.keyboard.press("ArrowDown")
   await plain.waitFor()
   assert.equal(await plain.inputValue(), "")
+  await select("[data-user-message-text] p")
+  await quote.click()
+  await quotes("对照 甲 与乙")
+  const beforeRefresh = await inline.elementHandle()
+  await page.evaluate(() => {
+    localStorage.setItem("ineffable.auth.access_token", "fixture-refreshed")
+    window.dispatchEvent(new StorageEvent("storage", { key: "ineffable.auth.access_token" }))
+  })
+  await paint()
+  assert.ok(await beforeRefresh.evaluate(el => el.isConnected), "same session token renewal preserves editing history")
+  await inline.press("Backspace")
+  await quotes()
+  await inline.press("Control+z")
+  await quotes("对照 甲 与乙")
   await page.goto(url + other)
   assert.equal(await plain.inputValue(), "独立草稿")
+  const rehydration = page.waitForResponse(response =>
+    response.url().endsWith("/models/profiles") && response.request().headers().authorization === "Bearer fixture-token-b")
+  await page.evaluate(() => {
+    localStorage.setItem("ineffable.auth.session_id", "new-account")
+    localStorage.setItem("ineffable.auth.access_token", "fixture-token-b")
+    window.dispatchEvent(new StorageEvent("storage", { key: "ineffable.auth.access_token" }))
+  })
+  await rehydration
+  await page.waitForLoadState("networkidle")
+  await page.waitForFunction(() => document.querySelector("textarea.chat-composer-input")?.value === "")
+  assert.equal(await chips.count(), 0)
   assert.deepEqual(errors, [])
   console.log("Quote selection, scoped editing, history, queue, mobile width and canonical send passed")
 } catch (error) {

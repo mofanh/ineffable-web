@@ -23,6 +23,11 @@ const quoted = quoteBlock(sample) + " "
 const source = "开头" + quoted + "接着看" + quoteBlock("A\n\nB") + " 结尾"
 const sent = "开头\n\n> line 1\n>     return $<plugin::id>\n> " + referenceMarkdown(a) + "\n\n接着看\n\n> A\n> \n> B\n\n结尾"
 assert.equal(quotePrompt(source), sent)
+const indented = "开头  " + quoteBlock("q") + "     return x\n\n" + quoteBlock("r") + " \n\n  尾声"
+const preserved = "开头  \n\n> q\n\n    return x\n\n\n\n> r\n\n\n\n  尾声"
+assert.equal(quotePrompt(indented), preserved)
+assert.equal(quotePrompt(recallQuotedInput(preserved)), preserved)
+assert.deepEqual(splitFileReferences("> [bad\n\n" + referenceMarkdown(b)).references, [b])
 assert.equal(quotePrompt(recallQuotedInput(sent)), sent)
 assert.equal(draftQuotes(recallQuotedInput(quoted.trim() + "\n\n" + quoted.trim())).length, 2)
 assert.deepEqual(draftQuotes(source).map(item => item.text), messageQuotes(sent).map(item => item.text))

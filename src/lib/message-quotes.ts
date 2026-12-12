@@ -54,13 +54,15 @@ export function quotePrompt(text: string) {
   let offset = 0
   for (const quote of quotes) {
     const before = text.slice(offset, quote.from)
-    if (before.trim()) parts.push(before.trim())
+    if (before) parts.push(before)
     parts.push(text.slice(quote.from + 2, quote.to - 2))
-    offset = quote.to
+    // Insertions add a single caret separator. Keep user-authored
+    // indentation, spaces and extra line breaks on either side.
+    offset = quote.to + (text[quote.to] === " " ? 1 : 0)
   }
-  const remaining = text.slice(offset).trim()
+  const remaining = text.slice(offset)
   if (remaining) parts.push(remaining)
-  return parts.join("\n\n")
+  return parts.join("\n\n").trim()
 }
 
 // Restore sent Markdown when recalling a message with ArrowUp. Reinsert

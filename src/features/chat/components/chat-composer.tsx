@@ -8,11 +8,12 @@ import { WorkspaceFileMenu, type FileMenuHandle } from "./workspace-file-menu"
 import { MachineReferenceMenu } from "./machine-reference-menu"
 import { fileAddress } from "@/app/dsh/resource-address"
 import { WorkspaceFileTags } from "./workspace-file-tags"
+import { observeComposition } from "@/app/dsh/document-primitives.js"
 import { quoteBlock } from "@/lib/message-quotes"
-import { InlineDraftEditor, draftAtoms, type InlineHandle } from "./inline-draft-editor"
+import { InlineDraftEditor, draftAtoms, type InlineHandle, type InitialDraft } from "./inline-draft-editor"
 import { QuotedText } from "./quote-preview"
 import { SkillReferenceText } from "./skill-reference-text"
-import { applyChatInputEdit, chatInputPreview, joinChatInput, makeSkillReference, replaceChatInputRange, splitChatInput, type SkillReference } from "../model/chat-input-references"
+import { applyChatInputEdit, chatInputPreview, joinChatInput, makeSkillReference, replaceChatInputRange, splitChatInput, type SkillReference, type SkillReferenceRange } from "../model/chat-input-references"
 import { GOAL_COMMAND_PREFIX } from "../model/goal-command"
 import { referenceMatchesImage, fileMentionAt, mergeReferences, referenceUri, MAX_FILE_REFERENCES, type WorkspaceFileReference } from "@/lib/workspace-file-reference"
 import { notify } from "@/lib/app/notifications"
@@ -141,6 +142,7 @@ type ChatComposerProps = {
   fileReferenceScope?: string
   /** Presentation identity; only the owning draft-to-conversation handoff preserves it. */
   inputIdentity?: string
+  draftSessionId?: string | null
   accessToken?: string | null
   workspaces?: { id: string; name: string }[]
   currentWorkspaceId?: string
@@ -209,7 +211,7 @@ export function ChatComposer({
   blockedPreInputErrorCode,
   pendingQueueAction,
   preInputQueue,
-  conversations = [], getConversationSelectionIdentity, accessToken, workspaces = [], currentWorkspaceId, fileReferenceScope, inputIdentity,
+  conversations = [], getConversationSelectionIdentity, accessToken, workspaces = [], currentWorkspaceId, fileReferenceScope, inputIdentity, draftSessionId,
   modelProfiles,
   auxiliaryVisionAvailable = false,
   isModelCatalogLoaded,
@@ -262,26 +264,32 @@ export function ChatComposer({
   const { t } = useTranslation()
   const [menuScope, setMenuScope] = React.useState<string | null>(null)
   const scope = `${accessToken}:${fileReferenceScope}:${currentWorkspaceId}`
-  const editorIdentity = JSON.stringify([accessToken, inputIdentity ?? fileReferenceScope, currentWorkspaceId])
+  const editorIdentity = JSON.stringify([draftSessionId ?? referenceCatalogSessionId ?? accessToken, inputIdentity ?? fileReferenceScope, currentWorkspaceId])
   const draftScope = `${scope}:${inputIdentity}`
   const [cursor, setCursor] = React.useState(0)
   const textareaRef = React.useRef<HTMLTextAreaElement>(null)
   const inlineRef = React.useRef<InlineHandle>(null)
   const editorHost = React.useRef<HTMLDivElement>(null)
   const pendingFocus = React.useRef<{ scope: string; position: number } | null>(null)
-  const [inlineOwner, setInlineOwner] = React.useState<{ scope: string; initial?: { before: string; at: number } }>()
+  const [inlineOwner, setInlineOwner] = React.useState<{ scope: string; initial?: InitialDraft }>()
   const highlightLayerRef = React.useRef<HTMLDivElement>(null)
   const imageInputRef = React.useRef<HTMLInputElement>(null)
   const menuRef = React.useRef<FileMenuHandle>(null)
   const modelPickerRef = React.useRef<ComposerSingleSelectHandle>(null)
   const runSettingsRef = React.useRef<ComposerRunSettingsHandle>(null)
   const composing = React.useRef(false)
+  const composition = React.useRef<ReturnType<typeof observeComposition> | null>(null)
+  React.useLayoutEffect(() => {
+    const guard = observeComposition(document)
+    composition.current = guard
+    return () => { guard.dispose(); composition.current = null; composing.current = false }
+  }, [editorIdentity])
   const recalled = React.useRef<{ scope: string; text: string } | null>(null)
   const unnamedSkill = t("chat.composer.skillReference")
   const draft = React.useMemo(() => splitChatInput(composer, unnamedSkill), [composer, unnamedSkill])
-  const inlineSeed = inlineOwner?.scope === draftScope ? inlineOwner : undefined
+  const inlineSeed = inlineOwner?.scope === editorIdentity ? inlineOwner : undefined
   const rich = !!inlineSeed || draftAtoms(draft.text).length > 0
-  if (!inlineSeed && (inlineOwner || rich)) setInlineOwner(rich ? { scope: draftScope } : undefined)
+  if (!inlineSeed && (inlineOwner || rich)) setInlineOwner(rich ? { scope: editorIdentity } : undefined)
   const hasSkillReferences = draft.skillReferences.length > 0
   const hasInputHighlights = !rich && (hasSkillReferences || GOAL_COMMAND_PREFIX.test(draft.text) || PLAN_COMMAND_PREFIX.test(draft.text))
   const planHintId = React.useId()
@@ -435,13 +443,13 @@ export function ChatComposer({
   const queuedItems = preInputQueue.filter(item => !item.inTimeline)
   const isActionPending = (status?: PreInputQueueItem["status"]) =>
     status === "promoting" || status === "deleting"
-  function updateText(value: string, position: number) {
+  function updateText(value: string, position: number, skills?: SkillReferenceRange[]) {
     if (!rich && draftAtoms(value).length) {
-      setInlineOwner({ scope: draftScope, initial: { before: draft.text, at: cursor } })
+      setInlineOwner({ scope: editorIdentity, initial: { before: draft.text, skills: draft.skillReferences, at: cursor } })
       focusComposer(position)
     }
     recalled.current = null
-    const next = applyChatInputEdit(draft, value, position)
+    const next = skills ? { ...draft, text: value, skillReferences: skills } : applyChatInputEdit(draft, value, position)
     onComposerChange(joinChatInput(next))
     setCursor(position)
     setSelectedCommandId(null)
@@ -455,13 +463,14 @@ export function ChatComposer({
       to: textarea?.selectionEnd ?? draft.text.length,
     }
   }
-  function focusComposer(position: number) {
+  function focusComposer(position: number, onlyIfUnfocused = false) {
     const owner = { scope: draftScope, position }
     pendingFocus.current = owner
     const host = editorHost.current
     window.requestAnimationFrame(() => {
       if (pendingFocus.current !== owner || !host?.isConnected || editorHost.current !== host) return
       pendingFocus.current = null
+      if (onlyIfUnfocused && document.activeElement !== document.body) return
       if (inlineRef.current) inlineRef.current.focus(position)
       else {
         textareaRef.current?.focus()
@@ -477,7 +486,7 @@ export function ChatComposer({
       const at = skill?.end ?? caret
       const insertion = quoteBlock(text) + " "
       const next = replaceChatInputRange(draft, at, at, insertion)
-      if (!rich) setInlineOwner({ scope: draftScope, initial: { before: draft.text, at } })
+      if (!rich) setInlineOwner({ scope: editorIdentity, initial: { before: draft.text, skills: draft.skillReferences, at } })
       onComposerChange(joinChatInput(next))
       setSelectedCommandId(null)
       setMenuScope(null)
@@ -567,7 +576,12 @@ export function ChatComposer({
     addFileReferences([reference], replaceChatInputRange(draft, trigger.start, trigger.end, ""), trigger.start)
   }
   function handleComposerKeyDown(event: React.KeyboardEvent<HTMLElement>) {
+    const guarded = composition.current?.guards(event.nativeEvent)
     if (event.defaultPrevented || composing.current || inlineRef.current?.composing() || event.nativeEvent.isComposing || event.keyCode === 229) return
+    if (guarded || !editable) {
+      if (event.key === "Enter") event.preventDefault()
+      return
+    }
     if (event.key === "Enter" && event.repeat) { event.preventDefault(); return }
     if (showFileMenu) {
       if (event.key === "Escape") { event.preventDefault(); setMenuScope(null); return }
@@ -729,7 +743,7 @@ export function ChatComposer({
                   {item.holdReason && item.holdReason !== displayedHoldReason ? <span className="mb-1 block text-xs text-amber-700 dark:text-amber-400">{t(pendingHoldReasonKey(item.holdReason))}</span> : null}
                   {item.status === "promoting" ? t("chat.composer.promoting") : ""}
                   {item.status === "deleting" ? t("chat.composer.deleting") : ""}
-                  <span className="line-clamp-3"><QuotedText text={preview} /></span>
+                  <QuotedText text={preview} render={part => part.length > 100 ? part.slice(0, 100) + "…" : part} />
                 </span>
                 <div className="flex shrink-0 items-center gap-0.5">
                   <Button
@@ -875,14 +889,16 @@ export function ChatComposer({
               {"\u200B"}
             </div>}
             {rich ? <InlineDraftEditor ref={inlineRef} text={draft.text} skills={draft.skillReferences}
-              initial={inlineSeed?.initial} onClear={() => setInlineOwner(undefined)} readOnly={!editable} busy={isSubmittingInput}
+              initial={inlineSeed?.initial} onClear={resumeFocus => {
+                setInlineOwner(undefined)
+                if (resumeFocus) focusComposer(0, true)
+              }} readOnly={!editable} busy={isSubmittingInput}
               label={t("chat.composer.messageLabel")} controls={showCommands ? commandList : undefined}
               activeId={showCommands && activeCommand ? composerCommandOptionId(commandList, activeCommand.id) : undefined}
               placeholder={t(plansNextInput ? "planning.placeholder" : childConversation
                 ? "sessionPanel.childPlaceholder" : "chat.composer.placeholder")}
               onChange={updateText} onCursor={setCursor} onKey={handleComposerKeyDown} onPaste={handleReferencePaste}
             /> : <InputGroupTextarea
-              key={`${accessToken}:${inputIdentity ?? fileReferenceScope}:${currentWorkspaceId}`}
               ref={textareaRef}
               aria-label={t("chat.composer.messageLabel")}
               aria-controls={showCommands ? commandList : undefined}

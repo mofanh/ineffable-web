@@ -36,7 +36,7 @@ function Reference({ id, label, open }: {id: string; label: string; open(id: str
     } catch { if (current()) notify.error({ title: t("workbench.unavailableConversation") }) }
     finally { setBusy(false) }
   }
-  return <button type="button" disabled={busy} onClick={() => void follow()} className="text-primary underline">{label}</button>
+  return <button data-message-link type="button" disabled={busy} onClick={() => void follow()} className="text-primary underline">{label}</button>
 }
 export function ConversationReferenceText({ text, open }: {text: string; open?: (id: string) => void}) {
   if (!text.includes("](conversation://") && !text.includes("](dsh-resource://")) return text
@@ -44,7 +44,7 @@ export function ConversationReferenceText({ text, open }: {text: string; open?: 
   let index = 0
   for (const { from, to, text: label, target } of inputLinks(text)) {
     if (target.kind === "machine") {
-      parts.push(text.slice(index, from), <OpenResource key={from} target={target} className="text-start text-primary underline">{label}</OpenResource>)
+      parts.push(text.slice(index, from), <OpenResource data-message-link key={from} target={target} className="text-start text-primary underline">{label}</OpenResource>)
     } else if (open) {
       parts.push(text.slice(index, from), <Reference key={from} id={target.conversation} label={label} open={open} />)
     } else continue

@@ -11,11 +11,15 @@ function nearestMessage(node: Node | null) {
   return (node instanceof Element ? node : node?.parentElement)?.closest(messageRow)
 }
 
-const ignored = "button, summary, svg, [aria-hidden=true], .chat-code-header, [hidden]"
+const ignored = "button:not([data-message-link]), summary, svg, [aria-hidden=true], .chat-code-header, [hidden]"
 const source = "[data-user-message-text] p, .chat-markdown:not([data-streaming])"
 
+function sourceElement(node: Node) {
+  return node instanceof Element ? node : node.parentElement
+}
+
 function sourceOf(node: Node) {
-  const element = node instanceof Element ? node : node.parentElement
+  const element = sourceElement(node)
   return element && !element.closest(ignored) ? element.closest(source) : null
 }
 
@@ -24,6 +28,9 @@ function sourceOf(node: Node) {
 function quoteText(range: Range) {
   const body = sourceOf(range.startContainer)
   if (!body || body !== sourceOf(range.endContainer)) return ""
+  if (sourceElement(range.startContainer)?.closest("pre")?.contains(range.endContainer)) {
+    return range.toString().replace(/^\n+|\n+$/g, "")
+  }
   const parts: string[] = []
   function newline() {
     if (parts.length && !parts.at(-1)?.endsWith("\n")) parts.push("\n")

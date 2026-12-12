@@ -42,7 +42,7 @@ export function splitFileReferences(content: string) {
   const references: WorkspaceFileReference[] = []
   const rawReferences: string[] = []
   const quoted = quotedOffsets(content)
-  const text = content.replace(/\[((?:\\.|[^\]\\])*)\]\((workspace:\/\/[^\s)]+)\)/g, (whole, label: string, uri: string, at: number) => {
+  const text = content.replace(/\[((?:\\.|[^\]\\\r\n])*)\]\((workspace:\/\/[^\s)]+)\)/g, (whole, label: string, uri: string, at: number) => {
     if (quoted(at, whole.length)) return whole
     const ref = parseReferenceUri(uri, label.replace(/\\([\\[\]])/g, "$1"))
     if (!ref) return whole
