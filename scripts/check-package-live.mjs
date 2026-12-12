@@ -213,6 +213,51 @@ try {
     }
     await catalog(admin)
   }
+  // A broken module fetch in one tab must not turn into a second activation.
+  await catalog(admin)
+  const id = "ineffable.im"
+  await ready(admin, id)
+  const isolated = await admin.context().newPage()
+  checkPage(isolated)
+  let requests = 0
+  await isolated.route("**/plugins/packages/ineffable.im/module?*", route => {
+    requests++
+    return requests === 1 ? route.abort("failed") : route.continue()
+  })
+  const before = await catalog(isolated)
+  await open(isolated, id)
+  await isolated.getByRole("button", { name: "Reload plugin in this tab" }).click()
+  await isolated.locator('a[href="/plugins?page=ineffable.im"]').first().waitFor()
+  assert.equal(requests, 2)
+  const revision = data => data.installed.find(entry => entry.manifest.id === id).revision
+  assert.equal(revision(await catalog(admin)), revision(before))
+  await isolated.close()
+
+  // Deliver the install to the real Gateway and discard only its response.
+  await catalog(member)
+  let submitted = 0
+  let committed
+  await member.route("**/plugins/packages/change", async route => {
+    submitted++
+    const response = await route.fetch()
+    committed = await response.json()
+    await route.abort("failed")
+  })
+  await member.locator('[data-package-install="ineffable.im"]').click()
+  await install(member)
+  const verify = member.getByRole("button", { name: "Check receipt", exact: true })
+  await verify.waitFor()
+  assert.equal(committed.status, "succeeded")
+  const read = member.waitForResponse(r => new URL(r.url()).pathname === root + "/receipts/" + committed.operation_id)
+  await verify.click()
+  const recovered = await (await read).json()
+  assert.equal(recovered.revision, committed.revision)
+  assert.equal(recovered.status, "succeeded")
+  assert.equal(submitted, 1)
+  await member.unroute("**/plugins/packages/change")
+  assert.equal(revision(await catalog(member)), committed.revision)
+  await ready(member, id)
+  console.log(JSON.stringify({ recoveredInstall: committed.operation_id, submitted, requests }))
   assert.deepEqual(errors, [])
   console.log("Live package installation, report, receipt, account and release lifecycle passed. No bot was contacted.")
 } finally {
