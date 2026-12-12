@@ -32,6 +32,10 @@ try {
    const connection={id:"12a45678-1234-4234-9234-123456789abc",...saved,runtime_config_json:saved.runtime_config,enabled:false,connected:false,webhook_verified_at:new Date().toISOString(),last_received_at:null}
    connections=[connection];body={connection,token:"one-time-test-credential"}
   } else if(url.pathname.endsWith("/channel-connections")) body=connections
+  else if(url.pathname.endsWith("/binding")&&req.method()==="POST"){
+    assert.deepEqual(req.postDataJSON(),{})
+    body={code:"fixture-only",expires_in_seconds:120}
+  }
   else if(url.pathname.includes("/channel-connections/")&&req.method()==="PATCH") {
    patches++;saved=req.postDataJSON();assert.deepEqual(Object.keys(saved).sort(),["allowed_group_ids","allowed_private_ids","display_name","enabled","runtime_config"])
    connections=[{...connections[0],...saved,runtime_config_json:saved.runtime_config}];body=connections[0]
@@ -94,6 +98,15 @@ try {
  assert.equal(await secret.getByText("fixture-secret",{exact:true}).count(),0)
  await secret.getByRole("button",{name:"Close",exact:true}).click()
  assert.equal(await page.getByText("one-time-test-credential",{exact:true}).count(),0)
+ await page.getByRole("button",{name:"Edit connection",exact:true}).click()
+ assert.equal(await page.getByRole("dialog").getByRole("switch").isEnabled(),false)
+ await page.getByRole("dialog").getByRole("button",{name:"Close",exact:true}).click()
+ await page.locator("[data-channel-bind]").click()
+ await page.getByText("/bind fixture-only",{exact:true}).waitFor()
+ connections=[{...connections[0],owner_external_id:"456"}]
+ await page.getByRole("dialog").getByRole("button",{name:"Refresh",exact:true}).click()
+ await page.getByText("Bound to 456",{exact:true}).waitFor()
+ assert.equal(await page.getByText("/bind fixture-only",{exact:true}).count(),0)
  await page.getByRole("button",{name:"Edit connection",exact:true}).click()
  dialog=page.getByRole("dialog",{name:"Edit connection",exact:true})
  await dialog.getByRole("switch").click()

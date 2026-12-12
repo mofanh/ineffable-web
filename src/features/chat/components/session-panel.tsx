@@ -4,6 +4,7 @@ import { List, PanelRightOpen, ChevronDown, ChevronRight, FolderIcon, Terminal }
 import { useTranslation } from "react-i18next"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { PackagePanel } from "@/features/plugins/packages/host"
 import { Contribution } from "@/app/dsh/frame-seats"
 import { type FileTarget } from "@/app/dsh/resource-address"
 import { useAuthSession, useConversationSession } from "@/features/auth/app-session"
@@ -456,6 +457,7 @@ function Contents({
           </section>
         </Contribution>
       )}
+      <PackagePanel close={close} />
       {activityGroups.map((group) => {
         const page = pages[group]
         const canStopTree = group === "children" && Boolean(currentSubagent || page?.items.some(row => row.child_conversation_id))

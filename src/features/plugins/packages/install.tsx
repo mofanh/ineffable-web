@@ -1,0 +1,126 @@
+import { useRef, useState } from "react"
+import { useTranslation } from "react-i18next"
+import { AppDialog, AppDialogFooter, ErrorState, FormField, Notice } from "@/components/app"
+import { FormControl } from "@/components/app/form"
+import { Input } from "@/components/ui/input"
+import { Button } from "@/components/ui/button"
+import { requestApiJson } from "@/lib/api/base-client"
+import { normalizeAppError } from "@/lib/app/api-errors"
+import { useActionScope } from "@/lib/app/use-action-scope"
+import { PluginFacts } from "../plugin-details"
+import { packagesPath, type Bundle, type Catalog, type Change, type Installation, type Preview, type Release, type Session } from "./api"
+import type { usePackageOperations } from "./operations"
+
+const permissionKeys = new Map([
+  ["files.metadata", "packages.filesPermission"], ["compute", "packages.compute"],
+  ["channels.manage", "packages.channelPermission"], ["channels.adapter", "packages.adapterPermission"],
+])
+
+export function ReleaseFacts({ release }: { release: Release }) {
+  const { t } = useTranslation()
+  const { manifest, digest } = release
+  return <PluginFacts rows={[
+    [t("pluginHub.identity"), manifest.id],
+    [t("packages.publisher"), manifest.publisher],
+    [t("packages.digest"), <code className="text-xs">{digest}</code>],
+    [t("packages.permissions"), manifest.permissions.map(key => {
+      const label = permissionKeys.get(key)
+      return <div key={key}>{label ? t(label) + " · " : ""}{key}</div>
+    })],
+    [t("packages.dependencies"), manifest.dependencies.join(", ") || "—"],
+    [t("packages.actions"), manifest.actions.join(", ") || "—"],
+  ]} />
+}
+
+type Target = { release: Release; current?: Installation; rollback?: boolean }
+type Summary = Preview & { bundle?: Bundle }
+export function InstallDialog({ session, catalog, target, operations, change, close }: {
+  session: Session
+  catalog: Catalog
+  target: Target | "upload"
+  operations: ReturnType<typeof usePackageOperations>
+  change: (request: Change) => Promise<boolean>
+  close: () => void
+}) {
+  const { t } = useTranslation()
+  const scope = useActionScope(session.expectedSessionId)
+  const inspecting = useRef(false)
+  const [checking, setChecking] = useState(false)
+  const [file, setFile] = useState<File>()
+  const [error, setError] = useState("")
+  const upload = target === "upload"
+  const rollback = !upload && target.rollback
+  const [preview, setPreview] = useState<Summary | undefined>(() => upload ? undefined : {
+    ...target.release, revision: target.current?.revision ?? null,
+    added_permissions: target.release.manifest.permissions.filter(permission => !target.current?.manifest.permissions.includes(permission)),
+  })
+  const current = catalog.installed.find(row => row.manifest.id === preview?.manifest.id)
+  const stale = preview && ((current?.revision ?? null) !== preview.revision ||
+    (!upload && !catalog.available.some(row => row.approved && row.digest === preview.digest)))
+  const busy = checking || operations.busy
+  async function inspect() {
+    if (!file || inspecting.current) return
+    inspecting.current = true
+    const active = scope()
+    setChecking(true)
+    setError("")
+    try {
+      let bundle: Bundle
+      try {
+        if (file.size > 512 * 1024) throw new Error()
+        bundle = JSON.parse(await file.text())
+        if (typeof bundle?.payload !== "string" || typeof bundle.signature !== "string" ||
+          Object.keys(bundle).length !== 2) throw new Error()
+      } catch {
+        if (active()) setError(t("packages.invalid"))
+        return
+      }
+      if (!active()) return
+      const checked = await requestApiJson<Preview>(packagesPath + "/inspect", { ...session, method: "POST", body: { bundle } })
+      if (active()) setPreview({ ...checked, bundle })
+    } catch (cause) {
+      if (active()) setError(normalizeAppError(cause).message)
+    } finally {
+      inspecting.current = false
+      if (active()) setChecking(false)
+    }
+  }
+  async function apply() {
+    if (!preview || stale || operations.blocked || (rollback && !current)) return
+    const active = scope()
+    const saved = await change({
+      id: preview.manifest.id, digest: rollback ? current!.digest : preview.digest,
+      action: rollback ? "rollback" : "install", revision: preview.revision, bundle: preview.bundle,
+    })
+    if (saved && active()) close()
+  }
+  return <AppDialog open maxWidth="lg" title={t(upload ? "packages.upload" : rollback ? "packages.rollback" : "packages.install")}
+    description={t(preview ? upload ? "packages.approveHint" : rollback ? "packages.rollbackHint" : "packages.installHint" : "packages.checkHint")}
+    onOpenChange={open => { if (!open && !busy) close() }} footer={<AppDialogFooter>
+      <Button variant="outline" disabled={busy} onClick={close}>{t("common.cancel")}</Button>
+      <Button disabled={busy || operations.blocked || Boolean(stale) || (!preview && !file)} data-package-submit={preview ? "install" : "inspect"}
+        onClick={() => void (preview ? apply() : inspect())}>
+        {t(preview ? rollback ? "packages.rollback" : "packages.install" : "packages.inspect")}
+      </Button>
+    </AppDialogFooter>}>
+    <div className="space-y-4">
+      {preview ? <>
+        <div data-package-preview={preview.manifest.id}>
+          <h3 className="text-sm font-medium wrap-anywhere">{preview.manifest.name} · {current && current.manifest.version + " → "}{preview.manifest.version}</h3>
+          <p className="text-sm wrap-anywhere text-muted-foreground">{preview.manifest.description}</p>
+          <p className="mt-2 text-xs wrap-anywhere text-muted-foreground">{t("pluginHub.origin")} · {file?.name || t("packages.catalog")}</p>
+        </div>
+        <ReleaseFacts release={preview} />
+        {current && !rollback && <p className="text-sm text-muted-foreground">{t("packages.upgradeHint")}</p>}
+        {preview.added_permissions.length > 0 && <Notice tone="warning">{t("packages.newPermissions", { names: preview.added_permissions.join(", ") })}</Notice>}
+        {stale && <ErrorState error={t("packages.stale")} />}
+      </> : <FormField label={t("packages.bundle")}>
+        <FormControl><Input type="file" accept="application/json,.json" disabled={busy} onChange={event => {
+          setFile(event.target.files?.[0]); setError("")
+        }} /></FormControl>
+      </FormField>}
+      <ErrorState error={error} />
+      {operations.feedback}
+    </div>
+  </AppDialog>
+}

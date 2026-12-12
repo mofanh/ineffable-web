@@ -27,6 +27,8 @@ import { useApiResource } from "@/lib/app/use-api-resource"
 import { useWorkbenchPlugins } from "@/features/plugins/workbench-plugin-manager"
 import { PluginCatalogRow, type PluginEntry } from "@/features/plugins/plugin-catalog-row"
 import { useWorkbenchPluginCatalog } from "@/features/plugins/workbench-plugin-api"
+import { usePackageManager } from "@/features/plugins/packages/manager"
+import { PackagePage } from "@/features/plugins/packages/package-page"
 import { cn } from "@/lib/utils"
 
 type Policy = {
@@ -305,7 +307,11 @@ function PluginManager({ accessToken, currentSessionId }: { accessToken: string;
   const { currentUser, refreshAppData } = useAuthSession()
   const [params] = useSearchParams()
   const navigate = useNavigate()
-  const selected = params.get("plugin")
+  const page = params.get("page")
+  const selected = page === null ? params.get("plugin") : "page:" + page
+  const session = { accessToken, expectedSessionId: currentSessionId }
+  const packages = usePackageManager(session, selected)
+  const showPackages = selected === null || selected.startsWith("package:")
   const builtin = plugins.find(plugin => plugin.id === selected)
   const addPluginButton = useRef<HTMLButtonElement>(null)
   const [installerOpen, setInstallerOpen] = useState(false)
@@ -329,9 +335,10 @@ function PluginManager({ accessToken, currentSessionId }: { accessToken: string;
       [accessToken, currentSessionId],
     ),
   })
-  const loading = (showWorkbench && !workbenchCatalog.data && !workbenchCatalog.error) ||
+  const loading = (showPackages && !!packages.resource && !packages.resource.data && !packages.resource.error) ||
+    (showWorkbench && !workbenchCatalog.data && !workbenchCatalog.error) ||
     (showMachines && !managed.data && !managed.error)
-  const refreshing = managed.isRefreshing || workbenchCatalog.isRefreshing
+  const refreshing = managed.isRefreshing || workbenchCatalog.isRefreshing || packages.resource?.isRefreshing
   const { back, search, query, setQuery, filter, setFilter, filters, matches, goBack, row } = usePluginNavigation(currentSessionId, selected, loading)
   const workbench = useWorkbenchPlugins(workbenchCatalog, selected, goBack)
   const machines = useDelegationPlugins({
@@ -369,14 +376,15 @@ function PluginManager({ accessToken, currentSessionId }: { accessToken: string;
       </DataState>,
     },
   }))
-  const extensions = [...workbench.entries, ...machines.entries]
-  const dialogs = <>{workbench.dialogs}{machines.dialog}</>
+  if (page !== null) return <PackagePage id={page} session={session} operations={packages.operations} />
+  const extensions = [...packages.entries, ...workbench.entries, ...machines.entries]
+  const dialogs = <>{packages.dialog}{workbench.dialogs}{machines.dialog}</>
   const error = workbenchCatalog.error
     ? <ErrorState error={workbenchCatalog.error} onRetry={workbenchCatalog.reload} /> : null
   if (selected !== null) {
     const entry = [...builtins, ...extensions].find(item => item.id === selected)
     return <PluginDetailPage key={selected} entry={entry} back={back} goBack={goBack}
-      loading={loading} error={error ?? machines.error}>
+      loading={loading} error={selected.startsWith("package:") ? packages.feedback : error ?? machines.error}>
       {dialogs}
     </PluginDetailPage>
   }
@@ -392,7 +400,7 @@ function PluginManager({ accessToken, currentSessionId }: { accessToken: string;
             // Detail queries stay lazy but explicit refresh must expire their snapshots.
             invalidateApiResourceCache(["builtin-config", currentSessionId], true)
             invalidateApiResourceCache(["web-plugin-settings", currentSessionId, currentUser?.role === "admin"], true)
-            void Promise.all([managed.reload(), workbenchCatalog.reload()])
+            void Promise.all([managed.reload(), workbenchCatalog.reload(), packages.resource?.reload()])
           }}>
           <RotateCw className={refreshing ? "motion-safe:animate-spin" : ""} />
           <span className="max-md:sr-only">{t("common.refresh")}</span>
@@ -405,13 +413,16 @@ function PluginManager({ accessToken, currentSessionId }: { accessToken: string;
           </Button>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button type="button" size="toolbar" aria-label={t("workbenchPlugins.addOptions")}
+              <Button type="button" size="toolbar" aria-label={t("workbenchPlugins.addOptions")} data-package-options
                 disabled={!accessToken || !currentSessionId}
                 className="w-8 rounded-s-none border-s border-s-primary-foreground/25 px-0 max-md:min-h-11 max-md:w-11">
                 <ChevronDown aria-hidden="true" />
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-max max-w-[calc(100vw-2rem)] max-md:[&>[role=menuitem]]:min-h-11">
+              {packages.upload && <DropdownMenuItem onSelect={packages.upload} data-package-upload>
+                {t("packages.upload")}
+              </DropdownMenuItem>}
               <DropdownMenuItem onSelect={() => setInstallerOpen(true)}>
                 {t("pluginHub.fromGithub")}
               </DropdownMenuItem>
@@ -446,7 +457,7 @@ function PluginManager({ accessToken, currentSessionId }: { accessToken: string;
           </Contribution>)}
         </ul>
       </section>}
-      {error}{machines.error}
+      {error}{machines.error}{packages.feedback}
       {extensionRows.length > 0 && <section data-workbench-plugins className="space-y-2">
         <h2 className="text-sm font-medium">{t("workbenchPlugins.title")}</h2>
         <ul className="grid grid-cols-1 gap-0.5">

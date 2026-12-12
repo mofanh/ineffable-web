@@ -1,0 +1,183 @@
+import { useLayoutEffect, useState } from "react"
+import { useTranslation } from "react-i18next"
+import { Link } from "react-router-dom"
+import { Package } from "lucide-react"
+import { ErrorState, FormField, FormSection } from "@/components/app"
+import { FormControl } from "@/components/app/form"
+import { Button } from "@/components/ui/button"
+import { Switch } from "@/components/ui/switch"
+import { Textarea } from "@/components/ui/textarea"
+import { confirm } from "@/lib/app/confirm"
+import { notify } from "@/lib/app/notifications"
+import { useActionScope } from "@/lib/app/use-action-scope"
+import type { PluginEntry } from "../plugin-catalog-row"
+import { packagesPath, pagePath, type Change, type Installation, type Release, type Session } from "./api"
+import { ConnectionSummary } from "./connection-summary"
+import { usePackageHost } from "./host"
+import { InstallDialog, ReleaseFacts } from "./install"
+import { ReceiptHistory, usePackageOperations } from "./operations"
+
+function Configuration({ installation, busy, save }: {
+  installation: Installation
+  busy: boolean
+  save: (config: Record<string, unknown>) => void
+}) {
+  const { t } = useTranslation()
+  const original = JSON.stringify(installation.config, null, 2)
+  const [value, setValue] = useState(original)
+  const [error, setError] = useState("")
+  function submit() {
+    try {
+      const config = JSON.parse(value)
+      if (!config || typeof config !== "object" || Array.isArray(config) ||
+          new TextEncoder().encode(JSON.stringify(config)).length > 8192) throw new Error()
+      save(config)
+    } catch { setError(t("packages.invalidConfig")) }
+  }
+  return <form className="space-y-3" onSubmit={event => { event.preventDefault(); submit() }}>
+    <FormField label={t("packages.config")} description={t("packages.configHint")} error={error}>
+      <FormControl><Textarea data-package-config className="font-mono" value={value} spellCheck={false} disabled={busy}
+        onChange={event => { setValue(event.target.value); setError("") }} /></FormControl>
+    </FormField>
+    <Button type="submit" variant="outline" size="sm" disabled={busy || value === original}>{t("common.save")}</Button>
+  </form>
+}
+
+// Gateway only accepts a newer SemVer for install. An older version is
+// selectable exclusively through its saved rollback snapshot.
+function isUpgrade(version: string, current: string) {
+  function parts(value: string) {
+    const clean = value.split("+", 1)[0]
+    const dash = clean.indexOf("-")
+    return {
+      core: (dash < 0 ? clean : clean.slice(0, dash)).split("."),
+      pre: dash < 0 ? [] : clean.slice(dash + 1).split("."),
+    }
+  }
+  const left = parts(version), right = parts(current)
+  const numeric = (value: string) => /^\d+$/.test(value)
+  const greater = (a: string, b: string) => a.length !== b.length ? a.length > b.length : a > b
+  for (let index = 0; index < 3; index++) {
+    const a = left.core[index], b = right.core[index]
+    if (!a || !b) return false
+    if (a !== b) return greater(a, b)
+  }
+  if (!left.pre.length || !right.pre.length) return !left.pre.length && !!right.pre.length
+  for (const [index, a] of left.pre.entries()) {
+    const b = right.pre[index]
+    if (!b) return true
+    if (a === b) continue
+    if (numeric(a) !== numeric(b)) return !numeric(a)
+    return numeric(a) ? greater(a, b) : a > b
+  }
+  return false
+}
+
+type Target = { release: Release; current?: Installation; rollback?: boolean } | "upload"
+
+export function usePackageManager(session: Session, selected: string | null) {
+  const { t } = useTranslation()
+  const scope = useActionScope(selected ?? "")
+  const host = usePackageHost()
+  const operations = usePackageOperations(session, selected ?? "")
+  const catalog = host?.catalog.data
+  const [target, setTarget] = useState<Target>()
+  const { clear } = operations
+  useLayoutEffect(() => { setTarget(undefined); clear() }, [selected, clear])
+
+  const entries: PluginEntry[] = []
+  const open = (next: Target) => { operations.clear(); setTarget(next) }
+  async function change(request: Change) {
+    const receipt = await operations.send(request.id, packagesPath + "/change", request)
+    if (receipt) notify.success({ title: t("packages.saved") })
+    return Boolean(receipt)
+  }
+  async function remove(row: Release, current?: Installation) {
+    const active = scope()
+    const { name, version, id } = row.manifest
+    const accepted = await confirm({
+      title: current ? t("workbenchPlugins.removePrompt", { name }) : t("packages.withdrawPrompt", { name, version }),
+      description: t(current ? "packages.removeHint" : "packages.withdrawHint"), variant: "destructive",
+      confirmLabel: t(current ? "workbenchPlugins.remove" : "packages.withdraw"),
+    })
+    if (!accepted || !active()) return
+    await change({ action: current ? "uninstall" : "revoke", id, digest: row.digest, revision: current?.revision ?? null })
+  }
+  const releases = new Map<string, Release[]>()
+  for (const release of catalog?.available ?? []) {
+    const id = release.manifest.id
+    if (!releases.has(id)) releases.set(id, [])
+    releases.get(id)!.push(release)
+  }
+  const installations = new Map((catalog?.installed ?? []).map(row => [row.manifest.id, row]))
+  for (const id of installations.keys()) if (!releases.has(id)) releases.set(id, [])
+  for (const [id, versions] of releases) {
+    versions.sort((a, b) => isUpgrade(a.manifest.version, b.manifest.version) ? -1 :
+      isUpgrade(b.manifest.version, a.manifest.version) ? 1 : 0)
+    const current = installations.get(id)
+    const release = current ?? versions.find(item => item.approved) ?? versions[0]
+    const { manifest, digest, approved } = release
+    const previous = versions.find(item => item.approved && item.digest === current?.previous_digest)
+    const module = host?.active.find(item => item.installation.manifest.id === id)?.module
+    const busy = operations.blocked
+    const revision = current?.revision ?? null
+    const active = Boolean(current?.active && current.enabled && current.approved)
+    const entryId = "package:" + id
+    const status = !approved ? t("packages.withdrawn") : !current ? t("pluginHub.available")
+      : !current.enabled ? t("builtin.disabled") : !active ? t("packages.inactive")
+        : t("packages.active") + " · " + t(module ? "packages.webReady" : module === null ? "packages.webFailed" : "common.loading")
+    entries.push({
+      id: entryId, kind: current ? "installed" : "available", title: manifest.name,
+      version: manifest.version, description: manifest.description, keywords: [manifest.publisher, ...manifest.actions],
+      attributes: { "data-package-id": id, "data-package-version": manifest.version, "data-package-ready": String(!!module) }, icon: <Package className="text-primary" />, status,
+      action: current ? <Switch aria-label={manifest.name} disabled={busy || !approved} checked={current.enabled}
+        onCheckedChange={enabled => void change({ action: enabled ? "enable" : "disable", id, digest, revision })} />
+        : approved && <Button size="sm" variant="outline" disabled={busy} data-package-install={id}
+          onClick={() => open({ release })}>{t("workbenchPlugins.install")}</Button>,
+      detail: {
+        actions: current && <>
+          {module && manifest.slots.includes("page") && <Button asChild size="sm">
+            <Link to={pagePath(id)}>{t("packages.open")}</Link>
+          </Button>}
+          {previous && <Button size="sm" variant="outline" data-package-rollback disabled={busy}
+            onClick={() => open({ release: previous, current, rollback: true })}>{t("packages.rollback")}</Button>}
+          <Button size="sm" variant="outline" className="text-destructive" disabled={busy} data-package-remove
+            onClick={() => void remove(current, current)}>{t("workbenchPlugins.remove")}</Button>
+        </>,
+        content: selected === entryId && <>
+          {module && manifest.slots.includes("detail") && <p className="text-sm wrap-anywhere whitespace-pre-line">{module.view.body}</p>}
+          {active && module === null && <Button variant="outline" size="sm" onClick={() => host?.retry(id)}>{t("packages.retryWeb")}</Button>}
+          {active && current && <ConnectionSummary installation={current} session={session} />}
+          <ReleaseFacts release={release} />
+          {current && approved && <Configuration key={revision} installation={current} busy={busy || !active}
+            save={config => void change({ action: "configure", id, digest, revision, config })} />}
+          <FormSection title={t("packages.versions")}>
+            {versions.map(row => <div key={row.digest} className="flex flex-wrap items-center gap-2 text-sm">
+              <span className="min-w-0 flex-1 wrap-anywhere">{row.manifest.version} · <code title={row.digest}>{row.digest.slice(0, 12)}</code></span>
+              {!row.approved ? <span className="text-muted-foreground">{t("packages.withdrawn")}</span>
+                : row.digest === current?.digest ? <span className="text-muted-foreground">{t("pluginHub.installed")}</span>
+                  : current && !isUpgrade(row.manifest.version, current.manifest.version) ? null
+                  : <Button size="sm" variant="outline" disabled={busy} data-package-version={row.manifest.version}
+                    onClick={() => open({ release: row, current })}>{t(current ? "packages.switch" : "workbenchPlugins.install")}</Button>}
+              {catalog?.admin && row.approved && <Button size="sm" variant="ghost" className="text-destructive" disabled={busy}
+                data-package-revoke={row.manifest.version} onClick={() => void remove(row)}>{t("packages.withdraw")}</Button>}
+            </div>)}
+          </FormSection>
+          <ReceiptHistory id={id} {...session} />
+        </>,
+      },
+    })
+  }
+  return {
+    entries, operations, resource: host?.catalog, upload: catalog?.admin ? () => open("upload") : undefined,
+    feedback: <>
+      <ErrorState error={host?.catalog.error} onRetry={host?.catalog.reload} />
+      {!target && operations.feedback}
+      {catalog && selected?.startsWith("package:") && !entries.some(entry => entry.id === selected) &&
+        <p className="text-sm text-muted-foreground">{t("pluginHub.unavailable")}</p>}
+    </>,
+    dialog: target && catalog && (target !== "upload" || catalog.admin)
+      ? <InstallDialog session={session} catalog={catalog} operations={operations} target={target} change={change}
+          close={() => setTarget(undefined)} /> : null,
+  }
+}

@@ -20,6 +20,7 @@ const checks = [
   npmRun("check:admin-editor"),
   npmRun("check:model-services"),
   npmRun("check:builtin-plugins"),
+  npmRun("check:packages"),
   npmRun("check:automation-runtime"),
   npmRun("check:toast"),
   npmRun("i18n:check"),

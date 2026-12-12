@@ -12,6 +12,7 @@ export async function installShellFixture(page, open, { leftOpen = true, role = 
   page.on("request", request => requests.push({ path: new URL(request.url()).pathname, method: request.method(), auth: request.headers().authorization }))
   page.on("pageerror", error => errors.push(error.message))
   await page.addInitScript(({ open, leftOpen }) => {
+    if (window.top !== window) return
     if (typeof leftOpen === "boolean") {
       document.cookie = `sidebar_state=${leftOpen}; path=/`
       localStorage.setItem("ineffable.ui.navigation.user.open", String(leftOpen))
@@ -45,6 +46,7 @@ export async function installShellFixture(page, open, { leftOpen = true, role = 
     else if (p.endsWith("/models/profiles")) body = { profiles: [{ id: "model", display_name: "Fixture model", input_modalities: ["text", "image"] }] }
     else if (p.endsWith("/sandbox/environments")) body = { providers: [], environments: [] }
     else if (p.endsWith("/conversations/capability-catalog")) body = { items: [] }
+    else if (p.endsWith("/plugins/packages")) body = { admin: false, available: [], installed: [] }
     else if (p.endsWith("/plugins/workbench")) body = { available: [], installed: [] }
     else if (p.endsWith("/conversations/activity") && path.searchParams.get("group") === "active_commands") body = { items: [], total: 0, next: null }
     else if (p.endsWith("/capability-exposure/policy")) body = { selection: { mode: "smart" }, capability_exposure_policy: { policy: { allowed_modes: ["smart"], exposure_budget: { max_count: 24 } } } }

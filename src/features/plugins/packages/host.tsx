@@ -1,0 +1,150 @@
+import {
+  createContext, useCallback, useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useState,
+  type ReactNode,
+} from "react"
+import { useTranslation } from "react-i18next"
+import { Link } from "react-router-dom"
+import { useAuthSession } from "@/features/auth/app-session"
+import { requestApiJson } from "@/lib/api/base-client"
+import { captureAuthSession } from "@/lib/api/auth-session-runtime"
+import { useApiResource, invalidateApiResourceCache } from "@/lib/app/use-api-resource"
+import { catalogKey, detailPath, packageUrl, pagePath, readCatalog, type Catalog, type Installation, type Session } from "./api"
+import { renderPackage, type PackageView } from "./sandbox"
+
+type Module = { source: string; view: PackageView }
+type Mounted = { installation: Installation; module: Module | null | undefined }
+type Host = {
+  catalog: ReturnType<typeof useApiResource<Catalog>>
+  active: Mounted[]
+  retry: (id: string) => void
+  changed: () => void
+}
+const PackageContext = createContext<Host | null>(null)
+export const usePackageHost = () => useContext(PackageContext)
+
+const channelName = "ineffable-package-changes"
+function reload(session: string) {
+  invalidateApiResourceCache(catalogKey(session))
+  invalidateApiResourceCache(["owned-channels", session])
+}
+
+function Activation({ installation, session, publish, locale }: {
+  installation: Installation
+  session: Session
+  locale: string
+  publish: (module: Module | null | undefined) => void
+}) {
+  const load = useEffectEvent(async (signal: AbortSignal) => {
+    const owns = captureAuthSession(session.accessToken, session.expectedSessionId)
+    const { manifest, revision, digest } = installation
+    const controller = new AbortController()
+    const timeout = window.setTimeout(() => controller.abort(), 10000)
+    const stop = () => controller.abort()
+    signal.addEventListener("abort", stop)
+    try {
+      const module = await requestApiJson<{ web: string; revision: string; digest: string }>(
+        packageUrl(manifest.id) + "/module?revision=" + encodeURIComponent(revision),
+        { ...session, cache: "no-store", signal: controller.signal },
+      )
+      if (signal.aborted || !owns()) return
+      const view = module.revision === revision && module.digest === digest && typeof module.web === "string"
+        ? await renderPackage(module.web, installation, locale, null, signal) : null
+      if (!signal.aborted && owns()) publish(view ? { source: module.web, view } : null)
+    } catch {
+      if (!signal.aborted && owns()) publish(null)
+    } finally {
+      window.clearTimeout(timeout)
+      signal.removeEventListener("abort", stop)
+    }
+  })
+  const release = useEffectEvent(() => publish(undefined))
+  // The component key is the full lifetime. Re-reading an unchanged catalog
+  // does not restart workers or discard an unfinished submission.
+  useLayoutEffect(() => {
+    const controller = new AbortController()
+    queueMicrotask(() => { if (!controller.signal.aborted) void load(controller.signal) })
+    return () => { controller.abort(); release() }
+  }, [])
+  return null
+}
+
+export function PackageHost({ children }: { children: ReactNode }) {
+  const { accessToken, currentSessionId } = useAuthSession()
+  const { i18n } = useTranslation()
+  const locale = i18n.resolvedLanguage || i18n.language
+  const session = useMemo(() => ({ accessToken: accessToken ?? "", expectedSessionId: currentSessionId ?? "" }),
+    [accessToken, currentSessionId])
+  const catalog = useApiResource({
+    enabled: Boolean(accessToken && currentSessionId),
+    cacheKey: catalogKey(session.expectedSessionId),
+    load: useCallback(() => readCatalog(session), [session]),
+  })
+  const [modules, setModules] = useState(() => new Map<string, Module | null>())
+  const [attempts, setAttempts] = useState(() => new Map<string, number>())
+  const { reload: refresh } = catalog
+  useEffect(() => {
+    if (!currentSessionId) return
+    const channel = typeof BroadcastChannel === "function" ? new BroadcastChannel(channelName) : null
+    if (channel) channel.onmessage = () => reload(currentSessionId)
+    const revalidate = () => { if (!document.hidden) void refresh() }
+    const timer = window.setInterval(revalidate, 15000)
+    window.addEventListener("online", revalidate)
+    window.addEventListener("focus", revalidate)
+    window.addEventListener("pageshow", revalidate)
+    document.addEventListener("visibilitychange", revalidate)
+    return () => {
+      channel?.close()
+      window.clearInterval(timer)
+      window.removeEventListener("online", revalidate)
+      window.removeEventListener("focus", revalidate)
+      window.removeEventListener("pageshow", revalidate)
+      document.removeEventListener("visibilitychange", revalidate)
+    }
+  }, [currentSessionId, refresh])
+  function changed() {
+    reload(session.expectedSessionId)
+    if (typeof BroadcastChannel !== "function") return
+    const sender = new BroadcastChannel(channelName)
+    sender.postMessage("changed")
+    sender.close()
+  }
+  function retry(id: string) {
+    setAttempts(old => new Map(old).set(id, (old.get(id) ?? 0) + 1))
+  }
+  const active = (catalog.data?.installed ?? []).filter(item => item.enabled && item.approved && item.active)
+    .map(installation => {
+      const { manifest, revision, digest } = installation
+      const key = JSON.stringify([currentSessionId, manifest.id, revision, digest, locale, attempts.get(manifest.id)])
+      return { installation, module: modules.get(key), key }
+    })
+  return <PackageContext.Provider value={{ catalog, active, retry, changed }}>
+    {active.map(({ key, installation }) => <Activation key={key} session={session} locale={locale} installation={installation}
+      publish={module => setModules(old => {
+        if (module === undefined && !old.has(key)) return old
+        const next = new Map(old)
+        if (module === undefined) next.delete(key)
+        else next.set(key, module)
+        return next
+      })} />)}
+    {children}
+  </PackageContext.Provider>
+}
+
+export function usePackageLinks(slot: "sidebar" | "panel") {
+  const host = usePackageHost()
+  return (host?.active ?? []).flatMap(({ installation, module }) => {
+    const { id, slots } = installation.manifest
+    if (!module || !slots.includes(slot)) return []
+    return [{
+      id: "package:" + id, label: slot === "panel" ? module.view.panel || module.view.title : module.view.title,
+      path: slots.includes("page") ? pagePath(id) : detailPath(id),
+    }]
+  })
+}
+
+export function PackagePanel({ close }: { close: () => void }) {
+  const links = usePackageLinks("panel")
+  return links.map(link => <section key={link.id} data-package-panel={link.id} className="border-t py-2">
+    <Link className="text-sm wrap-anywhere hover:underline" to={link.path} onClick={close}>{link.label}</Link>
+  </section>)
+}
