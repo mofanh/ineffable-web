@@ -1,3 +1,4 @@
+import { isSocket } from "./adapters"
 import { requestApiJson, toApiUrl } from "@/lib/api/base-client"
 import type { AutomationRuntimeConfig } from "@/lib/api/api-client"
 
@@ -7,7 +8,7 @@ export type ChannelConnection = {
   package_revision: string | null
   credential_version: number
   adapter_active: boolean
-  adapter_profile: 'qqbot' | 'lark' | null
+  adapter_profile: "qqbot" | "lark" | "onebot_v11" | null
   owner_external_id: string | null
   webhook_verified_at: string | null
   last_received_at: string | null
@@ -23,8 +24,6 @@ export type ConnectionDraft = {
   client_secret?: string
   encrypt_key?: string
   verification_token?: string
-  package_revision?: string
-
   display_name: string
   account_id: string
   allowed_private_ids: string[]
@@ -51,30 +50,36 @@ export function listConnections(accessToken: string, expectedSessionId: string) 
 export function connectionDetails(accessToken: string, expectedSessionId: string, id: string) {
   return requestApiJson<ConnectionDetails>(`${root}/${encodeURIComponent(id)}`, { accessToken, expectedSessionId })
 }
-export function createConnection(accessToken: string, expectedSessionId: string, draft: ConnectionDraft, protocol: string) {
+export function createConnection(accessToken: string, expectedSessionId: string, draft: ConnectionDraft, protocol: string, revision: string) {
   const { enabled: _, ...body } = draft
   void _
-  return requestApiJson<IssuedConnection>(root, { accessToken, expectedSessionId, method: "POST", body: { ...body, protocol } })
+  return requestApiJson<IssuedConnection>(root, { accessToken, expectedSessionId, method: "POST", body: { ...body, protocol, package_revision: revision } })
+}
+type ConnectionVersion = Pick<ChannelConnection, "id" | "credential_version" | "package_revision">
+function versionFields(original: ConnectionVersion) {
+  return { package_revision: original.package_revision, expected_credential_version: original.credential_version }
 }
 export function updateConnection(
   accessToken: string, expectedSessionId: string,
-  original: Pick<ChannelConnection, "id" | "credential_version" | "package_revision">, draft: ConnectionDraft,
+  original: ConnectionVersion, draft: ConnectionDraft,
 ) {
   const { account_id: _, ...body } = draft
   void _
   return requestApiJson<ChannelConnection>(`${root}/${encodeURIComponent(original.id)}`, {
     accessToken, expectedSessionId, method: "PATCH",
-    body: { ...body, package_revision: original.package_revision ?? undefined, expected_credential_version: original.credential_version },
+    body: { ...body, ...versionFields(original) },
   })
 }
-export function rotateConnection(accessToken: string, expectedSessionId: string, id: string) {
-  return requestApiJson<IssuedConnection>(`${root}/${encodeURIComponent(id)}/rotate-token`, { accessToken, expectedSessionId, method: "POST" })
+export function rotateConnection(accessToken: string, expectedSessionId: string, original: ConnectionVersion) {
+  return requestApiJson<IssuedConnection>(`${root}/${encodeURIComponent(original.id)}/rotate-token`, {
+    accessToken, expectedSessionId, method: "POST", body: versionFields(original),
+  })
 }
 export function deleteConnection(accessToken: string, expectedSessionId: string, id: string) {
   return requestApiJson(`${root}/${encodeURIComponent(id)}`, { accessToken, expectedSessionId, method: "DELETE" })
 }
 export type OwnerBinding = { code: string; expires_in_seconds: number }
-export function bindOwner(accessToken: string, expectedSessionId: string, id: string, revision?: string) {
+export function bindOwner(accessToken: string, expectedSessionId: string, id: string, revision: string) {
   return requestApiJson<OwnerBinding>(`${root}/${encodeURIComponent(id)}/binding`, {
     accessToken, expectedSessionId, method: "POST", body: { package_revision: revision },
   })
@@ -82,7 +87,10 @@ export function bindOwner(accessToken: string, expectedSessionId: string, id: st
 export function unbindOwner(accessToken: string, expectedSessionId: string, id: string) {
   return requestApiJson(`${root}/${encodeURIComponent(id)}/binding`, { accessToken, expectedSessionId, method: "DELETE" })
 }
-export function webhookUrl({ id, protocol }: ChannelConnection) {
-  const url = new URL(toApiUrl(`${root}/${encodeURIComponent(id)}/${protocol === "qqbot" ? "qqbot/" : ""}webhook`), window.location.origin)
+export function connectionUrl(connection: ChannelConnection) {
+  const socket = isSocket(connection)
+  const path = socket ? "onebot/ws" : "webhook"
+  const url = new URL(toApiUrl(`${root}/${encodeURIComponent(connection.id)}/${path}`), window.location.origin)
+  if (socket) url.protocol = url.protocol === "https:" ? "wss:" : "ws:"
   return url.toString()
 }

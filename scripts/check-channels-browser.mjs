@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { randomUUID } from "node:crypto"
 import { existsSync } from "node:fs"
 import { chromium } from "playwright-core"
 import { createServer } from "vite"
@@ -12,35 +13,84 @@ try {
  const page=await context.newPage()
  const errors=[];page.on("pageerror",e=>errors.push(e.message))
  await context.addInitScript(()=>{
+  if (window !== window.top) return
   localStorage.setItem("ineffable.auth.access_token","test-token")
   localStorage.setItem("ineffable.auth.session_id","test-session")
   localStorage.setItem("ineffable.auth.access_expires_at",String(Date.now()/1000+3600))
  })
  const runtime={model_profile_id:"model-a",workspace_id:null,sandbox:{environment_id:"sandbox-offline"},capability_exposure:{mode:"smart"}}
  let nextSaveStatus=400;let connections=[];let saved;let patches=0;let delayedRefresh=false;let releaseRefresh;let refreshStarted=false
+ const installation = (id, name, transport) => ({
+   manifest: { api_version: 1, id, name, publisher: "tests", description: name, slots: ["page"], actions: [],
+     dependencies: transport ? ["ineffable.im"] : [], permissions: [transport ? "channels.adapter" : "channels.manage"],
+     channel: transport && { transport }, version: "1.0.0" },
+   digest: "a".repeat(64), revision: randomUUID(), enabled: true, active: true, approved: true, config: {},
+ })
+ const im = installation("ineffable.im", "Messaging bots")
+ const qq = installation("ineffable.qq", "QQ bot", "qqbot")
+ const onebot = installation("ineffable.onebot", "OneBot", "onebot_v11")
+ let installed = []
+ let rotationAttempts = 0
+ let socketCreated = 0
+ let loseRotation = false
+ let badModule = false
+ const socketUrl = id => `ws://127.0.0.1:${server.httpServer.address().port}/gateway/v1/channel-connections/${id}/onebot/ws`
  await context.route("**/gateway/v1/**",async route=>{
   const req=route.request(),url=new URL(req.url());let body={}
-  if(url.pathname.endsWith("/channel-connections")&&req.method()==="POST") {
+  if (url.pathname.endsWith("/plugins/packages")) body = { admin: false, installed, available: [] }
+  else if (url.pathname.endsWith("/module")) {
+    const item = installed.find(entry => entry.manifest.id === url.pathname.split("/").at(-2))
+    assert.ok(item.active && item.enabled && item.approved)
+    assert.equal(url.searchParams.get("revision"), item.revision)
+    body = { revision: item === qq && badModule ? randomUUID() : item.revision, digest: item.digest,
+      web: `() => ({api_version:1,title:${JSON.stringify(item.manifest.name)},body:""})` }
+  } else if (url.pathname.endsWith("/rotate-token")) {
+    rotationAttempts++
+    assert.equal(req.method(), "POST")
+    const row = connections.find(entry => entry.id === url.pathname.split("/").at(-2))
+    assert.equal(row.protocol, "ineffable.onebot")
+    assert.deepEqual(req.postDataJSON(), { package_revision: onebot.revision, expected_credential_version: row.credential_version })
+    row.credential_version++
+    row.enabled = false
+    row.connected = false
+    if (loseRotation) return route.abort()
+    body = { connection: row, token: "rotated-onebot-token" }
+  } else if (url.pathname.endsWith("/channel-connections") && req.method() === "POST" &&
+      req.postDataJSON().protocol === onebot.manifest.id) {
+    socketCreated++
+    const payload = req.postDataJSON()
+    assert.deepEqual(payload, { protocol: onebot.manifest.id, package_revision: onebot.revision,
+      display_name: "My OneBot", account_id: "7788", allowed_private_ids: ["456"], allowed_group_ids: ["9876"],
+      runtime_config: { ...runtime, sandbox: null } })
+    const connection = { ...payload, id: randomUUID(), adapter_profile: "onebot_v11", adapter_active: true, credential_version: 1,
+      owner_external_id: null, enabled: false, connected: false, runtime_config_json: payload.runtime_config }
+    connections = [connection]
+    body = { connection, token: "new-onebot-token" }
+  } else if(url.pathname.endsWith("/channel-connections")&&req.method()==="POST") {
+   assert.equal(req.postDataJSON().protocol, qq.manifest.id)
+   assert.equal(req.postDataJSON().package_revision, qq.revision)
    if(nextSaveStatus) {
     const status=nextSaveStatus;nextSaveStatus=0
     if(status===400) assert.deepEqual(req.postDataJSON().runtime_config.sandbox,{environment_id:"sandbox-offline"})
     await route.fulfill({status,json:{error:status===400?"selected sandbox is currently unavailable":"service unavailable"}})
     return
    }
-   saved=req.postDataJSON();assert.equal(saved.enabled,undefined);assert.equal(saved.protocol,"qqbot");assert.equal(saved.client_secret,"fixture-secret")
+   saved=req.postDataJSON();assert.equal(saved.enabled,undefined);assert.equal(saved.protocol,qq.manifest.id);assert.equal(saved.client_secret,"fixture-secret")
    assert.equal(saved.owner_user_id,undefined)
    assert.equal(saved.expected_credential_version,undefined)
    assert.deepEqual(saved.runtime_config,{...runtime,sandbox:null})
-   const connection={id:"12a45678-1234-4234-9234-123456789abc",...saved,credential_version:1,runtime_config_json:saved.runtime_config,enabled:false,connected:false,webhook_verified_at:new Date().toISOString(),last_received_at:null}
+   const connection={id:"12a45678-1234-4234-9234-123456789abc",...saved,adapter_profile:"qqbot",adapter_active:true,credential_version:1,runtime_config_json:saved.runtime_config,enabled:false,connected:false,webhook_verified_at:new Date().toISOString(),last_received_at:null}
+   delete connection.client_secret
    connections=[connection];body={connection,token:"one-time-test-credential"}
   } else if(url.pathname.endsWith("/channel-connections")) body=connections
   else if(url.pathname.endsWith("/binding")&&req.method()==="POST"){
-    assert.deepEqual(req.postDataJSON(),{})
+    assert.deepEqual(req.postDataJSON(),{package_revision:qq.revision})
     body={code:"fixture-only",expires_in_seconds:120}
   }
   else if(url.pathname.includes("/channel-connections/")&&req.method()==="PATCH") {
    patches++;saved=req.postDataJSON()
-   assert.deepEqual(Object.keys(saved).sort(),["allowed_group_ids","allowed_private_ids","display_name","enabled","expected_credential_version","runtime_config"])
+   assert.deepEqual(Object.keys(saved).sort(),["allowed_group_ids","allowed_private_ids","display_name","enabled","expected_credential_version","package_revision","runtime_config"])
+   assert.equal(saved.package_revision, connections[0].package_revision)
    if(saved.expected_credential_version!==connections[0].credential_version) {
     return route.fulfill({status:409,json:{error:"channel connection revision changed"}})
    }
@@ -55,7 +105,7 @@ try {
    {status:"failed",count:1,error_category:"recipient_rejected",retryable:false,recovery_action:"check_recipient"},
    {status:"failed",count:1,error_category:"recipient_unavailable",retryable:false,recovery_action:"check_recipient"},
   ]}
-  else if(url.pathname.includes("/conversations/preferences")) body={timezone:"Asia/Shanghai",version:1,defaults_json:runtime}
+  else if(url.pathname.includes("/conversations/preferences")) body={timezone:"Asia/Shanghai",version:1,defaults_json:socketMode ? { ...runtime, sandbox: null } : runtime}
   else if(url.pathname.includes("auth/me")) body={user:{id:"owner",display_name:"Owner"},workspaces:[]}
   else if(url.pathname.includes("conversations/list")) {
    if(delayedRefresh){refreshStarted=true;await new Promise(resolve=>{releaseRefresh=resolve})}
@@ -68,7 +118,36 @@ try {
   else if(url.pathname.includes("capability-catalog")) body={items:[]}
   await route.fulfill({json:body})
  })
- await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/scripts/channels-fixture.html`)
+ let socketMode = false
+ const fixture = `http://127.0.0.1:${server.httpServer.address().port}/scripts/channels-fixture.html`
+ const qqPath = fixture + "?adapter=" + qq.manifest.id
+ const socketPath = fixture + "?adapter=" + onebot.manifest.id
+ connections = ["qqbot", "onebot_v11"].map(protocol => ({ protocol, id: protocol, adapter_active: true, enabled: true,
+   display_name: "Pending " + protocol, account_id: "9001", owner_external_id: "456", package_revision: null,
+   adapter_profile: null, allowed_private_ids: [], allowed_group_ids: [] }))
+ await page.goto(fixture + "?adapter=qqbot")
+ for (const [protocol, target] of [["qqbot", qq], ["onebot_v11", onebot]]) {
+   const row = page.locator(`[data-channel="${protocol}"]`)
+   await row.getByText("The connection will migrate automatically.", { exact: false }).waitFor()
+   await row.getByText("Unavailable", { exact: true }).waitFor()
+   assert.equal(await row.locator("button").count(), 0)
+   assert.deepEqual(await row.locator("a").evaluateAll(links => links.map(a => a.getAttribute("href"))),
+     [im, target].map(item => "/plugins?plugin=package%3A" + item.manifest.id))
+ }
+ assert.equal(await page.locator("[data-channel-create]").count(), 0)
+ connections = []
+ installed = [im, qq, onebot]
+ await page.goto(fixture + "?adapter=onebot_v11")
+ await page.waitForFunction(() => document.querySelectorAll("select option").length === 3)
+ assert.equal(await page.locator("[data-channel-create]").count(), 0)
+ assert.equal(await page.locator("option[value=qqbot],option[value=onebot_v11]").count(), 0)
+ badModule = true
+ await page.goto(qqPath)
+ await page.getByText("This platform plugin is unavailable", { exact: false }).waitFor()
+ assert.equal(await page.locator("[data-channel-create]").count(), 0)
+ badModule = false
+ await page.goto(qqPath)
+ await page.locator('[data-channel-create="ineffable.qq"]').waitFor()
  const header = page.locator('[data-slot="app-page-header"]')
  const description = header.locator("p")
  await description.waitFor()
@@ -100,7 +179,7 @@ try {
  const url=await secret.locator("textarea").first().inputValue()
  assert.match(url,/^http:\/\/127.0.0.1:\d+\/gateway\/v1\/channel-connections\//)
  assert.equal(await secret.locator("textarea").count(),1)
- assert.ok(url.endsWith("/qqbot/webhook"))
+ assert.ok(url.endsWith("/" + connections[0].id + "/webhook"))
  assert.equal(await secret.getByText("fixture-secret",{exact:true}).count(),0)
  await secret.getByRole("button",{name:"Close",exact:true}).click()
  assert.equal(await page.getByText("one-time-test-credential",{exact:true}).count(),0)
@@ -187,6 +266,7 @@ try {
  await page.waitForTimeout(50)
  assert.equal(await page.locator("[data-selection]").textContent(),"other")
  assert.equal(await page.evaluate(()=>window.fixtureOpenCount),1)
+ delayedRefresh=false
  nextSaveStatus=503
  await page.getByRole("button",{name:"Connect QQ bot",exact:true}).click()
  dialog=page.getByRole("dialog",{name:"Connect QQ bot",exact:true})
@@ -197,6 +277,84 @@ try {
  await dialog.getByText("service unavailable",{exact:true}).waitFor()
  assert.equal(await dialog.locator("input").first().isEnabled(),false)
  assert.equal(await dialog.getByRole("button",{name:"Save",exact:true}).isEnabled(),false)
+ await dialog.getByRole("button",{name:"Close",exact:true}).click()
+ // An old installation revision cannot be used for edits or owner binding.
+ connections[0].package_revision = randomUUID()
+ connections[0].owner_external_id = null
+ await header.getByRole("button", { name: "Refresh" }).click()
+ await page.locator("[data-channel-bind]:disabled").waitFor()
+ assert.equal(await page.getByRole("button", { name: "Edit connection" }).isEnabled(), false)
+ assert.equal(patches, 5)
+ socketMode = true
+ connections = []
+ await page.goto(socketPath)
+ await page.getByRole("button", { name: "Connect OneBot" }).click()
+ const socketDialog = page.getByRole("dialog")
+ await socketDialog.getByText("Model A", { exact: true }).waitFor()
+ assert.equal(await socketDialog.locator("input[type=password]").count(), 0)
+ await socketDialog.locator("input").nth(0).fill("My OneBot")
+ await socketDialog.locator("input").nth(1).fill("7788")
+ await socketDialog.locator("textarea").nth(0).fill("456")
+ await socketDialog.locator("textarea").nth(1).fill("9876")
+ await socketDialog.getByRole("button", { name: "Save", exact: true }).click()
+ await socketDialog.getByText("Reverse WebSocket URL", { exact: true }).waitFor()
+ const created = connections[0]
+ assert.equal(await socketDialog.locator("textarea").first().inputValue(), socketUrl(created.id))
+ assert.equal(await socketDialog.locator("textarea").nth(1).inputValue(), "new-onebot-token")
+ assert.equal(socketCreated, 1)
+ await socketDialog.getByRole("button", { name: "Close", exact: true }).click()
+ const first = page.locator(`[data-channel="${created.id}"]`)
+ await first.waitFor()
+ assert.equal(await first.locator("[data-channel-bind]").count(), 0)
+ assert.doesNotMatch(await first.innerText(), /callback|identity|verified/i)
+ await first.getByRole("button", { name: "Edit connection" }).click()
+ assert.equal(await socketDialog.getByRole("switch").isEnabled(), true)
+ await socketDialog.getByRole("switch").click()
+ await socketDialog.getByRole("button", { name: "Save", exact: true }).click()
+ await first.getByText("Waiting for connection", { exact: true }).waitFor()
+ connections[0].connected = true
+ await header.getByRole("button", { name: "Refresh" }).click()
+ await first.getByText("Connected", { exact: true }).waitFor()
+ await first.getByRole("button", { name: "Chats and delivery" }).click()
+ assert.equal(await socketDialog.locator("textarea").first().inputValue(), socketUrl(created.id))
+ assert.equal(await socketDialog.locator("textarea").count(), 1)
+ assert.equal(await socketDialog.getByText("Access token", { exact: true }).count(), 0)
+ await socketDialog.getByRole("button", { name: "Close", exact: true }).click()
+ const rotate = first.getByRole("button", { name: "Reset credential" })
+ async function confirmRotation() {
+   await rotate.click()
+   await page.getByRole("alertdialog").getByRole("button", { name: "Reset credential" }).click()
+ }
+ await confirmRotation()
+ await socketDialog.getByText("Access token", { exact: true }).waitFor()
+ assert.equal(await socketDialog.locator("textarea").nth(1).inputValue(), "rotated-onebot-token")
+ await socketDialog.getByRole("button", { name: "Close", exact: true }).click()
+ await first.getByText("Disabled", { exact: true }).waitFor()
+ assert.equal(rotationAttempts, 1)
+ assert.equal(await page.evaluate(() => /onebot-token/.test(JSON.stringify([localStorage,sessionStorage]))), false)
+ connections.push({ ...connections[0], id: randomUUID(), account_id: "7789", display_name: "Second OneBot" })
+ await header.getByRole("button", { name: "Refresh" }).click()
+ const second = page.locator(`[data-channel="${connections[1].id}"]`)
+ await second.waitFor()
+ loseRotation = true
+ await confirmRotation()
+ await first.getByText("The credential reset is unconfirmed.", { exact: false }).waitFor()
+ assert.equal(await rotate.isEnabled(), false)
+ assert.equal(await second.getByRole("button", { name: "Reset credential" }).isEnabled(), true)
+ await page.getByRole("combobox", { name: "Platform" }).selectOption("")
+ await first.getByRole("button", { name: "Refresh and review" }).click()
+ await first.getByRole("button", { name: "Refresh and review" }).waitFor({ state: "hidden" })
+ assert.equal(await rotate.isEnabled(), true)
+ assert.equal(rotationAttempts, 2, "checking a lost rotation must not resend it")
+ await first.getByRole("button", { name: "Edit connection" }).click()
+ await socketDialog.getByText("Edit connection", { exact: true }).waitFor()
+ onebot.active = false
+ await page.evaluate(() => window.dispatchEvent(new Event("focus")))
+ await socketDialog.waitFor({ state: "hidden" })
+ await first.getByText("Unavailable", { exact: true }).waitFor()
+ assert.equal(await rotate.isEnabled(), false)
+ assert.equal(await page.locator("[data-channel-create]").count(), 0)
+ assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false)
  assert.deepEqual(errors,[])
  console.log("owned channel configuration, credentials, payload and mobile checks passed")
 } finally {await browser?.close();await server.close()}

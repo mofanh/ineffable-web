@@ -2,16 +2,20 @@ import { FormControl } from "@/components/app/form"
 import * as React from "react"
 import { ChannelDeliverySummary } from "@/features/channels/delivery-summary"
 import { useTranslation } from "react-i18next"
-import { useSearchParams } from "react-router-dom"
+import { Link, useSearchParams } from "react-router-dom"
+import { detailPath } from "@/features/plugins/packages/api"
+import { isSocket, matchesAdapter, migrationTarget, qqPackage, supportsAdapter, type ChannelAdapter } from "@/features/channels/adapters"
+import { ConnectionCard, type ChannelAction } from "@/features/channels/connection-card"
+import { ConnectionEndpoint, IssuedDialog } from "@/features/channels/connection-endpoint"
 import { usePackageHost } from "@/features/plugins/packages/host"
 import { Plus, RefreshCw } from "lucide-react"
-import { AppPage, AppDialog, AppDialogFooter, FormField, ToggleField, Notice, ErrorState, EmptyState, StatusBadge } from "@/components/app"
+import { AppPage, AppDialog, AppDialogFooter, FormField, ToggleField, Notice, ErrorState, EmptyState } from "@/components/app"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { useAuthSession, useConversationSession } from "@/features/auth/app-session"
 import { RuntimeConfigurationFields } from "@/features/chat/components/runtime-configuration-fields"
-import { listConnections, createConnection, updateConnection, bindOwner, unbindOwner, type OwnerBinding, deleteConnection, connectionDetails, webhookUrl, type ChannelConnection, type ConnectionDraft, type IssuedConnection, type ConnectionDetails } from "@/features/channels/api"
+import { listConnections, createConnection, updateConnection, bindOwner, unbindOwner, type OwnerBinding, deleteConnection, connectionDetails, rotateConnection, type ChannelConnection, type ConnectionDraft, type IssuedConnection, type ConnectionDetails } from "@/features/channels/api"
 import { getConversationPreferences, type AutomationRuntimeConfig } from "@/lib/api/api-client"
 import { useApiResource } from "@/lib/app/use-api-resource"
 import type { AppError } from "@/lib/app/api-errors"
@@ -21,38 +25,52 @@ import { confirm } from "@/lib/app/confirm"
 export function ChannelsPage() {
   const { accessToken, currentSessionId } = useAuthSession()
   const [params] = useSearchParams()
+  const { t } = useTranslation()
   const host = usePackageHost()
-  const adapters = new Map<string, Adapter>()
+  // Keep uncertain rotations per connection, even across platform filters or package refreshes.
+  const [rotations, setRotations] = React.useState(() => new Set<string>())
+  const rotationKey = (id: string) => JSON.stringify([currentSessionId, id])
+  function markRotation(id: string, pending: boolean) {
+    const key = rotationKey(id)
+    setRotations(previous => {
+      const next = new Set(previous)
+      if (pending) next.add(key)
+      else next.delete(key)
+      return next
+    })
+  }
+  const adapters = new Map<string, ChannelAdapter>()
   for (const { installation, module } of host?.active ?? []) {
     const { manifest, revision } = installation
-    if (module && manifest.permissions.includes("channels.adapter")) {
-      adapters.set(manifest.id, { revision, name: module.view.title, fields: module.view.connection?.fields ?? [] })
+    const transport = manifest.channel?.transport
+    if (module && revision && manifest.permissions.includes("channels.adapter") && supportsAdapter(manifest.id, transport)) {
+      adapters.set(manifest.id, { revision, transport, name: manifest.id === qqPackage ? t("channels.qq") : module.view.title,
+        fields: transport === "onebot_v11" ? [] : module.view.connection?.fields ?? [] })
     }
   }
   // Replacing an adapter closes all editors, binding codes and callback dialogs
   // that were created against the previous version.
-  const selected = params.get("adapter") ?? ""
-  const key = JSON.stringify([currentSessionId, selected, Array.from(adapters)])
+  const requested = params.get("adapter") ?? ""
+  const selected = migrationTarget(requested) ? "" : requested
+  const key = JSON.stringify([currentSessionId, selected, selected ? adapters.get(selected) : Array.from(adapters)])
   return accessToken && currentSessionId ? <Connections key={key} token={accessToken} session={currentSessionId}
-    adapters={adapters} selected={selected} /> : null
+    adapters={adapters} selected={selected} rotationUnknown={id => rotations.has(rotationKey(id))} markRotation={markRotation} /> : null
 }
 
-type Adapter = { revision: string; name: string; fields: ("encrypt_key" | "verification_token")[] }
-
-function Connections({ token, session, adapters, selected }: {
+function Connections({ token, session, adapters, selected, rotationUnknown, markRotation }: {
   token: string
   session: string
-  adapters: Map<string, Adapter>
+  adapters: Map<string, ChannelAdapter>
   selected: string
+  rotationUnknown: (id: string) => boolean
+  markRotation: (id: string, pending: boolean) => void
 }) {
-  const { t, i18n } = useTranslation()
+  const { t } = useTranslation()
+  const host = usePackageHost()
   const [, setParams] = useSearchParams()
-  const createProtocol = selected || "qqbot"
-  const selectedAdapter = adapters.get(createProtocol)
-  const available = (protocol: string) => protocol === "qqbot" || adapters.has(protocol)
-  const manageable = (row: ChannelConnection) => row.protocol === "qqbot" ||
-    (row.adapter_active && Boolean(row.package_revision) && row.package_revision === adapters.get(row.protocol)?.revision)
-  const createLabel = selectedAdapter ? t("packages.connect", { platform: selectedAdapter.name }) : t("channels.create")
+  const selectedAdapter = adapters.get(selected)
+  const manageable = (row: ChannelConnection) => matchesAdapter(row, adapters.get(row.protocol)) && !rotationUnknown(row.id)
+  const createLabel = selectedAdapter ? t("packages.connect", { platform: selectedAdapter.name }) : ""
   const { selectConversation, refreshConversations, getConversationSelectionIdentity } = useConversationSession()
   const mounted = React.useRef(true)
   React.useLayoutEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
@@ -70,10 +88,11 @@ function Connections({ token, session, adapters, selected }: {
   const [busy, setBusy] = React.useState(false)
   const [uncertain, setUncertain] = React.useState(false)
   const [binding, setBinding] = React.useState<OwnerBinding | null>(null)
-  const rows = resource.data?.filter(row => row.protocol !== "onebot_v11" && (!selected || selected === row.protocol))
+  const rows = resource.data?.filter(row => !selected || selected === (migrationTarget(row.protocol) ?? row.protocol))
   const connection = resource.data?.find(row => row.id === editing?.id)
-  const protocol = editing?.protocol ?? createProtocol
+  const protocol = editing?.protocol ?? selected
   const adapter = adapters.get(protocol)
+  const socket = adapter?.transport === "onebot_v11"
   const needsKeys = adapter && adapter.fields.length > 0
   const updateKeys = !editing || draft?.client_secret || adapter?.fields.some(field => draft?.[field])
   const missingKeys = needsKeys && updateKeys && (!draft?.client_secret || adapter.fields.some(field => !draft?.[field]))
@@ -84,9 +103,11 @@ function Connections({ token, session, adapters, selected }: {
   }, [binding])
   const [error, setError] = React.useState<AppError | null>(null)
   const changed = Boolean(editing && (error?.status === 409 ||
-    connection?.credential_version !== editing.credential_version || connection?.package_revision !== editing.package_revision))
+    !connection || !manageable(connection) || connection.protocol !== editing.protocol ||
+    connection.credential_version !== editing.credential_version || connection.package_revision !== editing.package_revision))
   const generation = React.useRef(0)
   async function startCreate() {
+    if (busy || !selectedAdapter) return
     const request = ++generation.current
     setBusy(true); setError(null); setUncertain(false)
     try {
@@ -105,20 +126,28 @@ function Connections({ token, session, adapters, selected }: {
     } finally { if (mounted.current && request === generation.current) setBusy(false) }
   }
   function edit(connection: ChannelConnection) {
+    if (busy || !manageable(connection)) return
     generation.current += 1; setError(null); setUncertain(false); setEditing(connection)
     setDraft({ display_name: connection.display_name, account_id: connection.account_id, enabled: connection.enabled, allowed_private_ids: connection.allowed_private_ids, allowed_group_ids: connection.allowed_group_ids, runtime_config: connection.runtime_config_json })
   }
   async function save() {
-    if (!draft || busy || uncertain || changed || (editing && !connection) || !available(protocol) || (connection && !manageable(connection))) return
+    if (!draft || !adapter || busy || uncertain || changed || (editing && !manageable(editing))) return
     const request = generation.current
     setBusy(true); setError(null)
     try {
-      const payload = { ...draft, package_revision: adapter?.revision, client_secret: draft.client_secret || undefined,
+      const payload = { ...draft, client_secret: draft.client_secret || undefined,
         encrypt_key: draft.encrypt_key || undefined, verification_token: draft.verification_token || undefined, allowed_private_ids: draft.allowed_private_ids.filter(Boolean), allowed_group_ids: draft.allowed_group_ids.filter(Boolean) }
       if (editing) await updateConnection(token, session, editing, payload)
       else {
-        const result = await createConnection(token, session, payload, protocol)
-        if (mounted.current && request === generation.current) setIssued(result)
+        const result = await createConnection(token, session, payload, protocol, adapter.revision)
+        if (mounted.current && request === generation.current) {
+          if (result.connection.protocol !== protocol || !matchesAdapter(result.connection, adapter) || (socket && !result.token)) {
+            setUncertain(true)
+            void resource.reload()
+            return
+          }
+          setIssued(result)
+        }
       }
       if (!mounted.current || request !== generation.current) return
       setDraft(null); void resource.reload()
@@ -130,30 +159,54 @@ function Connections({ token, session, adapters, selected }: {
       if (editing && failure.status === 409) void resource.reload()
     } finally { if (mounted.current && request === generation.current) setBusy(false) }
   }
-  async function action(row: ChannelConnection, kind: "bind" | "unbind" | "delete" | "details") {
+  async function checkRotation(id: string) {
     if (busy) return
+    const request = ++generation.current
+    setBusy(true)
+    const fresh = await resource.reload()
+    if (!mounted.current || request !== generation.current) return
+    if (fresh) markRotation(id, false)
+    setBusy(false)
+  }
+  async function action(row: ChannelConnection, kind: ChannelAction) {
+    if (busy || migrationTarget(row.protocol)) return
+    const adapter = adapters.get(row.protocol)
+    if ((kind === "bind" || kind === "rotate") && (!manageable(row) || isSocket(row) !== (kind === "rotate"))) return
     const request = ++generation.current
     const owns = () => mounted.current && request === generation.current
     setBusy(true)
     setError(null)
     try {
-      if (kind === "delete" || kind === "unbind") {
-        const label = t(kind === "delete" ? "channels.delete" : "packages.unbind")
-        const accepted = await confirm({ title: label, description: t(kind === "delete" ? "channels.deleteHint" : "packages.unbindHint"),
+      if (kind === "delete" || kind === "unbind" || kind === "rotate") {
+        const key = kind === "unbind" ? "packages.unbind" : `channels.${kind}`
+        const label = t(key)
+        const accepted = await confirm({ title: label, description: t(key + "Hint"),
           confirmLabel: label, variant: "destructive" })
         if (!accepted || !owns()) return
-        if (kind === "delete") await deleteConnection(token, session, row.id)
+        if (kind === "rotate") {
+          const result = await rotateConnection(token, session, row)
+          if (!owns()) return
+          if (result.connection.id === row.id && result.connection.protocol === row.protocol &&
+              result.connection.credential_version > row.credential_version && matchesAdapter(result.connection, adapter) && result.token) {
+            setIssued(result)
+          } else markRotation(row.id, true)
+        } else if (kind === "delete") await deleteConnection(token, session, row.id)
         else await unbindOwner(token, session, row.id)
         if (owns()) void resource.reload()
       } else if (kind === "bind") {
-        const result = await bindOwner(token, session, row.id, adapters.get(row.protocol)?.revision)
+        if (!adapter) return
+        const result = await bindOwner(token, session, row.id, adapter.revision)
         if (owns()) setBinding(result)
       } else {
         const value = await connectionDetails(token, session, row.id)
         if (owns()) setDetail({ connection: row, value })
       }
     } catch (e) {
-      if (owns()) setError(normalizeChannelError(e))
+      if (!owns()) return
+      const failure = normalizeChannelError(e)
+      if (kind === "rotate" && channelSaveOutcomeUncertain(failure.status)) markRotation(row.id, true)
+      else setError(failure)
+      if (failure.status === 409) void resource.reload()
     } finally { if (owns()) setBusy(false) }
   }
   async function openConversation(id: string) {
@@ -172,54 +225,38 @@ function Connections({ token, session, adapters, selected }: {
     window.dispatchEvent(new Event("ineffable:right-sidebar:open"))
     setDetail(null)
   }
-  return <AppPage title={t("channels.title")} description={t(adapters.size || selected ? "packages.botHint" : "channels.description")} actions={<>
+  const loading = !host?.catalog.data || host.active.some(item => item.module === undefined &&
+    item.installation.manifest.permissions.includes("channels.adapter"))
+  return <AppPage title={t("channels.title")} description={t(selectedAdapter
+    ? socket ? "channels.socketHint" : "packages.botHint"
+    : adapters.size ? "channels.selectPlatform" : "channels.description")} actions={<>
     <Button variant="ghost" size="toolbar" className="max-md:w-11 max-md:p-0" aria-label={t("channels.refresh")}
-      disabled={busy || resource.isRefreshing} onClick={() => void resource.reload()}>
+      disabled={busy || resource.isRefreshing} onClick={() => { void resource.reload(); void host?.catalog.reload() }}>
       <RefreshCw className={resource.isRefreshing ? "motion-safe:animate-spin" : undefined} />
       <span className="max-md:sr-only">{t("channels.refresh")}</span>
     </Button>
-    {available(createProtocol) && <Button className="max-md:h-11" disabled={busy} data-channel-create={createProtocol}
+    {selectedAdapter && <Button className="max-md:h-11" disabled={busy} data-channel-create={selected}
       onClick={() => void startCreate()}><Plus className="max-md:hidden" />{createLabel}</Button>}
   </>}>
     {(adapters.size > 0 || selected) && <select className="h-9 w-full max-w-xs rounded-lg border border-input bg-background px-2 text-sm max-md:h-11"
-      value={selected} aria-label={t("packages.adapter")} onChange={event => setParams(event.target.value ? { adapter: event.target.value } : {})}>
+      value={selected} disabled={busy} aria-label={t("packages.adapter")} onChange={event => setParams(event.target.value ? { adapter: event.target.value } : {})}>
       <option value="">{t("packages.all")}</option>
-      <option value="qqbot">{t("packages.native")}</option>
       {Array.from(adapters).map(([id, item]) => <option key={id} value={id}>{item.name}</option>)}
-      {selected && !available(selected) && <option value={selected}>{selected}</option>}
+      {selected && !selectedAdapter && <option value={selected} disabled>{t("channels.unavailable")}</option>}
     </select>}
-    {!available(createProtocol) && <Notice tone="warning">{t("packages.adapterMissing")}</Notice>}
+    <ErrorState error={host?.catalog.error} onRetry={host?.catalog.reload} />
+    {!loading && selected && !selectedAdapter && !rows?.length && <Notice tone="warning">
+      {t("packages.adapterMissing")} <Link className="underline" to={detailPath(selected)}>{t("channels.viewPlugin")}</Link>
+    </Notice>}
+    {!loading && !selected && !adapters.size && !rows?.length &&
+      <Button asChild variant="outline"><Link to="/plugins">{t("channels.browsePlugins")}</Link></Button>}
     <ErrorState error={resource.error} onRetry={resource.reload} />
     {!draft && <ErrorState error={error} />}
     {!rows ? <p className="text-sm text-muted-foreground">{t("common.loading")}</p>
       : !rows.length ? <EmptyState title={t("channels.empty")} />
-        : <div className="space-y-3">{rows.map(row => <div key={row.id} data-channel={row.id} className="space-y-3 rounded-xl border p-4">
-          <div className="flex flex-wrap items-start justify-between gap-2">
-            <div className="min-w-0">
-              <p className="text-sm leading-5 font-medium wrap-anywhere">{row.display_name}</p>
-              <p className="text-[13px] leading-[18px] wrap-anywhere text-muted-foreground">
-                {row.protocol === "qqbot" ? t("packages.native") : adapters.get(row.protocol)?.name || row.protocol} · {row.account_id}
-              </p>
-            </div>
-            <StatusBadge status={row.enabled ? "active" : "disabled"} label={t(row.enabled ? "channels.enabled" : "channels.disabled")} />
-          </div>
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs wrap-anywhere text-muted-foreground">
-            <span>{t(row.webhook_verified_at ? "channels.verified" : "channels.unverified")}</span>
-            <span>{t("channels.lastReceived", { time: row.last_received_at ? new Date(row.last_received_at).toLocaleString(i18n.language) : t("channels.neverReceived") })}</span>
-            <span>{t("channels.scope", { private: row.allowed_private_ids.length, groups: row.allowed_group_ids.length })}</span>
-          </div>
-          {!manageable(row) && <Notice tone="warning">{t("packages.adapterMissing")}</Notice>}
-          <p className="text-sm wrap-anywhere">{row.owner_external_id ? t("packages.owner", { owner: row.owner_external_id }) : t("packages.unbound")}</p>
-          <div className="flex flex-wrap gap-2 max-md:[&>button]:min-h-11">
-            <Button size="sm" variant="outline" disabled={busy || !manageable(row)} onClick={() => edit(row)}>{t("channels.edit")}</Button>
-            {row.owner_external_id
-              ? <Button size="sm" variant="ghost" disabled={busy} onClick={() => void action(row, "unbind")}>{t("packages.unbind")}</Button>
-              : <Button size="sm" variant="outline" disabled={busy || !manageable(row)} data-channel-bind
-                  onClick={() => void action(row, "bind")}>{t("packages.bind")}</Button>}
-            <Button size="sm" variant="ghost" disabled={busy} onClick={() => void action(row, "details")}>{t("channels.details")}</Button>
-            <Button size="sm" variant="ghost" disabled={busy} onClick={() => void action(row, "delete")}>{t("channels.delete")}</Button>
-          </div>
-        </div>)}</div>}
+        : <div className="space-y-3">{rows.map(row => <ConnectionCard key={row.id} row={row} adapter={adapters.get(row.protocol)}
+          busy={busy} rotationUnknown={rotationUnknown(row.id)} onCheck={() => void checkRotation(row.id)} packageLink={detailPath}
+          onEdit={() => edit(row)} onAction={kind => void action(row, kind)} />)}</div>}
     <AppDialog open={binding !== null} title={t("packages.bind")} description={t("packages.afterBind")}
       onOpenChange={open => { if (!open) setBinding(null) }} footer={<AppDialogFooter>
         <Button onClick={() => { setBinding(null); void resource.reload() }}>{t("channels.refresh")}</Button>
@@ -229,62 +266,57 @@ function Connections({ token, session, adapters, selected }: {
         <code className="block rounded-lg bg-muted p-3 text-sm wrap-anywhere">{"/bind " + binding.code}</code>
       </div>}
     </AppDialog>
-    <AppDialog open={draft !== null} title={editing ? t("channels.edit") : createLabel} description={t("channels.configHint")}
+    <AppDialog open={draft !== null} title={editing ? t("channels.edit") : createLabel} description={t(socket ? "channels.socketConfigHint" : "channels.configHint")}
       onOpenChange={open => { if (!open && !busy) { generation.current += 1; setDraft(null); setError(null) } }}
       footer={<AppDialogFooter>
         <Button disabled={busy || uncertain || changed || !draft?.runtime_config.model_profile_id || !draft?.account_id || !draft?.display_name ||
-          (!editing && !draft?.client_secret) || Boolean(missingKeys) || (!!editing && (!connection || !manageable(connection)))}
+          (!editing && !socket && !draft?.client_secret) || Boolean(missingKeys) || (!!editing && (!connection || !manageable(connection)))}
           onClick={() => void save()}>{t("channels.save")}</Button>
       </AppDialogFooter>}>
       {draft && <div className="space-y-5">
         <fieldset disabled={busy || uncertain || changed} className="space-y-4">
           <FormField label={t("channels.name")}><FormControl><Input value={draft.display_name} maxLength={80}
             onChange={e => setDraft({ ...draft, display_name: e.target.value })} /></FormControl></FormField>
-          <FormField label={t("channels.account")}><FormControl><Input inputMode={needsKeys ? "text" : "numeric"}
+          <FormField label={t(socket ? "channels.socketAccount" : "channels.account")}><FormControl><Input inputMode={needsKeys ? "text" : "numeric"}
             value={draft.account_id} disabled={!!editing} onChange={e => setDraft({ ...draft, account_id: e.target.value })} /></FormControl></FormField>
-          <FormField label={t("channels.secret")}><FormControl><Input type="password" autoComplete="new-password"
+          {!socket && <FormField label={t("channels.secret")}><FormControl><Input type="password" autoComplete="new-password"
             value={draft.client_secret ?? ""} placeholder={editing ? t("channels.secretKeep") : ""}
-            onChange={e => setDraft({ ...draft, client_secret: e.target.value })} /></FormControl></FormField>
+            onChange={e => setDraft({ ...draft, client_secret: e.target.value })} /></FormControl></FormField>}
           {needsKeys && editing && <Notice>{t("packages.rotateHint")}</Notice>}
           {adapter?.fields.map(key => <FormField key={key} label={t(key === "encrypt_key" ? "packages.encryptKey" : "packages.verificationToken")}>
             <FormControl><Input name={key} type="password" autoComplete="new-password" value={draft[key] ?? ""}
               placeholder={editing ? t("channels.secretKeep") : ""} onChange={e => setDraft({ ...draft, [key]: e.target.value })} /></FormControl>
           </FormField>)}
-          <Notice>{t("packages.privateHint")}</Notice>
-          <FormField label={t("channels.private")}><FormControl><Textarea value={draft.allowed_private_ids.join("\n")}
+          {!socket && <Notice>{t("packages.privateHint")}</Notice>}
+          <FormField label={t(socket ? "channels.socketPrivate" : "channels.private")}><FormControl><Textarea value={draft.allowed_private_ids.join("\n")}
             onChange={e => setDraft({ ...draft, allowed_private_ids: e.target.value.split(/[,，\s]+/) })} /></FormControl></FormField>
-          {connection?.owner_external_id && <Button type="button" variant="outline" size="sm"
+          {!socket && connection?.owner_external_id && <Button type="button" variant="outline" size="sm"
             onClick={() => setDraft({ ...draft, allowed_private_ids: [connection.owner_external_id!] })}>{t("packages.allowOwner")}</Button>}
-          <FormField label={t(needsKeys ? "packages.feishuGroups" : "channels.groups")}><FormControl>
+          <FormField label={t(socket ? "channels.socketGroups" : needsKeys ? "packages.feishuGroups" : "channels.groups")}><FormControl>
             <Textarea value={draft.allowed_group_ids.join("\n")} onChange={e => setDraft({ ...draft, allowed_group_ids: e.target.value.split(/[,，\s]+/) })} />
           </FormControl></FormField>
           <RuntimeConfigurationFields accessToken={token} conversationId="" value={draft.runtime_config}
-            onChange={runtime_config => setDraft({ ...draft, runtime_config })} title={t("channels.runtime")} description={t("channels.configHint")} />
+            onChange={runtime_config => setDraft({ ...draft, runtime_config })} title={t("channels.runtime")} description={t(socket ? "channels.socketConfigHint" : "channels.configHint")} />
           {editing ? <>
-            {!connection?.owner_external_id && <Notice tone="warning">{t("packages.unbound")}</Notice>}
-            <ToggleField label={t("channels.enable")} checked={draft.enabled} disabled={!draft.enabled && !connection?.owner_external_id}
+            {!socket && !connection?.webhook_verified_at && <Notice tone="warning">{t("channels.checkCallback")}</Notice>}
+            {!socket && !connection?.owner_external_id && <Notice tone="warning">{t("packages.unbound")}</Notice>}
+            <ToggleField label={t("channels.enable")} checked={draft.enabled} disabled={!socket && !draft.enabled && (!connection?.owner_external_id || !connection.webhook_verified_at)}
               onCheckedChange={enabled => setDraft({ ...draft, enabled })} />
-          </> : <Notice>{t("packages.botHint")}</Notice>}
+          </> : <Notice>{t(socket ? "channels.socketHint" : "packages.botHint")}</Notice>}
         </fieldset>
         <ErrorState error={changed ? t("channels.revisionChanged") : error} />
         {uncertain && <Notice tone="warning">{t("channels.uncertain")}</Notice>}
       </div>}
     </AppDialog>
-    <AppDialog open={issued !== null} title={t("channels.credentials")} description={t("packages.platformHint")}
-      onOpenChange={open => { if (!open) setIssued(null) }}>
-      {issued && <div className="space-y-4">
-        <FormField label={t("channels.endpoint")}><FormControl><Textarea readOnly value={webhookUrl(issued.connection)} /></FormControl></FormField>
-        <Notice>{t("packages.botHint")}</Notice>
-      </div>}
-    </AppDialog>
+    {issued && <IssuedDialog issued={issued} close={() => setIssued(null)} />}
     <AppDialog open={detail !== null} title={detail?.connection.display_name ?? t("channels.details")} description={t("packages.deliveryHint")}
       onOpenChange={open => { if (!open) { generation.current += 1; setDetail(null) } }}>
       {detail && <div className="space-y-4">
-        <Notice>{t("packages.privateHint")}</Notice>
+        {!isSocket(detail.connection) && <Notice>{t("packages.privateHint")}</Notice>}
         {detail.value.contacts?.map(contact => <div key={contact.chat_type + ":" + contact.external_chat_id} className="space-y-2 rounded-lg border p-3">
           <p className="text-xs break-all">{t(contact.chat_type === "group" ? "channels.groupChat" : "channels.privateChat")} · {contact.external_chat_id}</p>
           <Button size="sm" variant="outline" disabled={busy || !manageable(detail.connection) ||
-            (contact.chat_type !== "group" && contact.external_chat_id !== detail.connection.owner_external_id)} onClick={() => {
+            (!isSocket(detail.connection) && contact.chat_type !== "group" && contact.external_chat_id !== detail.connection.owner_external_id)} onClick={() => {
               const c = detail.connection
               const field = contact.chat_type === "group" ? "allowed_group_ids" : "allowed_private_ids"
               edit(c)
@@ -292,8 +324,8 @@ function Connections({ token, session, adapters, selected }: {
               setDetail(null)
             }}>{t("channels.allowContact")}</Button>
         </div>)}
-        <FormField label={t("channels.endpoint")}><FormControl><Textarea readOnly value={webhookUrl(detail.connection)} /></FormControl></FormField>
-        <ChannelDeliverySummary deliveries={detail.value.deliveries} platform={detail.connection.protocol === "qqbot" ? undefined : detail.connection.protocol} />
+        <ConnectionEndpoint connection={detail.connection} />
+        <ChannelDeliverySummary deliveries={detail.value.deliveries} profile={detail.connection.adapter_profile} />
         {detail.value.chats.length === 0 ? <EmptyState title={t("channels.noChats")} /> : detail.value.chats.map(chat =>
           <Button key={chat.conversation_id} variant="outline" className="w-full justify-start" onClick={() => void openConversation(chat.conversation_id)
             .catch(e => { if (mounted.current) setError(normalizeChannelError(e)) })}>

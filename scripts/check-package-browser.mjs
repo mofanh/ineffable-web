@@ -202,7 +202,7 @@ try {
   const protocol = "custom.encrypted"
   const adapter = {
     ...installed, revision: randomUUID(),
-    manifest: { ...manifest, id: protocol, name: "Encrypted", permissions: ["channels.adapter"] },
+    manifest: { ...manifest, id: protocol, name: "Encrypted", permissions: ["channels.adapter"], channel: { transport: "lark" } },
   }
   const secureView = `() => ({api_version:1,title:"Encrypted",body:"Configure",connection:{fields:["encrypt_key","verification_token"]}})`
   const runtime = { model_profile_id: "model", workspace_id: null, sandbox: null, capability_exposure: { mode: "smart" } }
@@ -225,7 +225,7 @@ try {
     assert.equal(body.verification_token, "fixture-token")
     assert.equal(body.client_secret, "fixture-secret")
     connected = { id: randomUUID(), protocol, display_name: body.display_name, account_id: body.account_id,
-      owner_external_id: null, adapter_active: true, enabled: false, allowed_private_ids: [], allowed_group_ids: [],
+      owner_external_id: null, adapter_active: true, adapter_profile: "lark", enabled: false, allowed_private_ids: [], allowed_group_ids: [],
       runtime_config_json: runtime, package_revision: adapter.revision }
     await route.fulfill({ json: { connection: connected, token: "" } })
   })
@@ -261,6 +261,26 @@ try {
   assert.equal(creationCount, 1)
   assert.equal(bindCount, 1)
   await channels.waitForLoadState("networkidle")
+  assert.deepEqual(channelFixture.errors, [])
+  assert.deepEqual(channelFixture.unexpected, [])
+  // Both catalog installs have to explain automatic migration before consent.
+  const pending = [["ineffable.qq", "QQ", "qqbot", "callback URLs"], ["ineffable.onebot", "OneBot", "onebot_v11", "WebSocket URLs"]]
+  const available = pending.map(([id, name, transport], i) => ({
+    ...release, digest: String(i + 1).repeat(64), manifest: { ...manifest, id, name, dependencies: ["ineffable.im"],
+      permissions: ["channels.adapter"], channel: { transport } },
+  }))
+  await channels.route("**/gateway/v1/plugins/delegation*", route => route.fulfill({ json: { targets: [], plugins: [] } }))
+  await channels.route("**" + root, route => route.fulfill({ json: { admin: false, available, installed: [] } }))
+  await channels.goto(base + "/plugins")
+  for (const [id, name, , urlType] of pending) {
+    await channels.locator(`[data-package-install="${id}"]`).click()
+    const dialog = channels.getByRole("dialog")
+    const notice = await dialog.getByText("Installation automatically migrates", { exact: false }).innerText()
+    assert.ok(notice.includes(name) && notice.includes("conversation history") && notice.includes(urlType))
+    assert.match(notice, /re-enable/)
+    await dialog.getByRole("button", { name: "Cancel", exact: true }).click()
+    await dialog.waitFor({ state: "hidden" })
+  }
   assert.deepEqual(channelFixture.errors, [])
   assert.deepEqual(channelFixture.unexpected, [])
   console.log("Signed-package browser fixture passed", { production, actionCount })
