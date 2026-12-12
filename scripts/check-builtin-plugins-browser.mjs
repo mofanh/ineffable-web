@@ -45,6 +45,8 @@ async function setup(page, role = "user") {
   let workbench
   let manifestWrites = 0
   let dropReceipt = false
+  let deferredReceipt
+  let dropPluginChange = false
   const path = "/gateway/v1/plugins/workbench"
   await page.route("**" + path + "/inspect", route => {
     const { manifest } = route.request().postDataJSON()
@@ -54,13 +56,19 @@ async function setup(page, role = "user") {
     return route.fulfill({ json: { manifest, current: workbench ?? null, digest: "verified",
       action: workbench ? workbench.manifest.version === manifest.version ? "unchanged" : "update" : "install" } })
   })
-  await page.route("**" + path, route => {
+  await page.route("**" + path, async route => {
     if (route.request().method() === "GET") return route.fulfill({ json: { available: [], installed: workbench ? [workbench] : [] } })
     const body = route.request().postDataJSON()
     assert.equal(body.expected_digest, "verified")
     assert.equal(body.revision, workbench?.revision)
     manifestWrites++
     workbench = { manifest: body.manifest, revision: "revision-" + manifestWrites, page_size: 10, enabled: false }
+    if (deferredReceipt) {
+      deferredReceipt.started.resolve()
+      await deferredReceipt.release.promise
+      deferredReceipt = undefined
+      return route.abort()
+    }
     if (dropReceipt) {
       dropReceipt = false
       return route.abort()
@@ -186,6 +194,10 @@ async function setup(page, role = "user") {
         state: body.action === "remove" ? "removing" : "installed",
       }
     }
+    if (dropPluginChange) {
+      dropPluginChange = false
+      return route.abort()
+    }
     return route.fulfill({ json: installation })
   })
   await page.route(`**${environmentPath}*`, (route) => {
@@ -214,6 +226,8 @@ async function setup(page, role = "user") {
     changeRevision: revision => { installation = { ...installation, revision } },
     manifestWrites: () => manifestWrites,
     loseReceipt: () => { dropReceipt = true },
+    delayReceipt: () => (deferredReceipt = { started: Promise.withResolvers(), release: Promise.withResolvers() }),
+    losePluginChange: () => { dropPluginChange = true },
     bumpWebRevision: () => { web = { ...web, revision: web.revision + 1 } },
     changePreference: (next) => { preference = next },
     setInstallError: (error) => { installError = error },
@@ -327,6 +341,16 @@ try {
   await dialog.getByRole("button", { name: "Close", exact: true }).last().click()
   await settings.locator("[data-workbench-plugin]").getByText("1.2.0", { exact: true }).waitFor()
   assert.equal(fixture.manifestWrites(), 3)
+  await pasteManifest()
+  await inspectManifest({ ...lostUpdate, version: "1.3.0" })
+  const lost = fixture.delayReceipt()
+  await dialog.getByRole("button", { name: "Confirm update" }).click()
+  await lost.started.promise
+  await dialog.getByRole("button", { name: "Close", exact: true }).last().click()
+  await dialog.waitFor({ state: "hidden" })
+  lost.release.resolve()
+  await settings.locator("[data-workbench-plugin]").getByText("1.3.0", { exact: true }).waitFor()
+  assert.equal(fixture.manifestWrites(), 4)
   const add = settings.getByRole("button", { name: "Add plugin", exact: true })
   await add.click()
   const installer = page.getByRole("dialog", { name: "Add plugin", exact: true })
@@ -390,6 +414,7 @@ try {
   await settings.getByRole("button", { name: "Codex", exact: true }).click()
   await settings.getByRole("button", { name: "Remove", exact: true }).click()
   const removal = page.getByRole("alertdialog", { name: "Remove Codex?" })
+  fixture.losePluginChange()
   await removal.getByRole("button", { name: "Remove", exact: true }).click()
   await settings.locator("[data-delegation-plugin]").waitFor({ state: "detached" })
   await page.setViewportSize(originalViewport)
@@ -646,6 +671,15 @@ try {
     await pluginRows.last().waitFor()
     const addTitle = language === "zh-CN" ? "添加插件" : "Add plugin"
     const addPlugin = compact.getByRole("button", { name: addTitle, exact: true })
+    await compact.getByRole("button", { name: language === "zh-CN" ? "插件安装选项" : "Plugin installation options" }).tap()
+    const choices = compact.getByRole("menu")
+    await choices.getByRole("menuitem").last().waitFor()
+    const menuBox = await choices.boundingBox()
+    assert.ok(menuBox.x >= 0 && menuBox.x + menuBox.width <= width)
+    assert.ok(await choices.getByRole("menuitem").evaluateAll(items => items.length === 4 &&
+      items.every(item => item.offsetHeight >= 44 && item.scrollWidth <= item.clientWidth)))
+    await compact.keyboard.press("Escape")
+    await choices.waitFor({ state: "hidden" })
     await addPlugin.tap()
     const addDialog = compact.getByRole("dialog", { name: addTitle })
     assert.ok((await addDialog.boundingBox()).width <= width, "installer fits the mobile viewport")

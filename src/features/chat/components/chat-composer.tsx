@@ -170,6 +170,7 @@ type ChatComposerProps = {
   capabilityCatalogStatus: "idle" | "loading" | "ready" | "error"
   onCapabilityCatalogRefresh: () => void
   conversationPermissions?: React.ReactNode
+  draftReadOnly?: boolean
   agentIterationRequested: boolean
   agentIterationMode: "disabled" | "declarative_only" | "artifact_allowed" | "runtime_lab_allowed"
   isAgentIterationLoading: boolean
@@ -234,6 +235,7 @@ export function ChatComposer({
   capabilityCatalogStatus,
   onCapabilityCatalogRefresh,
   conversationPermissions,
+  draftReadOnly,
   agentIterationRequested,
   agentIterationMode,
   isAgentIterationLoading,
@@ -966,7 +968,8 @@ export function ChatComposer({
               <ComposerRunSettings
                 key={`run-settings:${scope}`}
                 ref={runSettingsRef}
-                showPluginHint={Boolean(accessToken && referenceCatalogSessionId && !selectedSandboxEnvironmentId)}
+                pluginHint={draftReadOnly ? "readOnlyDraft"
+                  : accessToken && referenceCatalogSessionId && !selectedSandboxEnvironmentId ? "needMachine" : undefined}
                 delegationScope={accessToken && referenceCatalogSessionId && providerId
                   ? { token: accessToken, session: referenceCatalogSessionId, providerId } : undefined}
                 capabilityExposureSelection={capabilityExposureSelection}

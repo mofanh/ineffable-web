@@ -11,7 +11,7 @@ type ChatWorkbenchProps = {
   headerTarget: HTMLElement | null
   navigationTarget: HTMLElement | null
   onReveal: (id?: string | null) => void
-  onNewChat: () => false | void | Promise<false | void>
+  onNewChat: (directoryDraft?: string) => false | void | Promise<false | void>
 }
 
 // Keep the deferred runtime at one stable tree position for the entire auth session.

@@ -38,11 +38,14 @@ try {
   let firstBatch = new Promise(resolve => { releaseFirstBatch = resolve })
   let failOnce = true, olderReads = 0, exactReads = 0
   const creations = []
+  const creating = Promise.withResolvers()
+  const releaseCreate = Promise.withResolvers()
   const directories = ["Research", "Plugin"].map((title, index) => ({
     id: "directory-" + index, environment_id: "environment-" + index, path: "/projects/" + title, title, created_at: time,
   }))
   let createTarget = acceptedConversation
   const retryConversation = "66666666-6666-4666-8666-666666666667"
+  const pluginConversation = "66666666-6666-4666-8666-666666666668"
   const admittedInputs = new Map()
   let releaseReceipt
   const receiptBar = new Promise(resolve => { releaseReceipt = resolve })
@@ -55,6 +58,8 @@ try {
     const source = url.searchParams.get("conversation_id")
     if (path.endsWith("/conversations/create") && route.request().method() === "POST") {
       creations.push(route.request().postDataJSON())
+      creating.resolve()
+      await releaseCreate.promise
       const created = { id: createTarget, title: "Accepted before refresh", status: "active", last_message_at: time }
       if (!sessions.some(session => session.id === createTarget)) sessions.push(created)
       return route.fulfill({ json: created })
@@ -69,10 +74,10 @@ try {
       }
       admittedInputs.set(submitted.conversation_id, submitted)
       observeSend?.(submitted)
-      if (submitted.conversation_id === retryConversation) {
+      if ([retryConversation, pluginConversation].includes(submitted.conversation_id)) {
         return route.fulfill({ json: {
-          input_request_id: submitted.input_request_id, conversation_id: retryConversation, canonical_seq: 1,
-          message_id: message(retryConversation, 1, submitted.content).id,
+          input_request_id: submitted.input_request_id, conversation_id: submitted.conversation_id, canonical_seq: 1,
+          message_id: message(submitted.conversation_id, 1, submitted.content).id,
           pending_id: 1, status: "consumed",
         } })
       }
@@ -233,7 +238,10 @@ try {
   const directory = page.getByRole("button", { name: /^Working directory:/ })
   const permissions = page.getByRole("combobox", { name: "Permissions for future runs" })
   const settings = page.getByRole("button", { name: "Run settings", exact: true })
+  const iteration = page.getByRole("switch", { name: /Node iteration/ })
   await settings.click()
+  await iteration.click()
+  assert.equal(await iteration.isChecked(), true)
   await page.getByRole("link", { name: "Manage plugins" }).waitFor()
   await permissions.click()
   await page.getByRole("option", { name: "Read-only", exact: true }).click()
@@ -261,6 +269,9 @@ try {
   await directory.filter({ hasText: "Default directory" }).click()
   await page.getByRole("option", { name: /Plugin.*projects/ }).click()
   await settings.click()
+  assert.equal(await iteration.isChecked(), false)
+  await iteration.click()
+  await iteration.click()
   await permissions.filter({ hasText: "Standard" }).click()
   await page.getByRole("option", { name: "Read-only", exact: true }).click()
   await page.keyboard.press("Escape")
@@ -269,6 +280,19 @@ try {
   await input.waitFor()
   assert.equal(await input.inputValue(), "Edited plugin instructions")
   await directory.filter({ hasText: "Plugin" }).waitFor()
+  await settings.click()
+  await page.getByText(/This draft is read-only/).waitFor()
+  assert.equal(await iteration.isChecked(), false)
+  await page.keyboard.press("Escape")
+  const navigation = page.getByRole("navigation", { name: "Conversations", exact: true })
+  await navigation.getByRole("treeitem", { name: "Plugin", exact: true }).hover()
+  await navigation.getByRole("button", { name: "New session in Plugin", exact: true }).click()
+  await page.waitForFunction(() => history.state?.usr?.directoryDraft)
+  await directory.filter({ hasText: "Plugin" }).waitFor()
+  assert.equal(await input.inputValue(), "", "explicit directory starts an independent empty draft")
+  await page.goBack()
+  await input.waitFor()
+  assert.equal(await input.inputValue(), "Edited plugin instructions")
   await input.fill("")
   await page.reload()
   await input.waitFor()
@@ -314,7 +338,22 @@ try {
   const received = page.locator("[data-user-message-text]")
   await tags.getByRole("button", { name: /remove/i }).click()
   await input.fill("Send once across a reload")
-  await submitBeforeReceipt(acceptedConversation)
+  const submitting = submitBeforeReceipt(acceptedConversation)
+  await creating.promise
+  await settings.click()
+  await page.getByRole("link", { name: "Manage plugins" }).click()
+  await page.getByRole("button", { name: "Plugin installation options" }).click()
+  await page.getByRole("menuitem", { name: "Create a plugin with Agent" }).click()
+  await page.waitForURL("**/chat/new")
+  await directory.filter({ hasText: "Default directory" }).waitFor()
+  await page.getByRole("button", { name: "New session", exact: true }).filter({ hasText: "New Session" }).click()
+  await directory.filter({ hasText: "Research" }).waitFor()
+  assert.equal(await input.isEditable(), false, "returning to a pending creation cannot double-submit")
+  await input.press("Enter")
+  releaseCreate.resolve()
+  await submitting
+  assert.equal(sendAttempts.at(-1).agent_iteration_requested, true)
+  assert.equal(creations.length, 1)
   assert.equal(creations.at(-1).read_only, true, "the original permission reaches Gateway")
   assert.equal(creations.at(-1).working_directory_id, directories[0].id)
   assert.equal(sendAttempts.at(-1).sandbox.environment_id, directories[0].environment_id)
@@ -355,8 +394,25 @@ try {
   assert.equal(await input.inputValue(), "A newer unsent edit")
   assert.equal(sendAttempts.length, 4)
   assert.deepEqual(sendAttempts[2], sendAttempts[3], "retry replays the same target, request ID, body and preferences")
-  assert.deepEqual(fixture.errors, [])
   console.log("H02 lost before admission: explicit retry replays the frozen request and keeps newer draft text")
+
+  createTarget = pluginConversation
+  const recent = () => page.evaluate(() => localStorage.getItem("ineffable.chat.sandbox.new"))
+  const beforePreset = await recent()
+  await page.goto(base + "/plugins")
+  await page.getByRole("button", { name: "Plugin installation options" }).click()
+  await page.getByRole("menuitem", { name: "Create a plugin with Agent" }).click()
+  await page.waitForURL("**/chat/new")
+  await directory.click()
+  await page.getByRole("option", { name: /Plugin.*projects/ }).click()
+  await input.fill("Prepare the workbench manifest")
+  await input.press("Enter")
+  await page.waitForURL("**/chat/" + pluginConversation)
+  assert.equal(sendAttempts.at(-1).agent_iteration_requested, undefined)
+  assert.equal(sendAttempts.at(-1).sandbox.environment_id, directories[1].environment_id)
+  assert.equal(await recent(), beforePreset, "preset ACK does not change the ordinary draft environment")
+  assert.deepEqual(fixture.errors, [])
+  console.log("H12 preset submission keeps machine and iteration choices local to the new conversation")
 } finally {
   await browser?.close()
   await server.close()

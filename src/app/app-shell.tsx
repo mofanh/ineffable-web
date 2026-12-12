@@ -125,14 +125,15 @@ function WorkbenchContent({ frame, dock, geometry }: {
     return () => cancelAnimationFrame(focusFrame)
   }, [focusPageNavigation, navigationKey, navigationType])
 
-  const revealChat = useCallback((id: string | null = currentConversationId) => {
+  const revealChat = useCallback((id: string | null = currentConversationId, directoryDraft?: string) => {
     if ((global || (dock.presetDraft && id === null)) && window.location.pathname === pathname) {
-      void navigate(conversationPath(id), { state: { showCompactChat: true } })
+      void navigate(conversationPath(id), { state: { showCompactChat: true,
+        ...(directoryDraft ? { directoryDraft, directoryDraftSession: currentSessionId } : {}) } })
     }
     if (dock.layout?.mode === "fullscreen") dock.tabs.action("setMode", "push")
     setCompactChat(navigationKey)
     if (drawer && navigationExpanded) frame.toggleSidebar()
-  }, [navigationKey, global, navigate, drawer, frame, navigationExpanded, currentConversationId, pathname, dock.presetDraft, dock.layout?.mode, dock.tabs])
+  }, [navigationKey, global, navigate, drawer, frame, navigationExpanded, currentConversationId, currentSessionId, pathname, dock.presetDraft, dock.layout?.mode, dock.tabs])
 
   useEffect(() => {
     const show = () => revealChat()
@@ -140,11 +141,11 @@ function WorkbenchContent({ frame, dock, geometry }: {
     return () => window.removeEventListener("ineffable:right-sidebar:open", show)
   }, [revealChat])
 
-  const revealNewChat = useCallback(() => {
+  const revealNewChat = useCallback((directoryDraft?: string) => {
     const outcome = dock.newDraft()
-    if (outcome instanceof Promise) return outcome.then(accepted => accepted ? revealChat(null) : false as const)
+    if (outcome instanceof Promise) return outcome.then(accepted => accepted ? revealChat(null, directoryDraft) : false as const)
     if (outcome === false) return false
-    revealChat(null)
+    revealChat(null, directoryDraft)
   }, [revealChat, dock])
 
   function openResource() {

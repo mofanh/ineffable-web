@@ -117,11 +117,12 @@ export function DelegationPluginManager(props: ManagerProps) {
       }
       else invalidateApiResourceCache(["delegation-plugins", session])
     } catch (caught) {
-      if (!isCurrent() || !ownsSession()) return
+      if (!ownsSession()) return
+      invalidateApiResourceCache(["delegation-plugins", session])
+      if (!isCurrent()) return
       const error = normalizeAppError(caught)
       const key = errorKey(error)
       notify.error({ title: key ? t(key) : error.message })
-      if (error.status === 409) void reload()
     } finally {
       activeWrite.current = false
       if (isCurrent()) setWorking(null)
@@ -280,8 +281,10 @@ function AddPluginDialog({
         invalidateApiResourceCache(["delegation-plugins", session])
       }
     } catch (caught) {
-      if (!ownsSession() || !isCurrent()) return
+      if (!ownsSession()) return
       const failure = normalizeAppError(caught)
+      if (preview || failure.status === 409) invalidateApiResourceCache(["delegation-plugins", session])
+      if (!isCurrent()) return
       setError(failure)
       if (failure.message === "plugin_release_proxy_forbidden") {
         setProxyUrl("")
@@ -290,7 +293,6 @@ function AddPluginDialog({
       } else if (failure.status === 409 || failure.message === "plugin_release_changed" || failure.message === "plugin_release_not_found") {
         setPreview(null)
       }
-      if (failure.status === 409) void reload()
     } finally {
       pending.current = false
       if (isCurrent()) setBusy(false)

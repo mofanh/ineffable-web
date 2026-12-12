@@ -377,7 +377,7 @@ export function BuiltinPluginsPage() {
                   <ChevronDown aria-hidden="true" />
                 </Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
+              <DropdownMenuContent align="end" className="w-max max-w-[calc(100vw-2rem)] max-md:[&>[role=menuitem]]:min-h-11">
                 <DropdownMenuItem onSelect={() => setInstallerSession(currentSessionId)}>
                   {t("pluginHub.fromGithub")}
                 </DropdownMenuItem>

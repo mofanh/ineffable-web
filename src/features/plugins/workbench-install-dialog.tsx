@@ -107,10 +107,11 @@ export function WorkbenchInstallDialog({ source, close, locked }: { source: Inst
       refreshWorkbenchPluginCatalog(currentSessionId)
       if (active()) close()
     } catch (cause) {
-      if (!active() || !owns()) return
+      if (!owns()) return
+      if (preview || normalizeAppError(cause).status === 409) refreshWorkbenchPluginCatalog(currentSessionId)
+      if (!active()) return
       setError(t(describeFailure(cause)))
       setPreview(undefined)
-      if (preview || normalizeAppError(cause).status === 409) refreshWorkbenchPluginCatalog(currentSessionId)
     } finally {
       pending.current = false
       if (active() && owns()) setBusy(false)

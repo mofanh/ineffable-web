@@ -84,6 +84,14 @@ class DraftStore {
   readonly session: string | null
 
   constructor(session: string | null) { this.session = session }
+  get(key: string, initialText: string) {
+    const existing = this.drafts.get(key)
+    if (existing) return existing
+    const draft = new ComposerDraft(this, key, initialText)
+    this.drafts.set(key, draft)
+    return draft
+  }
+
   open() { this.closed = false }
   close() { this.closed = true }
 }
@@ -105,6 +113,21 @@ class ComposerDraft {
     this.text = state?.text ?? initialText
     this.revision = state?.revision ?? 0
     this.pending = this.restoredAdmission = state?.pending
+  }
+  // This lock follows the draft across navigation, including the interval
+  // before creation returns a conversation ID for the durable input request.
+  private submission?: object
+  isSubmitting = () => Boolean(this.submission)
+  acquireSubmission = () => {
+    if (this.submission) return null
+    const owner = {}
+    this.submission = owner
+    for (const changed of this.listeners) changed()
+    return () => {
+      if (this.submission !== owner) return
+      this.submission = undefined
+      for (const changed of this.listeners) changed()
+    }
   }
   getText = () => this.text
   subscribe = (listener: () => void) => {
@@ -177,13 +200,9 @@ class ComposerDraft {
 export function useComposerDraft(sessionId: string | null, key: string, initialText = "") {
   const store = useMemo(() => new DraftStore(sessionId), [sessionId])
   // An upload can still complete for this draft while another conversation is visible.
-  const draft = useMemo(() => {
-    const existing = store.drafts.get(key)
-    if (existing) return existing
-    const created = new ComposerDraft(store, key, initialText)
-    store.drafts.set(key, created)
-    return created
-  }, [key, store, initialText])
+  // A background admission can move a draft while its old key is on screen again.
+  const draft = store.get(key, initialText)
+  const submitting = useSyncExternalStore(draft.subscribe, draft.isSubmitting)
   const text = useSyncExternalStore(draft.subscribe, draft.getText)
   const pending = useSyncExternalStore(draft.subscribe, draft.getPendingAdmission)
   useLayoutEffect(() => {
@@ -217,5 +236,5 @@ export function useComposerDraft(sessionId: string | null, key: string, initialT
       window.removeEventListener("ineffable:session-ended", ended)
     }
   }, [store])
-  return { text, pending, identity: draft, setText: draft.setText, moveTo: draft.moveTo, clearSubmitted: draft.clearSubmitted, revision: draft.revision }
+  return { text, pending, submitting, identity: draft, setText: draft.setText, moveTo: draft.moveTo, clearSubmitted: draft.clearSubmitted, revision: draft.revision }
 }

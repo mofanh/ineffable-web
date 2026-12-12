@@ -28,7 +28,7 @@ import { ContextInjectionAccessProvider } from "@/features/chat/components/conte
 import { ConversationPageLoader } from "@/features/chat/model/conversation-page-loader"
 import { useConversationStatistics } from "@/features/chat/model/use-conversation-statistics"
 import { useApiResource } from "@/lib/app/use-api-resource"
-import { requestApiJson } from "@/lib/api/base-client"
+import { createIdempotencyKey, requestApiJson } from "@/lib/api/base-client"
 import type { ConversationTimelineAction, QueuedInputIdentity } from "@/features/chat/model/conversation-entry-reconciliation"
 import { parseInputProgress } from "@/features/chat/model/input-progress"
 import { isAgentReportInput, needsReportSource } from "@/features/chat/model/agent-report-turns"
@@ -293,7 +293,7 @@ type GatewayChatSidebarProps = {
   navigationTarget?: HTMLElement | null
   presetDraft?: string | null
   onReveal?: (id?: string | null) => void
-  onNewChat?: () => boolean | void | Promise<false | void>
+  onNewChat?: (directoryDraft?: string) => boolean | void | Promise<false | void>
   isFullScreen: boolean
 }
 
@@ -374,7 +374,10 @@ export function GatewayChatSidebar({
 
   const [newDraftGeneration, advanceNewDraft] = useNewDraftGeneration(currentSessionId)
   const pluginDraft = presetDraft?.startsWith("plugin-")
-  const newDraftIdentity = presetDraft ? `${pluginDraft ? "plugin" : "automation"}:${presetDraft}` : `new:${newDraftGeneration}`
+  const directoryDraft = presetDraft?.startsWith("directory-")
+  const newDraftIdentity = !presetDraft ? `new:${newDraftGeneration}`
+    : directoryDraft ? presetDraft
+    : `${pluginDraft ? "plugin" : "automation"}:${presetDraft}`
   React.useLayoutEffect(() => {
     const reset = (event: Event) => {
       if ((event as CustomEvent<string>).detail === currentSessionId) advanceNewDraft()
@@ -449,7 +452,7 @@ export function GatewayChatSidebar({
     }
   }, [currentSessionId, getConversationSelectionIdentity, imageReferenceSelectionVersion, imageDraft, setOpen, onReveal])
   const composerDraft = useComposerDraft(currentSessionId, currentConversationId ?? newDraftIdentity,
-    !currentConversationId && presetDraft ? i18n.t(pluginDraft ? "pluginHub.prompt" : "automation.fromConversationPrompt") : "")
+    !currentConversationId && presetDraft && !directoryDraft ? i18n.t(pluginDraft ? "pluginHub.prompt" : "automation.fromConversationPrompt") : "")
   const { text: composer, setText: setComposer } = composerDraft
   function acceptAttachment(file: WorkspaceFileReference) {
     const draft = splitChatInput(composerDraft.identity.getText(), i18n.t("chat.composer.skillReference"))
@@ -771,7 +774,8 @@ export function GatewayChatSidebar({
   const [pendingQueueAction, setPendingQueueAction] = React.useState<
     "idle" | "resuming" | "clearing" | "guiding"
   >("idle")
-  const [isSubmittingInput, setIsSubmittingInput] = React.useState(false)
+  const [viewSubmitting, setIsSubmittingInput] = React.useState(false)
+  const isSubmittingInput = viewSubmitting || composerDraft.submitting
   React.useEffect(() => { setIsSubmittingInput(false) }, [currentSessionId, attachmentWorkspace?.id])
   const applyConversationWindow = React.useCallback(
     (
@@ -1067,8 +1071,19 @@ export function GatewayChatSidebar({
     [refreshAgentEvolution, reportChatError]
   )
 
+  function iterationRequest(conversationId: string | null) {
+    if (!conversationId) return draftOptions.iterationRequested
+    return agentIterationConversationId === conversationId && isAgentIterationResolved
+      ? agentIterationRequested : undefined
+  }
+
   async function handleAgentIterationChange(requested: boolean) {
     const conversationId = currentConversationIdRef.current
+    if (currentConversationId !== conversationId) return
+    if (!conversationId) {
+      runDraft.update({ iterationRequested: requested })
+      return
+    }
     const workspaceId = undefined
     const requestTargetKey = agentNodeManagementTargetKey(
       conversationId ?? "",
@@ -1078,7 +1093,7 @@ export function GatewayChatSidebar({
     setAgentIterationConversationId(conversationId)
     setAgentIterationRequestedState(requested)
     setIsAgentIterationResolved(true)
-    if (!accessToken || !conversationId) return
+    if (!accessToken) return
     setIsAgentIterationLoading(true)
     try {
       const projection = await setAgentIterationRequested(accessToken, {
@@ -3502,8 +3517,17 @@ export function GatewayChatSidebar({
     const preferredDirectory = directory === undefined
       ? workingDirectories.find(item => item.id === selectedConversation?.working_directory_id) ?? draftDirectory
       : directory
+    if (presetDraft && onNewChat) {
+      // An explicit directory starts a fresh draft. Plain New session restores
+      // the regular draft, including its directory, attachments and pending input.
+      if (directory === undefined) { await onNewChat(); return }
+      const draftGeneration = createIdempotencyKey("directory")
+      setDraftWorkingDirectory({ sessionId: identity.sessionId, draftGeneration,
+        directoryId: directory?.id ?? null, sandboxOverride: null })
+      await onNewChat(draftGeneration)
+      return
+    }
     const result = onNewChat?.()
-    if (presetDraft && onNewChat) return
     if (!onNewChat) advanceNewDraft()
     if (result instanceof Promise ? await result === false : result === false) return
     const current = getConversationSelectionIdentity()
@@ -3867,11 +3891,7 @@ export function GatewayChatSidebar({
       submissionConversationId,
       hydratedConversationIdRef.current
     )
-    const iterationRequestedForSubmission =
-      agentIterationConversationId === submissionConversationId
-      && isAgentIterationResolved
-        ? agentIterationRequested
-        : undefined
+    const iterationRequestedForSubmission = iterationRequest(submissionConversationId)
     const submissionAgentEvolutionWorkspaceId =
       undefined
     const submissionRuntimeOverrides = {
@@ -3958,10 +3978,14 @@ export function GatewayChatSidebar({
     }
 
     if (pendingSubmissionRef.current?.generation === sendViewRef.current.generation) return false
+    if (!retry && composerDraft.identity.getPendingAdmission()) return false
+    const releaseDraft = submissionConversationId || retry ? undefined : composerDraft.identity.acquireSubmission()
+    if (releaseDraft === null) return false
     const controller = new AbortController()
     const submission = { generation: sendViewRef.current.generation }
     pendingSubmissionRef.current = submission
     const releaseSubmission = () => {
+      releaseDraft?.()
       if (pendingSubmissionRef.current !== submission) return
       pendingSubmissionRef.current = null
       setIsSubmittingInput(false)
@@ -3978,7 +4002,7 @@ export function GatewayChatSidebar({
       && getConversationSelectionIdentity().version === submissionSelectionVersion
       && sendViewRef.current.workspace === submissionOwner.workspace
       && sendViewRef.current.generation === submissionViewGeneration
-    const canUpdateRecentSelection = () => isCurrentSubmission()
+    const canUpdateRecentSelection = () => !presetDraft && isCurrentSubmission()
       && runtimePreferenceRevisionRef.current === submissionPreferenceRevision
     setIsSubmittingInput(true)
 
@@ -4150,6 +4174,9 @@ export function GatewayChatSidebar({
         if (!ownsRetry()) return false
       } else {
         composerDraft.identity.beginAdmission(submitted)
+        // From here the draft owns a frozen request ID. After navigation it
+        // can reconcile that input even while the original HTTP call is held.
+        releaseDraft?.()
       }
       await streamConversationSend(
         accessToken,
@@ -4237,8 +4264,7 @@ export function GatewayChatSidebar({
       model_profile_id: modelId || undefined,
       runtime_overrides: { workspace: { mode: "disabled" }, reasoning_effort: selectedReasoningEffort },
       sandbox: { environment_id: selectedSandboxEnvironmentId || undefined },
-      agent_iteration_requested: agentIterationConversationId === currentConversationId && isAgentIterationResolved
-        ? agentIterationRequested : undefined,
+      agent_iteration_requested: iterationRequest(currentConversationId),
       capability_exposure: capabilityExposureForSubmission(
         capabilityExposureSelectionRef.current, currentConversationId, hydratedConversationIdRef.current,
       ),
@@ -5068,7 +5094,8 @@ export function GatewayChatSidebar({
                 onCapabilityCatalogRefresh={() =>
                   setCapabilityCatalogRevision((revision) => revision + 1)
                 }
-                agentIterationRequested={agentIterationRequested}
+                draftReadOnly={!currentConversationId && draftReadOnly}
+                agentIterationRequested={iterationRequest(currentConversationId) ?? false}
                 agentIterationMode={agentEvolution?.effective_mode ?? "disabled"}
                 isAgentIterationLoading={isAgentIterationLoading}
                 agentIterationUnavailableReason={agentEvolution?.unavailable_reason}

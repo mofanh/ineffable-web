@@ -11,6 +11,7 @@ type DirectoryChoice = {
 }
 type Options = {
   readOnly?: boolean
+  iterationRequested?: boolean
   directory?: DirectoryChoice | null
   model?: ComposerModelSelection
   sandbox?: string
@@ -37,6 +38,7 @@ function restore(key: string): Options {
     const model = value.model
     return {
       readOnly: value.readOnly === true,
+      iterationRequested: typeof value.iterationRequested === "boolean" ? value.iterationRequested : undefined,
       directory: directory && typeof directory.directoryId === "string" &&
         (directory.sandboxOverride === null || typeof directory.sandboxOverride === "string")
         ? { ...directory, locked: false } : null,

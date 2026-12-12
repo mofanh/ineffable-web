@@ -28,7 +28,9 @@ export function useResourceNavigation(tabs: WorkspaceTabs) {
   const location = useLocation()
   const presetDraft = location.pathname !== draftPath || !currentSessionId ? null
     : location.state?.pluginDraftSession === currentSessionId ? "plugin-" + location.key
-    : location.state?.automationDraftSession === currentSessionId ? "automation-" + location.key : null
+    : location.state?.automationDraftSession === currentSessionId ? "automation-" + location.key
+    : location.state?.directoryDraftSession === currentSessionId && typeof location.state?.directoryDraft === "string" &&
+      location.state.directoryDraft.startsWith("directory-") ? location.state.directoryDraft as string : null
   const [selectedDraft, setDraft] = useState<{session: string | null; id: string}>()
   const regularDraft = useMemo(() => selectedDraft && selectedDraft.session === currentSessionId ? selectedDraft.id
     : storedDraft(currentSessionId) ?? createIdempotencyKey("draft"), [selectedDraft, currentSessionId])
