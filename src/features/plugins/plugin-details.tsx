@@ -9,8 +9,6 @@ import { conversationPath } from "@/routes/conversation-path"
 import type { DelegationPluginInstallation, DelegationPluginTarget } from "./delegation-plugin-api"
 import type { WorkbenchManifest } from "./workbench-plugin-api"
 
-export type PluginFilter = (kind: "builtin" | "source" | "installed" | "available", ...terms: string[]) => boolean
-
 export function PluginFacts({ rows }: { rows: [string, ReactNode][] }) {
   return <dl className="mb-3 grid min-w-0 gap-2 text-sm">
     {rows.map(([name, value]) => <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-0.5" key={name}>
@@ -89,14 +87,12 @@ export function MachineFacts(props: MachineProps) {
   const machine = !target?.supported ? t("delegationPlugins.unsupported") : !target.online ? t("delegationPlugins.offline")
     : plugin.state !== "installed" ? t(`delegationPlugins.state.${plugin.state}`)
     : t(plugin.installed_on_sandbox ? "pluginHub.confirmed" : "delegationPlugins.state.missing")
-  return <>
-    <p className="mb-3 text-sm wrap-anywhere text-muted-foreground">{plugin.manifest_json.description}</p>
-    <PluginFacts rows={[
+  return <PluginFacts rows={[
+      [t("pluginHub.targetMachine"), target?.display_name ?? t("delegationPlugins.personalSandbox")],
       [t("pluginHub.identity"), plugin.plugin_id + " · " + plugin.manifest_json.tool_name],
       [t("pluginHub.origin"), plugin.release_url],
       [t("pluginHub.machine"), machine],
       [t("pluginHub.account"), t(plugin.enabled ? "delegationPlugins.state.enabled" : "delegationPlugins.state.disabled")],
       [t("pluginHub.currentChat"), <ConversationAvailability {...props} />],
     ]} />
-  </>
 }

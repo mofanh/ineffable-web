@@ -1,9 +1,9 @@
 import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { useTranslation } from "react-i18next"
-import { useLocation, useNavigate, useSearchParams } from "react-router-dom"
-import { ArrowLeft, Boxes, ChevronDown, Globe2, Plus, RotateCw, Terminal, Workflow } from "lucide-react"
+import { useNavigate, useSearchParams } from "react-router-dom"
+import { Boxes, ChevronDown, Globe2, Plus, RotateCw, Terminal, Workflow } from "lucide-react"
 import { draftPath } from "@/routes/conversation-path"
-import type { PluginFilter } from "@/features/plugins/plugin-details"
+import { PluginDetailPage, usePluginNavigation } from "@/features/plugins/plugin-detail-page"
 import { Contribution } from "@/app/dsh/frame-seats"
 import { AppPage, DataState, ErrorState, FormField, FormSection } from "@/components/app"
 import { FormControl } from "@/components/app/form"
@@ -13,7 +13,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useAuthSession, useConversationSession, useWorkspaceSession } from "@/features/auth/app-session"
-import { DelegationPluginManager } from "@/features/plugins/delegation-plugin-manager"
+import { useDelegationPlugins } from "@/features/plugins/delegation-plugin-manager"
 import { readDelegationPlugins } from "@/features/plugins/delegation-plugin-api"
 import { WebPluginSettings } from "@/features/plugins/web-plugin-settings"
 import { getConversationPreferences, listConversationCapabilityCatalog, listSandboxWorkspaceEnvironments } from "@/lib/api/api-client"
@@ -24,8 +24,8 @@ import { invalidateApiResourceCache } from "@/lib/app/api-resource-cache"
 import { notify } from "@/lib/app/notifications"
 import { useActionScope } from "@/lib/app/use-action-scope"
 import { useApiResource } from "@/lib/app/use-api-resource"
-import { WorkbenchPluginManager } from "@/features/plugins/workbench-plugin-manager"
-import { PluginCatalogRow } from "@/features/plugins/plugin-catalog-row"
+import { useWorkbenchPlugins } from "@/features/plugins/workbench-plugin-manager"
+import { PluginCatalogRow, type PluginEntry } from "@/features/plugins/plugin-catalog-row"
 import { useWorkbenchPluginCatalog } from "@/features/plugins/workbench-plugin-api"
 import { cn } from "@/lib/utils"
 
@@ -295,190 +295,163 @@ function PluginSettings({ id, data, token, session, onSaved, reload }: {
 }
 
 export function BuiltinPluginsPage() {
+  const { accessToken, currentSessionId } = useAuthSession()
+  if (!accessToken || !currentSessionId) return null
+  return <PluginManager key={currentSessionId} accessToken={accessToken} currentSessionId={currentSessionId} />
+}
+
+function PluginManager({ accessToken, currentSessionId }: { accessToken: string; currentSessionId: string }) {
   const { t } = useTranslation()
-  const { accessToken, currentSessionId, currentUser, refreshAppData } = useAuthSession()
+  const { currentUser, refreshAppData } = useAuthSession()
   const [params] = useSearchParams()
-  const location = useLocation()
   const navigate = useNavigate()
-  const selected = plugins.find((plugin) => plugin.id === params.get("plugin"))
-  const selectedId = selected?.id
-  const webSelected = selectedId === "web"
-  const back = useRef<HTMLButtonElement>(null)
-  const list = useRef<HTMLUListElement>(null)
-  const previousPlugin = useRef<BuiltinId | null>(null)
+  const selected = params.get("plugin")
+  const builtin = plugins.find(plugin => plugin.id === selected)
   const addPluginButton = useRef<HTMLButtonElement>(null)
-  const manifestInput = useRef<HTMLInputElement>(null)
-  const [pasteSession, setPasteSession] = useState<string | null>(null)
-  const [query, setQuery] = useState("")
-  const [filter, setFilter] = useState("all")
-  const search = query.trim().toLocaleLowerCase()
-  const matches: PluginFilter = (kind, ...terms) => (filter === "all" || filter === kind) &&
-    (!search || terms.some(term => term.toLocaleLowerCase().includes(search)))
-  const [installerSession, setInstallerSession] = useState<string | null>(null)
-  const workbenchCatalog = useWorkbenchPluginCatalog(!selected)
-  const resource = useApiResource({
-    enabled: Boolean(accessToken && !webSelected),
-    cacheKey: ["builtin-config", currentSessionId],
-    load: useCallback(
-      () => requestApiJson<Builtins>("/gateway/v1/plugins/builtins", { accessToken }),
-      [accessToken],
-    ),
-  })
+  const [installerOpen, setInstallerOpen] = useState(false)
+  useLayoutEffect(() => { setInstallerOpen(false) }, [selected])
+
+  // The address selects an entry from this session's catalog. Never use it
+  // directly as a provider, installation or write target.
+  const showWorkbench = selected === null || selected.startsWith("source:") || selected.startsWith("workbench:")
+  const showMachines = selected === null || selected.startsWith("delegation:")
+  const workbenchCatalog = useWorkbenchPluginCatalog(showWorkbench)
   const managed = useApiResource({
-    enabled: Boolean(accessToken && !selected),
+    enabled: showMachines,
     cacheKey: ["delegation-plugins", currentSessionId],
     load: useCallback(() => readDelegationPlugins(accessToken), [accessToken]),
   })
-  const refreshing = resource.isRefreshing || managed.isRefreshing || workbenchCatalog.isRefreshing
-  useLayoutEffect(() => {
-    if (selected) {
-      if (previousPlugin.current !== selected.id) back.current?.focus()
-      previousPlugin.current = selected.id
-      return
-    }
-    if (!previousPlugin.current || !list.current) return
-    const row = list.current.querySelector<HTMLAnchorElement>(`[data-builtin-plugin="${previousPlugin.current}"]`)
-    previousPlugin.current = null
-    if (document.activeElement === document.body) row?.focus()
-  }, [selected, resource.state])
+  const resource = useApiResource({
+    enabled: Boolean(builtin && builtin.id !== "web"),
+    cacheKey: ["builtin-config", currentSessionId],
+    load: useCallback(
+      () => requestApiJson<Builtins>("/gateway/v1/plugins/builtins", { accessToken, expectedSessionId: currentSessionId }),
+      [accessToken, currentSessionId],
+    ),
+  })
+  const loading = (showWorkbench && !workbenchCatalog.data && !workbenchCatalog.error) ||
+    (showMachines && !managed.data && !managed.error)
+  const refreshing = managed.isRefreshing || workbenchCatalog.isRefreshing
+  const { back, search, query, setQuery, filter, setFilter, filters, matches, goBack, row } = usePluginNavigation(currentSessionId, selected, loading)
+  const workbench = useWorkbenchPlugins(workbenchCatalog, selected, goBack)
+  const machines = useDelegationPlugins({
+    selected, goBack, token: accessToken, session: currentSessionId,
+    canConfigureProxy: currentUser?.role === "admin",
+    onProxyPermissionDenied: () => { void refreshAppData({ fresh: true }) },
+    data: managed.data, error: managed.error, loading: managed.isLoading,
+    installerOpen, addButton: addPluginButton, closeInstaller: () => setInstallerOpen(false),
+    reload: managed.reload,
+    onChanged(plugin) {
+      managed.setData(current => ({
+        targets: current?.targets ?? [],
+        plugins: [
+          ...(current?.plugins ?? []).filter(item =>
+            item.provider_id !== plugin.provider_id || item.plugin_id !== plugin.plugin_id),
+          plugin,
+        ],
+      }))
+      void managed.reload()
+    },
+  })
+  const builtins = plugins.map(({ id, title, summary, icon: Icon, tone }): PluginEntry => ({
+    id, kind: "builtin", title: t(title), description: t(summary), icon: <Icon className={tone} />,
+    detail: {
+      content: id === "web" ? <>
+        <p className="text-sm text-muted-foreground">{t(currentUser?.role === "admin" ? "pluginHub.platformAdmin" : "pluginHub.platform")}</p>
+        <WebPluginSettings token={accessToken} session={currentSessionId} admin={currentUser?.role === "admin"} />
+      </> : <DataState state={resource.state} error={resource.error} onRetry={resource.reload}>
+        {resource.data && <ErrorState error={resource.error} onRetry={resource.reload} />}
+        {resource.data && <PluginSettings id={id} token={accessToken} session={currentSessionId} data={resource.data}
+          reload={resource.reload} onSaved={subagent => resource.setData(current => {
+            const previous = current ?? resource.data!
+            return previous.subagent.revision > subagent.revision ? previous : { ...previous, subagent }
+          })} />}
+      </DataState>,
+    },
+  }))
+  const extensions = [...workbench.entries, ...machines.entries]
+  const dialogs = <>{workbench.dialogs}{machines.dialog}</>
+  const error = workbenchCatalog.error
+    ? <ErrorState error={workbenchCatalog.error} onRetry={workbenchCatalog.reload} /> : null
+  if (selected !== null) {
+    const entry = [...builtins, ...extensions].find(item => item.id === selected)
+    return <PluginDetailPage key={selected} entry={entry} back={back} goBack={goBack}
+      loading={loading} error={error ?? machines.error}>
+      {dialogs}
+    </PluginDetailPage>
+  }
 
+  const builtinRows = builtins.filter(matches)
+  const extensionRows = extensions.filter(matches)
   return (
-    <AppPage
-      contentClassName="max-w-5xl"
-      title={t(selected?.title ?? "builtin.title")}
-      description={selected ? t(selected.summary) : undefined}
-      breadcrumbs={selected ? (
-        <Button ref={back} variant="ghost" className="-ms-2 px-2 text-muted-foreground max-md:min-h-11" onClick={() => {
-          if (location.state?.fromPluginList === true) void navigate(-1)
-          else void navigate("/plugins", { replace: true })
-        }}>
-          <ArrowLeft />{t("builtin.back")}
+    <AppPage contentClassName="max-w-5xl" title={t("builtin.title")} actions={
+      <>
+        <Button type="button" variant="outline" size="toolbar" className="max-md:w-11 max-md:p-0" aria-label={t("common.refresh")}
+          disabled={loading || refreshing}
+          onClick={() => void Promise.all([managed.reload(), workbenchCatalog.reload()])}>
+          <RotateCw className={refreshing ? "motion-safe:animate-spin" : ""} />
+          <span className="max-md:sr-only">{t("common.refresh")}</span>
         </Button>
-      ) : undefined}
-      actions={selected ? undefined : (
-        <>
-          <Button type="button" variant="outline" size="toolbar" className="max-md:w-11 max-md:p-0" aria-label={t("common.refresh")}
-            disabled={resource.isLoading || refreshing}
-            onClick={() => void Promise.all([resource.reload(), managed.reload(), workbenchCatalog.reload()])}>
-            <RotateCw className={refreshing ? "motion-safe:animate-spin" : ""} />
-            <span className="max-md:sr-only">{t("common.refresh")}</span>
+        <div className="inline-flex items-center">
+          <Button ref={addPluginButton} type="button" size="toolbar" className="rounded-e-none max-md:min-h-11"
+            disabled={!accessToken || !currentSessionId} onClick={() => setInstallerOpen(true)}>
+            <Plus aria-hidden="true" />
+            {t("delegationPlugins.add")}
           </Button>
-          <div className="inline-flex items-center">
-            <Button ref={addPluginButton} type="button" size="toolbar" className="rounded-e-none max-md:min-h-11"
-              disabled={!accessToken || !currentSessionId} onClick={() => setInstallerSession(currentSessionId)}>
-              <Plus aria-hidden="true" />
-              {t("delegationPlugins.add")}
-            </Button>
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button type="button" size="toolbar" aria-label={t("workbenchPlugins.addOptions")}
-                  disabled={!accessToken || !currentSessionId}
-                  className="w-8 rounded-s-none border-s border-s-primary-foreground/25 px-0 max-md:min-h-11 max-md:w-11">
-                  <ChevronDown aria-hidden="true" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-max max-w-[calc(100vw-2rem)] max-md:[&>[role=menuitem]]:min-h-11">
-                <DropdownMenuItem onSelect={() => setInstallerSession(currentSessionId)}>
-                  {t("pluginHub.fromGithub")}
-                </DropdownMenuItem>
-                <DropdownMenuItem disabled={!workbenchCatalog.data} onSelect={() => manifestInput.current?.click()}>
-                  {t("workbenchPlugins.import")}
-                </DropdownMenuItem>
-                <DropdownMenuItem disabled={!workbenchCatalog.data} onSelect={() => setPasteSession(currentSessionId)}>
-                  {t("pluginHub.paste")}
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => void navigate(draftPath, {
-                  state: { showCompactChat: true, pluginDraftSession: currentSessionId },
-                })}>{t("pluginHub.create")}</DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
-        </>
-      )}
-    >
-      {!selected && <div className="flex min-w-0 items-center gap-2">
-        <Input type="search" aria-label={t("pluginHub.search")} placeholder={t("pluginHub.search")} value={query}
-          className="min-w-0 flex-1" onChange={event => setQuery(event.target.value)} />
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button type="button" size="toolbar" aria-label={t("workbenchPlugins.addOptions")}
+                disabled={!accessToken || !currentSessionId}
+                className="w-8 rounded-s-none border-s border-s-primary-foreground/25 px-0 max-md:min-h-11 max-md:w-11">
+                <ChevronDown aria-hidden="true" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-max max-w-[calc(100vw-2rem)] max-md:[&>[role=menuitem]]:min-h-11">
+              <DropdownMenuItem onSelect={() => setInstallerOpen(true)}>
+                {t("pluginHub.fromGithub")}
+              </DropdownMenuItem>
+              <DropdownMenuItem disabled={!workbenchCatalog.data} onSelect={workbench.importManifest}>
+                {t("workbenchPlugins.import")}
+              </DropdownMenuItem>
+              <DropdownMenuItem disabled={!workbenchCatalog.data} onSelect={workbench.paste}>
+                {t("pluginHub.paste")}
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => void navigate(draftPath, {
+                state: { showCompactChat: true, pluginDraftSession: currentSessionId },
+              })}>{t("pluginHub.create")}</DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+      </>
+    }>
+      <div className="flex min-w-0 items-center gap-2">
+        <Input ref={search} type="search" aria-label={t("pluginHub.search")} placeholder={t("pluginHub.search")}
+          value={query} className="min-w-0 flex-1" onChange={event => setQuery(event.target.value)} />
         <select className="h-9 max-w-[46%] rounded-lg border border-input bg-background px-2 text-sm max-md:h-11"
           value={filter} aria-label={t("pluginHub.filter")} onChange={event => setFilter(event.target.value)}>
-          {(["all", "builtin", "installed", "available", "source"] as const).map(kind =>
+          {filters.map(kind =>
             <option key={kind} value={kind}>{t(`pluginHub.${kind}`)}</option>)}
         </select>
-      </div>}
-      {resource.data && <ErrorState error={resource.error} onRetry={resource.reload} />}
-      {webSelected ? accessToken && currentSessionId && (
-        <div className="max-w-2xl">
-          <p className="mb-4 text-sm text-muted-foreground">{t(currentUser?.role === "admin" ? "pluginHub.platformAdmin" : "pluginHub.platform")}</p>
-          <WebPluginSettings key={currentSessionId}
-            token={accessToken} session={currentSessionId} admin={currentUser?.role === "admin"} />
-        </div>
-      ) : <DataState state={resource.state} error={resource.error} onRetry={resource.reload}>
-        {selectedId ? resource.data && accessToken && (
-          <div className="max-w-2xl">
-            <PluginSettings
-              key={`${currentSessionId}:${selectedId}`}
-              id={selectedId}
-              token={accessToken}
-              session={currentSessionId}
-              data={resource.data}
-              reload={resource.reload}
-              onSaved={(subagent) => resource.setData((current) => {
-                const previous = current ?? resource.data!
-                return previous.subagent.revision > subagent.revision ? previous : { ...previous, subagent }
-              })}
-            />
-          </div>
-        ) : (
-          <section className="space-y-3 has-[ul:empty]:hidden">
-            <h2 className="text-sm font-medium">{t("builtin.builtins")}</h2>
-            <ul ref={list} className="grid grid-cols-1 gap-0.5">
-              {plugins.filter(plugin => matches("builtin", plugin.id, t(plugin.title), t(plugin.summary))).map(({ id, title, summary, icon: Icon, tone }) => (
-                <Contribution key={id} name="plugins.item" id={id}>
-                  <PluginCatalogRow title={t(title)} description={t(summary)} icon={<Icon className={tone} />}
-                    link={{ to: `/plugins?plugin=${id}`, state: { fromPluginList: true }, "data-builtin-plugin": id }} />
-                </Contribution>
-              ))}
-            </ul>
-          </section>
-        )}
-      </DataState>}
-      {!selected && accessToken && currentSessionId && (
-        <section key={currentSessionId} data-workbench-plugins className="space-y-2 [&:not(:has(ul>li:not([hidden])))>h2]:hidden [&:has(ul>li:not([hidden]))>p]:hidden">
-          <h2 className="text-sm font-medium">{t("workbenchPlugins.title")}</h2>
-          <ul className="grid grid-cols-1 gap-0.5">
-            <WorkbenchPluginManager catalog={workbenchCatalog} fileInput={manifestInput} matches={matches}
-              paste={pasteSession === currentSessionId} onClosePaste={() => setPasteSession(null)} />
-            <DelegationPluginManager
-              matches={matches}
-              token={accessToken}
-              session={currentSessionId}
-              canConfigureProxy={currentUser?.role === "admin"}
-              onProxyPermissionDenied={() => { void refreshAppData({ fresh: true }) }}
-              data={managed.data}
-              error={managed.error}
-              loading={managed.isLoading}
-              installerOpen={installerSession === currentSessionId}
-              addButton={addPluginButton}
-              closeInstaller={() => setInstallerSession(null)}
-              reload={managed.reload}
-              onChanged={(plugin) => {
-                managed.setData((current) => ({
-                  targets: current?.targets ?? [],
-                  plugins: [
-                    ...(current?.plugins ?? []).filter((item) =>
-                      item.provider_id !== plugin.provider_id || item.plugin_id !== plugin.plugin_id),
-                    plugin,
-                  ],
-                }))
-                void managed.reload()
-              }}
-            />
-          </ul>
-          {!workbenchCatalog.isLoading && !managed.isLoading && !resource.isLoading &&
-            !plugins.some(plugin => matches("builtin", plugin.id, t(plugin.title), t(plugin.summary))) &&
-            <p className="py-8 text-center text-sm text-muted-foreground">{t("pluginHub.empty")}</p>}
-        </section>
-      )}
+      </div>
+      {builtinRows.length > 0 && <section className="space-y-3">
+        <h2 className="text-sm font-medium">{t("builtin.builtins")}</h2>
+        <ul className="grid grid-cols-1 gap-0.5">
+          {builtinRows.map(entry => <Contribution key={entry.id} name="plugins.item" id={entry.id}>
+            <PluginCatalogRow entry={entry} {...row} />
+          </Contribution>)}
+        </ul>
+      </section>}
+      {error}{machines.error}
+      {extensionRows.length > 0 && <section data-workbench-plugins className="space-y-2">
+        <h2 className="text-sm font-medium">{t("workbenchPlugins.title")}</h2>
+        <ul className="grid grid-cols-1 gap-0.5">
+          {extensionRows.map(entry => <PluginCatalogRow key={entry.id} entry={entry} {...row} />)}
+        </ul>
+      </section>}
+      {loading && <DataState state="loading">{null}</DataState>}
+      {!loading && !error && !machines.error && !builtinRows.length && !extensionRows.length &&
+        <p className="py-8 text-center text-sm text-muted-foreground">{t("pluginHub.empty")}</p>}
+      {dialogs}
     </AppPage>
   )
 }
