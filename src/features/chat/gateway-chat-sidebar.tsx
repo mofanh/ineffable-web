@@ -4112,8 +4112,16 @@ export function GatewayChatSidebar({
     }
 
     try {
-      if (retry && composerDraft.identity.getPendingAdmission() !== retry) return false
-      if (!retry) composerDraft.identity.beginAdmission(submitted)
+      if (retry) {
+        // The first POST can still be waiting for its receipt after navigation.
+        // Consult durable progress before replaying the frozen input.
+        const ownsRetry = () => isCurrentSubmission() && composerDraft.identity.getPendingAdmission() === retry
+        if (!ownsRetry()) return false
+        if (await recoverDraftAdmission(controller.signal, ownsRetry)) return true
+        if (!ownsRetry()) return false
+      } else {
+        composerDraft.identity.beginAdmission(submitted)
+      }
       await streamConversationSend(
         accessToken,
         payload,
@@ -4278,7 +4286,7 @@ export function GatewayChatSidebar({
     }
   }
 
-  async function recoverDraftAdmission(signal?: AbortSignal): Promise<boolean> {
+  async function recoverDraftAdmission(signal?: AbortSignal, stillCurrent?: () => boolean): Promise<boolean> {
     const draft = composerDraft.identity
     const receipt = draft.getPendingAdmission()
     if (!accessToken || !currentSessionId || !receipt) return false
@@ -4287,7 +4295,7 @@ export function GatewayChatSidebar({
     const session = currentSessionId
     const selection = getConversationSelectionIdentity()
     const navigation = captureConversationNavigation()
-    const owns = () => !signal?.aborted && navigation() &&
+    const owns = () => !signal?.aborted && navigation() && (stillCurrent?.() ?? true) &&
       getConversationSelectionIdentity().version === selection.version &&
       getConversationSelectionIdentity().sessionId === session &&
       draft.getPendingAdmission() === receipt
@@ -4312,6 +4320,10 @@ export function GatewayChatSidebar({
       }
       clearAdmittedDraft(receipt)
       if (!currentConversationId) {
+        if (reservedDraft.current?.key === JSON.stringify([session, newDraftIdentity])) {
+          reservedDraft.current = null
+          setDraftWorkingDirectory(null)
+        }
         const resource: { draft?: string } = {}
         window.dispatchEvent(new CustomEvent("ineffable:draft:capture", { detail: resource }))
         if (resource.draft) window.dispatchEvent(new CustomEvent("ineffable:draft:accepted", {

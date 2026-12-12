@@ -110,7 +110,7 @@ try {
     else if (path.endsWith("/send")) {
       sends.push(route.request().postDataJSON())
       const payload=sends.at(-1)
-      if (payload.conversation_id === "created-3") {
+      if (payload.conversation_id === "created-3" && sends.filter(send => send.conversation_id === "created-3").length === 1) {
         return route.fulfill({ contentType: "text/event-stream", body: ": receipt unavailable\n\n" })
       }
       runs.set(payload.conversation_id,{id:`new-${payload.conversation_id}`,status:"streaming",is_live:true,is_streaming:true,execution_epoch:1,lifecycle_seq:9,version:1})
@@ -248,10 +248,16 @@ try {
   assert.equal(await page.locator("[data-selection]").textContent(), "new", "the old submission leaves the new draft selected")
   await composer.fill("Unconfirmed draft")
   await composer.press("Enter")
-  await page.waitForFunction(() => document.querySelector("[data-selection]")?.textContent === "created-3")
-  await page.getByText("First message delivery is unconfirmed", { exact: true }).waitFor()
-  assert.equal(await composer.inputValue(), "Unconfirmed draft", "an unconfirmed receipt keeps the user's draft in the original conversation")
+  await page.getByText("Message delivery is unconfirmed", { exact: true }).waitFor()
+  assert.equal(await page.locator("[data-selection]").textContent(), "new", "no navigation before admission")
+  assert.equal(await composer.inputValue(), "Unconfirmed draft", "an unconfirmed receipt keeps the user's draft")
   assert.deepEqual(sends.map(send => send.conversation_id), ["old", "created-1", "created-2", "created-3"])
+  await page.getByRole("button", { name: "Retry sending the previous message", exact: true }).click()
+  await page.waitForFunction(() => document.querySelector("[data-selection]")?.textContent === "created-3")
+  assert.equal(creates.length, 3, "retry preserves the original conversation")
+  assert.equal(sends.length, 5, "only an unconfirmed request is replayed")
+  assert.deepEqual(sends[4], sends[3], "retry preserves the exact request identity and payload")
+  assert.equal(await composer.inputValue(), "", "only confirmed admission clears the draft")
 
   await nav.getByRole("treeitem").filter({ hasText: "2026-09-14" }).click()
   await page.getByRole("heading", { name: "2026-09-14", exact: true }).waitFor()
