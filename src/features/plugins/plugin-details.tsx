@@ -50,6 +50,7 @@ function ConversationAvailability({ plugin, target, token, session }: MachinePro
   const environment = selection?.environment ?? null
   const model = selection?.model ?? null
   const reason = !selection ? "pluginHub.waiting"
+    : selection.readOnly ? "pluginHub.readOnlyDraft"
     : !environment ? "pluginHub.chooseEnvironment"
     : !target?.environment_id || target.environment_id !== environment ? "pluginHub.differentEnvironment"
     : !target.supported ? "delegationPlugins.unsupported"

@@ -5,6 +5,7 @@ type ChatSelection = {
   session: string
   conversation: string | null
   draft: string | null
+  readOnly: boolean
   environment: string | null
   model: string | null
   label?: string

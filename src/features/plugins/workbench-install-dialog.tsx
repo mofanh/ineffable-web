@@ -48,6 +48,16 @@ export function WorkbenchInstallDialog({ source, close, locked }: { source: Inst
   const catalog = source !== "paste" && "catalog" in source ? source.catalog : undefined
   const file = source !== "paste" && "file" in source ? source.file : undefined
   const name = preview && pluginNameKey(preview.manifest.id)
+  const removed = preview?.current?.manifest.views.filter(before =>
+    !preview.manifest.views.some(after => after.id === before.id && after.source === before.source)) ?? []
+  function fillExample() {
+    setError("")
+    setText(JSON.stringify({
+      schema_version: 1, id: "personal.activity", version: "1.0.0",
+      name: t("pluginHub.exampleTitle"), description: t("pluginHub.exampleDescription"),
+      views: [{ id: "tasks", name: t("pluginHub.background_tasks"), source: "background_tasks" }],
+    }, null, 2))
+  }
   const unchanged = preview?.action === "unchanged"
 
   useEffect(() => {
@@ -86,6 +96,7 @@ export function WorkbenchInstallDialog({ source, close, locked }: { source: Inst
           refreshWorkbenchPluginCatalog(currentSessionId)
           return
         }
+        if (result.action === "unchanged") refreshWorkbenchPluginCatalog(currentSessionId)
         setPreview(result)
         return
       }
@@ -99,7 +110,7 @@ export function WorkbenchInstallDialog({ source, close, locked }: { source: Inst
       if (!active() || !owns()) return
       setError(t(describeFailure(cause)))
       setPreview(undefined)
-      if (normalizeAppError(cause).status === 409) refreshWorkbenchPluginCatalog(currentSessionId)
+      if (preview || normalizeAppError(cause).status === 409) refreshWorkbenchPluginCatalog(currentSessionId)
     } finally {
       pending.current = false
       if (active() && owns()) setBusy(false)
@@ -122,13 +133,22 @@ export function WorkbenchInstallDialog({ source, close, locked }: { source: Inst
           <p className="text-sm wrap-anywhere text-muted-foreground">{name ? t("workbenchPlugins.activityDescription") : preview.manifest.description}</p>
         </div>
         <WorkbenchFacts manifest={preview.manifest} />
+        {removed.length > 0 && <p className="text-sm wrap-anywhere">
+          {t("pluginHub.removed", { names: removed.map(view => name ? t(`pluginHub.${view.source}`) : view.name).join(", ") })}
+        </p>}
         {preview.current && <p role="status" className="text-sm">
           {t(unchanged ? "pluginHub.current" : preview.current.enabled ? "pluginHub.keepOn" : "pluginHub.keepOff")}
         </p>}
       </> : catalog ? <p className="text-sm">{catalog}</p> :
+        <>
+        {!text && !file && <Button type="button" variant="outline" size="sm" onClick={fillExample}>
+          {t("pluginHub.example")}
+        </Button>}
         <textarea className="min-h-44 w-full rounded-lg border bg-background p-3 font-mono text-sm"
           disabled={busy} spellCheck={false} maxLength={limit} value={text} aria-label={t("pluginHub.json")}
-          onChange={event => { setText(event.target.value); setError("") }} />}
+          onChange={event => { setText(event.target.value); setError("") }} />
+        <p className="text-xs text-muted-foreground">{t("pluginHub.sources")}</p>
+        </>}
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
     </div>
   </AppDialog>

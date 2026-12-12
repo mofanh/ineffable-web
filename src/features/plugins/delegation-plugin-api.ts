@@ -16,7 +16,7 @@ export type DelegationPluginRelease = {
   installations: Array<{
     provider_id: string
     revision: string
-    action: "repair" | "update" | "busy" | "different_source" | "not_newer"
+    action: "repair" | "update" | "busy" | "different_source" | "not_newer" | "unknown_version"
   }>
 }
 

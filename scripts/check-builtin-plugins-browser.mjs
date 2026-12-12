@@ -44,6 +44,7 @@ async function setup(page, role = "user") {
   let planned
   let workbench
   let manifestWrites = 0
+  let dropReceipt = false
   const path = "/gateway/v1/plugins/workbench"
   await page.route("**" + path + "/inspect", route => {
     const { manifest } = route.request().postDataJSON()
@@ -60,6 +61,10 @@ async function setup(page, role = "user") {
     assert.equal(body.revision, workbench?.revision)
     manifestWrites++
     workbench = { manifest: body.manifest, revision: "revision-" + manifestWrites, page_size: 10, enabled: false }
+    if (dropReceipt) {
+      dropReceipt = false
+      return route.abort()
+    }
     return route.fulfill({ json: workbench })
   })
   let installPolls = 0
@@ -206,7 +211,9 @@ async function setup(page, role = "user") {
   return {
     ...fixture, writes, catalogScopes, pluginActions, pluginInspections, pluginInstalls, webSaves, webProbes,
     planRelease: action => { planned = action },
+    changeRevision: revision => { installation = { ...installation, revision } },
     manifestWrites: () => manifestWrites,
+    loseReceipt: () => { dropReceipt = true },
     bumpWebRevision: () => { web = { ...web, revision: web.revision + 1 } },
     changePreference: (next) => { preference = next },
     setInstallError: (error) => { installError = error },
@@ -278,6 +285,8 @@ try {
   }
   const dialog = page.getByRole("dialog", { name: "Install workbench plugin" })
   await pasteManifest()
+  await dialog.getByRole("button", { name: "Fill in example" }).click()
+  assert.equal(JSON.parse(await dialog.getByRole("textbox").inputValue()).views[0].source, "background_tasks")
   await inspectManifest({ ...sampleManifest, id: "ineffable.reserved" })
   await dialog.getByText(/namespace is reserved/).waitFor()
   await inspectManifest(sampleManifest)
@@ -294,20 +303,36 @@ try {
   await inspectManifest({ ...sampleManifest, id: "other.activity", version: "1.1.0" })
   await dialog.getByText(/plugin ID differs/).waitFor()
   assert.equal(fixture.manifestWrites(), 1)
-  await inspectManifest({ ...sampleManifest, version: "1.1.0" })
+  const changedManifest = { ...sampleManifest, version: "1.1.0",
+    views: [{ id: "children", name: "Workers", source: "subagents" }] }
+  await inspectManifest(changedManifest)
+  await dialog.getByText(/Views removed.*Tasks/).waitFor()
   await dialog.getByText(/Stays off/).waitFor()
   await dialog.getByRole("button", { name: "Confirm update" }).click()
   await dialog.waitFor({ state: "hidden" })
   assert.equal(fixture.manifestWrites(), 2)
   await pasteManifest()
-  await inspectManifest({ ...sampleManifest, version: "1.1.0" })
+  await inspectManifest(changedManifest)
   await dialog.getByText(/exact version is already installed/).waitFor()
   await dialog.getByRole("button", { name: "Close", exact: true }).last().click()
   assert.equal(fixture.manifestWrites(), 2)
+  await pasteManifest()
+  const lostUpdate = { ...changedManifest, version: "1.2.0" }
+  await inspectManifest(lostUpdate)
+  fixture.loseReceipt()
+  await dialog.getByRole("button", { name: "Confirm update" }).click()
+  await dialog.getByRole("alert").waitFor()
+  await inspectManifest(lostUpdate)
+  await dialog.getByText(/exact version is already installed/).waitFor()
+  await dialog.getByRole("button", { name: "Close", exact: true }).last().click()
+  await settings.locator("[data-workbench-plugin]").getByText("1.2.0", { exact: true }).waitFor()
+  assert.equal(fixture.manifestWrites(), 3)
   const add = settings.getByRole("button", { name: "Add plugin", exact: true })
   await add.click()
   const installer = page.getByRole("dialog", { name: "Add plugin", exact: true })
   assert.equal(await installer.getByRole("textbox", { name: "Download proxy (optional)" }).count(), 0)
+  await installer.getByText("Which delegation packages are supported?").click()
+  await installer.getByText(/ineffable-plugin.json and ineffable-plugin-runner/).waitFor()
   await installer.getByRole("textbox", { name: "Plugin link" }).fill(source)
   await installer.getByRole("button", { name: "Check link" }).click()
   await installer.getByText("Codex · v1.0.0", { exact: true }).waitFor()
@@ -336,6 +361,7 @@ try {
   for (const plan of ["not_newer", "update"]) {
     fixture.planRelease(plan)
     await settings.getByRole("button", { name: "Check for updates" }).click()
+    if (plan === "update") fixture.changeRevision("changed-after-open")
     await updateDialog.getByRole("button", { name: "Check link" }).click()
     if (plan === "not_newer") {
       await updateDialog.getByText(/Downgrades/).waitFor()
@@ -345,7 +371,7 @@ try {
       await updateDialog.getByText(/Stays off/).waitFor()
       await updateDialog.getByRole("button", { name: "Confirm update" }).click()
       await updateDialog.waitFor({ state: "hidden" })
-      assert.equal(fixture.pluginInstalls.at(-1).expected_revision, "disable")
+      assert.equal(fixture.pluginInstalls.at(-1).expected_revision, "changed-after-open")
       await settings.getByRole("switch", { name: "Codex", checked: false }).and(page.locator(":enabled")).waitFor()
     }
   }
@@ -700,6 +726,12 @@ try {
   await codexDetails.click()
   await availability.getByText(/uses a different environment/).waitFor()
   assert.equal(observedScopes.length, beforeSwitch, "mismatched environments never inherit another machine's tools")
+  selected = "home-env"
+  await scoped.evaluate(() => sessionStorage.setItem("ineffable.composer-draft.v1.fixture-session.options.new:0", JSON.stringify({ readOnly: true })))
+  await scoped.reload()
+  await codexDetails.click()
+  await availability.getByText(/This draft is read-only/).waitFor()
+  assert.equal(observedScopes.length, beforeSwitch, "read-only drafts cannot claim executable plugins")
   assert.deepEqual(scopedFixture.errors, [])
   await scoped.close()
 

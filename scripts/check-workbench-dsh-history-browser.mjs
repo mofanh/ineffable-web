@@ -37,6 +37,10 @@ try {
   let releaseFirstBatch
   let firstBatch = new Promise(resolve => { releaseFirstBatch = resolve })
   let failOnce = true, olderReads = 0, exactReads = 0
+  const creations = []
+  const directories = ["Research", "Plugin"].map((title, index) => ({
+    id: "directory-" + index, environment_id: "environment-" + index, path: "/projects/" + title, title, created_at: time,
+  }))
   let createTarget = acceptedConversation
   const retryConversation = "66666666-6666-4666-8666-666666666667"
   const admittedInputs = new Map()
@@ -50,6 +54,7 @@ try {
     const path = url.pathname
     const source = url.searchParams.get("conversation_id")
     if (path.endsWith("/conversations/create") && route.request().method() === "POST") {
+      creations.push(route.request().postDataJSON())
       const created = { id: createTarget, title: "Accepted before refresh", status: "active", last_message_at: time }
       if (!sessions.some(session => session.id === createTarget)) sessions.push(created)
       return route.fulfill({ json: created })
@@ -74,7 +79,7 @@ try {
       await receiptBar
       return route.abort().catch(() => {})
     }
-    if (path.endsWith("/conversations/list")) return route.fulfill({ json: { conversations: sessions, working_directories: [] } })
+    if (path.endsWith("/conversations/list")) return route.fulfill({ json: { conversations: sessions, working_directories: directories } })
     if (path.endsWith("/conversations/get")) return route.fulfill({ json: sessions.find(row => row.id === source) ?? null })
     if (path.endsWith("/conversations/messages")) {
       const acceptedInput = admittedInputs.get(source)
@@ -95,6 +100,10 @@ try {
     if (path.endsWith("/events")) return route.fulfill({ json: { events: [], next_seq: 0 } })
     if (path.endsWith("/subscribe")) return route.fulfill({ contentType: "text/event-stream", body: ": ready\n\n" })
     if (path.endsWith("/automations")) return route.fulfill({ json: { automations: [], runs: [] } })
+    if (path.endsWith("/sandbox/environments")) return route.fulfill({ json: {
+      providers: directories.map(dir => ({ provider_id: dir.id, display_name: dir.title + " machine", status: "online" })),
+      environments: directories.map(dir => ({ provider_id: dir.id, environment_id: dir.environment_id, status: "ready" })),
+    } })
     if (path.endsWith("/plugins/builtins")) return route.fulfill({ json: { deployment: {}, subagent: {} } })
     if (path.endsWith("/plugins/delegation")) return route.fulfill({ json: { plugins: [], targets: [] } })
     if (path.endsWith("/plugins/workbench")) return route.fulfill({ json: { available: [], installed: [],
@@ -221,6 +230,16 @@ try {
 
   await page.goto(base + "/chat/new")
   await input.waitFor()
+  const directory = page.getByRole("button", { name: /^Working directory:/ })
+  const permissions = page.getByRole("combobox", { name: "Permissions for future runs" })
+  const settings = page.getByRole("button", { name: "Run settings", exact: true })
+  await settings.click()
+  await page.getByRole("link", { name: "Manage plugins" }).waitFor()
+  await permissions.click()
+  await page.getByRole("option", { name: "Read-only", exact: true }).click()
+  await page.keyboard.press("Escape")
+  await directory.click()
+  await page.getByRole("option", { name: /Research.*projects/ }).click()
   await input.fill("Ordinary unsent draft")
   await paste(reference)
   await tags.getByRole("button", { name: fileName, exact: true }).click()
@@ -239,15 +258,27 @@ try {
   await input.waitFor()
   assert.match(await input.inputValue(), /Ineffable workbench plugin.*schema_version.*task_mailboxes/)
   assert.equal(await tags.getByRole("button", { name: fileName, exact: true }).count(), 0)
+  await directory.filter({ hasText: "Default directory" }).click()
+  await page.getByRole("option", { name: /Plugin.*projects/ }).click()
+  await settings.click()
+  await permissions.filter({ hasText: "Standard" }).click()
+  await page.getByRole("option", { name: "Read-only", exact: true }).click()
+  await page.keyboard.press("Escape")
   await input.fill("Edited plugin instructions")
   await page.reload()
   await input.waitFor()
   assert.equal(await input.inputValue(), "Edited plugin instructions")
+  await directory.filter({ hasText: "Plugin" }).waitFor()
   await input.fill("")
   await page.reload()
   await input.waitFor()
   assert.equal(await input.inputValue(), "", "cleared plugin template stays cleared")
   assert.equal(admittedInputs.size, beforePlugin)
+  await page.getByRole("button", { name: "New session", exact: true }).filter({ hasText: "New Session" }).click()
+  await directory.filter({ hasText: "Research" }).waitFor()
+  assert.match(await input.inputValue(), /Ordinary unsent draft/)
+  await page.goBack()
+  await directory.filter({ hasText: "Plugin" }).waitFor()
   // A same-URL reload retains history.state and correctly restores the preset.
   // Leave that history entry before opening the ordinary, unscoped draft.
   await page.goBack()
@@ -284,6 +315,9 @@ try {
   await tags.getByRole("button", { name: /remove/i }).click()
   await input.fill("Send once across a reload")
   await submitBeforeReceipt(acceptedConversation)
+  assert.equal(creations.at(-1).read_only, true, "the original permission reaches Gateway")
+  assert.equal(creations.at(-1).working_directory_id, directories[0].id)
+  assert.equal(sendAttempts.at(-1).sandbox.environment_id, directories[0].environment_id)
   await page.reload()
   await page.waitForURL("**/chat/" + acceptedConversation)
   await received.getByText("Send once across a reload", { exact: true }).waitFor()

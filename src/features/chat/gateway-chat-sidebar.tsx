@@ -1,4 +1,5 @@
 import { modelChoiceLabel } from "@/features/models/api/model-services"
+import { useDraftRunOptions } from "@/features/chat/model/use-draft-run-options"
 import { ConversationReturnContext, NewSessionAction } from "@/app/dsh/frame-seats"
 import { ConversationView } from "@/app/dsh/frame-seats"
 import { ChildDocument } from "./components/session-panel"
@@ -381,24 +382,15 @@ export function GatewayChatSidebar({
     window.addEventListener("ineffable:draft:reset", reset)
     return () => window.removeEventListener("ineffable:draft:reset", reset)
   }, [currentSessionId, advanceNewDraft])
-  const [draftWorkingDirectory, setDraftWorkingDirectory] = React.useState<{
-    sessionId: string | null
-    draftGeneration: string
-    directoryId: string | null
-    sandboxOverride: string | null
-    locked?: boolean
-  } | null>(null)
+  const { entry: runDraft, options: draftOptions, setDirectory: setDraftWorkingDirectory } =
+    useDraftRunOptions(currentSessionId, newDraftIdentity)
+  const draftWorkingDirectory = draftOptions.directory
   const activeDraft = !currentConversationId && draftWorkingDirectory && draftWorkingDirectory.sessionId === currentSessionId &&
     draftWorkingDirectory.draftGeneration === newDraftIdentity ? draftWorkingDirectory : null
   const draftDirectory = workingDirectories.find(directory => directory.id === activeDraft?.directoryId)
-  const draftPermissionScope = `${currentSessionId}/${newDraftIdentity}`
-  const [draftPermission, setDraftPermission] = React.useState<{ scope: string; readOnly: boolean }>()
-  const draftReadOnly = draftPermission?.scope === draftPermissionScope && draftPermission.readOnly
+  const draftReadOnly = draftOptions.readOnly === true
   const [composerDomHandoff, setComposerDomHandoff] = React.useState<{ conversationId: string; identity: string } | null>(null)
-  const reservedDraft = React.useRef<{
-    key: string
-    conversation: Promise<{ id: string }>
-  } | null>(null)
+  const reservedDraft = runDraft.reservation
   const submissionLifecycleRef = React.useRef(0)
   const [forkingReply, setForkingReply] = React.useState<{
     sessionId: string; version: number; messageSeq: number
@@ -423,6 +415,14 @@ export function GatewayChatSidebar({
     sendViewRef.current = { generation: sendViewRef.current.generation + (alreadySelected ? 0 : 1), session: currentSessionId, workspace: attachmentWorkspace?.id, conversation: currentConversationId }
     observedSendViewRef.current = { session: currentSessionId, workspace: attachmentWorkspace?.id, conversation: currentConversationId }
   }
+  const selectedDraftRef = React.useRef(newDraftIdentity)
+  React.useLayoutEffect(() => {
+    if (!currentConversationId && selectedDraftRef.current !== newDraftIdentity) {
+      sendViewRef.current.generation++
+      setIsSubmittingInput(false)
+    }
+    selectedDraftRef.current = newDraftIdentity
+  }, [currentConversationId, newDraftIdentity])
   const imageDraft = useImageAttachments(`${currentSessionId}:${currentConversationId ?? newDraftIdentity}:${attachmentWorkspace?.id}`, accessToken, attachmentWorkspace?.id, currentSessionId ?? "signed-out")
   React.useEffect(() => {
     const ownsSelection = () => {
@@ -460,7 +460,7 @@ export function GatewayChatSidebar({
   const fileUploads = useFileAttachments({
     scope: `${currentSessionId}:${currentConversationId ?? newDraftIdentity}:${attachmentWorkspace?.id}`,
     token: accessToken, workspace: attachmentWorkspace?.id, session: currentSessionId, conversation: currentConversationId,
-    draftGeneration: newDraftGeneration,
+    draftGeneration: presetDraft ? null : newDraftGeneration,
     selection: getConversationSelectionIdentity,
     accept: acceptAttachment,
   })
@@ -806,9 +806,6 @@ export function GatewayChatSidebar({
     (conversationId: string | null, replaceDraft?: boolean) => {
       setIsSubmittingInput(false)
       sendViewRef.current = { ...sendViewRef.current, generation: sendViewRef.current.generation + 1, conversation: conversationId }
-      if (conversationId === null) {
-        setDraftWorkingDirectory(null)
-      }
       humanInputSubmissionGenerationRef.current += 1
       pendingInputRequestRef.current += 1
       pendingInputProjectionRef.current = null
@@ -1291,6 +1288,15 @@ export function GatewayChatSidebar({
     selectedModelProfileId,
   ])
 
+  React.useLayoutEffect(() => {
+    if (currentConversationId) return
+    const saved = runDraft.snapshot().exposure
+    capabilityExposurePolicyRequestRef.current++
+    capabilityExposureDraftDirtyRef.current = Boolean(saved)
+    capabilityExposureSelectionRef.current = saved ?? null
+    setCapabilityExposureSelection(saved ?? null)
+  }, [currentConversationId, runDraft])
+
   React.useEffect(() => {
     const requestId = ++capabilityExposurePolicyRequestRef.current
     if (currentConversationId) {
@@ -1352,6 +1358,7 @@ export function GatewayChatSidebar({
     accessToken,
     capabilityExposureDraftRevision,
     currentConversationId,
+    runDraft,
     reportChatError,
   ])
 
@@ -1375,9 +1382,11 @@ export function GatewayChatSidebar({
       window.localStorage,
       currentConversationId
     )
-    setModelSelection(cachedSelection)
-    setConfiguredSandboxEnvironmentId(cachedSelection.sandboxEnvironmentId)
-  }, [currentConversationId, currentSessionId])
+    const saved = currentConversationId ? undefined : runDraft.snapshot()
+    const isolated = !currentConversationId && presetDraft
+    setModelSelection(saved?.model ?? (isolated ? { modelProfileId: "" } : cachedSelection))
+    setConfiguredSandboxEnvironmentId(saved?.sandbox ?? (isolated ? "" : cachedSelection.sandboxEnvironmentId))
+  }, [currentConversationId, currentSessionId, runDraft, presetDraft])
 
   const loadModelCatalog = React.useCallback(
     () => listModelProfiles(accessToken ?? ""), [accessToken]
@@ -1419,11 +1428,12 @@ export function GatewayChatSidebar({
     if (!currentSessionId || (currentConversationId && hydratedConversationId !== currentConversationId)) return
     return conversationReturn?.selection.publish({
       session: currentSessionId, conversation: currentConversationId, draft: currentConversationId ? null : newDraftIdentity,
+      readOnly: !currentConversationId && draftReadOnly,
       environment: selectedSandboxEnvironmentId || null, model: selectedModelProfileId || null,
       label: sandboxOptions.find(option => option.environmentId === selectedSandboxEnvironmentId)?.label,
     })
   }, [conversationReturn, currentSessionId, currentConversationId, hydratedConversationId,
-    newDraftIdentity, selectedSandboxEnvironmentId, selectedModelProfileId, sandboxOptions])
+    newDraftIdentity, selectedSandboxEnvironmentId, selectedModelProfileId, sandboxOptions, draftReadOnly])
 
   React.useEffect(() => {
     if (!accessToken) setModelSelection({ modelProfileId: "" })
@@ -1538,19 +1548,20 @@ export function GatewayChatSidebar({
     const conversationId = currentConversationId
     void getConversationPreferences(accessToken).then(({ defaults_json: defaults }) => {
       if (cancelled || currentConversationIdRef.current !== conversationId || runtimePreferenceRevisionRef.current !== revision) return
+      const saved = conversationId ? undefined : runDraft.snapshot()
       const defaultModel = defaults.model_profile_id
-      if (defaultModel) {
+      if (defaultModel && !saved?.model) {
         setModelSelection(current => current.modelProfileId === defaultModel
           ? current
           : { modelProfileId: defaultModel })
       }
-      if (Object.hasOwn(defaults, "sandbox")) {
+      if (saved?.sandbox === undefined && Object.hasOwn(defaults, "sandbox")) {
         setConfiguredSandboxEnvironmentId(defaults.sandbox?.environment_id ?? "")
       }
       if (defaults.capability_exposure && !capabilityExposureDraftDirtyRef.current) setCapabilityExposureSelection(defaults.capability_exposure)
     }).catch(() => { /* Existing catalog and explicit choices remain usable. */ })
     return () => { cancelled = true }
-  }, [accessToken, currentConversationId, selectedConversation?.last_message_at])
+  }, [accessToken, currentConversationId, selectedConversation?.last_message_at, runDraft])
 
   const selectedLiveRun = React.useMemo(
     () => getLiveConversationRun(selectedConversation),
@@ -3492,10 +3503,12 @@ export function GatewayChatSidebar({
       ? workingDirectories.find(item => item.id === selectedConversation?.working_directory_id) ?? draftDirectory
       : directory
     const result = onNewChat?.()
+    if (presetDraft && onNewChat) return
     if (!onNewChat) advanceNewDraft()
     if (result instanceof Promise ? await result === false : result === false) return
     const current = getConversationSelectionIdentity()
     if (identity.sessionId !== current.sessionId || identity.version !== current.version) return
+    runDraft.update(null)
     if (currentConversationIdRef.current === null) {
       imageDraft.detach()
       setComposer("")
@@ -4052,9 +4065,9 @@ export function GatewayChatSidebar({
     let accepted = false
     const handoffCreatedConversation = () => {
       if (!submissionConversationId && ownsSession()) {
-        if (isCurrentSubmission() && (!reservation || reservedDraft.current === reservation)) {
+        if (!reservation || reservedDraft.current === reservation) {
           reservedDraft.current = null
-          setDraftWorkingDirectory(null)
+          runDraft.update(null)
         }
         if (resourceDraft.draft) window.dispatchEvent(new CustomEvent("ineffable:draft:accepted", {
           detail: { sessionId: submissionOwner.session, conversationId: targetConversationId, draft: resourceDraft.draft },
@@ -4268,7 +4281,7 @@ export function GatewayChatSidebar({
       if (!current()) return
       if (reservedDraft.current === reservation) {
         reservedDraft.current = null
-        setDraftWorkingDirectory(null)
+        runDraft.update(null)
       }
       if (resourceDraft.draft) window.dispatchEvent(new CustomEvent("ineffable:draft:accepted", {
         detail: { sessionId, conversationId: id, draft: resourceDraft.draft },
@@ -4338,8 +4351,8 @@ export function GatewayChatSidebar({
       if (!currentConversationId) {
         if (reservedDraft.current?.key === JSON.stringify([session, newDraftIdentity])) {
           reservedDraft.current = null
-          setDraftWorkingDirectory(null)
         }
+        runDraft.update(null)
         const resource: { draft?: string } = {}
         window.dispatchEvent(new CustomEvent("ineffable:draft:capture", { detail: resource }))
         if (resource.draft) window.dispatchEvent(new CustomEvent("ineffable:draft:accepted", {
@@ -4451,6 +4464,7 @@ export function GatewayChatSidebar({
   function handleSandboxEnvironmentChange(value: string) {
     runtimePreferenceRevisionRef.current += 1
     setConfiguredSandboxEnvironmentId(value)
+    if (!currentConversationId) runDraft.update({ sandbox: value })
     if (activeDraft && draftDirectory) setDraftWorkingDirectory({ ...activeDraft, sandboxOverride: value })
     if (typeof window !== "undefined") {
       const selection = {
@@ -4463,7 +4477,7 @@ export function GatewayChatSidebar({
           currentConversationId,
           selection
         )
-      } else {
+      } else if (!presetDraft) {
         writeRecentComposerRuntimeSelection(window.localStorage, selection)
       }
     }
@@ -4474,6 +4488,7 @@ export function GatewayChatSidebar({
     const next = { modelProfileId: value, reasoningEffort }
     runtimePreferenceRevisionRef.current += 1
     setModelSelection(next)
+    if (!currentConversationId) runDraft.update({ model: next })
     if (typeof window !== "undefined") {
       const selection = {
         ...next,
@@ -4485,7 +4500,7 @@ export function GatewayChatSidebar({
           currentConversationId,
           selection
         )
-      } else {
+      } else if (!presetDraft) {
         writeRecentComposerRuntimeSelection(window.localStorage, selection)
       }
     }
@@ -4503,6 +4518,7 @@ export function GatewayChatSidebar({
     setCapabilityExposureSelection(selection)
     const conversationId = currentConversationIdRef.current
     if (!conversationId) {
+      runDraft.update({ exposure: selection })
       capabilityExposureDraftDirtyRef.current = true
     }
     if (!accessToken || !conversationId) return
@@ -5068,7 +5084,7 @@ export function GatewayChatSidebar({
                 conversationPermissions={currentConversationId && accessToken ? <ConversationPermissionSetting
                   key={`${currentSessionId}/${currentConversationId}`} conversation={currentConversationId}
                   onChange={() => setCapabilityCatalogRevision(revision => revision + 1)} /> : accessToken ? <DraftPermissionSetting readOnly={draftReadOnly}
-                    disabled={isSubmittingInput || Boolean(activeDraft?.locked)} onChange={readOnly => setDraftPermission({ scope: draftPermissionScope, readOnly })} /> : undefined}
+                    disabled={isSubmittingInput || Boolean(activeDraft?.locked)} onChange={readOnly => runDraft.update({ readOnly })} /> : undefined}
                 onCapabilityExposureDraftRefresh={refreshCapabilityExposureDraft}
                 onAgentIterationChange={(requested) => {
                   void handleAgentIterationChange(requested)

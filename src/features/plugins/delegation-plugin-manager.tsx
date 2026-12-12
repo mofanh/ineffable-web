@@ -148,7 +148,7 @@ export function DelegationPluginManager(props: ManagerProps) {
         return <PluginCatalogRow key={key} data-delegation-plugin={key} title={title}
           version={`v${plugin.manifest_json.package.version}`} icon={<Boxes className="text-indigo-600 dark:text-indigo-400" />}
           description={location}
-          status={plugin.update_failed ? <span className="text-destructive">{t("pluginHub.restored")}</span> : (!installed || missing) && <span className={failure ? "text-destructive" : undefined}>
+          status={installed && !missing && plugin.update_failed ? <span className="text-destructive">{t("pluginHub.restored")}</span> : (!installed || missing) && <span className={failure ? "text-destructive" : undefined}>
               {t(missing ? "delegationPlugins.state.missing" : `delegationPlugins.state.${plugin.state}`)}
             </span>}
           action={<Switch aria-label={title} aria-description={location} checked={plugin.enabled} disabled={!installed || working !== null}
@@ -157,7 +157,8 @@ export function DelegationPluginManager(props: ManagerProps) {
             <>
             <MachineFacts plugin={plugin} target={target} session={session} token={token} />
             <div className="flex flex-wrap gap-2">
-              {mutable && (["update", "repair"] as const).map(mode =>
+              {(mutable || plugin.state === "remove_failed") && (["update", "repair"] as const).map(mode =>
+                mode === "update" && !mutable ? null :
                 <Button type="button" variant="outline" size="sm" key={mode}
                   disabled={working !== null || !target?.online || !target.supported}
                   onClick={event => setMaintenance({ plugin, mode, trigger: event.currentTarget })}>
@@ -235,10 +236,12 @@ function AddPluginDialog({
   const plan = preview?.installations?.find(item => item.provider_id === providerId)
   const existing = plugins.find(item => item.provider_id === providerId && item.plugin_id === preview?.manifest.package.id)
   const blocked = !preview || !providerId ? null
-    : !preview.installations || plan?.revision !== existing?.revision || (original && original.revision !== plan?.revision)
+    : !preview.installations || plan?.revision !== existing?.revision ||
+      (original && (original.plugin_id !== preview.manifest.package.id || !plan || original.provider_id !== providerId))
       ? "delegationPlugins.conflict"
     : plan?.action === "different_source" ? "pluginHub.differentSource"
-    : plan?.action === "not_newer" ? "pluginHub.notNewer"
+    : plan?.action === "not_newer" ? "pluginHub.machineOrder"
+    : plan?.action === "unknown_version" ? "pluginHub.tag"
     : plan?.action === "busy" ? "delegationPlugins.conflict"
     : maintenance?.mode === "update" && plan?.action === "repair" ? "pluginHub.current"
     : maintenance?.mode === "repair" && plan?.action !== "repair" ? "delegationPlugins.releaseChanged"
@@ -260,6 +263,8 @@ function AddPluginDialog({
       if (!preview) {
         const release = await inspectDelegationRelease(token, source.trim(), proxy)
         if (isCurrent() && ownsSession()) {
+          const currentPlan = release.installations?.find(row => row.provider_id === original?.provider_id)
+          if (original && currentPlan?.revision !== original.revision) void reload()
           setPreview(release)
           setSelection(original?.provider_id ?? defaultTarget)
         }
@@ -324,6 +329,11 @@ function AddPluginDialog({
               onChange={(event) => { setSource(event.target.value); setPreview(null); setError(null) }} />
           </FormControl>
         </FormField>
+        {!preview && !maintenance && <details className="text-xs leading-5 text-muted-foreground">
+          <summary className="cursor-pointer text-foreground">{t("pluginHub.requirements")}</summary>
+          <p className="mt-1 wrap-anywhere">{t("pluginHub.assets")}</p>
+          <p>{t("delegationPlugins.executionNotice")}</p>
+        </details>}
         {canConfigureProxy && (
           <FormField label={t("delegationPlugins.downloadProxy")} description={t("delegationPlugins.downloadProxyHint")}>
             <FormControl>

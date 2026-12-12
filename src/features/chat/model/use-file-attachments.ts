@@ -17,7 +17,7 @@ type Upload = {
   error?: string
   reference?: WorkspaceFileReference
 }
-type Batch = { scope: string; conversation: string | null; items: Map<string, Upload>; rejected: number }
+type Batch = { scope: string; regularGeneration: number | null; conversation: string | null; items: Map<string, Upload>; rejected: number }
 
 function removeBatch(queue: { pending: Map<string, unknown>; active: Map<string, AbortController>; batches: Map<string, Batch> }, batch: Batch) {
   for (const id of batch.items.keys()) {
@@ -31,7 +31,7 @@ function removeBatch(queue: { pending: Map<string, unknown>; active: Map<string,
 export function useFileAttachments({ scope, conversation, draftGeneration, token, session, workspace, selection, accept }: {
   scope: string
   conversation: string | null
-  draftGeneration: number
+  draftGeneration: number | null
   token: string | null
   session: string | null
   workspace?: string
@@ -76,7 +76,8 @@ export function useFileAttachments({ scope, conversation, draftGeneration, token
   }, [queue])
   useLayoutEffect(() => {
     for (const batch of queue.batches.values()) {
-      if (batch.conversation === null) removeBatch(queue, batch)
+      if (batch.conversation === null && draftGeneration !== null &&
+          batch.regularGeneration !== null && batch.regularGeneration < draftGeneration) removeBatch(queue, batch)
     }
   }, [queue, draftGeneration])
 
@@ -154,7 +155,7 @@ export function useFileAttachments({ scope, conversation, draftGeneration, token
     },
     add(files: File[]) {
       if (!token || !workspace || !session || queue.closed || selection().sessionId !== session || !files.length) return
-      const batch = queue.batches.get(scope) ?? { scope, conversation, items: new Map<string, Upload>(), rejected: 0 }
+      const batch = queue.batches.get(scope) ?? { scope, conversation, regularGeneration: draftGeneration, items: new Map<string, Upload>(), rejected: 0 }
       queue.batches.set(scope, batch)
       const retained = Array.from(queue.batches.values()).reduce((count, other) => count + other.items.size, 0)
       const admitted = files.slice(0, Math.max(0, maxFiles - retained))

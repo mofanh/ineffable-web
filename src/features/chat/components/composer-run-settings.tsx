@@ -1,4 +1,5 @@
 import * as React from "react"
+import { Link } from "react-router-dom"
 import { useTranslation } from "react-i18next"
 import { SlidersHorizontalIcon } from "lucide-react"
 
@@ -12,6 +13,7 @@ export type ComposerRunSettingsHandle = { open: () => void }
 
 type ComposerRunSettingsProps = React.ComponentProps<typeof CapabilityExposurePicker> & {
   ref?: React.Ref<ComposerRunSettingsHandle>
+  showPluginHint?: boolean
   delegationScope?: DelegationScope
   agentIterationRequested: boolean
   agentIterationMode: "disabled" | "declarative_only" | "artifact_allowed" | "runtime_lab_allowed"
@@ -23,6 +25,7 @@ type ComposerRunSettingsProps = React.ComponentProps<typeof CapabilityExposurePi
 
 export function ComposerRunSettings({
   ref,
+  showPluginHint,
   delegationScope,
   onCatalogOpenChange,
   agentIterationRequested,
@@ -61,6 +64,11 @@ export function ComposerRunSettings({
         <FormField label={t("chat.composer.capabilityModeLabel")}>
           <CapabilityExposurePicker {...capabilityProps} onCatalogOpenChange={delegationScope ? undefined : onCatalogOpenChange} className="h-auto min-h-10 w-full max-w-none justify-start rounded-lg border border-input px-3 text-sm text-foreground" />
         </FormField>
+        {open && showPluginHint && <p className="text-xs leading-5 text-muted-foreground">
+          {t("pluginHub.needMachine")} <Link to="/plugins" className="text-primary hover:underline">
+            {t("delegationPlugins.manage")}
+          </Link>
+        </p>}
         {open && delegationScope && <DelegationAvailability scope={delegationScope}
           catalog={capabilityProps.capabilityCatalog} status={capabilityProps.capabilityCatalogStatus} />}
         <div className="space-y-1.5">

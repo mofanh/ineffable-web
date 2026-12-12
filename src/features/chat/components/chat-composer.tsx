@@ -966,6 +966,7 @@ export function ChatComposer({
               <ComposerRunSettings
                 key={`run-settings:${scope}`}
                 ref={runSettingsRef}
+                showPluginHint={Boolean(accessToken && referenceCatalogSessionId && !selectedSandboxEnvironmentId)}
                 delegationScope={accessToken && referenceCatalogSessionId && providerId
                   ? { token: accessToken, session: referenceCatalogSessionId, providerId } : undefined}
                 capabilityExposureSelection={capabilityExposureSelection}

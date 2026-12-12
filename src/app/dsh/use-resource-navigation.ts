@@ -101,6 +101,9 @@ export function useResourceNavigation(tabs: WorkspaceTabs) {
     return () => { window.removeEventListener("ineffable:conversation-denied",denied); window.removeEventListener("ineffable:session-ended", endLogin); window.removeEventListener("ineffable:draft:accepted", promote); window.removeEventListener("ineffable:draft:capture", capture) }
   }, [tabs, draft, currentConversationId, currentSessionId, prefix, scope, book])
   const newDraft = () => {
+    // Leave a preset by returning to the regular draft. It may own an unsent
+    // message, uploads, or an admission still waiting for its server receipt.
+    if (presetDraft) return true
     const abandoned = prefix + "draft." + draft
     const reset = () => {
       book.dropScope(abandoned)
