@@ -26,6 +26,7 @@ type Row = {
   environment?: string
   workspace?: string | null
   operation?: string
+  delegation_controls?: { can_append: boolean; can_resume_history: boolean; can_stop: boolean } | null
   package?: { id: string; version: string; digest: string } | null
   result?: string
   started_at: string
@@ -50,6 +51,10 @@ type PanelPage = Pick<Page, "items" | "environment"> & {
   hasMore: boolean
   externalTotal?: number | null
 }
+const taskStates = new Set([
+  "queued", "pending_init", "running", "completed", "failed", "interrupted", "cancelled", "stopping",
+  "awaiting_human", "suspended", "recoverable_disconnected", "outcome_unknown",
+])
 const activityGroups: readonly Group[] = ["children", "commands", "mailboxes"]
 const firstPageSize = 5
 export function loadActivity(
@@ -469,6 +474,8 @@ function Contents({
                 const isDelegation = row.operation === "delegation_plugin"
                 const isInternalChild = group === "children" && !isDelegation
                 const status = detail?.status ?? row.status
+                const taskState = group === "children" && taskStates.has(status)
+                  ? t(`sessionPanel.taskState.${status}`) : null
                 const running = ["queued", "running", "pending_init"].includes(status)
                 const elapsed = formatConversationDuration(
                   (running ? Date.now() : Date.parse(row.updated_at)) - Date.parse(row.started_at),
@@ -496,13 +503,15 @@ function Contents({
                     }}
                   >
                     <span
-                      aria-label={status}
+                      aria-label={taskState ?? status}
                       className="session-activity-status"
                       data-status={status}
-                      title={status}
+                      title={taskState ?? status}
                     />
                     <span className="min-w-0 flex-1 truncate">{row.title}</span>
-                    {!isDelegation && elapsed && <small>{elapsed}</small>}
+                    {taskState && !["running", "completed"].includes(status)
+                      ? <small>{taskState}</small>
+                      : !isDelegation && elapsed && <small>{elapsed}</small>}
                     {row.child_conversation_id && <ChevronRight size={14} aria-hidden="true" />}
                   </button>
                   {row.child_conversation_id && (
@@ -534,7 +543,9 @@ function Contents({
                 </div>
                 {detail && <div className="session-activity-detail">
                   {group !== "mailboxes" ? <>
-                    <span>{detail.status}</span>
+                    <span>{taskState ?? detail.status}</span>
+                    {isDelegation && detail.delegation_controls?.can_append === false &&
+                      !detail.delegation_controls.can_resume_history && <span>{t("sessionPanel.singleTask")}</span>}
                     {detail.package && <span title={detail.package.digest}>{detail.package.id} v{detail.package.version}</span>}
                     {detail.exit_code != null && <span>{t("sessionPanel.exit", { code: detail.exit_code })}</span>}
                     {detail.result && <pre>{detail.result}</pre>}
@@ -542,7 +553,7 @@ function Contents({
                       onClick={() => open({ kind: "machine-changes", conversation, execution: row.id })}>
                       {t("machineChanges.title")}
                     </Button>}
-                    {isDelegation && running && <Button size="sm" variant="outline" disabled={busy}
+                    {isDelegation && running && detail.delegation_controls?.can_stop !== false && <Button size="sm" variant="outline" disabled={busy}
                       onClick={() => void cancelDelegation(detail)}>{t("sessionPanel.stopDelegation")}</Button>}
                     {!isDelegation && detail.environment && <Button size="sm" variant="link" className="px-0"
                       onClick={() => open({ kind: "terminal", environment: detail.environment!, session: detail.id })}>

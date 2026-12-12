@@ -4946,6 +4946,7 @@ export function GatewayChatSidebar({
                     }} />
                 </div>
               ) : <ChatComposer
+                childConversation={!!currentSubagent}
                 historicalInput={historicalInput}
                 conversations={conversations}
                 planMode={planning.mode}

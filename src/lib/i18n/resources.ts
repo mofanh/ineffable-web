@@ -60,7 +60,7 @@ export const resources = {
         move: "移动到工作目录", showArchived: "显示已归档",
       },
       delegationPlugins: {
-        manage: "管理插件", disabled: "本账号未启用", unsupported: "当前沙箱不支持委派插件",
+        manage: "管理插件", disabled: "本账号未启用", unsupported: "此沙箱不支持账号管理插件",
         listed: "已列入当前工具目录", absent: "未列入当前工具目录", checkFailed: "无法读取插件状态",
         add: "添加插件",
         addDescription: "粘贴公开的 GitHub 仓库链接或指定版本的发布链接。",
@@ -173,7 +173,12 @@ export const resources = {
         disabled: "未启用",
         unavailable: "不可用",
       },
-      sessionPanel:{delegationPlugins:"委派插件",inspectChild:"在右栏查看子会话",childrenRunning:"{{count}} 个子任务运行中",childrenQueued:"{{count}} 个子任务排队中",childrenAttention:"{{count}} 个子任务待处理",conversationHistory:"会话历史",dropConversation:"拖到这里，在右栏查看会话",mailboxes:"外部任务信箱",noReport:"尚无发给会话的回报",title:"会话面板",running:"{{count}} 个任务正在运行",lastEnvironment:"环境",collapse:"收起",children:"子智能体",parentConversation:"父会话",returnToParent:"返回父会话",stopTree:"停止整棵任务树",stopTreeRequested:"已请求停止任务树",externalTasks:"{{count}} 外部任务",commands:"后台任务",terminal:"打开终端",inspect:"在右栏查看",follow:"跟读输出",exit:"退出码 {{code}}",more:"显示其余 {{count}} 个",moreUnknown:"显示更多",empty:"当前会话还没有执行记录",unavailable:"执行记录不可访问",pending:"仍在等待原执行回执",inputLimit:"一次终端输入最多 16 KiB",stopDelegation:"停止委派",childInput:"子智能体输入",childReply:"子智能体回复",childInputPlaceholder:"给这个子智能体补充要求…",childSend:"发送",childStop:"停止子智能体",childInputAccepted:"已接纳补充输入",childStopRequested:"已请求停止，等待执行结算",childOlder:"更早的消息",childNewer:"更新的消息",childTruncated:"正文已截断"},
+      sessionPanel:{
+        childPlaceholder: "独立提问只留在这里，追加原任务请回父会话",
+        singleTask: "单次委派，不能追加或续接历史",
+        taskState: { queued: "排队中", pending_init: "等待启动", running: "运行中", completed: "已完成", failed: "失败", interrupted: "已中断",
+          cancelled: "已取消", stopping: "正在停止", awaiting_human: "等待你处理", suspended: "已暂停", recoverable_disconnected: "连接中断", outcome_unknown: "结果未确认" },
+        delegationPlugins:"委派插件",inspectChild:"在右栏查看子会话",childrenRunning:"{{count}} 个子任务运行中",childrenQueued:"{{count}} 个子任务排队中",childrenAttention:"{{count}} 个子任务待处理",conversationHistory:"会话历史",dropConversation:"拖到这里，在右栏查看会话",mailboxes:"外部任务信箱",noReport:"尚无发给会话的回报",title:"会话面板",running:"{{count}} 个任务正在运行",lastEnvironment:"环境",collapse:"收起",children:"子智能体",parentConversation:"父会话",returnToParent:"返回父会话",stopTree:"停止整棵任务树",stopTreeRequested:"已请求停止任务树",externalTasks:"{{count}} 外部任务",commands:"后台任务",terminal:"打开终端",inspect:"在右栏查看",follow:"跟读输出",exit:"退出码 {{code}}",more:"显示其余 {{count}} 个",moreUnknown:"显示更多",empty:"当前会话还没有执行记录",unavailable:"执行记录不可访问",pending:"仍在等待原执行回执",inputLimit:"一次终端输入最多 16 KiB",stopDelegation:"停止委派",childInput:"子智能体输入",childReply:"子智能体回复",childInputPlaceholder:"给这个子智能体补充要求…",childSend:"发送",childStop:"停止子智能体",childInputAccepted:"已接纳补充输入",childStopRequested:"已请求停止，等待执行结算",childOlder:"更早的消息",childNewer:"更新的消息",childTruncated:"正文已截断"},
       terminalView:{
         title:"Sandbox 终端", new:"新建终端", loading:"正在读取终端", connecting:"正在连接",
         reconnect:"重新连接", connectingTerminal:"正在连接终端", disconnected:"连接已中断", creating:"正在创建终端",
@@ -234,7 +239,7 @@ export const resources = {
       },
 
       fileReferences: {
-        confirmRead: "打开这个沙箱文件？", openFile: "打开文件",
+        versionChanged: "与当前版本不同", missingSource: "这条回答没有可核实的沙箱来源", unsafePath: "路径无效或不属于这条回答的沙箱", confirmRead: "打开这个沙箱文件？", openFile: "打开文件",
         readAbsolute: "将从沙箱 {{environment}} 读取 {{path}}。请核对路径后打开。",
         readRelative: "将从沙箱 {{environment}} 的默认目录读取 {{path}}。请核对相对路径后打开。",
         unavailable: "文件引用已失效或无访问权限", version: "引用版本：{{version}}", previewUnavailable: "此版本暂时无法预览（可能不是文本格式）。", openCurrent: "打开当前文件",
@@ -2513,7 +2518,7 @@ export const resources = {
         move: "Move to working directory", showArchived: "Show archived",
       },
       delegationPlugins: {
-        manage: "Manage plugins", disabled: "Disabled for this account", unsupported: "This sandbox does not support delegation plugins",
+        manage: "Manage plugins", disabled: "Disabled for this account", unsupported: "Account-managed plugins are unavailable on this sandbox",
         listed: "In current catalog", absent: "Absent from current catalog", checkFailed: "Plugin status unavailable",
         add: "Add plugin",
         addDescription: "Paste a public GitHub repository or versioned release link.",
@@ -2626,7 +2631,12 @@ export const resources = {
         disabled: "Disabled",
         unavailable: "Unavailable",
       },
-      sessionPanel:{delegationPlugins:"Delegation plugins",inspectChild:"Open child conversation in sidebar",childrenRunning:"Running subtasks ({{count}})",childrenQueued:"Queued subtasks ({{count}})",childrenAttention:"Subtasks needing attention ({{count}})",conversationHistory:"Conversation history",dropConversation:"Drop here to open the conversation in the sidebar",mailboxes:"External task mailboxes",noReport:"No report to this conversation yet",title:"Session panel",running:"Running tasks ({{count}})",lastEnvironment:"Environment",collapse:"Collapse",children:"Subagents",parentConversation:"Parent conversation",returnToParent:"Return to parent conversation",stopTree:"Stop task tree",stopTreeRequested:"Task tree stop requested",externalTasks:"External tasks ({{count}})",commands:"Background tasks",terminal:"Open terminal",inspect:"Open in sidebar",follow:"Follow output",exit:"Exit code {{code}}",more:"Show {{count}} more",moreUnknown:"Show more",empty:"No execution records for this conversation yet",unavailable:"Execution unavailable",pending:"Waiting for the original execution receipt",inputLimit:"Terminal input is limited to 16 KiB",stopDelegation:"Stop delegation",childInput:"Subagent input",childReply:"Subagent reply",childInputPlaceholder:"Add instructions for this subagent…",childSend:"Send",childStop:"Stop subagent",childInputAccepted:"Input accepted",childStopRequested:"Stop requested. Waiting for execution to settle.",childOlder:"Older messages",childNewer:"Newer messages",childTruncated:"Content truncated"},
+      sessionPanel:{
+        childPlaceholder: "New questions stay here. Return to the parent to update the assignment.",
+        singleTask: "One-time task. No follow-ups or history resumption.",
+        taskState: { queued: "Queued", pending_init: "Waiting to start", running: "Running", completed: "Completed", failed: "Failed", interrupted: "Interrupted",
+          cancelled: "Cancelled", stopping: "Stopping", awaiting_human: "Waiting for you", suspended: "Paused", recoverable_disconnected: "Disconnected", outcome_unknown: "Outcome unknown" },
+        delegationPlugins:"Delegation plugins",inspectChild:"Open child conversation in sidebar",childrenRunning:"Running subtasks ({{count}})",childrenQueued:"Queued subtasks ({{count}})",childrenAttention:"Subtasks needing attention ({{count}})",conversationHistory:"Conversation history",dropConversation:"Drop here to open the conversation in the sidebar",mailboxes:"External task mailboxes",noReport:"No report to this conversation yet",title:"Session panel",running:"Running tasks ({{count}})",lastEnvironment:"Environment",collapse:"Collapse",children:"Subagents",parentConversation:"Parent conversation",returnToParent:"Return to parent conversation",stopTree:"Stop task tree",stopTreeRequested:"Task tree stop requested",externalTasks:"External tasks ({{count}})",commands:"Background tasks",terminal:"Open terminal",inspect:"Open in sidebar",follow:"Follow output",exit:"Exit code {{code}}",more:"Show {{count}} more",moreUnknown:"Show more",empty:"No execution records for this conversation yet",unavailable:"Execution unavailable",pending:"Waiting for the original execution receipt",inputLimit:"Terminal input is limited to 16 KiB",stopDelegation:"Stop delegation",childInput:"Subagent input",childReply:"Subagent reply",childInputPlaceholder:"Add instructions for this subagent…",childSend:"Send",childStop:"Stop subagent",childInputAccepted:"Input accepted",childStopRequested:"Stop requested. Waiting for execution to settle.",childOlder:"Older messages",childNewer:"Newer messages",childTruncated:"Content truncated"},
       terminalView:{
         title:"Sandbox terminal", new:"New terminal", loading:"Reading terminal", connecting:"Connecting",
         reconnect:"Reconnect", connectingTerminal:"Connecting to terminal", disconnected:"Disconnected", creating:"Creating terminal",
@@ -2687,7 +2697,7 @@ export const resources = {
       },
 
       fileReferences: {
-        confirmRead: "Open this sandbox file?", openFile: "Open file",
+        versionChanged: "Differs from current version", missingSource: "This answer has no verified sandbox", unsafePath: "The path is invalid or belongs to another sandbox", confirmRead: "Open this sandbox file?", openFile: "Open file",
         readAbsolute: "Read {{path}} on sandbox {{environment}}. Only open paths you trust.",
         readRelative: "Read {{path}} relative to the default directory of sandbox {{environment}}. Only open paths you trust.",
         unavailable: "File reference is unavailable or access was denied", version: "Referenced version: {{version}}", previewUnavailable: "This version cannot be previewed here (it may not be text).", openCurrent: "Open current file",

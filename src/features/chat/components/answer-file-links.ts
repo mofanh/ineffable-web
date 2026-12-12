@@ -7,7 +7,7 @@ import { notify } from "@/lib/app/notifications"
 import { useActionScope } from "@/lib/app/use-action-scope"
 import { parseReferenceUri } from "@/lib/workspace-file-reference"
 
-export const AnswerFileSource = createContext<{ id: string; sandboxEnvironmentId?: string | null } | null>(null)
+export const AnswerFileSource = createContext<{ id: string; sandboxEnvironmentId?: string | null; label?: string } | null>(null)
 
 // Classify links before the browser resolves relative hrefs against /chat/.
 // An address in generated text is a proposal, never proof of file provenance.
@@ -42,17 +42,19 @@ export function useAnswerFileLink() {
     const pinned = parseReferenceUri(href)
     if (pinned) return dock.openResource(documentTarget(pinned)) || unavailable()
     const environment = source?.sandboxEnvironmentId
-    if (!environment) return unavailable()
+    if (!environment) return notify.warning({ title: t("fileReferences.missingSource") })
     const path = machinePath(href, environment)
-    if (!path) return unavailable()
+    if (!path) return notify.warning({ title: t("fileReferences.unsafePath") })
     const owns = capture()
+    const route = window.location.pathname
+    const machine = source.label && source.label !== environment ? source.label + " (" + environment + ")" : environment
     const allowed = await confirm({
       title: t("fileReferences.confirmRead"),
-      description: t(path.startsWith("/") ? "fileReferences.readAbsolute" : "fileReferences.readRelative", { path, environment }),
+      description: t(path.startsWith("/") ? "fileReferences.readAbsolute" : "fileReferences.readRelative", { path, environment: machine }),
       confirmLabel: t("fileReferences.openFile"),
       returnFocusTo: link,
     })
-    if (!allowed || !owns() || !link.isConnected || link.dataset.answerFile !== href) return
+    if (!allowed || !owns() || window.location.pathname !== route || !link.isConnected || link.dataset.answerFile !== href) return
     if (!dock.openResource({ kind: "machine", environment, path, directory: false })) unavailable()
   }
 }

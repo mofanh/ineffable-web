@@ -1145,8 +1145,21 @@ const WebNodeItem = React.memo(function WebNodeItem({
   )
 })
 
+function AnswerFileScope({ source, names, children }: {
+  source: AssistantEntry | null
+  names?: Record<string, string>
+  children: React.ReactNode
+}) {
+  const id = source?.id
+  const environment = source?.sandboxEnvironmentId
+  const label = environment ? names?.[environment] : undefined
+  const value = React.useMemo(() => id ? { id, sandboxEnvironmentId: environment, label } : null,
+    [id, environment, label])
+  return <AnswerFileSource.Provider value={value}>{children}</AnswerFileSource.Provider>
+}
+
 export const WebNodeList = React.memo(function WebNodeList({
-  accessToken, onImageReference,
+  accessToken, onImageReference, sandboxDisplayNames,
   pane,
   isStreaming = false,
   prefersReducedMotion = false,
@@ -1161,6 +1174,7 @@ export const WebNodeList = React.memo(function WebNodeList({
   accessToken?: string | null
   onImageReference?: (image: ImageReference) => void
   pane: AgentPaneState
+  sandboxDisplayNames?: Record<string, string>
   isStreaming?: boolean
   prefersReducedMotion?: boolean
   canRespondToUserInput?: boolean
@@ -1213,9 +1227,9 @@ export const WebNodeList = React.memo(function WebNodeList({
   if (process) return <ChatProcessNodes entry={process.entry} nodes={nodes} contextRecords={process.contextRecords} accessToken={accessToken} eligible={eligible}
     forceOpen={process.forceOpen} duration={process.duration} lastInRun={process.lastInRun} retries={process.retries}
     pinnedKeys={pinnedKeys} activeNeedId={activeHumanNeedId}>
-    {node => <AnswerFileSource.Provider value={projectionCache.answerSource(pane, node, process.entry)}>
+    {node => <AnswerFileScope source={projectionCache.answerSource(pane, node, process.entry)} names={sandboxDisplayNames}>
       <WebNodeItem node={node} context={context} />
-    </AnswerFileSource.Provider>}
+    </AnswerFileScope>}
   </ChatProcessNodes>
   return <div className="text-sm"><ChatRowWindow nested items={nodes} getKey={webNodeKey} estimateSize={estimateWebNode} gap={12} pinnedKeys={pinnedKeys}>
     {node => <WebNodeItem node={node} context={context} />}

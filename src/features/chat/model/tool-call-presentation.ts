@@ -75,17 +75,20 @@ function nativeTaskParts(input: JsonObject | null) {
 }
 
 function delegationTasks(key: string, input: JsonObject | null) {
-  if (key === "subagent_codex") return [stringValue(input?.prompt)].filter(value => value.trim())
+  if (key === "subagent_codex") return [{ content: stringValue(input?.prompt), title: "" }]
   let requests: unknown = input?.requests
   if (typeof requests === "string") {
     try { requests = JSON.parse(requests) } catch { requests = null }
   }
   const defaults = nativeTaskParts(input)
-  const parts = Array.isArray(requests) && requests.length
-    ? requests.map(request => nativeTaskParts(objectValue(request)))
-    : [defaults]
-  return parts.map(({ message, items }) => [message || defaults.message, ...(items.length ? items : defaults.items)]
-    .filter(Boolean).join("\n"))
+  const rows = Array.isArray(requests) && requests.length ? requests.map(objectValue) : [input]
+  return rows.map(row => {
+    const { message, items } = nativeTaskParts(row)
+    return {
+      title: stringValue(row?.title).trim(),
+      content: [message || defaults.message, ...(items.length ? items : defaults.items)].filter(Boolean).join("\n"),
+    }
+  })
 }
 
 const delegationStatuses = {
@@ -115,11 +118,11 @@ function delegationReceipt(result: JsonObject | null) {
     .filter(Boolean).join("\n")
 }
 
-function delegationDetails(key: string, tasks: string[], result: JsonObject | null, text: string, error: string): ToolDetail[] {
-  const details = tasks.flatMap((content, index) => content ? [{
-    label: tasks.length > 1
+function delegationDetails(key: string, tasks: ReturnType<typeof delegationTasks>, result: JsonObject | null, text: string, error: string): ToolDetail[] {
+  const details = tasks.flatMap(({ content, title }, index) => content ? [{
+    label: [tasks.length > 1
       ? i18n.t("chat.agent.toolResults.delegationTaskNumbered", { number: index + 1 })
-      : i18n.t("chat.agent.toolResults.delegationTask"),
+      : i18n.t("chat.agent.toolResults.delegationTask"), title].filter(Boolean).join(" · "),
     content,
   }] : [])
   if (error) return [...details, { label: i18n.t("chat.agent.output"), content: error }]
@@ -490,7 +493,8 @@ export function getToolCallPresentation(tool: ToolCallView) {
   const isDelegation = action?.title === "delegateAgent"
   const isSkill = key === "skills.read"
   const tasks = isDelegation ? delegationTasks(key, input) : []
-  const description = inlineSummary(stringValue(input?.description))
+  const taskLabels = tasks.map(task => task.title).filter(Boolean)
+  const description = inlineSummary(taskLabels.join(" · ") || stringValue(input?.description))
   const isTerminalCommand = action?.resultKind === "terminal"
   const isTerminalList = key === "terminal.list"
   const terminalList = isTerminalList && Array.isArray(result?.sessions) ? result : null
@@ -500,7 +504,7 @@ export function getToolCallPresentation(tool: ToolCallView) {
     ? firstString(key === "exec_command" ? input : null, ["command"]) || stringValue(result?.command)
     : ""
   const loadedSkill = isSkill && confirmed ? stringValue(result?.name) : ""
-  const target = inlineSummary(isTerminalCommand ? command : isDelegation ? firstLine(tasks.find(Boolean) ?? "") : loadedSkill || action?.target || "")
+  const target = inlineSummary(isTerminalCommand ? command : isDelegation ? firstLine(tasks.find(task => task.content)?.content ?? "") : loadedSkill || action?.target || "")
   const preferPurpose = isTerminalCommand || isDelegation || Boolean(webKind)
   const displayTarget = preferPurpose ? description ?? target : target ?? description
   const label = action?.title ? i18n.t(`chat.agent.toolTitles.${action.title}`) : name

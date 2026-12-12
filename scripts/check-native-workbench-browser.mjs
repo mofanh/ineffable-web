@@ -37,6 +37,7 @@ const afterGuidance = [
 const job = { id: command, title: "Observed shell write", operation: "command", status: "completed", environment: machine, has_workspace_observation: true, started_at: time, updated_at: time }
 const readOnly = { ...job, id: pwd, title: "sh -lc pwd" }
 const disconnected = { id: delegation, title: "Disconnected Codex task", operation: "delegation_plugin",
+  delegation_controls: { can_append: false, can_resume_history: false, can_stop: false },
   status: "recoverable_disconnected", environment: machine, started_at: time, updated_at: time }
 const source = { source: "workspace", enabled: true, revision: null }
 let browser
@@ -213,6 +214,7 @@ try {
   const panel = page.locator("[data-session-panel]")
   const subagents = panel.locator("section").filter({ has: page.getByRole("heading", { name: /^Subagents/ }) })
   await subagents.getByRole("button", { name: /Disconnected Codex task/ }).click()
+  await subagents.getByText("One-time task. No follow-ups or history resumption.").waitFor()
   await subagents.getByText("Connection lost before completion", { exact: true }).waitFor()
   assert.equal(await subagents.getByRole("button", { name: "Stop delegation", exact: true }).count(), 0,
     "a settled disconnected delegation cannot be interrupted")

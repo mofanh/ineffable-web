@@ -125,6 +125,7 @@ type ChatComposerProps = {
   isSending: boolean
   canStop?: boolean
   isSubmittingInput: boolean
+  childConversation?: boolean
   canPromoteToGuided: boolean
   canResumePreInputQueue: boolean
   pendingQueueHoldReason: string | null
@@ -191,6 +192,7 @@ export function ChatComposer({
   draftDirectory,
   composer,
   historicalInput,
+  childConversation = false,
   isSending,
   canStop = isSending,
   isSubmittingInput,
@@ -824,7 +826,8 @@ export function ChatComposer({
               aria-controls={showCommands ? commandList : undefined}
               aria-describedby={showPlanHint ? planHintId : undefined}
               aria-activedescendant={showCommands && activeCommand ? composerCommandOptionId(commandList, activeCommand.id) : undefined}
-              placeholder={t(plansNextInput ? "planning.placeholder" : "chat.composer.placeholder")}
+              placeholder={t(plansNextInput ? "planning.placeholder" : childConversation
+                ? "sessionPanel.childPlaceholder" : "chat.composer.placeholder")}
               title={pendingPlanStatus}
               rows={1}
               value={draft.text}

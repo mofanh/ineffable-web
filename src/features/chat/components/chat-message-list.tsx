@@ -642,7 +642,8 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
               <div className="w-full min-w-0 space-y-3 pb-1 text-foreground">
                 <ToolTrajectoryLink.Provider value={entry.runId && onInspectRun ? (id) => onInspectRun(entry.runId!, entryKey(entry), id) : null}>
                 <WebNodeList
-                      accessToken={accessToken} onImageReference={onImageReference}
+                  sandboxDisplayNames={sandboxDisplayNames}
+                  accessToken={accessToken} onImageReference={onImageReference}
                   pane={entry.pane}
                   process={{ entry, retries, lastInRun, contextRecords,
                     forceOpen: entry.status === "error" || ["failed", "cancelled", "awaiting_human", "suspended"].includes(entry.runStatus ?? "") || Boolean(activeHumanRunId && entry.runId === activeHumanRunId),
