@@ -53,6 +53,9 @@ try {
           rejectNext = false
           return route.fulfill({ status: 403, json: { error: "Request was rejected" } })
         }
+        if (exerciseRetry && submittedIds.length === 2) {
+          return route.fulfill({ status: 503, json: { error: "Admission not confirmed" } })
+        }
         if (holdSend) await holdSend
         sent = route.request().postDataJSON()
         return route.fulfill({ contentType: "text/event-stream", body: `data: ${JSON.stringify({ status: "queued", queue_len: 1, pending_id: 1, conversation_id: "reading", message_id: "input", input_request_id: sent.input_request_id })}\n\n` })
@@ -124,6 +127,14 @@ try {
       assert.equal(new URL(page.url()).pathname, "/chat/new")
       assert.equal(await input.inputValue(), "First actual send")
       assert.equal(await editor.innerText(), unsaved)
+      // A definitive denial releases the old submission. A lost receipt
+      // leaves the next input frozen until an explicit same-key retry.
+      await input.press("Enter")
+      await page.getByText("Message delivery is unconfirmed", { exact: true }).waitFor()
+      await page.getByRole("button", { name: "Retry sending the previous message", exact: true }).waitFor()
+      assert.equal(new URL(page.url()).pathname, "/chat/new")
+      assert.equal(await input.inputValue(), "First actual send")
+      assert.equal(await editor.innerText(), unsaved)
     }
     await input.press("Enter")
     await page.waitForFunction(() => document.querySelector('[data-chat-entry-role="user"]')).catch(async error => {
@@ -147,8 +158,12 @@ try {
     const posts = fixture.requests.filter(request => request.method === "POST" && request.path.startsWith("/gateway/")).map(request => request.path)
     assert.equal(creations, 1, "a rejected first send reuses the allocated conversation")
     assert.deepEqual(posts, ["/gateway/v1/conversations/create", ...submittedIds.map(() => "/gateway/v1/conversations/send")])
-    assert.equal(submittedIds.length, exerciseRetry ? 2 : 1)
-    assert.equal(new Set(submittedIds).size, 1, "retry the same input with the same idempotency identity")
+    assert.equal(submittedIds.length, exerciseRetry ? 3 : 1)
+    assert.ok(submittedIds.every(id => typeof id === "string" && id.length > 0))
+    if (exerciseRetry) {
+      assert.notEqual(submittedIds[0], submittedIds[1], "a definitive 403 releases the denied request")
+      assert.equal(submittedIds[1], submittedIds[2], "an uncertain admission reuses its original idempotency identity")
+    }
     assert.deepEqual(fixture.unexpected, [])
     assert.deepEqual(fixture.errors, [])
     if (exerciseRetry) {
