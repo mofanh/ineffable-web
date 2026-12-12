@@ -23,8 +23,10 @@ import {
 } from "./delegation-plugin-api"
 import { MachineFacts, PluginFacts } from "./plugin-details"
 import type { PluginEntry } from "./plugin-catalog-row"
+import { usePackageHost } from "./packages/host"
 
 const errorLabels = {
+  plugin_signed_package_required: "delegationPlugins.requiresPackage",
   plugin_invalid_release_url: "delegationPlugins.invalidUrl",
   plugin_invalid_release_package: "delegationPlugins.invalidPackage",
   plugin_release_unavailable: "delegationPlugins.releaseUnavailable",
@@ -64,6 +66,7 @@ type ManagerProps = {
   error: AppError | null
   loading: boolean
   installerOpen: boolean
+  openInstaller: () => void
   addButton: RefObject<HTMLButtonElement | null>
   closeInstaller: () => void
   reload: () => Promise<unknown>
@@ -73,6 +76,10 @@ type ManagerProps = {
 export function useDelegationPlugins(props: ManagerProps) {
   const { t } = useTranslation()
   const { token, session, data, error, reload, loading, onChanged } = props
+  const host = usePackageHost()
+  const active = new Set((host?.active ?? [])
+    .filter(item => item.installation.manifest.delegation && item.installation.manifest.permissions.includes("delegation.execute"))
+    .map(item => item.installation.manifest.id))
   const targets = data?.targets ?? []
   const plugins = data?.plugins ?? []
   const [maintenance, setMaintenance] = useState<Maintenance>()
@@ -81,7 +88,7 @@ export function useDelegationPlugins(props: ManagerProps) {
   const [proxyPermissionDenied, setProxyPermissionDenied] = useState(false)
   const activeWrite = useRef(false)
   const captureScope = useActionScope(props.selected ?? "")
-  const pending = plugins.some((plugin) => plugin.state === "installing" || plugin.state === "removing")
+  const pending = plugins.some(plugin => (plugin.state === "installing" && plugin.host_active) || plugin.state === "removing")
   useEffect(() => {
     if (!pending) return
     const timer = window.setInterval(() => void reload(), 3000)
@@ -114,7 +121,7 @@ export function useDelegationPlugins(props: ManagerProps) {
       if (!ownsSession()) return
       if (isCurrent()) {
         onChanged(result)
-        if (action === "remove") props.goBack()
+        if (action === "remove" && props.selected?.startsWith("delegation:")) props.goBack()
       }
       else invalidateApiResourceCache(["delegation-plugins", session])
     } catch (caught) {
@@ -131,6 +138,7 @@ export function useDelegationPlugins(props: ManagerProps) {
   }
 
   const listErrorKey = error && errorKey(error)
+  const feedback = error && <ErrorState error={listErrorKey ? t(listErrorKey) : error} onRetry={reload} />
   const entries = plugins.map((plugin): PluginEntry => {
     const target = targets.find(item => item.provider_id === plugin.provider_id)
     const key = installationKey(plugin)
@@ -141,18 +149,22 @@ export function useDelegationPlugins(props: ManagerProps) {
     const missing = installed && target?.online && plugin.installed_on_sandbox === false
     const failure = missing || plugin.state === "install_failed" || plugin.state === "remove_failed"
     const mutable = installed || plugin.state === "install_failed"
+    const canInstall = active.has(plugin.plugin_id) || plugin.host_active
+    const blocked = !plugin.host_active && plugin.state !== "removing"
     return {
       id: "delegation:" + key, kind: "installed", title, description: location,
       attributes: { "data-delegation-plugin": key },
       keywords: [plugin.plugin_id, plugin.manifest_json.tool_name, plugin.manifest_json.description],
       version: "v" + plugin.manifest_json.package.version,
       icon: <Boxes className="text-indigo-600 dark:text-indigo-400" />,
-      status: installed && !missing && plugin.update_failed
-        ? <span className="text-destructive">{t("pluginHub.restored")}</span>
-        : (!installed || missing) && <span className={failure ? "text-destructive" : undefined}>
-            {t(missing ? "delegationPlugins.state.missing" : `delegationPlugins.state.${plugin.state}`)}
-          </span>,
-      action: <Switch aria-label={title} aria-description={location} checked={plugin.enabled} disabled={!installed || working !== null}
+      status: (blocked || plugin.update_failed || !installed || missing) && <>
+        {blocked && <span className="block text-destructive">{t("delegationPlugins.requiresPackage")}</span>}
+        {installed && !missing && plugin.update_failed && <span className="text-destructive">{t("pluginHub.restored")}</span>}
+        {(!installed || missing) && <span className={failure ? "text-destructive" : undefined}>
+          {t(missing ? "delegationPlugins.state.missing" : `delegationPlugins.state.${plugin.state}`)}
+        </span>}
+      </>,
+      action: <Switch aria-label={title} aria-description={location} checked={plugin.enabled} disabled={!installed || working !== null || (blocked && !plugin.enabled)}
         onCheckedChange={checked => void change(plugin, checked ? "enable" : "disable")} />,
       detail: {
         description: plugin.manifest_json.description,
@@ -161,11 +173,12 @@ export function useDelegationPlugins(props: ManagerProps) {
           {(mutable || plugin.state === "remove_failed") && (["update", "repair"] as const).map(mode =>
             mode === "update" && !mutable ? null :
               <Button type="button" variant="outline" size="sm" key={mode}
-                disabled={working !== null || !target?.online || !target.supported}
+                disabled={working !== null || !target?.online || !target.supported || !canInstall ||
+                  (mode === "repair" && blocked)}
                 onClick={event => setMaintenance({ plugin, mode, trigger: event.currentTarget })}>
                 {t(mode === "update" ? "pluginHub.checkUpdate" : "pluginHub.repair")}
               </Button>)}
-          <Button variant="outline" size="sm" disabled={working !== null || plugin.state === "installing"} className="text-destructive"
+          <Button variant="outline" size="sm" disabled={working !== null || (plugin.state === "installing" && !blocked)} className="text-destructive"
             onClick={event => void change(plugin, "remove", event.currentTarget)}>
             {t("delegationPlugins.remove")}
           </Button>
@@ -173,9 +186,61 @@ export function useDelegationPlugins(props: ManagerProps) {
       },
     }
   })
+  // Runner rows are inventory on the signed package detail. If no signed
+  // release is visible, keep a single cleanup entry for the entire inventory.
+  function catalog(packages: PluginEntry[]) {
+    const machines = new Map<string, PluginEntry[]>()
+    plugins.forEach((item, index) => {
+      const group = machines.get(item.plugin_id) ?? []
+      group.push(entries[index])
+      machines.set(item.plugin_id, group)
+    })
+    function inventory(rows: PluginEntry[]) {
+      return rows.map(entry => <section key={entry.id} {...entry.attributes} className="min-w-0 space-y-3 border-t pt-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+          <span className="wrap-anywhere">{entry.description} · {entry.version}</span>
+          {entry.action}
+        </div>
+        {entry.status && <p className="text-xs text-muted-foreground">{entry.status}</p>}
+        {entry.detail.content}
+        <div className="flex flex-wrap gap-2">{entry.detail.actions}</div>
+      </section>)
+    }
+    const merged = packages.map((entry): PluginEntry => {
+      const id = entry.attributes?.["data-package-id"]
+      if (!id) return entry
+      const rows = machines.get(id) ?? []
+      machines.delete(id)
+      if (!rows.length && !active.has(id)) return entry
+      return {
+        ...entry, keywords: [...(entry.keywords ?? []), ...rows.flatMap(item => item.keywords ?? [])],
+        detail: {
+          ...entry.detail,
+          content: <>
+            {active.has(id) && <Button type="button" variant="outline" size="sm" onClick={props.openInstaller}>
+              {t("delegationPlugins.runner")}
+            </Button>}
+            {feedback}
+            {inventory(rows)}
+            {entry.detail.content}
+          </>,
+        },
+      }
+    })
+    for (const rows of machines.values()) {
+      const [first] = rows
+      merged.push(rows.length === 1 ? first : {
+        ...first, description: t("delegationPlugins.machines", { count: rows.length }),
+        version: undefined, action: undefined,
+        detail: { content: inventory(rows) },
+      })
+    }
+    return merged
+  }
   return {
-    entries,
-    error: error && <ErrorState error={listErrorKey ? t(listErrorKey) : error} onRetry={reload} />,
+    catalog,
+    legacyDetail: entries.find(entry => entry.id === props.selected),
+    error: feedback,
     dialog: (props.installerOpen || maintenance) && (
         <AddPluginDialog
           key={props.canConfigureProxy || proxyPermissionDenied ? "admin" : "user"}
@@ -186,6 +251,7 @@ export function useDelegationPlugins(props: ManagerProps) {
             setProxyPermissionDenied(true)
             props.onProxyPermissionDenied()
           }}
+          expectedPackage={props.selected?.startsWith("package:") ? props.selected.slice("package:".length) : undefined}
           maintenance={maintenance}
           plugins={plugins}
           targets={targets}
@@ -206,12 +272,13 @@ function installationKey(plugin: DelegationPluginInstallation) {
 
 function AddPluginDialog({
   token, session, canConfigureProxy, onProxyPermissionDenied,
-  maintenance, plugins, targets, listError, loading, addButton, close, reload, onInstalled,
+  expectedPackage, maintenance, plugins, targets, listError, loading, addButton, close, reload, onInstalled,
 }: {
   token: string
   session: string
   canConfigureProxy: boolean
   onProxyPermissionDenied: () => void
+  expectedPackage?: string
   maintenance?: Maintenance
   plugins: DelegationPluginInstallation[]
   targets: DelegationPluginTarget[]
@@ -240,7 +307,7 @@ function AddPluginDialog({
   const plan = preview?.installations?.find(item => item.provider_id === providerId)
   const existing = plugins.find(item => item.provider_id === providerId && item.plugin_id === preview?.manifest.package.id)
   const blocked = !preview || !providerId ? null
-    : !preview.installations || plan?.revision !== existing?.revision ||
+    : (expectedPackage && preview.manifest.package.id !== expectedPackage) || !preview.installations || plan?.revision !== existing?.revision ||
       (original && (original.plugin_id !== preview.manifest.package.id || !plan || original.provider_id !== providerId))
       ? "delegationPlugins.conflict"
     : plan?.action === "different_source" ? "pluginHub.differentSource"
@@ -303,7 +370,7 @@ function AddPluginDialog({
   }
 
   return (
-    <AppDialog open title={t(!maintenance ? "delegationPlugins.add" : maintenance.mode === "update" ? "pluginHub.checkUpdate" : "pluginHub.repair")} maxWidth="lg"
+    <AppDialog open title={t(!maintenance ? "delegationPlugins.runner" : maintenance.mode === "update" ? "pluginHub.checkUpdate" : "pluginHub.repair")} maxWidth="lg"
       description={t("delegationPlugins.addDescription")}
       onOpenChange={(open) => { if (!open) close() }}
       onCloseAutoFocus={(event) => {

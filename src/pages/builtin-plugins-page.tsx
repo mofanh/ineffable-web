@@ -321,7 +321,7 @@ function PluginManager({ accessToken, currentSessionId }: { accessToken: string;
   // The address selects an entry from this session's catalog. Never use it
   // directly as a provider, installation or write target.
   const showWorkbench = selected === null || selected.startsWith("source:")
-  const showMachines = selected === null || selected.startsWith("delegation:")
+  const showMachines = selected === null || selected.startsWith("delegation:") || selected.startsWith("package:")
   const workbenchCatalog = useWorkbenchPluginCatalog(showWorkbench)
   const managed = useApiResource({
     enabled: showMachines,
@@ -347,7 +347,7 @@ function PluginManager({ accessToken, currentSessionId }: { accessToken: string;
     canConfigureProxy: currentUser?.role === "admin",
     onProxyPermissionDenied: () => { void refreshAppData({ fresh: true }) },
     data: managed.data, error: managed.error, loading: managed.isLoading,
-    installerOpen, addButton: addPluginButton, closeInstaller: () => setInstallerOpen(false),
+    installerOpen, openInstaller: () => setInstallerOpen(true), addButton: addPluginButton, closeInstaller: () => setInstallerOpen(false),
     reload: managed.reload,
     onChanged(plugin) {
       managed.setData(current => ({
@@ -378,7 +378,7 @@ function PluginManager({ accessToken, currentSessionId }: { accessToken: string;
     },
   }))
   if (page !== null) return <PackagePage id={page} session={session} operations={packages.operations} />
-  const extensions = [...packages.entries, ...machines.entries]
+  const extensions = [...machines.catalog(packages.entries)]
   for (const entry of workbench.entries) {
     if (entry.kind !== "source") {
       extensions.push(entry)
@@ -393,7 +393,7 @@ function PluginManager({ accessToken, currentSessionId }: { accessToken: string;
   const error = workbenchCatalog.error
     ? <ErrorState error={workbenchCatalog.error} onRetry={workbenchCatalog.reload} /> : null
   if (selected !== null) {
-    const entry = [...builtins, ...extensions].find(item => item.id === selected)
+    const entry = [...builtins, ...extensions].find(item => item.id === selected) ?? machines.legacyDetail
     return <PluginDetailPage key={selected} entry={entry} back={back} goBack={goBack}
       loading={loading} error={packages.resource?.error || selected.startsWith("package:") ? packages.feedback : error ?? machines.error}>
       {dialogs}

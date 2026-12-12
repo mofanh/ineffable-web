@@ -41,6 +41,7 @@ function ConversationAvailability({ plugin, target, token, session }: MachinePro
     : !target.supported ? "delegationPlugins.unsupported"
     : !target.online ? "delegationPlugins.offline"
     : plugin.state !== "installed" ? `delegationPlugins.state.${plugin.state}` as const
+    : !plugin.host_active ? "delegationPlugins.requiresPackage"
     : !plugin.enabled ? "delegationPlugins.disabled"
     : !plugin.installed_on_sandbox ? "delegationPlugins.state.missing" : null
   const catalog = useApiResource({
@@ -78,6 +79,7 @@ export function MachineFacts(props: MachineProps) {
       [t("pluginHub.targetMachine"), target?.display_name ?? t("delegationPlugins.personalSandbox")],
       [t("pluginHub.identity"), plugin.plugin_id + " · " + plugin.manifest_json.tool_name],
       [t("pluginHub.origin"), plugin.release_url],
+      [t("pluginHub.runner"), <code className="text-xs">{plugin.manifest_json.package.digest}</code>],
       [t("pluginHub.machine"), machine],
       [t("pluginHub.account"), t(plugin.enabled ? "delegationPlugins.state.enabled" : "delegationPlugins.state.disabled")],
       [t("pluginHub.currentChat"), <ConversationAvailability {...props} />],

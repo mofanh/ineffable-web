@@ -17,6 +17,7 @@ export type Manifest = {
   permissions: string[]
   slots: string[]
   actions: string[]
+  delegation?: import("../delegation-plugin-api").DelegationPluginManifest
   channel?: { transport: string; endpoints?: { base: string } }
 }
 export type Release = { manifest: Manifest; digest: string; approved: boolean }

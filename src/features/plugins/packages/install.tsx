@@ -1,4 +1,4 @@
-import { useRef, useState } from "react"
+import { useRef, useState, type ReactNode } from "react"
 import { useTranslation } from "react-i18next"
 import { AppDialog, AppDialogFooter, ErrorState, FormField, Notice } from "@/components/app"
 import { FormControl } from "@/components/app/form"
@@ -14,6 +14,7 @@ import type { usePackageOperations } from "./operations"
 
 const permissionKeys = new Map([
   ["workbench.views", "pluginHub.viewPermission"],
+  ["delegation.execute", "delegationPlugins.permission"],
   ["files.metadata", "packages.filesPermission"], ["compute", "packages.compute"],
   ["channels.manage", "packages.channelPermission"], ["channels.adapter", "packages.adapterPermission"],
 ])
@@ -24,6 +25,10 @@ export function ReleaseFacts({ release }: { release: Release }) {
   return <PluginFacts rows={[
     [t("pluginHub.identity"), manifest.id],
     [t("packages.publisher"), manifest.publisher],
+    ...(manifest.delegation ? [
+      [t("delegationPlugins.contract"), manifest.delegation.tool_name + " · v" + manifest.delegation.package.version],
+      [t("pluginHub.runner"), <code className="text-xs">{manifest.delegation.package.digest}</code>],
+    ] as [string, ReactNode][] : []),
     ...(manifest.channel?.endpoints?.base
       ? [[t("packages.endpoint"), manifest.channel.endpoints.base] as [string, string]]
       : []),

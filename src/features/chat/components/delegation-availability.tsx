@@ -43,6 +43,7 @@ export function DelegationAvailability({ scope, catalog, status }: {
     {!managed.error && target?.supported === false && <p>{t("delegationPlugins.unsupported")}</p>}
     {!managed.error && installations?.map(plugin => {
       const reason = plugin.state !== "installed" ? t(`delegationPlugins.state.${plugin.state}`)
+        : !plugin.host_active ? t("delegationPlugins.requiresPackage")
         : !plugin.enabled ? t("delegationPlugins.disabled")
         : !target?.online ? t("delegationPlugins.offline")
         : plugin.installed_on_sandbox === false ? t("delegationPlugins.state.missing")

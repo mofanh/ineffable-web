@@ -2,7 +2,7 @@ import { requestApiJson } from "@/lib/api/base-client"
 
 export const delegationPluginsPath = "/gateway/v1/plugins/delegation"
 
-type DelegationPluginManifest = {
+export type DelegationPluginManifest = {
   package: { id: string; version: string; digest: string; protocol_version: number }
   tool_name: string
   display_name: string
@@ -27,6 +27,7 @@ export type DelegationPluginInstallation = {
   release_url: string
   revision: string
   enabled: boolean
+  host_active: boolean
   state: "installing" | "installed" | "install_failed" | "removing" | "remove_failed"
   installed_on_sandbox?: boolean
   update_failed: boolean

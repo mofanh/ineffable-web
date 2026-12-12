@@ -26,6 +26,8 @@ const channelName = "ineffable-package-changes"
 function reload(session: string) {
   invalidateApiResourceCache(catalogKey(session))
   invalidateApiResourceCache(["owned-channels", session])
+  invalidateApiResourceCache(["delegation-plugins", session])
+  invalidateApiResourceCache(["plugin-chat-catalog", session])
 }
 
 function Activation({ installation, session, publish, locale }: {

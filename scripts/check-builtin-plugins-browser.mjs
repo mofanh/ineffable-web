@@ -183,7 +183,7 @@ async function setup(page, role = "user") {
       installPolls = 0
       installation = {
         provider_id: "home", plugin_id: release.manifest.package.id, manifest_json: release.manifest,
-        release_url: body.release_url, revision: "pending", enabled: installation?.enabled ?? true, state: "installing",
+        host_active: true, release_url: body.release_url, revision: "pending", enabled: installation?.enabled ?? true, state: "installing",
       }
     } else {
       assert.equal(request.method(), "PUT")
@@ -294,8 +294,8 @@ try {
   await page.keyboard.press("Escape")
   await page.getByRole("menu").waitFor({ state: "hidden" })
   const add = settings.getByRole("button", { name: "Add plugin", exact: true })
-  await add.click()
-  const installer = page.getByRole("dialog", { name: "Add plugin", exact: true })
+  await openRunner(page)
+  const installer = page.getByRole("dialog", { name: "Set up runner", exact: true })
   assert.equal(await installer.getByRole("textbox", { name: "Download proxy (optional)" }).count(), 0)
   await installer.getByText("Which delegation packages are supported?").click()
   await installer.getByText(/ineffable-plugin.json and ineffable-plugin-runner/).waitFor()
@@ -433,9 +433,8 @@ try {
   const admin = await browser.newPage({ viewport: { width: 390, height: 760 }, isMobile: true, hasTouch: true })
   const managedWeb = await setup(admin, "admin")
   await admin.goto(base + "/plugins")
-  const adminAdd = admin.getByRole("button", { name: "Add plugin", exact: true })
-  await adminAdd.click()
-  const adminInstaller = admin.getByRole("dialog", { name: "Add plugin", exact: true })
+  await openRunner(admin)
+  const adminInstaller = admin.getByRole("dialog", { name: "Set up runner", exact: true })
   const proxy = adminInstaller.getByRole("textbox", { name: "Download proxy (optional)" })
   const checkLink = adminInstaller.getByRole("button", { name: "Check link", exact: true })
   const checkedRelease = adminInstaller.getByText("Codex · v1.0.0", { exact: true })
@@ -456,7 +455,7 @@ try {
   ])
   assert.equal(managedWeb.pluginInstalls.at(-1).proxy_url, installProxy)
   await admin.getByRole("switch", { name: "Codex", checked: true }).and(admin.locator(":enabled")).waitFor()
-  await adminAdd.click()
+  await openRunner(admin)
   assert.equal(await proxy.inputValue(), "")
   await adminInstaller.getByRole("textbox", { name: "Plugin link" }).fill(source)
   await proxy.fill(installProxy)
@@ -623,18 +622,17 @@ try {
     await opener.and(compact.locator(":focus")).waitFor()
     const pluginRows = compact.locator("[data-builtin-plugin]")
     await pluginRows.last().waitFor()
-    const addTitle = language === "zh-CN" ? "添加插件" : "Add plugin"
-    const addPlugin = compact.getByRole("button", { name: addTitle, exact: true })
+    const addTitle = language === "zh-CN" ? "配置执行器" : "Set up runner"
     await compact.getByRole("button", { name: language === "zh-CN" ? "插件安装选项" : "Plugin installation options" }).tap()
     const choices = compact.getByRole("menu")
     await choices.getByRole("menuitem").last().waitFor()
     const menuBox = await choices.boundingBox()
     assert.ok(menuBox.x >= 0 && menuBox.x + menuBox.width <= width)
-    assert.ok(await choices.getByRole("menuitem").evaluateAll(items => items.length === 4 &&
+    assert.ok(await choices.getByRole("menuitem").evaluateAll(items => [2, 3].includes(items.length) &&
       items.every(item => item.offsetHeight >= 44 && item.scrollWidth <= item.clientWidth)))
     await compact.keyboard.press("Escape")
     await choices.waitFor({ state: "hidden" })
-    await addPlugin.tap()
+    await openRunner(compact)
     const addDialog = compact.getByRole("dialog", { name: addTitle })
     assert.ok((await addDialog.boundingBox()).width <= width, "installer fits the mobile viewport")
     await addDialog.getByRole("button", { name: language === "zh-CN" ? "取消" : "Cancel", exact: true }).tap()
@@ -689,7 +687,7 @@ try {
   await scoped.route("**" + delegationPath, route => route.fulfill({ json: {
     targets: [{ provider_id: "home", environment_id: "home-env", display_name: "Home", online: true, supported: true }],
     plugins: [{ provider_id: "home", plugin_id: release.manifest.package.id, manifest_json: release.manifest,
-      release_url: release.release_url, enabled: true, state: "installed", installed_on_sandbox: true, revision: "snapshot" }],
+      host_active: true, release_url: release.release_url, enabled: true, state: "installed", installed_on_sandbox: true, revision: "snapshot" }],
   } }))
   await scoped.route("**" + catalogPath + "*", route => {
     const query = new URL(route.request().url()).searchParams
@@ -699,9 +697,29 @@ try {
       { key: { provider_id: "delegation-plugin/another", capability_id: "subagent_codex" } },
     ] } })
   })
+  const signedCodex = {
+    manifest: { api_version: 1, id: "subagent-codex", name: "Codex", description: "Native delegation",
+      publisher: "fixture", version: "1.0.0", slots: ["detail"], permissions: ["delegation.execute"],
+      dependencies: [], actions: ["describe"], delegation: release.manifest },
+    digest: "a".repeat(64), approved: true, enabled: true, active: true, revision: "signed-revision",
+    config: {}, previous_digest: null, issue: null,
+  }
+  await scoped.route("**/plugins/packages", route => route.fulfill({ json: {
+    admin: false, available: [], installed: [signedCodex],
+  } }))
+  await scoped.route("**/plugins/packages/subagent-codex/module?*", route => route.fulfill({ json: {
+    revision: signedCodex.revision, digest: signedCodex.digest,
+    web: '() => ({api_version:1,title:"Codex",body:"Signed runner instructions"})',
+  } }))
+  await scoped.route("**/plugins/packages/subagent-codex/receipts", route => route.fulfill({ json: { receipts: [] } }))
   await scoped.goto(base + "/plugins")
+  await scoped.locator('[data-package-id="subagent-codex"][data-package-ready="true"]').waitFor()
   const codexDetails = scoped.getByRole("link", { name: "Codex", exact: true })
+  assert.equal(await codexDetails.count(), 1)
   await codexDetails.click()
+  await scoped.getByText("Signed runner instructions", { exact: true }).waitFor()
+  await scoped.getByRole("button", { name: "Set up runner", exact: true }).waitFor()
+  await scoped.locator('[data-delegation-plugin="home:subagent-codex"]').waitFor()
   const availability = scoped.locator("[data-plugin-availability]")
   await availability.getByText(/Absent from current catalog/).waitFor()
   assert.deepEqual(observedScopes.at(-1), ["home-env", "model"])
@@ -711,13 +729,13 @@ try {
   const beforeSwitch = observedScopes.length
   selected = "different-machine"
   await scoped.reload()
-  assert.equal(new URL(scoped.url()).searchParams.get("plugin"), "delegation:home:" + release.manifest.package.id)
+  assert.equal(new URL(scoped.url()).searchParams.get("plugin"), "package:" + release.manifest.package.id)
   await availability.getByText(/uses a different environment/).waitFor()
   assert.equal(observedScopes.length, beforeSwitch, "mismatched environments never inherit another machine's tools")
   selected = "home-env"
   await scoped.evaluate(() => sessionStorage.setItem("ineffable.composer-draft.v1.fixture-session.options.new:0", JSON.stringify({ readOnly: true })))
   await scoped.reload()
-  assert.equal(new URL(scoped.url()).searchParams.get("plugin"), "delegation:home:" + release.manifest.package.id)
+  assert.equal(new URL(scoped.url()).searchParams.get("plugin"), "package:" + release.manifest.package.id)
   await availability.getByText(/This draft is read-only/).waitFor()
   assert.equal(observedScopes.length, beforeSwitch, "read-only drafts cannot claim executable plugins")
   assert.deepEqual(scopedFixture.errors, [])
@@ -733,7 +751,7 @@ try {
     targets: machines,
     plugins: machines.map(({ provider_id }) => ({ provider_id, plugin_id: release.manifest.package.id,
       manifest_json: release.manifest, release_url: release.release_url, enabled: true, state: "installed",
-      installed_on_sandbox: true, revision: "revision-" + provider_id })),
+      host_active: false, installed_on_sandbox: true, revision: "revision-" + provider_id })),
   } }))
   let firstEnabled = true
   await history.route("**" + files, route => route.fulfill({ json: { sources: [space], exports: [] } }))
@@ -815,10 +833,16 @@ try {
   await kind.selectOption("installed")
   await input.fill("Codex")
   const links = history.getByRole("link", { name: "Codex", exact: true })
-  assert.equal(await links.count(), 2)
-  await links.last().tap()
+  assert.equal(await links.count(), 1)
+  await links.tap()
+  await history.locator("dd").getByText("Machine alpha", { exact: true }).waitFor()
   await history.locator("dd").getByText("Machine beta", { exact: true }).waitFor()
-  assert.equal(new URL(history.url()).searchParams.get("plugin"), "delegation:beta:" + release.manifest.package.id)
+  assert.equal(await history.locator("[data-delegation-plugin]").count(), 2)
+  const beta = history.locator('[data-delegation-plugin="beta:subagent-codex"]')
+  await beta.getByText(/Runner not authorized/).first().waitFor()
+  assert.equal(await beta.getByRole("button", { name: "Remove", exact: true }).isEnabled(), true)
+  assert.equal(await beta.getByRole("button", { name: "Reinstall", exact: true }).isEnabled(), false)
+  assert.equal(new URL(history.url()).searchParams.get("plugin"), "delegation:alpha:" + release.manifest.package.id)
   await history.goto(base + "/plugins?plugin=delegation:unknown:subagent-codex")
   await history.getByText(/This plugin is unavailable/).waitFor()
   assert.equal(await history.locator("[data-plugin-detail]").count(), 0)
