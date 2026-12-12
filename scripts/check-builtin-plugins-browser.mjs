@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { existsSync } from "node:fs"
 import { chromium } from "playwright-core"
-import { createServer } from "vite"
+import { createServer, preview } from "vite"
 import { countPath, installShellFixture, team } from "./shell-performance-fixture.mjs"
 
 const executablePath = [
@@ -11,7 +11,9 @@ const executablePath = [
   "/usr/bin/chromium",
 ].find((path) => path && existsSync(path))
 assert.ok(executablePath)
-const server = await createServer({ logLevel: "error", server: { host: "127.0.0.1", port: 0 } })
+const production = process.argv.includes("--production")
+const address = { host: "127.0.0.1", port: 0 }
+const server = production ? await preview({ preview: address }) : await createServer({ logLevel: "error", server: address })
 const deployment = {
   subagent_depth: 2, subagent_concurrency: 4, subagent_wait_ms: 30000,
   tool_parallel: 4, max_turns: 30,
@@ -239,7 +241,7 @@ async function setup(page, role = "user") {
 
 let browser
 try {
-  await server.listen()
+  if (!production) await server.listen()
   const base = "http://127.0.0.1:" + server.httpServer.address().port
   browser = await chromium.launch({ executablePath, headless: true })
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
@@ -488,6 +490,11 @@ try {
   await subagents.waitFor()
   await subagents.click()
   assert.equal(await limit.inputValue(), "3")
+  await backToList.click()
+  fixture.changePreference({ revision: 6, max_concurrency: 4 })
+  await settings.getByRole("button", { name: "Refresh", exact: true }).click()
+  await subagents.click()
+  await page.waitForFunction(() => document.querySelector("main input[type=number]")?.value === "4")
   assert.deepEqual(fixture.errors, [])
   assert.deepEqual(fixture.unexpected, [])
   assert.deepEqual(fixture.webSaves, [])
@@ -797,10 +804,11 @@ try {
       manifest_json: release.manifest, release_url: release.release_url, enabled: true, state: "installed",
       installed_on_sandbox: true, revision: "revision-" + provider_id })),
   } }))
+  let firstEnabled = true
   await history.route("**" + files, route => route.fulfill({ json: {
     sources: [space], available: [], installed: Array.from({ length: 20 }, (_, n) => ({
       manifest: { ...sampleManifest, id: "fixture.daily-" + n, name: "Daily activity " + n },
-      enabled: true, page_size: 10, revision: "installed-" + n,
+      enabled: n !== 0 || firstEnabled, page_size: 10, revision: n !== 0 || firstEnabled ? "installed-" + n : "new-revision",
     })),
   } }))
   await history.route("**" + files + "/sources/workspace", route => {
@@ -808,6 +816,15 @@ try {
     assert.deepEqual(route.request().postDataJSON(), { revision: space.revision, enabled: false })
     space = { ...space, enabled: false, revision: "source-rev2" }
     return route.fulfill({ json: space })
+  })
+  const delayedToggle = Promise.withResolvers()
+  const toggleStarted = Promise.withResolvers()
+  await history.route("**" + files + "/fixture.daily-0", async route => {
+    assert.deepEqual(route.request().postDataJSON(), { revision: "installed-0", enabled: false, page_size: 10 })
+    toggleStarted.resolve()
+    await delayedToggle.promise
+    firstEnabled = false
+    return route.fulfill({ json: null })
   })
   await history.goto(base + "/plugins")
   const input = history.getByRole("searchbox")
@@ -836,6 +853,18 @@ try {
   const back = history.getByRole("button", { name: "Back to plugins", exact: true })
   await back.tap()
   await last.and(history.locator(":focus")).waitFor()
+  await history.locator('[data-workbench-plugin="fixture.daily-0"]').getByRole("switch").tap()
+  await toggleStarted.promise
+  await last.tap()
+  const rows = history.getByRole("spinbutton", { name: "Rows per page" })
+  await rows.fill("17")
+  const refreshed = history.waitForResponse(response => response.url().endsWith(files))
+  delayedToggle.resolve()
+  await refreshed
+  await active.getByRole("switch").and(history.locator(":enabled")).waitFor()
+  assert.equal(await rows.inputValue(), "17", "a delayed toggle for another plugin preserves the current draft")
+  await back.tap()
+  await history.locator('[data-workbench-plugin="fixture.daily-0"]').getByRole("switch", { checked: false }).waitFor()
   await input.fill("")
   await kind.selectOption("source")
   await history.locator('[data-workbench-source="workspace"]').getByRole("link").tap()
@@ -984,6 +1013,7 @@ try {
   await nativeDetail.getByRole("spinbutton", { name: "Rows per page" }).fill("3")
   await nativeDetail.getByRole("button", { name: "Save", exact: true }).click()
   await saveStarted.promise
+  assert.equal(await nativeDetail.getByRole("spinbutton", { name: "Rows per page" }).isDisabled(), true)
   await native.getByRole("button", { name: "Back to plugins", exact: true }).click()
   await chooseManifest("activity-during-save.json")
   const importButton = importDialog.getByRole("button", { name: "Check manifest", exact: true })
@@ -1042,5 +1072,6 @@ try {
   console.log("Built-in plugin browser checks passed")
 } finally {
   await browser?.close()
-  await server.close()
+  if (production) await new Promise(resolve => server.httpServer.close(resolve))
+  else await server.close()
 }

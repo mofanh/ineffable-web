@@ -388,7 +388,12 @@ function PluginManager({ accessToken, currentSessionId }: { accessToken: string;
       <>
         <Button type="button" variant="outline" size="toolbar" className="max-md:w-11 max-md:p-0" aria-label={t("common.refresh")}
           disabled={loading || refreshing}
-          onClick={() => void Promise.all([managed.reload(), workbenchCatalog.reload()])}>
+          onClick={() => {
+            // Detail queries stay lazy but explicit refresh must expire their snapshots.
+            invalidateApiResourceCache(["builtin-config", currentSessionId], true)
+            invalidateApiResourceCache(["web-plugin-settings", currentSessionId, currentUser?.role === "admin"], true)
+            void Promise.all([managed.reload(), workbenchCatalog.reload()])
+          }}>
           <RotateCw className={refreshing ? "motion-safe:animate-spin" : ""} />
           <span className="max-md:sr-only">{t("common.refresh")}</span>
         </Button>

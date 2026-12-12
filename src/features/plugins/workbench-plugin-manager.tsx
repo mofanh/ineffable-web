@@ -26,11 +26,16 @@ export function useWorkbenchPlugins(catalog: ReturnType<typeof useWorkbenchPlugi
   const fileInput = useRef<HTMLInputElement>(null)
   const target = useRef<{ id: string; revision: string } | null>(null)
   const [installSource, setInstallSource] = useState<InstallSource>()
-  const [busy, setBusy] = useState(false)
+  const [pendingPath, setPendingPath] = useState<string>()
+  const busy = pendingPath !== undefined
+  // A catalog refresh drops the mounted form. Retain edits only for the
+  // installation and revision that supplied their starting value.
+  const [draft, setDraft] = useState<{ id: string; revision: string; value: string }>()
   const scope = useActionScope(selected ?? "")
   useLayoutEffect(() => {
     target.current = null
     setInstallSource(undefined)
+    setDraft(undefined)
   }, [selected])
 
   async function change(path: string, body: unknown, remove?: { title: string; trigger: HTMLElement }) {
@@ -46,7 +51,7 @@ export function useWorkbenchPlugins(catalog: ReturnType<typeof useWorkbenchPlugi
         })
         if (!approved || !owns() || !active()) return
       }
-      setBusy(true)
+      setPendingPath(path)
       await requestApiJson(workbenchPluginsPath + "/" + path, {
         method: remove ? "DELETE" : "PUT", body, accessToken, expectedSessionId: currentSessionId,
       })
@@ -59,7 +64,7 @@ export function useWorkbenchPlugins(catalog: ReturnType<typeof useWorkbenchPlugi
       refreshWorkbenchPluginCatalog(currentSessionId)
     } finally {
       lock.current = false
-      setBusy(false)
+      setPendingPath(undefined)
     }
   }
 
@@ -107,6 +112,7 @@ export function useWorkbenchPlugins(catalog: ReturnType<typeof useWorkbenchPlugi
     const { manifest, revision, enabled, page_size } = row
     const header = summary(manifest)
     const path = encodeURIComponent(manifest.id)
+    const sizeValue = draft?.id === manifest.id && draft.revision === revision ? draft.value : String(page_size)
     const update = available.find(item => item.id === manifest.id && item.version !== manifest.version)
     entries.push({
       ...header, kind: "installed", attributes: { "data-workbench-plugin": manifest.id },
@@ -134,7 +140,8 @@ export function useWorkbenchPlugins(catalog: ReturnType<typeof useWorkbenchPlugi
               <label className="flex items-center gap-3 text-sm">
                 {t("workbenchPlugins.rowsPerPage")}
                 <input className="h-9 w-20 rounded-md border bg-background px-2 max-md:h-11 max-md:text-base"
-                  type="number" min="1" max="25" name="page_size" defaultValue={page_size} required />
+                  type="number" min="1" max="25" name="page_size" required disabled={pendingPath === path}
+                  value={sizeValue} onChange={event => setDraft({ id: manifest.id, revision, value: event.target.value })} />
               </label>
               <Button type="submit" variant="outline" disabled={busy} className="max-md:min-h-11">{t("common.save")}</Button>
             </form>
