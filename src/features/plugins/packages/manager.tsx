@@ -23,6 +23,9 @@ function Configuration({ installation, busy, save }: {
   save: (config: Record<string, unknown>) => void
 }) {
   const { t } = useTranslation()
+  const size = installation.config.page_size
+  const initial = typeof size === "number" ? size : 10
+  const [pageSize, setPageSize] = useState(String(initial))
   const original = JSON.stringify(installation.config, null, 2)
   const [value, setValue] = useState(original)
   const [error, setError] = useState("")
@@ -33,6 +36,22 @@ function Configuration({ installation, busy, save }: {
           new TextEncoder().encode(JSON.stringify(config)).length > 8192) throw new Error()
       save(config)
     } catch { setError(t("packages.invalidConfig")) }
+  }
+  if (installation.manifest.workbench_views?.length) {
+    return <FormSection title={t("pluginHub.viewSettings")}>
+      <form className="flex flex-wrap items-center gap-3" onSubmit={event => {
+        event.preventDefault()
+        save({ ...installation.config, page_size: Number(pageSize) })
+      }}>
+        <label className="flex items-center gap-3 text-sm">
+          {t("workbenchPlugins.rowsPerPage")}
+          <input className="h-9 w-20 rounded-md border bg-background px-2 max-md:h-11 max-md:text-base"
+            type="number" min="1" max="25" name="page_size" required disabled={busy}
+            value={pageSize} onChange={event => setPageSize(event.target.value)} />
+        </label>
+        <Button type="submit" variant="outline" disabled={busy || Number(pageSize) === initial}>{t("common.save")}</Button>
+      </form>
+    </FormSection>
   }
   const form = <form className="space-y-3" onSubmit={event => { event.preventDefault(); submit() }}>
     <FormField label={t("packages.config")} description={t("packages.configHint")} error={error}>

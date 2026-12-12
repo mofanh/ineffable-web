@@ -73,7 +73,7 @@ import { useConversationViews } from "@/app/dsh/workbench-profile"
 import { DockActions } from "@/app/dsh/resource-actions"
 import { SessionPanel } from "@/features/chat/components/session-panel"
 import { ConversationTabs } from "@/features/chat/components/conversation-tabs"
-import { useWorkbenchPluginCatalog, workbenchActivityPageSize, workbenchPluginViews } from "@/features/plugins/workbench-plugin-api"
+import { useWorkbenchPluginCatalog, useWorkbenchContributions } from "@/features/plugins/workbench-plugin-api"
 import { WorkbenchPluginDocument } from "@/features/plugins/workbench-plugin-view"
 import {
   createEmptySubagent,
@@ -547,7 +547,7 @@ export function GatewayChatSidebar({
   })
   const selectedView = currentConversationId ? selectedViews.get(currentConversationId) : undefined
   const nativeCatalog = useWorkbenchPluginCatalog(visible && !!currentConversationId)
-  const registeredViews = React.useMemo(() => workbenchPluginViews(nativeCatalog.data), [nativeCatalog.data])
+  const { views: registeredViews, pageSize: activityPageSize, reload: reloadPackages, loaded: packagesLoaded } = useWorkbenchContributions()
   const nativeViews = registeredViews.map(view => ({ id: view.key, label: view.name }))
   const extraViews = [...bundledViews, ...nativeViews]
   const nativeView = registeredViews.find(view => view.key === selectedView?.view)
@@ -569,10 +569,10 @@ export function GatewayChatSidebar({
     })
   }, [])
   React.useEffect(() => {
-    if (currentConversationId && nativeCatalog.data && selectedView?.view.startsWith("native:") && !nativeView) {
+    if (currentConversationId && packagesLoaded && selectedView?.view.startsWith("native:") && !nativeView) {
       selectView(currentConversationId, "chat")
     }
-  }, [currentConversationId, nativeCatalog.data, nativeView, selectView, selectedView])
+  }, [currentConversationId, packagesLoaded, nativeView, selectView, selectedView])
   const openTrajectory = React.useCallback((id: string, focus?: TrajectoryFocus) => {
     selectView(id, "trajectory", focus)
   }, [selectView])
@@ -4917,7 +4917,7 @@ export function GatewayChatSidebar({
         } : undefined}
         agentLabel={agentLabel}
         activity={dock && <SessionPanel dockTarget={viewStack} active={readingDialogue && isPageActive} executing={isAwaitingVisibleResponse}
-          pageSize={workbenchActivityPageSize(nativeCatalog.data)}
+          pageSize={activityPageSize}
           machineChangesEnabled={Boolean(nativeCatalog.data) && nativeCatalog.data?.sources?.find(source => source.source === "sandbox")?.enabled !== false}
           openResource={dock.openResource} />}
         exportConversation={accessToken ? chatExport.exportConversation : undefined} exporting={chatExport.busy}
@@ -4951,9 +4951,9 @@ export function GatewayChatSidebar({
         </div>}
       {visible && extensionView && <section key={extensionView.id} aria-label={extensionView.label} className="conversation-secondary-view overflow-auto">
         {nativeView && currentConversationId
-          ? <WorkbenchPluginDocument key={`${currentSessionId}/${currentConversationId}/${nativeView.revision}`}
+          ? <WorkbenchPluginDocument key={`${currentSessionId}/${currentConversationId}/${nativeView.key}/${nativeView.revision}`}
               view={nativeView} conversation={currentConversationId} label={extensionView.label}
-              onRevoked={nativeCatalog.reload}
+              onRevoked={reloadPackages}
               onChild={dock ? agent => dock.openResource({ kind: "child", conversation: currentConversationId, agent }) : undefined} />
           : <ConversationView id={extensionView.id} />}
       </section>}

@@ -13,6 +13,7 @@ import { packagesPath, type Bundle, type Catalog, type Change, type Installation
 import type { usePackageOperations } from "./operations"
 
 const permissionKeys = new Map([
+  ["workbench.views", "pluginHub.viewPermission"],
   ["files.metadata", "packages.filesPermission"], ["compute", "packages.compute"],
   ["channels.manage", "packages.channelPermission"], ["channels.adapter", "packages.adapterPermission"],
 ])
@@ -31,6 +32,9 @@ export function ReleaseFacts({ release }: { release: Release }) {
       const label = permissionKeys.get(key)
       return <div key={key}>{label ? t(label) + " · " : ""}{key}</div>
     })],
+    ...(manifest.workbench_views?.length ? [[t("pluginHub.views"), manifest.workbench_views.map(
+      view => view.name + " · " + t(`pluginHub.${view.source}`),
+    ).join(", ")] as [string, string]] : []),
     [t("packages.dependencies"), manifest.dependencies.join(", ") || "—"],
     [t("packages.actions"), manifest.actions.join(", ") || "—"],
   ]} />
@@ -59,6 +63,8 @@ export function InstallDialog({ session, catalog, target, operations, change, cl
     added_permissions: target.release.manifest.permissions.filter(permission => !target.current?.manifest.permissions.includes(permission)),
   })
   const current = catalog.installed.find(row => row.manifest.id === preview?.manifest.id)
+  const removedViews = current?.manifest.workbench_views?.filter(previous =>
+    !preview?.manifest.workbench_views?.some(next => previous.id === next.id && previous.source === next.source))
   const stale = preview && ((current?.revision ?? null) !== preview.revision ||
     (!upload && !catalog.available.some(row => row.approved && row.digest === preview.digest)))
   const busy = checking || operations.busy
@@ -117,7 +123,11 @@ export function InstallDialog({ session, catalog, target, operations, change, cl
         {!rollback && (preview.manifest.id === qqPackage || preview.manifest.id === onebotPackage) &&
           <Notice tone="warning">{t(preview.manifest.id === qqPackage ? "channels.qqAdoption" : "channels.onebotAdoption")}</Notice>}
         <ReleaseFacts release={preview} />
-        {current && !rollback && <p className="text-sm text-muted-foreground">{t("packages.upgradeHint")}</p>}
+        {preview.manifest.workbench_views?.length && !rollback
+          ? <p className="text-sm text-muted-foreground">{t("pluginHub.workbenchMigration")}</p>
+          : current && !rollback && <p className="text-sm text-muted-foreground">{t("packages.upgradeHint")}</p>}
+        {removedViews && removedViews.length > 0 &&
+          <Notice tone="warning">{t("pluginHub.removed", { names: removedViews.map(view => view.name).join(", ") })}</Notice>}
         {preview.added_permissions.length > 0 && <Notice tone="warning">{t("packages.newPermissions", { names: preview.added_permissions.join(", ") })}</Notice>}
         {stale && <ErrorState error={t("packages.stale")} />}
       </> : <FormField label={t("packages.bundle")}>

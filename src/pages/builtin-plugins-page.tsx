@@ -314,12 +314,13 @@ function PluginManager({ accessToken, currentSessionId }: { accessToken: string;
   const settings = plugins.filter(plugin => packages.builtin.has(plugin.id))
   const builtin = settings.find(plugin => plugin.id === selected)
   const addPluginButton = useRef<HTMLButtonElement>(null)
+  const [optionsOpen, setOptionsOpen] = useState(false)
   const [installerOpen, setInstallerOpen] = useState(false)
-  useLayoutEffect(() => { setInstallerOpen(false) }, [selected])
+  useLayoutEffect(() => { setInstallerOpen(false); setOptionsOpen(false) }, [selected])
 
   // The address selects an entry from this session's catalog. Never use it
   // directly as a provider, installation or write target.
-  const showWorkbench = selected === null || selected.startsWith("source:") || selected.startsWith("workbench:")
+  const showWorkbench = selected === null || selected.startsWith("source:")
   const showMachines = selected === null || selected.startsWith("delegation:")
   const workbenchCatalog = useWorkbenchPluginCatalog(showWorkbench)
   const managed = useApiResource({
@@ -340,7 +341,7 @@ function PluginManager({ accessToken, currentSessionId }: { accessToken: string;
     (showMachines && !managed.data && !managed.error)
   const refreshing = managed.isRefreshing || workbenchCatalog.isRefreshing || packages.resource?.isRefreshing
   const { back, search, query, setQuery, filter, setFilter, filters, matches, goBack, row } = usePluginNavigation(currentSessionId, selected, loading)
-  const workbench = useWorkbenchPlugins(workbenchCatalog, selected, goBack)
+  const workbench = useWorkbenchPlugins(workbenchCatalog, selected)
   const machines = useDelegationPlugins({
     selected, goBack, token: accessToken, session: currentSessionId,
     canConfigureProxy: currentUser?.role === "admin",
@@ -388,7 +389,7 @@ function PluginManager({ accessToken, currentSessionId }: { accessToken: string;
       ...entry, attributes: { ...entry.attributes, "data-host-package": source.manifest.id },
     })
   }
-  const dialogs = <>{packages.dialog}{workbench.dialogs}{machines.dialog}</>
+  const dialogs = <>{packages.dialog}{machines.dialog}</>
   const error = workbenchCatalog.error
     ? <ErrorState error={workbenchCatalog.error} onRetry={workbenchCatalog.reload} /> : null
   if (selected !== null) {
@@ -417,11 +418,11 @@ function PluginManager({ accessToken, currentSessionId }: { accessToken: string;
         </Button>
         <div className="inline-flex items-center">
           <Button ref={addPluginButton} type="button" size="toolbar" className="rounded-e-none max-md:min-h-11"
-            disabled={!accessToken || !currentSessionId} onClick={() => setInstallerOpen(true)}>
+            disabled={!accessToken || !currentSessionId} onClick={packages.upload ?? (() => setOptionsOpen(true))}>
             <Plus aria-hidden="true" />
             {t("delegationPlugins.add")}
           </Button>
-          <DropdownMenu>
+          <DropdownMenu open={optionsOpen} onOpenChange={setOptionsOpen}>
             <DropdownMenuTrigger asChild>
               <Button type="button" size="toolbar" aria-label={t("workbenchPlugins.addOptions")} data-package-options
                 disabled={!accessToken || !currentSessionId}
@@ -429,19 +430,25 @@ function PluginManager({ accessToken, currentSessionId }: { accessToken: string;
                 <ChevronDown aria-hidden="true" />
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-max max-w-[calc(100vw-2rem)] max-md:[&>[role=menuitem]]:min-h-11">
+            <DropdownMenuContent align="end" className="max-h-[min(70dvh,var(--radix-dropdown-menu-content-available-height))] w-max max-w-[calc(100vw-2rem)] overflow-y-auto max-md:[&>[role=menuitem]]:min-h-11">
               {packages.upload && <DropdownMenuItem onSelect={packages.upload} data-package-upload>
                 {t("packages.upload")}
               </DropdownMenuItem>}
-              <DropdownMenuItem onSelect={() => setInstallerOpen(true)}>
+              {packages.entries.some(entry => entry.kind === "available" && entry.action) &&
+                <DropdownMenuItem onSelect={() => { setQuery(""); setFilter("available") }}>
+                  {t("pluginHub.approvedPlugins")}
+                </DropdownMenuItem>}
+              <DropdownMenuItem data-runner-setup onSelect={() => setInstallerOpen(true)}>
                 {t("pluginHub.fromGithub")}
               </DropdownMenuItem>
-              <DropdownMenuItem disabled={!workbenchCatalog.data} onSelect={workbench.importManifest}>
-                {t("workbenchPlugins.import")}
-              </DropdownMenuItem>
-              <DropdownMenuItem disabled={!workbenchCatalog.data} onSelect={workbench.paste}>
-                {t("pluginHub.paste")}
-              </DropdownMenuItem>
+              {workbenchCatalog.data?.exports?.map(manifest => (
+                <DropdownMenuItem asChild key={manifest.id}>
+                  <a className="wrap-anywhere" download={manifest.id + ".json"}
+                    href={"data:application/json;charset=utf-8," + encodeURIComponent(JSON.stringify(manifest))}>
+                    {t("pluginHub.exportManifest", { name: manifest.name })}
+                  </a>
+                </DropdownMenuItem>
+              ))}
               <DropdownMenuItem onSelect={() => void navigate(draftPath, {
                 state: { showCompactChat: true, pluginDraftSession: currentSessionId },
               })}>{t("pluginHub.create")}</DropdownMenuItem>

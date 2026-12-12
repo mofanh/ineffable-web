@@ -35,6 +35,33 @@ const release = {
   },
 }
 
+async function openRunner(page) {
+  await page.locator("[data-package-options]").click()
+  await page.locator("[data-runner-setup]").click()
+}
+
+const packagePath = "/gateway/v1/plugins/packages"
+const sampleManifest = { api_version: 1, id: "example.activity", version: "1.0.0", name: "Daily activity",
+  publisher: "example", description: "Active tasks", permissions: ["workbench.views"], actions: ["describe_workbench"],
+  dependencies: [], slots: ["detail"], workbench_views: [{ id: "tasks", name: "Tasks", source: "background_tasks" }] }
+function workbenchRelease(manifest) {
+  return { manifest, digest: manifest.id.padEnd(64, "a"), approved: true }
+}
+function installedView(manifest, revision, enabled = true, page_size = 10) {
+  return { ...workbenchRelease(manifest), revision, enabled, active: enabled, config: { page_size }, previous_digest: null, issue: null }
+}
+async function mockModules(page, installed) {
+  await page.route("**" + packagePath + "/*/receipts", route => route.fulfill({ json: { receipts: [] } }))
+  await page.route("**" + packagePath + "/*/module?*", route => {
+    const url = new URL(route.request().url())
+    const row = installed().find(item => item.manifest.id === url.pathname.split("/").at(-2))
+    if (!row?.active || row.revision !== url.searchParams.get("revision")) return route.fulfill({ status: 409, json: {} })
+    return route.fulfill({ json: {
+      digest: row.digest, revision: row.revision, web: '() => ({ api_version: 1, title: "Daily", body: "" })',
+    } })
+  })
+}
+
 async function setup(page, role = "user") {
   const fixture = await installShellFixture(page, false, { leftOpen: false, role })
   const catalogScopes = []
@@ -44,38 +71,11 @@ async function setup(page, role = "user") {
   const pluginInstalls = []
   let installation
   let planned
-  let workbench
-  let manifestWrites = 0
-  let dropReceipt = false
-  let deferredReceipt
   let dropPluginChange = false
   const path = "/gateway/v1/plugins/workbench"
-  await page.route("**" + path + "/inspect", route => {
-    const { manifest } = route.request().postDataJSON()
-    if (manifest.id.startsWith("ineffable.")) return route.fulfill({ status: 400,
-      json: { error: "Ineffable plugin IDs are reserved for catalog releases" } })
-    if (manifest.version === "0.9.0") return route.fulfill({ status: 409, json: { error: "plugin_version_not_newer" } })
-    return route.fulfill({ json: { manifest, current: workbench ?? null, digest: "verified",
-      action: workbench ? workbench.manifest.version === manifest.version ? "unchanged" : "update" : "install" } })
-  })
-  await page.route("**" + path, async route => {
-    if (route.request().method() === "GET") return route.fulfill({ json: { available: [], installed: workbench ? [workbench] : [] } })
-    const body = route.request().postDataJSON()
-    assert.equal(body.expected_digest, "verified")
-    assert.equal(body.revision, workbench?.revision)
-    manifestWrites++
-    workbench = { manifest: body.manifest, revision: "revision-" + manifestWrites, page_size: 10, enabled: false }
-    if (deferredReceipt) {
-      deferredReceipt.started.resolve()
-      await deferredReceipt.release.promise
-      deferredReceipt = undefined
-      return route.abort()
-    }
-    if (dropReceipt) {
-      dropReceipt = false
-      return route.abort()
-    }
-    return route.fulfill({ json: workbench })
+  await page.route("**" + path, route => {
+    assert.equal(route.request().method(), "GET", "unsigned installations must never be submitted")
+    return route.fulfill({ json: { exports: [], sources: [] } })
   })
   let installPolls = 0
   let installError
@@ -226,9 +226,6 @@ async function setup(page, role = "user") {
     ...fixture, writes, catalogScopes, pluginActions, pluginInspections, pluginInstalls, webSaves, webProbes,
     planRelease: action => { planned = action },
     changeRevision: revision => { installation = { ...installation, revision } },
-    manifestWrites: () => manifestWrites,
-    loseReceipt: () => { dropReceipt = true },
-    delayReceipt: () => (deferredReceipt = { started: Promise.withResolvers(), release: Promise.withResolvers() }),
     losePluginChange: () => { dropPluginChange = true },
     bumpWebRevision: () => { web = { ...web, revision: web.revision + 1 } },
     changePreference: (next) => { preference = next },
@@ -291,77 +288,11 @@ try {
   await subagents.waitFor({ state: "hidden" })
   await filter.selectOption("all")
   await subagents.waitFor()
-  const sampleManifest = { schema_version: 1, id: "example.activity", version: "1.0.0", name: "Daily activity",
-    description: "Active tasks", views: [{ id: "tasks", name: "Tasks", source: "background_tasks" }] }
-  const pasteManifest = async () => {
-    await settings.getByRole("button", { name: "Plugin installation options" }).click()
-    await page.getByRole("menuitem", { name: "Paste workbench plugin JSON" }).click()
-  }
-  const inspectManifest = async value => {
-    await dialog.getByRole("textbox").fill(JSON.stringify(value))
-    await dialog.getByRole("button", { name: "Check manifest" }).click()
-  }
-  const dialog = page.getByRole("dialog", { name: "Install workbench plugin" })
-  await pasteManifest()
-  await dialog.getByRole("button", { name: "Fill in example" }).click()
-  assert.equal(JSON.parse(await dialog.getByRole("textbox").inputValue()).views[0].source, "background_tasks")
-  await inspectManifest({ ...sampleManifest, id: "ineffable.reserved" })
-  await dialog.getByText(/namespace is reserved/).waitFor()
-  await inspectManifest(sampleManifest)
-  await dialog.getByText(/Displays only session activity/).waitFor()
-  assert.equal(fixture.manifestWrites(), 0)
-  await dialog.getByRole("button", { name: "Install", exact: true }).click()
-  const activityLink = settings.getByRole("link", { name: sampleManifest.name, exact: true })
-  await activityLink.click()
-  await detail.getByRole("heading", { name: sampleManifest.name, exact: true }).waitFor()
-  assert.equal(await settings.count(), 0)
-  assert.equal(new URL(page.url()).searchParams.get("plugin"), "workbench:" + sampleManifest.id)
-  const chooseUpdate = page.waitForEvent("filechooser")
-  await detail.getByRole("button", { name: "Import update" }).click()
-  await (await chooseUpdate).setFiles({ name: "update.json", mimeType: "application/json",
-    buffer: Buffer.from(JSON.stringify({ ...sampleManifest, version: "0.9.0" })) })
-  await dialog.getByRole("button", { name: "Check manifest" }).click()
-  await dialog.getByText(/Downgrades/).waitFor()
-  await inspectManifest({ ...sampleManifest, id: "other.activity", version: "1.1.0" })
-  await dialog.getByText(/plugin ID differs/).waitFor()
-  assert.equal(fixture.manifestWrites(), 1)
-  const changedManifest = { ...sampleManifest, version: "1.1.0",
-    views: [{ id: "children", name: "Workers", source: "subagents" }] }
-  await inspectManifest(changedManifest)
-  await dialog.getByText(/Views removed.*Tasks/).waitFor()
-  await dialog.getByText(/Stays off/).waitFor()
-  await dialog.getByRole("button", { name: "Confirm update" }).click()
-  await dialog.waitFor({ state: "hidden" })
-  assert.equal(fixture.manifestWrites(), 2)
-  await detail.getByText("1.1.0", { exact: true }).waitFor()
-  await backToList.click()
-  await activityLink.and(page.locator(":focus")).waitFor()
-  await pasteManifest()
-  await inspectManifest(changedManifest)
-  await dialog.getByText(/exact version is already installed/).waitFor()
-  await dialog.getByRole("button", { name: "Close", exact: true }).last().click()
-  assert.equal(fixture.manifestWrites(), 2)
-  await pasteManifest()
-  const lostUpdate = { ...changedManifest, version: "1.2.0" }
-  await inspectManifest(lostUpdate)
-  fixture.loseReceipt()
-  await dialog.getByRole("button", { name: "Confirm update" }).click()
-  await dialog.getByRole("alert").waitFor()
-  await inspectManifest(lostUpdate)
-  await dialog.getByText(/exact version is already installed/).waitFor()
-  await dialog.getByRole("button", { name: "Close", exact: true }).last().click()
-  await settings.locator("[data-workbench-plugin]").getByText("1.2.0", { exact: true }).waitFor()
-  assert.equal(fixture.manifestWrites(), 3)
-  await pasteManifest()
-  await inspectManifest({ ...lostUpdate, version: "1.3.0" })
-  const lost = fixture.delayReceipt()
-  await dialog.getByRole("button", { name: "Confirm update" }).click()
-  await lost.started.promise
-  await dialog.getByRole("button", { name: "Close", exact: true }).last().click()
-  await dialog.waitFor({ state: "hidden" })
-  lost.release.resolve()
-  await settings.locator("[data-workbench-plugin]").getByText("1.3.0", { exact: true }).waitFor()
-  assert.equal(fixture.manifestWrites(), 4)
+  await settings.getByRole("button", { name: "Plugin installation options" }).click()
+  await page.locator("[data-runner-setup]").waitFor()
+  assert.equal(await page.getByRole("menuitem", { name: /Paste workbench plugin JSON|Import plugin manifest/ }).count(), 0)
+  await page.keyboard.press("Escape")
+  await page.getByRole("menu").waitFor({ state: "hidden" })
   const add = settings.getByRole("button", { name: "Add plugin", exact: true })
   await add.click()
   const installer = page.getByRole("dialog", { name: "Add plugin", exact: true })
@@ -805,12 +736,14 @@ try {
       installed_on_sandbox: true, revision: "revision-" + provider_id })),
   } }))
   let firstEnabled = true
-  await history.route("**" + files, route => route.fulfill({ json: {
-    sources: [space], available: [], installed: Array.from({ length: 20 }, (_, n) => ({
-      manifest: { ...sampleManifest, id: "fixture.daily-" + n, name: "Daily activity " + n },
-      enabled: n !== 0 || firstEnabled, page_size: 10, revision: n !== 0 || firstEnabled ? "installed-" + n : "new-revision",
-    })),
+  await history.route("**" + files, route => route.fulfill({ json: { sources: [space], exports: [] } }))
+  const historyViews = () => Array.from({ length: 20 }, (_, n) =>
+    installedView({ ...sampleManifest, id: "fixture.daily-" + n, name: "Daily activity " + n },
+      n !== 0 || firstEnabled ? "installed-" + n : "new-revision", n !== 0 || firstEnabled))
+  await history.route("**" + packagePath, route => route.fulfill({ json: {
+    admin: false, installed: historyViews(), available: historyViews().map(row => workbenchRelease(row.manifest)),
   } }))
+  await mockModules(history, historyViews)
   await history.route("**" + files + "/sources/workspace", route => {
     assert.equal(route.request().method(), "PUT")
     assert.deepEqual(route.request().postDataJSON(), { revision: space.revision, enabled: false })
@@ -819,12 +752,13 @@ try {
   })
   const delayedToggle = Promise.withResolvers()
   const toggleStarted = Promise.withResolvers()
-  await history.route("**" + files + "/fixture.daily-0", async route => {
-    assert.deepEqual(route.request().postDataJSON(), { revision: "installed-0", enabled: false, page_size: 10 })
+  await history.route("**" + packagePath + "/change", async route => {
+    const { action, id, revision, operation_id } = route.request().postDataJSON()
+    assert.deepEqual([action, id, revision], ["disable", "fixture.daily-0", "installed-0"])
     toggleStarted.resolve()
     await delayedToggle.promise
     firstEnabled = false
-    return route.fulfill({ json: null })
+    return route.fulfill({ json: { status: "succeeded", action, operation_id, revision: "new-revision" } })
   })
   await history.goto(base + "/plugins")
   const input = history.getByRole("searchbox")
@@ -838,7 +772,7 @@ try {
   const listTop = await readTop()
   assert.ok(listTop > 0)
   await last.tap()
-  const active = history.locator('[data-plugin-detail="workbench:fixture.daily-19"]')
+  const active = history.locator('[data-plugin-detail="package:fixture.daily-19"]')
   await active.waitFor()
   assert.equal(await readTop(), 0)
   await history.reload()
@@ -853,18 +787,22 @@ try {
   const back = history.getByRole("button", { name: "Back to plugins", exact: true })
   await back.tap()
   await last.and(history.locator(":focus")).waitFor()
-  await history.locator('[data-workbench-plugin="fixture.daily-0"]').getByRole("switch").tap()
+  await history.locator('[data-package-id="fixture.daily-0"]').getByRole("switch").tap()
   await toggleStarted.promise
   await last.tap()
   const rows = history.getByRole("spinbutton", { name: "Rows per page" })
-  await rows.fill("17")
-  const refreshed = history.waitForResponse(response => response.url().endsWith(files))
+  assert.equal(await rows.isDisabled(), true, "single in-flight change blocks overlapping writes")
+  const refreshed = history.waitForResponse(response => response.url().endsWith(packagePath))
   delayedToggle.resolve()
   await refreshed
   await active.getByRole("switch").and(history.locator(":enabled")).waitFor()
-  assert.equal(await rows.inputValue(), "17", "a delayed toggle for another plugin preserves the current draft")
+  await rows.fill("17")
+  const reread = history.waitForResponse(response => response.url().endsWith(packagePath))
+  await history.evaluate(() => window.dispatchEvent(new Event("online")))
+  await reread
+  assert.equal(await rows.inputValue(), "17", "a catalog refresh preserves the current revision's draft")
   await back.tap()
-  await history.locator('[data-workbench-plugin="fixture.daily-0"]').getByRole("switch", { checked: false }).waitFor()
+  await history.locator('[data-package-id="fixture.daily-0"]').getByRole("switch", { checked: false }).waitFor()
   await input.fill("")
   await kind.selectOption("source")
   await history.locator('[data-workbench-source="workspace"]').getByRole("link").tap()
@@ -909,50 +847,49 @@ try {
   const nativePath = "/gateway/v1/plugins/workbench"
   const conversation = "ea11ec23-80f0-440d-8cb4-eaca88522d2f"
   const manifest = {
-    schema_version: 1, id: "ineffable.conversation-activity", version: "1.0.0", name: "Conversation activity",
-    description: "Activity", views: [{ id: "tasks", name: "Background tasks", source: "background_tasks" }],
+    ...sampleManifest, id: "ineffable.conversation-activity", name: "Conversation activity", slots: ["detail", "activity"],
+    workbench_views: [
+      { id: "tasks", name: "Background tasks", source: "background_tasks" },
+      { id: "children", name: "Children", source: "subagents" },
+      { id: "mailboxes", name: "Mailboxes", source: "task_mailboxes" },
+    ],
   }
   const customManifest = {
-    ...manifest, id: "fixture.review-queue", name: "Review queue plugin",
-    views: [{ id: "tasks", name: "Review queue", source: "background_tasks" }],
+    ...sampleManifest, id: "fixture.review-queue", name: "Review queue plugin",
+    workbench_views: [{ id: "tasks", name: "Review queue", source: "background_tasks" }],
   }
+  const oldManifest = { schema_version: 1, id: customManifest.id, version: "1.0.0",
+    name: customManifest.name, description: "Old", views: customManifest.workbench_views }
   let installed
   let custom
   let revision = 0
   const saveResponse = Promise.withResolvers()
   const saveStarted = Promise.withResolvers()
-  await native.route(`**${nativePath}`, route => {
-    if (route.request().method() === "POST") {
-      const body = route.request().postDataJSON()
-      if (body.source === "manifest") {
-        assert.deepEqual(body.manifest, customManifest)
-        custom = { manifest: customManifest, revision: String(++revision), enabled: true, page_size: 10, digest: "custom" }
-        return route.fulfill({ json: custom })
-      }
-      assert.deepEqual(body, { source: "catalog", id: manifest.id, expected_digest: "fixture" })
-      installed = { manifest, revision: String(++revision), enabled: true, page_size: 10, digest: "fixture" }
-      return route.fulfill({ json: installed })
-    }
-    return route.fulfill({ json: { available: [manifest], installed: [installed, custom].filter(Boolean) } })
+  await native.route("**" + nativePath, route => {
+    assert.equal(route.request().method(), "GET")
+    return route.fulfill({ json: { exports: [oldManifest], sources: [] } })
   })
-  await native.route(`**${nativePath}/${manifest.id}`, async route => {
-    const change = route.request().postDataJSON()
-    assert.equal(change.revision, installed.revision)
-    if (route.request().method() === "DELETE") {
-      installed = undefined
-      return route.fulfill({ json: null })
-    }
-    if (change.page_size !== installed.page_size) {
+  await native.route("**" + packagePath, route => route.fulfill({ json: {
+    admin: false, available: [manifest, customManifest].map(workbenchRelease), installed: [installed, custom].filter(Boolean),
+  } }))
+  await mockModules(native, () => [installed, custom].filter(Boolean))
+  await native.route("**" + packagePath + "/change", async route => {
+    const body = route.request().postDataJSON()
+    const { id, action, operation_id, config } = body
+    const definition = id === manifest.id ? manifest : customManifest
+    const current = id === manifest.id ? installed : custom
+    assert.equal(body.digest, workbenchRelease(definition).digest)
+    assert.equal(body.revision, current?.revision ?? null)
+    if (action === "configure") {
+      assert.deepEqual(config, { page_size: 3 })
       saveStarted.resolve()
       await saveResponse.promise
     }
-    installed = { ...installed, enabled: change.enabled, page_size: change.page_size, revision: String(++revision) }
-    return route.fulfill({ json: installed })
-  })
-  await native.route("**" + nativePath + "/inspect", route => {
-    const body = route.request().postDataJSON()
-    const selected = body.source === "catalog" ? manifest : body.manifest
-    return route.fulfill({ json: { manifest: selected, current: null, digest: "fixture", action: "install" } })
+    const next = action === "uninstall" ? undefined : installedView(definition, String(++revision),
+      action !== "disable", config?.page_size ?? current?.config.page_size)
+    if (id === manifest.id) installed = next
+    else custom = next
+    return route.fulfill({ json: { operation_id, status: "succeeded", action, revision: next?.revision } })
   })
   let bundledViewReads = 0
   await native.route(`**${nativePath}/${manifest.id}/views/tasks?*`, route => {
@@ -990,39 +927,34 @@ try {
   await native.goto(base + "/plugins")
   const manage = native.locator("[data-workbench-plugins]")
   const nativeDetail = native.getByRole("main").filter({ has: native.locator("[data-plugin-detail]") })
-  const plug = manage.locator("[data-workbench-plugin]")
-  const importDialog = native.getByRole("dialog", { name: "Install workbench plugin" })
-  async function chooseManifest(name, content = manifest) {
-    await native.getByRole("button", { name: "Plugin installation options", exact: true }).click()
-    const chooser = native.waitForEvent("filechooser")
-    await native.getByRole("menuitem", { name: "Import plugin manifest", exact: true }).click()
-    await (await chooser).setFiles({ name, mimeType: "application/json", buffer: Buffer.from(JSON.stringify(content)) })
-    await importDialog.getByText(name, { exact: true }).waitFor()
-  }
-  await chooseManifest("activity.json")
-  await importDialog.getByRole("button", { name: "Cancel", exact: true }).click()
-  await manage.getByRole("link", { name: "Conversation activity", exact: true }).click()
-  await nativeDetail.getByRole("button", { name: "Install", exact: true }).waitFor()
+  const plug = manage.locator('[data-package-id="ineffable.conversation-activity"]')
+  await native.getByRole("button", { name: "Add plugin", exact: true }).click()
+  const legacy = native.getByRole("menuitem", { name: /Export old manifest/ })
+  const href = await legacy.getAttribute("href")
+  assert.deepEqual(JSON.parse(decodeURIComponent(href.split(",")[1])), oldManifest)
+  assert.equal(await native.locator("[data-package-upload]").count(), 0)
+  await native.keyboard.press("Escape")
+  await plug.getByRole("link", { name: "Conversation activity", exact: true }).click()
   const availableUrl = native.url()
+  assert.equal(new URL(availableUrl).searchParams.get("plugin"), "package:" + manifest.id)
   await native.goBack()
-  await manage.getByRole("button", { name: "Install", exact: true }).click()
-  await importDialog.getByRole("button", { name: "Check manifest" }).click()
-  await importDialog.getByRole("button", { name: "Install", exact: true }).click()
+  const installApproved = async id => {
+    await manage.locator('[data-package-install="' + id + '"]').click()
+    await native.locator('[data-package-preview="' + id + '"]').waitFor()
+    await native.locator('[data-package-submit="install"]').click()
+    await native.locator('[data-package-id="' + id + '"][data-package-ready="true"]').waitFor()
+  }
+  await installApproved(manifest.id)
   await plug.getByRole("link", { name: "Conversation activity", exact: true }).click()
   assert.equal(native.url(), availableUrl)
   await nativeDetail.getByRole("spinbutton", { name: "Rows per page" }).fill("3")
   await nativeDetail.getByRole("button", { name: "Save", exact: true }).click()
   await saveStarted.promise
   assert.equal(await nativeDetail.getByRole("spinbutton", { name: "Rows per page" }).isDisabled(), true)
-  await native.getByRole("button", { name: "Back to plugins", exact: true }).click()
-  await chooseManifest("activity-during-save.json")
-  const importButton = importDialog.getByRole("button", { name: "Check manifest", exact: true })
-  assert.equal(await importButton.isDisabled(), true)
+  const changed = native.waitForResponse(response => response.url().endsWith(packagePath))
   saveResponse.resolve()
-  await importButton.and(native.locator(":enabled")).waitFor()
-  await importDialog.getByText("activity-during-save.json", { exact: true }).waitFor()
-  await importDialog.getByRole("button", { name: "Cancel", exact: true }).click()
-  assert.equal(installed.page_size, 3)
+  await changed
+  assert.equal(installed.config.page_size, 3)
   await native.goto(base + `/chat/${conversation}`)
   const views = native.getByRole("button", { name: "More conversation views" })
   const sessionPanel = native.getByRole("button", { name: "Session panel", exact: true })
@@ -1038,7 +970,7 @@ try {
   await panel.getByRole("button", { name: "Collapse", exact: true }).click()
   await more.waitFor()
   assert.equal(await panelTask(4).count(), 0)
-  installed = { ...installed, enabled: false, revision: String(++revision) }
+  installed = { ...installed, enabled: false, active: false, revision: String(++revision) }
   await native.reload()
   await sessionPanel.click()
   await panelTask(4).waitFor()
@@ -1051,19 +983,18 @@ try {
   await plug.getByRole("link", { name: "Conversation activity", exact: true }).click()
   await nativeDetail.getByRole("button", { name: "Uninstall", exact: true }).click()
   await native.getByRole("alertdialog").getByRole("button", { name: "Uninstall", exact: true }).click()
-  await manage.getByRole("button", { name: "Install", exact: true }).waitFor()
+  await native.locator("[data-package-remove]").waitFor({ state: "hidden" })
   assert.equal(installed, undefined)
 
-  await chooseManifest("review-queue.json", customManifest)
-  await importButton.click()
-  await importDialog.getByRole("button", { name: "Install", exact: true }).click()
+  await native.getByRole("button", { name: "Back to plugins", exact: true }).click()
+  await installApproved(customManifest.id)
   await manage.getByRole("switch", { name: "Review queue plugin", exact: true, checked: true }).waitFor()
   await native.goto(base + `/chat/${conversation}`)
   await views.click()
   await native.getByRole("menuitemcheckbox", { name: "Review queue", exact: true }).click()
   await native.locator("[data-workbench-plugin-view]").getByText("Verified fixture job").waitFor()
   const readsBeforeDisable = viewReads
-  custom = { ...custom, enabled: false, revision: String(++revision) }
+  custom = { ...custom, enabled: false, active: false, revision: String(++revision) }
   await views.waitFor({ state: "hidden", timeout: 12000 })
   await native.locator("[data-workbench-plugin-view]").waitFor({ state: "detached" })
   assert.equal(viewReads, readsBeforeDisable + 1)

@@ -1,5 +1,10 @@
 import { requestApiJson } from "@/lib/api/base-client"
 
+export type WorkbenchView = {
+  id: string
+  name: string
+  source: "background_tasks" | "subagents" | "task_mailboxes"
+}
 export type Manifest = {
   api_version: 1
   id: string
@@ -8,6 +13,7 @@ export type Manifest = {
   version: string
   description: string
   dependencies: string[]
+  workbench_views?: WorkbenchView[]
   permissions: string[]
   slots: string[]
   actions: string[]

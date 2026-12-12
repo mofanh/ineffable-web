@@ -7,7 +7,6 @@ import { listConversationCapabilityCatalog } from "@/lib/api/api-client"
 import { useApiResource } from "@/lib/app/use-api-resource"
 import { conversationPath } from "@/routes/conversation-path"
 import type { DelegationPluginInstallation, DelegationPluginTarget } from "./delegation-plugin-api"
-import type { WorkbenchManifest } from "./workbench-plugin-api"
 
 export function PluginFacts({ rows }: { rows: [string, ReactNode][] }) {
   return <dl className="mb-3 grid min-w-0 gap-2 text-sm">
@@ -16,18 +15,6 @@ export function PluginFacts({ rows }: { rows: [string, ReactNode][] }) {
       <dd className="min-w-0 flex-1 basis-40 wrap-anywhere">{value}</dd>
     </div>)}
   </dl>
-}
-
-export function WorkbenchFacts({ manifest }: { manifest: WorkbenchManifest }) {
-  const { t } = useTranslation()
-  return <PluginFacts rows={[
-    [t("pluginHub.identity"), manifest.id],
-    [t("pluginHub.origin"), t(manifest.id.startsWith("ineffable.") ? "pluginHub.bundled" : "pluginHub.localManifest")],
-    [t("pluginHub.views"), manifest.views.map(view => <div key={view.id}>
-      {manifest.id.startsWith("ineffable.") ? t(`pluginHub.${view.source}`) : <>{view.name} · {t(`pluginHub.${view.source}`)}</>}
-    </div>)],
-    [t("pluginHub.access"), t("pluginHub.readOnly")],
-  ]} />
 }
 
 const emptySelection = createChatSelection()
