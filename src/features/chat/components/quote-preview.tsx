@@ -55,8 +55,10 @@ export function QuotedText({ text, render = value => value }: {
   const children: ReactNode[] = []
   for (const quote of quotes) {
     const before = text.slice(offset, quote.from)
+    // Between two quotes the same text span touches both boundaries.
+    const gap = offset ? before.replace(/^\r?\n(?:\r?\n)?/, " ") : before
     children.push(<Fragment key={quote.from}>
-      {render(before.replace(/\r?\n(?:\r?\n)?$/, " "))}
+      {render(gap.replace(/\r?\n(?:\r?\n)?$/, " "))}
       <QuoteChip text={quote.text} labels={labels} />
     </Fragment>)
     offset = quote.to

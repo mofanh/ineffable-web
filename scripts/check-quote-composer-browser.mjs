@@ -80,6 +80,10 @@ try {
     assert.deepEqual(await chips.allTextContents(), expected)
     assert.ok(await inline.evaluate(el => el === document.activeElement), "typing resumes at the insertion point")
   }
+  const assertGap = async previews => {
+    const gap = await previews.first().evaluate(node => node.closest("[data-chat-quote]").nextSibling?.textContent)
+    assert.equal(gap, " 接着看 ", "Markdown separators on both sides are compact in a message")
+  }
   const confirmIME = async editor => {
     await editor.dispatchEvent("compositionstart")
     await editor.dispatchEvent("compositionend")
@@ -204,12 +208,14 @@ try {
   assert.equal(await plain.inputValue(), "")
   assert.equal(await chips.count(), 0)
   assert.deepEqual(await page.locator("[data-quote-preview-text]").allTextContents(), [prose, code])
+  await assertGap(page.locator("[data-quote-preview-text]"))
   queue = []
   messages.push({ ...input, id: "submission-2", message_seq: 3, content: sends[0].content })
   await page.reload()
   const sent = page.locator("[data-user-message-text] [data-quote-preview-text]")
   await sent.nth(1).waitFor()
   assert.deepEqual(await sent.allTextContents(), [prose, code])
+  await assertGap(sent)
   await plain.press("ArrowUp")
   await chips.nth(1).waitFor()
   await quotes(prose, code)
