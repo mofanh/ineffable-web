@@ -174,7 +174,7 @@ try {
         window.getSelection().addRange(range)
       })
       await page.getByRole("button", { name: "Quote in composer", exact: true }).click()
-      assert.match(await composer.inputValue(), /^> Please review shipping/)
+      assert.equal(await page.locator("[data-composer-quote] [data-quote-preview-text]").textContent(), "Please review shipping")
       assert.deepEqual(errors, [])
       await page.close(); continue
     }

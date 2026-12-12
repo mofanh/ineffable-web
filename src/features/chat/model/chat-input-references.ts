@@ -1,3 +1,4 @@
+import { quotedOffsets } from "@/lib/message-quotes"
 import { joinFileReferences, splitFileReferences, type WorkspaceFileReference } from "@/lib/workspace-file-reference"
 
 export type SkillReference = { token: string; name?: string }
@@ -28,7 +29,9 @@ export function splitChatInput(content: string, unnamedSkill: string): ChatInput
   let text = ""
   let previousEnd = 0
   const skillReferences: SkillReferenceRange[] = []
+  const quoted = quotedOffsets(source)
   for (const match of source.matchAll(skillMarkup)) {
+    if (quoted(match.index, match[0].length)) continue
     text += source.slice(previousEnd, match.index)
     const name = match[1]?.replace(/&(?:amp|lt|gt|#91|#93);/g, entity => entityLabels.get(entity) ?? entity)
     const start = text.length

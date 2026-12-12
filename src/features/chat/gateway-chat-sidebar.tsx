@@ -14,6 +14,8 @@ import { useComposerDraft, useNewDraftGeneration, type PendingDraftAdmission, ty
 import { useImageAttachments } from "@/features/chat/model/use-image-attachments"
 import { useFileAttachments } from "@/features/chat/model/use-file-attachments"
 import { FileAttachmentUploads } from "@/features/chat/components/file-attachment-uploads"
+import { quotePrompt, recallQuotedInput } from "@/lib/message-quotes"
+import type { ComposerQuoteTarget } from "./components/chat-composer"
 import { SelectedMessageQuote } from "@/features/chat/components/selected-message-quote"
 import { useConversationExport } from "@/features/chat/model/use-conversation-export"
 import { ConversationFeedbackDialog } from "@/features/chat/components/conversation-feedback-dialog"
@@ -727,6 +729,7 @@ export function GatewayChatSidebar({
     workspaceObservationsRef.current = { session: currentSessionId, seen: new Set<string>() }
   }
   const observedWorkspaceChanges = workspaceObservationsRef.current.seen
+  const quoteTarget = React.useRef<ComposerQuoteTarget>(null)
   const scrollViewportRef = React.useRef<HTMLDivElement | null>(null)
   const rowWindowRef = React.useRef<ChatRowWindowHandle>(null)
   const autoStickToBottomRef = React.useRef(true)
@@ -1682,7 +1685,7 @@ export function GatewayChatSidebar({
       if (entry.role === "user" && (entry.timelineSeq ?? 0) > 0 && !entry.humanInputResponse &&
           !entry.inputMode && !isAgentReportInput(entry) && entry.content.trim() &&
           (!entry.inputProgress || entry.inputProgress.phase === "accepted")) {
-        return splitChatInput(entry.content, i18n.t("chat.composer.skillReference")).text
+        return recallQuotedInput(splitChatInput(entry.content, i18n.t("chat.composer.skillReference")).text)
       }
     }
   }, [visibleEntries])
@@ -4365,9 +4368,9 @@ export function GatewayChatSidebar({
       return
     }
     if (!fileUploads.empty()) return
-    const content = composer.trim()
+    const content = quotePrompt(composer)
     if (/^\/plan(?:\s|$)/.test(content)) {
-      const draft = splitChatInput(composer, i18n.t("chat.composer.skillReference"))
+      const draft = splitChatInput(content, i18n.t("chat.composer.skillReference"))
       const command = draft.text.trim()
       const hasAttachments = imageDraft.items.length > 0 || draft.fileReferences.length > 0 || draft.skillReferences.length > 0
       const off = /^\/plan\s+off$/.test(command)
@@ -4382,7 +4385,7 @@ export function GatewayChatSidebar({
       }
     }
     if (GOAL_COMMAND_PREFIX.test(content)) {
-      const draft = splitChatInput(composer, i18n.t("chat.composer.skillReference"))
+      const draft = splitChatInput(content, i18n.t("chat.composer.skillReference"))
       const goalCommand = readGoalCommand(draft.text)
       if (goalCommand) {
         if ((currentConversationId || goalCommand.action !== "show") && !requireRequestIdSupport("goal.updateFailed")) return
@@ -4761,7 +4764,7 @@ export function GatewayChatSidebar({
   const dismissPlan = React.useEffectEvent(handleDismissPlan)
   const onDismissPlan = React.useCallback((entryId: string) => { void dismissPlan(entryId) }, [])
 
-  function handleComposerKeyDown(event: React.KeyboardEvent<HTMLTextAreaElement>) {
+  function handleComposerKeyDown(event: React.KeyboardEvent<HTMLElement>) {
     if (
       event.defaultPrevented ||
       event.repeat ||
@@ -4896,13 +4899,12 @@ export function GatewayChatSidebar({
         {activeFeedback && <ConversationFeedbackDialog key={`${activeFeedback.session}/${activeFeedback.conversation}/${activeFeedback.sequence}`}
           conversation={activeFeedback.conversation} sequence={activeFeedback.sequence} vote={activeFeedback.helpful} onClose={() => setFeedbackTarget(undefined)} />}
         {visible && readingDialogue && accessToken && currentConversationId && displayedConversationId === currentConversationId
-          && !planUnderReview?.planReview && <SelectedMessageQuote key={`quote:${currentConversationId}`} viewport={scrollViewportRef} onQuote={text => {
-            if (currentConversationIdRef.current !== currentConversationId) return
-            const draft = splitChatInput(composerDraft.identity.getText(), i18n.t("chat.composer.skillReference"))
-            const separator = !draft.text || draft.text.endsWith("\n\n") ? "" : draft.text.endsWith("\n") ? "\n" : "\n\n"
-            const quote = text.split(/\r?\n/).map(line => line ? `> ${line}` : ">").join("\n")
-            setComposer(joinChatInput({ ...draft, text: `${draft.text}${separator}${quote}\n\n` }))
-          }} />}
+          && !isSubmittingInput && !planUnderReview?.planReview && <SelectedMessageQuote
+            key={currentConversationId + "/" + imageReferenceSelectionVersion} viewport={scrollViewportRef} onQuote={text => {
+              const owner = getConversationSelectionIdentity()
+              return currentConversationIdRef.current === currentConversationId && owner.sessionId === currentSessionId &&
+                owner.version === imageReferenceSelectionVersion && !!quoteTarget.current?.insert(text)
+            }} />}
         {visible && readingDialogue && currentConversationId && <ConversationTurnRail
           key={`turn-rail:${currentConversationId}`} entries={renderedEntries} viewport={scrollViewportRef}
           hasEarlier={hasOlderEntries} loading={isLoadingOlderEntries}
@@ -4958,6 +4960,7 @@ export function GatewayChatSidebar({
                     }} />
                 </div>
               ) : <ChatComposer
+                quoteTarget={quoteTarget}
                 childConversation={!!currentSubagent}
                 historicalInput={historicalInput}
                 conversations={conversations}

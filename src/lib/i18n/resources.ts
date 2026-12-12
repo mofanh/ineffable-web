@@ -2,7 +2,7 @@ export const resources = {
   "zh-CN": {
     translation: {
       workbenchPlugins: { title: "扩展插件", sourceDisabled: "来源已停用", sourcesUnavailable: "暂时无法读取工作台来源设置", activity: "会话活动", activityDescription: "设置会话面板中每组活动的每页条数。", addOptions: "插件安装选项", import: "导入插件清单", invalidManifest: "请选择有效的插件 JSON 清单，最大 16 KiB。", install: "安装", enable: "启用", disable: "停用", rowsPerPage: "每页条数", update: "更新至 {{version}}", remove: "卸载", removePrompt: "卸载 {{name}}？", back: "返回列表", details: "查看详情", previous: "上一页", next: "下一页" },
-      chatSelection: { quote: "引用到输入框" },
+      chatSelection: { quote: "引用到输入框", remove: "移除引用", view: "查看完整引用", tooLong: "所选内容超过 16,000 个字符，请缩短选区" },
       guidedQueue: { all: "引导当前轮次", remaining: "部分输入仍在队列中，可继续引导" },
       fileAttachments: { add: "添加附件", device: "从当前设备选择", sandbox: "选择 Sandbox", sandboxPending: "Sandbox 仍在上传。点击重试查看进度。", sourceUnavailable: "附件来源已不可用", limit: "单个附件最多 32 MiB。", failed: "文件上传失败", uploading: "正在上传", queued: "等待上传", queueFull: "上传队列已满，{{count}} 个文件未加入。", remove: "移除", wait: "请等待文件上传完成，或移除失败的附件" },
       officePreview: { truncated: "当前只显示文档的一部分", sheet: "工作表 {{number}}", slide: "幻灯片 {{number}}" },
@@ -2460,7 +2460,7 @@ export const resources = {
   "en-US": {
     translation: {
       workbenchPlugins: { title: "Extensions", sourceDisabled: "Source disabled", sourcesUnavailable: "Could not load workbench source settings", activity: "Conversation activity", activityDescription: "Set the page size for each activity group in the session panel.", addOptions: "Plugin installation options", import: "Import plugin manifest", invalidManifest: "Choose a valid plugin JSON manifest up to 16 KiB.", install: "Install", enable: "Enable", disable: "Disable", rowsPerPage: "Rows per page", update: "Update to {{version}}", remove: "Uninstall", removePrompt: "Uninstall {{name}}?", back: "Back to list", details: "View details", previous: "Previous page", next: "Next page" },
-      chatSelection: { quote: "Quote in composer" },
+      chatSelection: { quote: "Quote in composer", remove: "Remove quote", view: "View full quote", tooLong: "Select up to 16,000 characters to quote" },
       guidedQueue: { all: "Guide with queued inputs", remaining: "Some inputs are still queued. You can guide again." },
       fileAttachments: { add: "Add attachments", device: "Choose from this device", sandbox: "Choose Sandbox", sandboxPending: "The Sandbox is still uploading. Retry to check progress.", sourceUnavailable: "The attachment source is unavailable", limit: "Each attachment can be up to 32 MiB.", failed: "File upload failed", uploading: "Uploading", queued: "Waiting to upload", queueFull: "The upload queue is full. Files skipped: {{count}}.", remove: "Remove", wait: "Wait for uploads to finish or remove failed attachments" },
       officePreview: { truncated: "Showing part of this document", sheet: "Sheet {{number}}", slide: "Slide {{number}}" },
