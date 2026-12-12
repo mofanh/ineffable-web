@@ -153,6 +153,7 @@ try {
   await verifyBuiltins(admin)
   const other = await catalog(member)
   assert.equal(other.admin, false)
+  await verifyBuiltins(member)
   await member.locator("[data-package-options]").click()
   await member.getByRole("menuitem").first().waitFor()
   assert.equal(await member.locator("[data-package-upload]").count(), 0)
@@ -198,6 +199,8 @@ try {
   await ready(tab, "file-report")
   const memberCatalog = await catalog(member)
   assert.equal(memberCatalog.installed.some(row => row.manifest.id === "file-report"), false)
+  // Navigation restores the member's built-in filter from the detail checks.
+  await member.getByRole("combobox", { name: "Filter plugins" }).selectOption("available")
   await member.locator('[data-package-install="file-report"]').click()
   await write(member, "install", () => install(member))
   await ready(member, "file-report")
