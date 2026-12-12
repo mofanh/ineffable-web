@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState } from "react"
 import { createPortal } from "react-dom"
-import { List, ChevronDown, ChevronRight, FolderIcon, Terminal } from "lucide-react"
+import { List, PanelRightOpen, ChevronDown, ChevronRight, FolderIcon, Terminal } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
@@ -505,6 +505,17 @@ function Contents({
                     {!isDelegation && elapsed && <small>{elapsed}</small>}
                     {row.child_conversation_id && <ChevronRight size={14} aria-hidden="true" />}
                   </button>
+                  {row.child_conversation_id && (
+                    <Button
+                      size="icon-sm"
+                      variant="ghost"
+                      title={t("sessionPanel.inspectChild")}
+                      aria-label={t("sessionPanel.inspectChild")}
+                      onClick={() => open({ kind: "conversation", conversation: row.child_conversation_id! })}
+                    >
+                      <PanelRightOpen />
+                    </Button>
+                  )}
                   {group !== "mailboxes" && !isDelegation && !row.child_conversation_id && (
                     <Button
                       size="icon-sm"

@@ -205,6 +205,7 @@ export type ConversationUsageStatistics = ConversationTokenReading & {
 }
 
 export type Conversation = {
+  subagent_activity?: { running: number; queued: number; attention: number } | null
   subagent_parent_id?: string | null
   subagent_root_id?: string | null
   working_directory_id?: string | null

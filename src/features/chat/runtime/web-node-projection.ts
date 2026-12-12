@@ -77,6 +77,11 @@ type CachedProjection = {
 
 export class WebNodeProjectionCache {
   private readonly previousSections = new WeakMap<AssistantEntry, { first: boolean; canRespond: boolean; showArtifacts: boolean; nodes: WebNodeView[] }>()
+  private readonly sectionSource = new WeakMap<WebNodeView, AssistantEntry>()
+  answerSource(pane: AgentPaneState, node: WebNodeView, entry: AssistantEntry) {
+    return this.isDeclaredNode(pane, node) ? null : this.sectionSource.get(node) ?? entry
+  }
+
   private readonly sectionDeclaration = new WeakMap<WebNodeView, boolean>()
 
   isDeclaredNode(pane: AgentPaneState, node: WebNodeView) {
@@ -211,6 +216,7 @@ export class WebNodeProjectionCache {
         // keys only; protocol IDs and active human need identities stay intact.
         const nodeId = reportSectionNodeId(part, index, node.nodeId)
         const scoped = nodeId === node.nodeId ? node : { ...node, nodeId }
+        this.sectionSource.set(scoped, part)
         this.sectionDeclaration.set(scoped, part.pane.blocks[node.nodeId]?.type === "plugin")
         return scoped
       })

@@ -149,7 +149,7 @@ type ChatComposerProps = {
   sandboxCatalogError: string | null
   selectedModelProfileId: string
   selectedReasoningEffort?: string
-  sandboxOptions: { environmentId: string; label: string; status: string }[]
+  sandboxOptions: { environmentId: string; providerId?: string; label: string; status: string }[]
   isRefreshingSandboxOptions: boolean
   selectedSandboxEnvironmentId: string
   capabilityExposureSelection: CapabilityExposureSelection | null
@@ -323,6 +323,7 @@ export function ChatComposer({
   const slash = hasSkillReferences ? undefined : commandQuery(draft.text)
   const commandSource = editable && commandMenu?.scope === commandScope ? commandMenu.source : null
   const showCommands = commandSource === "plus" || (commandSource === "slash" && slash !== undefined)
+  const providerId = sandboxOptions.find(item => item.environmentId === selectedSandboxEnvironmentId)?.providerId
   const catalogWanted = showCommands || runCatalogScope === commandScope
   React.useLayoutEffect(() => {
     setCommandMenu(null)
@@ -882,6 +883,8 @@ export function ChatComposer({
               <ComposerRunSettings
                 key={`run-settings:${scope}`}
                 ref={runSettingsRef}
+                delegationScope={accessToken && referenceCatalogSessionId && providerId
+                  ? { token: accessToken, session: referenceCatalogSessionId, providerId } : undefined}
                 capabilityExposureSelection={capabilityExposureSelection}
                 capabilityExposurePolicy={capabilityExposurePolicy}
                 capabilityExposureDraftStatus={capabilityExposureDraftStatus}

@@ -1403,6 +1403,7 @@ export function GatewayChatSidebar({
       return provider?.status === "online" && ["bound", "ready", "busy"].includes(environment.status)
     }).map(environment => ({
       environmentId: environment.environment_id,
+      providerId: environment.provider_id,
       label: sandboxOptionLabel(environment, providersById.get(environment.provider_id)),
       status: environment.status,
     }))
@@ -1446,7 +1447,8 @@ export function GatewayChatSidebar({
 
   const hasUnfinishedConversation = projectedConversations.some(
     (conversation) => ["active", "awaiting_human", "suspended"].includes(getConversationRunLifecycle(conversation)) ||
-      hasUnsettledConversationInput(conversation.admission)
+      hasUnsettledConversationInput(conversation.admission) ||
+      Boolean(conversation.subagent_activity?.running || conversation.subagent_activity?.queued || conversation.subagent_activity?.attention)
   )
   const isPageActive = usePageActive()
   const readStatisticsRun = React.useCallback((id: string) => runtimeStoreRef.current.get(id).currentRun, [])
@@ -1613,6 +1615,7 @@ export function GatewayChatSidebar({
         title: conversation.title || i18n.t("chat.gateway.unnamed"),
         updatedAt: conversation.updated_at ?? conversation.last_message_at ?? null,
         runtimeStatus: getConversationRuntimeStatus(conversation),
+        subagentActivity: conversation.subagent_activity,
         pinned: conversation.sidebar_pinned === true,
         archived: conversation.status === "archived",
         workingDirectoryId: conversation.working_directory_id,

@@ -187,7 +187,7 @@ function SessionList({ items, selected, onSelect, onStartDirectory, token, sessi
     void getConversation(token, item.id).then(detail => {
       if (!owns()) return
       setMenu(current => current !== opening ? current : { ...current, item: { ...item,
-        pinned: detail.sidebar_pinned, archived: detail.status === "archived", runtimeStatus: getConversationRuntimeStatus(detail),
+        pinned: detail.sidebar_pinned, archived: detail.status === "archived", runtimeStatus: getConversationRuntimeStatus(detail), subagentActivity: detail.subagent_activity,
         runId: detail.current_run?.id, epoch: detail.current_run?.execution_epoch,
         runStatus: detail.current_run?.status,
         hasHistory: !!detail.last_message_at,
@@ -378,9 +378,15 @@ function SessionList({ items, selected, onSelect, onStartDirectory, token, sessi
   }
   function renderRow(item) {
     const state = item.runtimeStatus
+    const { running = 0, queued = 0, attention = 0 } = item.subagentActivity ?? {}
+    const childLabels = [
+      running > 0 && t("sessionPanel.childrenRunning", { count: running }),
+      queued > 0 && t("sessionPanel.childrenQueued", { count: queued }),
+      attention > 0 && t("sessionPanel.childrenAttention", { count: attention }),
+    ].filter(Boolean).join(" · ")
     const date = Date.parse(item.updatedAt ?? "")
     const node = { id: item.id, title: item.title, blank: false, pinned: item.pinned, archived: item.archived,
-      updatedAt: Number.isFinite(date) ? date : now, running: state === "running", runningSubagentCount: 0,
+      updatedAt: Number.isFinite(date) ? date : now, running: state === "running", runningSubagentCount: running,
       completed: state === "completed_unread" || state === "failed", failed: state === "failed",
       pendingInteraction: state === "awaiting_human" ? (item.pendingNeed === "plan_review" ? "plan-review" : item.pendingNeed === "approval" ? "approval" : "question") : undefined }
     return conversationRow(item, <SessionNodeItem node={node} currentId={selected} now={now} onOpen={() => openItem(item)}
@@ -399,7 +405,13 @@ function SessionList({ items, selected, onSelect, onStartDirectory, token, sessi
       onRenameRequest={() => renameFromTitle(item)}
       renderFactorySlot={(name, props) => name === "contextMenu.button" && menuButton(item, props.className, props.label)}
       renderSlot={name => {
-        if (name === "sidebar.session.row.trailing" && state === "suspended") return t("chat.header.status.suspended")
+        if (name === "sidebar.session.row.trailing") return <>
+          {state === "suspended" && t("chat.header.status.suspended")}
+          {childLabels && <span data-subagent-activity={item.id} aria-label={childLabels} title={childLabels}
+            className={attention ? "text-amber-700 dark:text-amber-400" : "text-muted-foreground"}>
+            {attention ? "!" : "↳"} {running + queued + attention}
+          </span>}
+        </>
         if (name !== "sidebar.workspaces.session.row.action") return null
         return <>
           <Tooltip label={labels(item.archived ? "actions.unarchive" : "actions.archive")} side="bottom" align="end" delayMs={500} portal>

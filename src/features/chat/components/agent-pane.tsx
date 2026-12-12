@@ -1,4 +1,5 @@
 import { InspectToolCall, ToolTrajectoryLink } from "./tool-trajectory-link"
+import { AnswerFileSource, isAnswerFileLink, useAnswerFileLink } from "./answer-file-links"
 import { documentTarget } from "@/app/dsh/resource-address"
 import { OpenResource, DockActions } from "@/app/dsh/resource-actions"
 import { ChatProcessNodes } from "./chat-process-nodes"
@@ -263,6 +264,9 @@ markdownIt.renderer.rules.link_open = (tokens, index, options, _env, self) => {
     tokens[index].attrSet("href", sandboxPreviewLaunchPath(exposureId))
     tokens[index].attrSet("target", "_blank")
     tokens[index].attrSet("rel", "noopener noreferrer")
+  } else if (href && isAnswerFileLink(href)) {
+    tokens[index].attrSet("data-answer-file", href)
+    tokens[index].attrSet("href", "#")
   }
 
   return self.renderToken(tokens, index, options)
@@ -371,10 +375,17 @@ function ProjectedMarkdownContent({
     [content, projector, streaming]
   )
   const actions = React.useContext(DockActions)
+  const openFile = useAnswerFileLink()
   const handleMarkdownClick = React.useCallback(
     (event: React.MouseEvent<HTMLDivElement>) => {
       const target = event.target
       if (!(target instanceof Element)) return
+      const file = target.closest<HTMLElement>("[data-answer-file]")
+      if (file?.dataset.answerFile) {
+        event.preventDefault()
+        void openFile(file, file.dataset.answerFile)
+        return
+      }
       const preview = target.closest<HTMLElement>("[data-preview-exposure]")?.dataset.previewExposure
       if (actions && preview && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
         event.preventDefault()
@@ -387,7 +398,7 @@ function ProjectedMarkdownContent({
       if (!code?.textContent) return
       void copyTextToClipboard(code.textContent)
     },
-    [actions]
+    [actions, openFile]
   )
 
   return (
@@ -1202,7 +1213,9 @@ export const WebNodeList = React.memo(function WebNodeList({
   if (process) return <ChatProcessNodes entry={process.entry} nodes={nodes} contextRecords={process.contextRecords} accessToken={accessToken} eligible={eligible}
     forceOpen={process.forceOpen} duration={process.duration} lastInRun={process.lastInRun} retries={process.retries}
     pinnedKeys={pinnedKeys} activeNeedId={activeHumanNeedId}>
-    {node => <WebNodeItem node={node} context={context} />}
+    {node => <AnswerFileSource.Provider value={projectionCache.answerSource(pane, node, process.entry)}>
+      <WebNodeItem node={node} context={context} />
+    </AnswerFileSource.Provider>}
   </ChatProcessNodes>
   return <div className="text-sm"><ChatRowWindow nested items={nodes} getKey={webNodeKey} estimateSize={estimateWebNode} gap={12} pinnedKeys={pinnedKeys}>
     {node => <WebNodeItem node={node} context={context} />}
