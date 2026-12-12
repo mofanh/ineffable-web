@@ -18,7 +18,7 @@ export type ChannelConnection = {
   connected: boolean
   allowed_private_ids: string[]
   allowed_group_ids: string[]
-  runtime_config_json: AutomationRuntimeConfig
+  runtime_config_json: Partial<AutomationRuntimeConfig> | null
 }
 export type ConnectionDraft = {
   client_secret?: string

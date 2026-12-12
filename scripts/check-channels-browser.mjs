@@ -332,10 +332,15 @@ try {
  await first.getByText("Disabled", { exact: true }).waitFor()
  assert.equal(rotationAttempts, 1)
  assert.equal(await page.evaluate(() => /onebot-token/.test(JSON.stringify([localStorage,sessionStorage]))), false)
- connections.push({ ...connections[0], id: randomUUID(), account_id: "7789", display_name: "Second OneBot" })
+ connections.push({ ...connections[0], id: randomUUID(), account_id: "7789", display_name: "Second OneBot", runtime_config_json: null })
  await header.getByRole("button", { name: "Refresh" }).click()
  const second = page.locator(`[data-channel="${connections[1].id}"]`)
- await second.waitFor()
+ // Disabled rows from before runtime configuration was introduced must
+ // reopen with no model, even though the owner has a current default.
+ await second.getByRole("button", { name: "Edit connection" }).click()
+ await socketDialog.getByText("No model selected", { exact: true }).waitFor()
+ assert.equal(await socketDialog.getByRole("button", { name: "Save", exact: true }).isEnabled(), false)
+ await socketDialog.getByRole("button", { name: "Close", exact: true }).click()
  loseRotation = true
  await confirmRotation()
  await first.getByText("The credential reset is unconfirmed.", { exact: false }).waitFor()

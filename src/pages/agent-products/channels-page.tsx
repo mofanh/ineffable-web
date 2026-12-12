@@ -22,6 +22,17 @@ import type { AppError } from "@/lib/app/api-errors"
 import { normalizeChannelError, channelSaveOutcomeUncertain } from "@/features/channels/errors"
 import { confirm } from "@/lib/app/confirm"
 
+// Older disabled connections may have no runtime configuration. Keep their
+// model blank until the owner chooses one explicitly.
+function runtimeDraft(config: Partial<AutomationRuntimeConfig> | null): AutomationRuntimeConfig {
+  return {
+    model_profile_id: config?.model_profile_id ?? "",
+    workspace_id: config?.workspace_id ?? null,
+    sandbox: config?.sandbox ?? null,
+    capability_exposure: config?.capability_exposure ?? { mode: "smart" },
+  }
+}
+
 export function ChannelsPage() {
   const { accessToken, currentSessionId } = useAuthSession()
   const [params] = useSearchParams()
@@ -113,14 +124,8 @@ function Connections({ token, session, adapters, selected, rotationUnknown, mark
     try {
       const { defaults_json: defaults } = await getConversationPreferences(token)
       if (!mounted.current || request !== generation.current) return
-      const runtime: AutomationRuntimeConfig = {
-        model_profile_id: defaults.model_profile_id ?? "",
-        workspace_id: defaults.workspace_id ?? null,
-        sandbox: defaults.sandbox ?? null,
-        capability_exposure: defaults.capability_exposure ?? { mode: "smart" },
-      }
       setEditing(null)
-      setDraft({ client_secret: "", display_name: "", account_id: "", allowed_private_ids: [], allowed_group_ids: [], enabled: false, runtime_config: runtime })
+      setDraft({ client_secret: "", display_name: "", account_id: "", allowed_private_ids: [], allowed_group_ids: [], enabled: false, runtime_config: runtimeDraft(defaults) })
     } catch (e) {
       if (mounted.current && request === generation.current) setError(normalizeChannelError(e))
     } finally { if (mounted.current && request === generation.current) setBusy(false) }
@@ -128,7 +133,7 @@ function Connections({ token, session, adapters, selected, rotationUnknown, mark
   function edit(connection: ChannelConnection) {
     if (busy || !manageable(connection)) return
     generation.current += 1; setError(null); setUncertain(false); setEditing(connection)
-    setDraft({ display_name: connection.display_name, account_id: connection.account_id, enabled: connection.enabled, allowed_private_ids: connection.allowed_private_ids, allowed_group_ids: connection.allowed_group_ids, runtime_config: connection.runtime_config_json })
+    setDraft({ display_name: connection.display_name, account_id: connection.account_id, enabled: connection.enabled, allowed_private_ids: connection.allowed_private_ids, allowed_group_ids: connection.allowed_group_ids, runtime_config: runtimeDraft(connection.runtime_config_json) })
   }
   async function save() {
     if (!draft || !adapter || busy || uncertain || changed || (editing && !manageable(editing))) return
