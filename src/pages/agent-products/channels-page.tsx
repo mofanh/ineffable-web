@@ -4,7 +4,9 @@ import { ChannelDeliverySummary } from "@/features/channels/delivery-summary"
 import { useTranslation } from "react-i18next"
 import { Link, useSearchParams } from "react-router-dom"
 import { detailPath } from "@/features/plugins/packages/api"
-import { isSocket, matchesAdapter, migrationTarget, qqPackage, supportsAdapter, type ChannelAdapter } from "@/features/channels/adapters"
+import { NotificationSettings } from "@/features/channels/notification-settings"
+import { PrivateChatGuide } from "@/features/channels/private-chat-guide"
+import { canBindOwner, isSocket, matchesAdapter, migrationTarget, qqPackage, supportsAdapter, type ChannelAdapter } from "@/features/channels/adapters"
 import { ConnectionCard, type ChannelAction } from "@/features/channels/connection-card"
 import { ConnectionEndpoint, IssuedDialog } from "@/features/channels/connection-endpoint"
 import { usePackageHost } from "@/features/plugins/packages/host"
@@ -98,7 +100,7 @@ function Connections({ token, session, adapters, selected, rotationUnknown, mark
   const [detail, setDetail] = React.useState<{ connection: ChannelConnection; value: ConnectionDetails } | null>(null)
   const [busy, setBusy] = React.useState(false)
   const [uncertain, setUncertain] = React.useState(false)
-  const [binding, setBinding] = React.useState<OwnerBinding | null>(null)
+  const [binding, setBinding] = React.useState<(OwnerBinding & { socket: boolean }) | null>(null)
   const rows = resource.data?.filter(row => !selected || selected === (migrationTarget(row.protocol) ?? row.protocol))
   const connection = resource.data?.find(row => row.id === editing?.id)
   const protocol = editing?.protocol ?? selected
@@ -125,7 +127,7 @@ function Connections({ token, session, adapters, selected, rotationUnknown, mark
       const { defaults_json: defaults } = await getConversationPreferences(token)
       if (!mounted.current || request !== generation.current) return
       setEditing(null)
-      setDraft({ client_secret: "", display_name: "", account_id: "", allowed_private_ids: [], allowed_group_ids: [], enabled: false, runtime_config: runtimeDraft(defaults) })
+      setDraft({ client_secret: "", display_name: "", account_id: "", allowed_private_ids: [], allowed_group_ids: [], notification_sources: [], enabled: false, runtime_config: runtimeDraft(defaults) })
     } catch (e) {
       if (mounted.current && request === generation.current) setError(normalizeChannelError(e))
     } finally { if (mounted.current && request === generation.current) setBusy(false) }
@@ -133,7 +135,7 @@ function Connections({ token, session, adapters, selected, rotationUnknown, mark
   function edit(connection: ChannelConnection) {
     if (busy || !manageable(connection)) return
     generation.current += 1; setError(null); setUncertain(false); setEditing(connection)
-    setDraft({ display_name: connection.display_name, account_id: connection.account_id, enabled: connection.enabled, allowed_private_ids: connection.allowed_private_ids, allowed_group_ids: connection.allowed_group_ids, runtime_config: runtimeDraft(connection.runtime_config_json) })
+    setDraft({ display_name: connection.display_name, account_id: connection.account_id, enabled: connection.enabled, allowed_private_ids: connection.allowed_private_ids, allowed_group_ids: connection.allowed_group_ids, notification_sources: connection.notification_sources ?? [], runtime_config: runtimeDraft(connection.runtime_config_json) })
   }
   async function save() {
     if (!draft || !adapter || busy || uncertain || changed || (editing && !manageable(editing))) return
@@ -176,7 +178,8 @@ function Connections({ token, session, adapters, selected, rotationUnknown, mark
   async function action(row: ChannelConnection, kind: ChannelAction) {
     if (busy || migrationTarget(row.protocol)) return
     const adapter = adapters.get(row.protocol)
-    if ((kind === "bind" || kind === "rotate") && (!manageable(row) || isSocket(row) !== (kind === "rotate"))) return
+    if (kind === "bind" && (!manageable(row) || !canBindOwner(row))) return
+    if (kind === "rotate" && (!manageable(row) || !isSocket(row))) return
     const request = ++generation.current
     const owns = () => mounted.current && request === generation.current
     setBusy(true)
@@ -201,7 +204,7 @@ function Connections({ token, session, adapters, selected, rotationUnknown, mark
       } else if (kind === "bind") {
         if (!adapter) return
         const result = await bindOwner(token, session, row.id, adapter.revision)
-        if (owns()) setBinding(result)
+        if (owns()) setBinding({ ...result, socket: isSocket(row) })
       } else {
         const value = await connectionDetails(token, session, row.id)
         if (owns()) setDetail({ connection: row, value })
@@ -262,7 +265,7 @@ function Connections({ token, session, adapters, selected, rotationUnknown, mark
         : <div className="space-y-3">{rows.map(row => <ConnectionCard key={row.id} row={row} adapter={adapters.get(row.protocol)}
           busy={busy} rotationUnknown={rotationUnknown(row.id)} onCheck={() => void checkRotation(row.id)} packageLink={detailPath}
           onEdit={() => edit(row)} onAction={kind => void action(row, kind)} />)}</div>}
-    <AppDialog open={binding !== null} title={t("packages.bind")} description={t("packages.afterBind")}
+    <AppDialog open={binding !== null} title={t("packages.bind")} description={t(binding?.socket ? "channels.socketAfterBind" : "packages.afterBind")}
       onOpenChange={open => { if (!open) setBinding(null) }} footer={<AppDialogFooter>
         <Button onClick={() => { setBinding(null); void resource.reload() }}>{t("channels.refresh")}</Button>
       </AppDialogFooter>}>
@@ -294,9 +297,16 @@ function Connections({ token, session, adapters, selected, rotationUnknown, mark
           </FormField>)}
           {!socket && <Notice>{t("packages.privateHint")}</Notice>}
           <FormField label={t(socket ? "channels.socketPrivate" : "channels.private")}><FormControl><Textarea value={draft.allowed_private_ids.join("\n")}
-            onChange={e => setDraft({ ...draft, allowed_private_ids: e.target.value.split(/[,，\s]+/) })} /></FormControl></FormField>
-          {!socket && connection?.owner_external_id && <Button type="button" variant="outline" size="sm"
-            onClick={() => setDraft({ ...draft, allowed_private_ids: [connection.owner_external_id!] })}>{t("packages.allowOwner")}</Button>}
+            onChange={e => {
+              const ids = e.target.value.split(/[,，\s]+/)
+              setDraft({ ...draft, allowed_private_ids: ids,
+                notification_sources: editing?.owner_external_id && ids.includes(editing.owner_external_id) ? draft.notification_sources : [] })
+            }} /></FormControl></FormField>
+          {editing?.owner_external_id && (!socket || !draft.allowed_private_ids.includes(editing.owner_external_id)) &&
+            <Button type="button" variant="outline" size="sm" onClick={() => {
+              const owner = editing.owner_external_id
+              if (owner) setDraft({ ...draft, allowed_private_ids: socket ? [...draft.allowed_private_ids, owner] : [owner] })
+            }}>{t("packages.allowOwner")}</Button>}
           <FormField label={t(socket ? "channels.socketGroups" : needsKeys ? "packages.feishuGroups" : "channels.groups")}><FormControl>
             <Textarea value={draft.allowed_group_ids.join("\n")} onChange={e => setDraft({ ...draft, allowed_group_ids: e.target.value.split(/[,，\s]+/) })} />
           </FormControl></FormField>
@@ -306,7 +316,10 @@ function Connections({ token, session, adapters, selected, rotationUnknown, mark
             {!socket && !connection?.webhook_verified_at && <Notice tone="warning">{t("channels.checkCallback")}</Notice>}
             {!socket && !connection?.owner_external_id && <Notice tone="warning">{t("packages.unbound")}</Notice>}
             <ToggleField label={t("channels.enable")} checked={draft.enabled} disabled={!socket && !draft.enabled && (!connection?.owner_external_id || !connection.webhook_verified_at)}
-              onCheckedChange={enabled => setDraft({ ...draft, enabled })} />
+              onCheckedChange={enabled => setDraft({ ...draft, enabled, notification_sources: enabled ? draft.notification_sources : [] })} />
+            {editing.owner_external_id && <NotificationSettings enabled={draft.enabled}
+              allowed={draft.allowed_private_ids.includes(editing.owner_external_id)} value={draft.notification_sources}
+              onChange={notification_sources => setDraft({ ...draft, notification_sources })} />}
           </> : <Notice>{t(socket ? "channels.socketHint" : "packages.botHint")}</Notice>}
         </fieldset>
         <ErrorState error={changed ? t("channels.revisionChanged") : error} />
@@ -329,6 +342,7 @@ function Connections({ token, session, adapters, selected, rotationUnknown, mark
               setDetail(null)
             }}>{t("channels.allowContact")}</Button>
         </div>)}
+        <PrivateChatGuide profile={detail.connection.adapter_profile} />
         <ConnectionEndpoint connection={detail.connection} />
         <ChannelDeliverySummary deliveries={detail.value.deliveries} profile={detail.connection.adapter_profile} />
         {detail.value.chats.length === 0 ? <EmptyState title={t("channels.noChats")} /> : detail.value.chats.map(chat =>

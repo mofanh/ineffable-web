@@ -53,6 +53,8 @@ try {
     row.credential_version++
     row.enabled = false
     row.connected = false
+    row.owner_external_id = null
+    row.notification_sources = []
     if (loseRotation) return route.abort()
     body = { connection: row, token: "rotated-onebot-token" }
   } else if (url.pathname.endsWith("/channel-connections") && req.method() === "POST" &&
@@ -63,7 +65,7 @@ try {
       display_name: "My OneBot", account_id: "7788", allowed_private_ids: ["456"], allowed_group_ids: ["9876"],
       runtime_config: { ...runtime, sandbox: null } })
     const connection = { ...payload, id: randomUUID(), adapter_profile: "onebot_v11", adapter_active: true, credential_version: 1,
-      owner_external_id: null, enabled: false, connected: false, runtime_config_json: payload.runtime_config }
+      owner_external_id: null, notification_sources: [], enabled: false, connected: false, runtime_config_json: payload.runtime_config }
     connections = [connection]
     body = { connection, token: "new-onebot-token" }
   } else if(url.pathname.endsWith("/channel-connections")&&req.method()==="POST") {
@@ -77,20 +79,29 @@ try {
    }
    saved=req.postDataJSON();assert.equal(saved.enabled,undefined);assert.equal(saved.protocol,qq.manifest.id);assert.equal(saved.client_secret,"fixture-secret")
    assert.equal(saved.owner_user_id,undefined)
+   assert.equal(saved.notification_sources,undefined)
    assert.equal(saved.expected_credential_version,undefined)
    assert.deepEqual(saved.runtime_config,{...runtime,sandbox:null})
-   const connection={id:"12a45678-1234-4234-9234-123456789abc",...saved,adapter_profile:"qqbot",adapter_active:true,credential_version:1,runtime_config_json:saved.runtime_config,enabled:false,connected:false,webhook_verified_at:new Date().toISOString(),last_received_at:null}
+   const connection={id:"12a45678-1234-4234-9234-123456789abc",...saved,notification_sources:[],adapter_profile:"qqbot",adapter_active:true,credential_version:1,runtime_config_json:saved.runtime_config,enabled:false,connected:false,webhook_verified_at:new Date().toISOString(),last_received_at:null}
    delete connection.client_secret
    connections=[connection];body={connection,token:"one-time-test-credential"}
   } else if(url.pathname.endsWith("/channel-connections")) body=connections
   else if(url.pathname.endsWith("/binding")&&req.method()==="POST"){
-    assert.deepEqual(req.postDataJSON(),{package_revision:qq.revision})
+    const row = connections.find(entry => entry.id === url.pathname.split("/").at(-2))
+    assert.deepEqual(req.postDataJSON(),{package_revision:row.package_revision})
+    if (row.protocol === onebot.manifest.id) {
+      assert.ok(row.enabled && !row.owner_external_id && row.allowed_private_ids.includes("456"))
+    }
     body={code:"fixture-only",expires_in_seconds:120}
   }
   else if(url.pathname.includes("/channel-connections/")&&req.method()==="PATCH") {
    patches++;saved=req.postDataJSON()
-   assert.deepEqual(Object.keys(saved).sort(),["allowed_group_ids","allowed_private_ids","display_name","enabled","expected_credential_version","package_revision","runtime_config"])
+   assert.deepEqual(Object.keys(saved).sort(),["allowed_group_ids","allowed_private_ids","display_name","enabled","expected_credential_version","notification_sources","package_revision","runtime_config"])
    assert.equal(saved.package_revision, connections[0].package_revision)
+   assert.ok(Array.isArray(saved.notification_sources))
+   if (!saved.enabled || !saved.allowed_private_ids.includes(connections[0].owner_external_id)) {
+     assert.deepEqual(saved.notification_sources, [])
+   }
    if(saved.expected_credential_version!==connections[0].credential_version) {
     return route.fulfill({status:409,json:{error:"channel connection revision changed"}})
    }
@@ -118,6 +129,17 @@ try {
   else if(url.pathname.includes("capability-catalog")) body={items:[]}
   await route.fulfill({json:body})
  })
+ async function checkGuide(dialog, platformHint) {
+   await dialog.getByText("Attachments and approvals", { exact: true }).click()
+   for (const command of ["/pending", "/approve <code>", "/deny <code>", "/answer <code> <answer>"]) {
+     await dialog.getByText(command, { exact: true }).waitFor()
+   }
+   await dialog.getByText(platformHint, { exact: false }).waitFor()
+   await dialog.getByText("10 MiB in total", { exact: false }).waitFor()
+   assert.equal(await dialog.locator('[data-slot="app-dialog-body"]').evaluate(el => el.scrollWidth > el.clientWidth), false)
+ }
+ const enableSwitch = dialog => dialog.getByRole("switch", { name: "Enable connection", exact: true })
+ const notification = (dialog, name) => dialog.getByRole("switch", { name, exact: true })
  let socketMode = false
  const fixture = `http://127.0.0.1:${server.httpServer.address().port}/scripts/channels-fixture.html`
  const qqPath = fixture + "?adapter=" + qq.manifest.id
@@ -201,10 +223,18 @@ try {
  dialog=page.getByRole("dialog",{name:"Edit connection",exact:true})
  await dialog.getByRole("button",{name:"Allow my direct messages"}).click()
  await dialog.locator("textarea").nth(1).fill("789")
- await dialog.getByRole("switch").click()
+ assert.equal(await notification(dialog, "Automations").isEnabled(), false)
+ await enableSwitch(dialog).click()
+ for (const name of ["Automations", "Cross-conversation tasks", "Subagent tasks"]) {
+   assert.equal(await notification(dialog, name).getAttribute("aria-checked"), "false")
+ }
+ await notification(dialog, "Automations").click()
+ await notification(dialog, "Cross-conversation tasks").click()
  await dialog.getByRole("button",{name:"Save",exact:true}).click()
  await dialog.waitFor({state:"hidden"})
  assert.equal(patches,1);assert.equal(saved.enabled,true)
+ assert.deepEqual(saved.notification_sources, ["automation", "task"])
+ await page.getByText("Direct messages · Automations", { exact: false }).waitFor()
  await page.getByText("Enabled",{exact:true}).waitFor()
  await page.getByText("Callback verified",{exact:true}).waitFor()
  await page.getByText("Last received: No messages yet",{exact:true}).waitFor()
@@ -217,7 +247,8 @@ try {
   for(const tab of [page,other]) await tab.getByRole("button",{name:"Edit connection",exact:true}).click()
   await dialog.locator("input").first().fill("Only a rename")
   const winning=other.getByRole("dialog")
-  if(disable) await winning.getByRole("switch").click()
+  assert.equal(await notification(winning, "Automations").getAttribute("aria-checked"), "true")
+  if(disable) await enableSwitch(winning).click()
   else await winning.locator("textarea").nth(1).fill("")
   const winnerReload=other.waitForResponse(r=>r.url().endsWith("/channel-connections")&&r.request().method()==="GET")
   await winning.getByRole("button",{name:"Save",exact:true}).click()
@@ -233,6 +264,7 @@ try {
   assert.deepEqual(saved.allowed_group_ids,initial.allowed_group_ids)
   assert.equal(connections[0].credential_version,initial.credential_version+1)
   assert.equal(connections[0].enabled,!disable)
+  assert.deepEqual(connections[0].notification_sources, disable ? [] : ["automation", "task"])
   assert.deepEqual(connections[0].allowed_group_ids,[])
   assert.equal(connections[0].display_name,"My QQ")
   assert.equal(await dialog.getByRole("button",{name:"Save",exact:true}).isEnabled(),false)
@@ -241,6 +273,7 @@ try {
  await other.close()
  await page.getByText("Disabled",{exact:true}).waitFor()
  await page.getByRole("button",{name:"Chats and delivery"}).click()
+ await checkGuide(page.getByRole("dialog"), "downloadable QQ file URL")
  await page.getByText("Unknown outcome · 1",{exact:true}).waitFor()
  await page.getByText("Reply window expired",{exact:true}).waitFor()
  await page.getByText("Reply limit reached",{exact:true}).waitFor()
@@ -310,8 +343,9 @@ try {
  await socketDialog.getByRole("button", { name: "Close", exact: true }).click()
  const first = page.locator(`[data-channel="${created.id}"]`)
  await first.waitFor()
- assert.equal(await first.locator("[data-channel-bind]").count(), 0)
- assert.doesNotMatch(await first.innerText(), /callback|identity|verified/i)
+ assert.equal(await first.locator("[data-channel-bind]").isEnabled(), false)
+ assert.doesNotMatch(await first.innerText(), /callback|webhook/i)
+ await first.getByText("Allow your QQ number", { exact: false }).waitFor()
  await first.getByRole("button", { name: "Edit connection" }).click()
  assert.equal(await socketDialog.getByRole("switch").isEnabled(), true)
  await socketDialog.getByRole("switch").click()
@@ -320,7 +354,32 @@ try {
  connections[0].connected = true
  await header.getByRole("button", { name: "Refresh" }).click()
  await first.getByText("Connected", { exact: true }).waitFor()
+ await first.locator("[data-channel-bind]").click()
+ await socketDialog.getByText("/bind fixture-only", { exact: true }).waitFor()
+ await socketDialog.getByText("Verification disables the connection.", { exact: false }).waitFor()
+ // The authenticated private event binds the owner and revokes the old socket.
+ connections[0] = { ...connections[0], owner_external_id: "456", enabled: false, connected: false,
+   credential_version: connections[0].credential_version + 1 }
+ await socketDialog.getByRole("button", { name: "Refresh", exact: true }).click()
+ await first.getByText("Bound to 456", { exact: true }).waitFor()
+ await first.getByText("Disabled", { exact: true }).waitFor()
+ assert.equal(await first.locator("[data-channel-bind]").count(), 0)
+ assert.equal(await first.getByRole("button", { name: "Unbind" }).isEnabled(), true)
+ await first.getByRole("button", { name: "Edit connection" }).click()
+ await enableSwitch(socketDialog).click()
+ await notification(socketDialog, "Subagent tasks").click()
+ await socketDialog.locator("textarea").first().fill("789")
+ assert.equal(await notification(socketDialog, "Subagent tasks").isEnabled(), false)
+ await socketDialog.getByRole("button", { name: "Allow my direct messages" }).click()
+ assert.equal(await notification(socketDialog, "Subagent tasks").getAttribute("aria-checked"), "false")
+ await notification(socketDialog, "Subagent tasks").click()
+ await socketDialog.getByRole("button", { name: "Save", exact: true }).click()
+ await first.getByText("Direct messages · Subagent tasks", { exact: true }).waitFor()
+ assert.deepEqual(saved.allowed_private_ids, ["789", "456"])
+ assert.deepEqual(saved.notification_sources, ["subagent"])
+ assert.equal(await page.evaluate(() => /fixture-only/.test(JSON.stringify([localStorage,sessionStorage]))), false)
  await first.getByRole("button", { name: "Chats and delivery" }).click()
+ await checkGuide(socketDialog, "array message segments")
  assert.equal(await socketDialog.locator("textarea").first().inputValue(), socketUrl(created.id))
  assert.equal(await socketDialog.locator("textarea").count(), 1)
  assert.equal(await socketDialog.getByText("Access token", { exact: true }).count(), 0)
@@ -336,6 +395,8 @@ try {
  await socketDialog.getByRole("button", { name: "Close", exact: true }).click()
  await first.getByText("Disabled", { exact: true }).waitFor()
  assert.equal(rotationAttempts, 1)
+ assert.equal(await first.locator("[data-channel-bind]").isEnabled(), false)
+ assert.equal(await first.getByText("Direct messages · Subagent tasks", { exact: true }).count(), 0)
  assert.equal(await page.evaluate(() => /onebot-token/.test(JSON.stringify([localStorage,sessionStorage]))), false)
  connections.push({ ...connections[0], id: randomUUID(), account_id: "7789", display_name: "Second OneBot", runtime_config_json: null })
  await header.getByRole("button", { name: "Refresh" }).click()
@@ -365,6 +426,20 @@ try {
  assert.equal(await rotate.isEnabled(), false)
  assert.equal(await page.locator("[data-channel-create]").count(), 0)
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false)
+ const feishu = installation("ineffable.feishu", "Feishu", "lark")
+ installed = [im, feishu]
+ connections = [{ ...connections[0], protocol: feishu.manifest.id, adapter_profile: "lark",
+   display_name: "My Feishu", account_id: "cli_fixture", package_revision: feishu.revision,
+   webhook_verified_at: new Date().toISOString(), owner_external_id: "456", enabled: true }]
+ await page.setViewportSize({ width: 1280, height: 800 })
+ await page.goto(fixture + "?adapter=" + feishu.manifest.id)
+ await page.getByRole("button", { name: "Chats and delivery" }).click()
+ await checkGuide(page.getByRole("dialog"), "Feishu bot")
+ await page.getByRole("button", { name: "Close", exact: true }).click()
+ await page.evaluate(async () => { await (await import("/src/lib/i18n/i18n.ts")).i18n.changeLanguage("zh-CN") })
+ await page.getByRole("button", { name: "编辑连接", exact: true }).click()
+ await page.getByText("本人私聊通知", { exact: true }).waitFor()
+ assert.equal(await notification(page.getByRole("dialog"),"自动化任务").isEnabled(), true)
  assert.deepEqual(errors,[])
  console.log("owned channel configuration, credentials, payload and mobile checks passed")
 } finally {await browser?.close();await server.close()}

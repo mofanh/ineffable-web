@@ -28,11 +28,11 @@ export function ConnectionSummary({ installation, session }: { installation: Ins
     <ErrorState error={resource.error} onRetry={resource.reload} />
     {rows && active && sockets && <p className="text-sm text-muted-foreground">
       {id !== onebotPackage && (rows.length > sockets.length || !sockets.length) && t("packages.connections", {
-        total: rows.length - sockets.length, bound: rows.filter(row => row.owner_external_id).length,
+        total: rows.length - sockets.length, bound: rows.filter(row => !isSocket(row) && row.owner_external_id).length,
         enabled: active.filter(row => !isSocket(row) && row.enabled).length, verified: rows.filter(row => row.webhook_verified_at).length,
       })}
       {(id === onebotPackage || sockets.length > 0) && <span className="block">{t("channels.socketConnections", {
-        total: sockets.length, enabled: active.filter(row => isSocket(row) && row.enabled).length,
+        total: sockets.length, bound: sockets.filter(row => row.owner_external_id).length, enabled: active.filter(row => isSocket(row) && row.enabled).length,
         connected: active.filter(row => isSocket(row) && row.enabled && row.connected).length,
       })}</span>}
     </p>}

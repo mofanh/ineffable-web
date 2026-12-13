@@ -32,3 +32,7 @@ export function matchesAdapter(row: ChannelConnection, adapter?: Pick<ChannelAda
 export function isSocket(row: ChannelConnection) {
   return row.adapter_profile === "onebot_v11"
 }
+
+export function canBindOwner(row: ChannelConnection) {
+  return !row.owner_external_id && (!isSocket(row) || (row.enabled && row.allowed_private_ids.length > 0))
+}

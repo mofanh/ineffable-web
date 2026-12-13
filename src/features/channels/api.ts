@@ -2,6 +2,8 @@ import { isSocket } from "./adapters"
 import { requestApiJson, toApiUrl } from "@/lib/api/base-client"
 import type { AutomationRuntimeConfig } from "@/lib/api/api-client"
 
+export type NotificationSource = "automation" | "task" | "subagent"
+
 export type ChannelConnection = {
   id: string
   protocol: string
@@ -18,6 +20,7 @@ export type ChannelConnection = {
   connected: boolean
   allowed_private_ids: string[]
   allowed_group_ids: string[]
+  notification_sources: NotificationSource[]
   runtime_config_json: Partial<AutomationRuntimeConfig> | null
 }
 export type ConnectionDraft = {
@@ -28,6 +31,7 @@ export type ConnectionDraft = {
   account_id: string
   allowed_private_ids: string[]
   allowed_group_ids: string[]
+  notification_sources: NotificationSource[]
   enabled: boolean
   runtime_config: AutomationRuntimeConfig
 }
@@ -51,8 +55,10 @@ export function connectionDetails(accessToken: string, expectedSessionId: string
   return requestApiJson<ConnectionDetails>(`${root}/${encodeURIComponent(id)}`, { accessToken, expectedSessionId })
 }
 export function createConnection(accessToken: string, expectedSessionId: string, draft: ConnectionDraft, protocol: string, revision: string) {
-  const { enabled: _, ...body } = draft
-  void _
+  // New bots have no verified owner. Opt-in is only available on edit.
+  const { enabled, notification_sources, ...body } = draft
+  void enabled
+  void notification_sources
   return requestApiJson<IssuedConnection>(root, { accessToken, expectedSessionId, method: "POST", body: { ...body, protocol, package_revision: revision } })
 }
 type ConnectionVersion = Pick<ChannelConnection, "id" | "credential_version" | "package_revision">

@@ -2,7 +2,8 @@ import { useTranslation } from "react-i18next"
 import { Link } from "react-router-dom"
 import { Notice, StatusBadge } from "@/components/app"
 import { Button } from "@/components/ui/button"
-import { isSocket, matchesAdapter, migrationTarget, onebotPackage, qqPackage, type ChannelAdapter } from "./adapters"
+import { NotificationSummary } from "./notification-settings"
+import { canBindOwner, isSocket, matchesAdapter, migrationTarget, onebotPackage, qqPackage, type ChannelAdapter } from "./adapters"
 import type { ChannelConnection } from "./api"
 
 export type ChannelAction = "bind" | "unbind" | "rotate" | "delete" | "details"
@@ -44,24 +45,29 @@ export function ConnectionCard({ row, adapter, busy, rotationUnknown, onEdit, on
         {!socket && <span>{t(row.webhook_verified_at ? "channels.verified" : "channels.unverified")}</span>}
         <span>{t("channels.lastReceived", { time: row.last_received_at ? new Date(row.last_received_at).toLocaleString(i18n.language) : t("channels.neverReceived") })}</span>
         <span>{t("channels.scope", { private: row.allowed_private_ids.length, groups: row.allowed_group_ids.length })}</span>
+        {available && row.enabled && row.owner_external_id && <NotificationSummary value={row.notification_sources ?? []} />}
       </div>
       {!available && <Notice tone="warning">
         {t("packages.adapterMissing")} <Link className="underline" to={packageLink(id)}>{name}</Link>
       </Notice>}
       {available && !socket && !row.webhook_verified_at && <Notice>{t("channels.checkCallback")}</Notice>}
-      {!socket && <p className="text-sm wrap-anywhere">{row.owner_external_id ? t("packages.owner", { owner: row.owner_external_id }) : t("packages.unbound")}</p>}
+      {row.owner_external_id
+        ? <p className="text-sm wrap-anywhere">{t("packages.owner", { owner: row.owner_external_id })}</p>
+        : socket
+          ? available && <p className="text-[13px] leading-[18px] text-muted-foreground">{t("channels.socketBinding")}</p>
+          : <p className="text-sm">{t("packages.unbound")}</p>}
       {rotationUnknown && <Notice tone="warning">
         <p>{t("channels.rotationUnknown")}</p>
         <Button type="button" variant="outline" size="sm" className="mt-2" disabled={busy} onClick={onCheck}>{t("channels.checkRotation")}</Button>
       </Notice>}
       <div className="flex flex-wrap gap-2 max-md:[&>button]:min-h-11">
         <Button size="sm" variant="outline" disabled={busy || !available || rotationUnknown} onClick={onEdit}>{t("channels.edit")}</Button>
-        {socket ? <Button size="sm" variant="outline" disabled={busy || !available || rotationUnknown}
-          onClick={() => onAction("rotate")}>{t("channels.rotate")}</Button>
-          : row.owner_external_id
-            ? <Button size="sm" variant="ghost" disabled={busy} onClick={() => onAction("unbind")}>{t("packages.unbind")}</Button>
-            : <Button size="sm" variant="outline" disabled={busy || !available} data-channel-bind
-                onClick={() => onAction("bind")}>{t("packages.bind")}</Button>}
+        {row.owner_external_id
+          ? <Button size="sm" variant="ghost" disabled={busy || rotationUnknown} onClick={() => onAction("unbind")}>{t("packages.unbind")}</Button>
+          : <Button size="sm" variant="outline" disabled={busy || !available || rotationUnknown || !canBindOwner(row)} data-channel-bind
+              onClick={() => onAction("bind")}>{t("packages.bind")}</Button>}
+        {socket && <Button size="sm" variant="outline" disabled={busy || !available || rotationUnknown}
+          onClick={() => onAction("rotate")}>{t("channels.rotate")}</Button>}
         <Button size="sm" variant="ghost" disabled={busy} onClick={() => onAction("details")}>{t("channels.details")}</Button>
         <Button size="sm" variant="ghost" disabled={busy} onClick={() => onAction("delete")}>{t("channels.delete")}</Button>
       </div>
