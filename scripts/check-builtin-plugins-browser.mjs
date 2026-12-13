@@ -946,6 +946,25 @@ try {
   await native.route("**/gateway/v1/conversations/list*", route => route.fulfill({ json: { conversations: [{ id: conversation, title: "Native fixture" }] } }))
   await native.route("**/gateway/v1/conversations/get*", route => route.fulfill({ json: { id: conversation, title: "Native fixture" } }))
   await native.route("**/gateway/v1/conversations/messages*", route => route.fulfill({ json: { messages: [], page: { has_older: false } } }))
+  // The active conversation also reads its event cursor and iteration status.
+  // An unhandled read creates a real error notification above the view picker.
+  const conversationRead = (path, body) => native.route("**/gateway/v1/" + path + "?*", route => {
+    const request = route.request()
+    if (request.method() !== "GET" || new URL(request.url()).searchParams.get("conversation_id") !== conversation) {
+      return route.fallback()
+    }
+    return route.fulfill({ json: body })
+  })
+  await conversationRead("conversations/events", { events: [], next_seq: null })
+  await conversationRead("plugins/agent-evolution", {
+    conversation_id: conversation, requested: false, effective_mode: "disabled", definition_usage: 0,
+    policy: { max_definitions: 0, allow_definition_recomposition: false },
+    definitions: [], evaluations: [], suggestions: [], default_history: [], trial_history: [],
+    effective_selection: { owner_user_id: "user", source: "system" },
+    runtime_labs: [], runtime_lab_components: [], actions: [],
+    runtime_lab_quote: { available: false, requires_confirmation: true, max_components: 0,
+      allowed_component_kinds: [], charged_credits: 0, reserved_credits: 0, active_cloud_sandboxes: 0 },
+  })
   await native.route("**/gateway/v1/conversations/*/pending-inputs*", route => route.fulfill({ json: { pending_inputs: [] } }))
   await native.goto(base + "/plugins")
   const manage = native.locator("[data-workbench-plugins]")
@@ -1021,6 +1040,7 @@ try {
   await views.waitFor({ state: "hidden", timeout: 12000 })
   await native.locator("[data-workbench-plugin-view]").waitFor({ state: "detached" })
   assert.equal(viewReads, readsBeforeDisable + 1)
+  assert.deepEqual(nativeFixture.unexpected, [])
   assert.deepEqual(nativeFixture.errors, [])
   await native.close()
   console.log("Built-in plugin browser checks passed")
