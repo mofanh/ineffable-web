@@ -57,6 +57,7 @@ export type Change = {
 }
 export type Receipt = {
   operation_id: string
+  plugin_id: string
   binding?: string | null
   steps?: Array<{ provider: string; version: string; operation: string; elapsed_ms: number; valid: boolean }>
   action: string

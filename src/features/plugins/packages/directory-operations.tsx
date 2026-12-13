@@ -9,7 +9,8 @@ import { captureAuthSession } from "@/lib/api/auth-session-runtime"
 import { useApiResource } from "@/lib/app/use-api-resource"
 import { useActionScope } from "@/lib/app/use-action-scope"
 import { directoryOperations, packageUrl, type Installation, type Receipt, type Session } from "./api"
-import { CurrentServiceReceipt, type usePackageOperations } from "./operations"
+import { CurrentServiceReceipt } from "../package-receipt"
+import type { usePackageOperations } from "./operations"
 import { usePackageHost } from "./host"
 
 type Props = {
@@ -154,7 +155,7 @@ function DirectoryPage({
         onClick={() => void invoke(id)}>{operation.title}</Button>
     </div>)}
     {completed && page && <div role="status" data-package-service-result={completed.operation_id}>
-      <CurrentServiceReceipt key={completed.operation_id} id={manifest.id} receipt={completed} session={session} />
+      <CurrentServiceReceipt key={completed.operation_id} operation={completed.operation_id} id={manifest.id} receipt={completed} session={session} />
     </div>}
   </>
 }

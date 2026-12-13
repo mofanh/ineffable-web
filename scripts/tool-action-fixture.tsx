@@ -5,6 +5,8 @@ import { TooltipProvider } from "../src/components/ui/tooltip"
 import { DockActions } from "../src/app/dsh/resource-actions"
 import type { FileTarget } from "../src/app/dsh/resource-address"
 import { WebNodeList } from "../src/features/chat/components/agent-pane"
+import { AppSessionProvider } from "../src/features/auth/app-session"
+import { PackageHost } from "../src/features/plugins/packages/host"
 import { projectConversationOutputEvent } from "../src/features/chat/runtime/conversation-event-projector"
 import { mapConversationMessagesToEntries } from "../src/features/chat/model/chat-history"
 import type { AssistantEntry } from "../src/features/chat/gateway-chat-types"
@@ -15,6 +17,7 @@ const workspaceId = "10000000-0000-4000-8000-000000000001"
 const objectId = "20000000-0000-4000-8000-000000000002"
 const versionId = "30000000-0000-4000-8000-000000000003"
 const currentVersionId = "40000000-0000-4000-8000-000000000004"
+const showReceipts = new URLSearchParams(window.location.search).has("receipts")
 const editPath = "notes/very-long-file-name-that-should-stay-inside-the-mobile-tool-row.md"
 const committedEdit = { workspace_id: workspaceId, object_id: objectId, version_id: versionId, path: editPath, action: "write_file" }
 
@@ -81,6 +84,12 @@ const samples = [
 
 function settlement(sample: typeof samples[number]) {
   const status = sample.failed ? "failed" : "succeeded"
+  if (showReceipts && ["unknown", "long-output"].includes(sample.id)) {
+    const identity = "package-receipt:" + currentVersionId + (sample.id === "unknown" ? "" : "?other")
+    return { status, settlement_status: status, tool_operation: {
+      status: "completed", execution_identity: identity, replayable: false,
+    } }
+  }
   return { status, settlement_status: status, workspace_changes: sample.changes }
 }
 
@@ -133,4 +142,7 @@ function Fixture() {
     <DockActions.Provider value={dock}><WebNodeList pane={entry.pane} isStreaming={mode === "running"} /></DockActions.Provider>
   </div>
 }
-createRoot(document.getElementById("root")!).render(<MemoryRouter><TooltipProvider><Fixture /></TooltipProvider></MemoryRouter>)
+const content = <TooltipProvider><Fixture /></TooltipProvider>
+createRoot(document.getElementById("root")!).render(<MemoryRouter>
+  {showReceipts ? <AppSessionProvider><PackageHost>{content}</PackageHost></AppSessionProvider> : content}
+</MemoryRouter>)

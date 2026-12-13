@@ -12,6 +12,7 @@ import { i18n } from "@/lib/i18n/i18n"
 import { cn } from "@/lib/utils"
 import { CircleHelpIcon, CircleMinusIcon, CircleXIcon, DotIcon, LoaderCircleIcon, WrenchIcon } from "lucide-react"
 import { ChatProcessRowIcon } from "./chat-process-row-icon"
+import { PackageReceiptAction } from "@/features/plugins/package-receipt"
 
 function toolStatusLabel(status: ToolCallStatus) {
   switch (status) {
@@ -184,6 +185,8 @@ export function ToolCallShell({
       {resourceAction}
       <CollapsibleContent className={cn("animated-collapsible-content chat-process-detail", resourceAction && "col-span-full")}>
         {children}
+        {open && tool.status === "succeeded" && tool.operation?.status === "completed" && tool.operation.executionIdentity &&
+          <PackageReceiptAction identity={tool.operation.executionIdentity} />}
         {open && inspect}
       </CollapsibleContent>
     </Collapsible>

@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { existsSync } from "node:fs"
 import { chromium } from "playwright-core"
 import { createServer } from "vite"
+import { verifyToolReceipt } from "./package-tool-fixture.mjs"
 
 const executablePath = [process.env.CHROME_PATH, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/google-chrome", "/usr/bin/chromium"].find(path => path && existsSync(path))
 assert.ok(executablePath)
@@ -260,5 +261,6 @@ try {
     await page.screenshot({ path: process.env.TOOL_ACTION_SCREENSHOT, fullPage: true })
   }
   assert.deepEqual(errors, [])
+  await verifyToolReceipt(browser, server.httpServer.address().port)
   console.log("tool action browser checks passed")
 } finally { await browser?.close(); await server.close() }

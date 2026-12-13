@@ -71,9 +71,10 @@ export async function verifyPackageServices(context, base) {
           JSON.stringify({ api_version: 1, title: "Inventory", body: "", submit }) + ')' } })
     }
     // Other tabs can fill the entire recent window before the first receipt
-    // reaches the UI. Never include a tested operation in this response.
+    // reaches the UI. Also check explicit redaction of a recent receipt.
     if (path.endsWith("/receipts")) return route.fulfill({ json: {
-      receipts: Array.from({ length: 10 }, () => ({
+      receipts: Array.from({ length: 10 }, (_, index) => revoked && index === 0
+        ? { ...receipts[0], result: null, steps: [] } : ({
         operation_id: randomUUID(), action: "configure", revision: installed.revision,
         status: "succeeded", result: {}, created_at: new Date().toISOString(),
       })),
@@ -90,7 +91,7 @@ export async function verifyPackageServices(context, base) {
     assert.deepEqual(requestBody, { action, revision: installed.revision, binding: installed.binding, operation_id,
       input: { directory: { workspace_id: workspace, path: "Invoices" } } })
     const receipt = {
-      operation_id, action, revision, binding, status: "succeeded",
+      operation_id, plugin_id: id, action, revision, binding, status: "succeeded",
       created_at: new Date().toISOString(), result: { files: 2, bytes: 17, empty: 1 },
       steps: [{ provider: id, version: "1.0.0", operation: action, elapsed_ms: 12, valid: true }],
     }
@@ -128,9 +129,10 @@ export async function verifyPackageServices(context, base) {
   await output.getByText("12 ms", { exact: true }).waitFor()
   assert.equal(await page.locator('[data-package-folder="Slow"]').count(), 0)
   revoked = true
-  await refresh()
+  await page.locator("[data-package-history-refresh]").click()
   await output.waitFor({ state: "hidden" })
   await page.locator("[data-package-service-result] [data-package-result-hidden]").waitFor()
+  assert.equal(await page.locator("[data-package-steps]").count(), 0)
   revoked = false
   drop = true
   await submit.click()

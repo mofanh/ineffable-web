@@ -22,6 +22,8 @@
 
 含 `tool` 的服务发生变化时，会话会通过 Gateway 的能力目录重查当前可用工具。页面上的声明只说明插件请求的入口。模型、会话和工作区范围内的可用性由每次请求的服务端策略确定。
 
+在会话展开已完成的工具调用，点击「核对回执」，再展开「调用明细」即可核对当前有权查看的提供者、版本、操作与耗时。只有工具结算中的 `tool_operation.execution_identity` 以 `package-receipt:` 指向有效操作号时才显示该入口。界面只查询 `GET /gateway/v1/plugins/packages/receipts/{operation_id}`，不会重复执行操作或从历史正文提取明细。即使回执已不在最近十条中，仍可按号核对。聚焦、重新联网、宿主定期核对和手动刷新都会重新检查可见范围。
+
 ## Web 模块 v1
 
 包内的 `web` 字段是一个同步 JavaScript 函数表达式。文件不导出浏览器模块，不依赖其他脚本。每次执行仅收到当前语言 `locale`、非敏感的账号配置 `config` 和本次已确认的业务结果 `result`。首次渲染时结果为 `null`。配置为 JSON 对象，序列化后最多 8 KiB。
@@ -72,7 +74,8 @@ Web 视图协议在 v1 和 v2 签名包中均保持版本 1。宿主从该视图
 
 - `npm run check:packages` 通过浏览器和模拟 Gateway 验证包预检、失败、回执恢复、版本隔离、文件元数据、双页撤回、账号切换、网络限制和受控渠道表单。先构建再加 `-- --production` 可复验生产静态包。另运行 `npm run check:builtin-plugins` 和 `npm run check:channels` 核对原有入口。
 - `node scripts/check-package-live.mjs` 用于有管理员与普通测试账号的全新隔离部署。该脚本会撤回一个发布版本并卸载文件统计插件，验证六个内置详情和受保护操作，安装、修改并移除会话活动和 Codex，保留 IM、QQ、飞书、OneBot 安装。通过环境变量提供 `BASE_URL`、`ADMIN_EMAIL`、`ADMIN_PASSWORD`、`MEMBER_EMAIL`、`MEMBER_PASSWORD` 和 `BUNDLE_DIR`。包目录需含 `report.json`、`report-v2.json`、`im.json`、`qq.json`、`feishu.json`、`onebot.json`、`conversation-activity.json`、`subagent-codex.json`。第二版统计结果须带 `version: "2.0.0"`。可选的 `REAL_FILES_DIR` 需指向含 1 至 500 个普通 SQL 文件的目录，脚本会逐个读取核算报告，页面仍只提交元数据。
-- `node scripts/check-package-services-live.mjs` 使用独立隔离部署和 `BASE_URL`、`ADMIN_EMAIL`、`ADMIN_PASSWORD`、`USER_EMAIL`、`USER_PASSWORD`、`BUNDLE_DIR` 与 `CHROME_PATH`。将签名的统计和检查包命名为 `report.json` 与 `empty.json`。脚本创建含归档子目录、空文件和多字节文本的线上对账目录，核对本机报告与两种目录结果、跨账号读取拒绝、刷新恢复、跨页停用和重新启用。测试会保留隔离账号中的安装、文件和回执供核验。
+- `node scripts/check-package-services-live.mjs` 使用独立隔离部署和 `BASE_URL`、`ADMIN_EMAIL`、`ADMIN_PASSWORD`、`USER_EMAIL`、`USER_PASSWORD`、`BUNDLE_DIR` 与 `CHROME_PATH`。将签名的统计和检查包命名为 `report.json` 与 `empty.json`。为两个测试账号提供可用的工具模型配置，并在测试套餐允许 `custom` 模式。脚本创建含归档子目录、空文件和多字节文本的线上对账目录，实测双账号工具选择菜单、跨账号拒绝、丢失响应后原号核对、跨页停用和重新启用。测试会保留隔离账号中的安装、文件和回执供核验。
+- `node scripts/check-package-tool-live.mjs` 使用同一测试部署、管理员账号、`PACKAGE_CONVERSATION` 会话 ID 和逗号分隔的 `PACKAGE_RECEIPTS` 操作编号。在已授权的会话完成统计与检查后执行，按原编号逐一核验实际步骤。应在停用或替换提供者之前核对这些记录。
 - 真实浏览器脚本检查渠道入口和密码字段。实际平台认证、回调、绑定和消息投递需另外使用获授权的机器人验证。
 
 ## 工作台视图
