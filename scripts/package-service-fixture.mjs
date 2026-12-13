@@ -32,6 +32,8 @@ export async function verifyPackageServices(context, base) {
   let inject
   let stale
   let revoked = false
+  let membership = true
+  let directoryAccess = true
   let checked = 0
   let resolveSlow
   let started
@@ -40,7 +42,7 @@ export async function verifyPackageServices(context, base) {
   const folder = (workspace_id, name) => ({ workspace_id, kind: "folder", id: randomUUID(), name, path: name })
   page.setDefaultTimeout(12000)
   await page.route("**/gateway/v1/workspaces/list", route => route.fulfill({ json: {
-    workspaces: [{ id: workspace, name: "One" }, { id: team, name: "Two" }],
+    workspaces: [...(membership ? [{ id: workspace, name: "One" }] : []), { id: team, name: "Two" }],
   } }))
   await page.route("**/gateway/v1/workspaces/*/directory?*", async route => {
     const url = new URL(route.request().url())
@@ -51,6 +53,7 @@ export async function verifyPackageServices(context, base) {
       return route.fulfill({ json: { workspace_id, objects: [folder(team, "Slow")] } })
     }
     const root = !url.searchParams.get("path")
+    if (!root && !directoryAccess) return route.fulfill({ status: 403, json: { error: "denied" } })
     const more = root && !url.searchParams.has("cursor")
     return route.fulfill({ json: {
       workspace_id, next_cursor: more ? "page-two" : null,
@@ -67,13 +70,19 @@ export async function verifyPackageServices(context, base) {
         web: 'state => state.result || state.directory || state.binding ? null : (' +
           JSON.stringify({ api_version: 1, title: "Inventory", body: "", submit }) + ')' } })
     }
+    // Other tabs can fill the entire recent window before the first receipt
+    // reaches the UI. Never include a tested operation in this response.
     if (path.endsWith("/receipts")) return route.fulfill({ json: {
-      receipts: receipts.map(r => revoked ? { ...r, result: null } : r),
+      receipts: Array.from({ length: 10 }, () => ({
+        operation_id: randomUUID(), action: "configure", revision: installed.revision,
+        status: "succeeded", result: {}, created_at: new Date().toISOString(),
+      })),
     } })
     if (path.startsWith("/receipts/")) {
       checked++
-      assert.equal(path, "/receipts/" + receipts[0].operation_id)
-      return route.fulfill({ json: receipts[0] })
+      const receipt = receipts.find(row => path === "/receipts/" + row.operation_id)
+      assert.ok(receipt)
+      return route.fulfill({ json: revoked ? { ...receipt, result: null, steps: [] } : receipt })
     }
     assert.equal(path, "/" + id + "/invoke")
     const requestBody = request.postDataJSON()
@@ -83,6 +92,7 @@ export async function verifyPackageServices(context, base) {
     const receipt = {
       operation_id, action, revision, binding, status: "succeeded",
       created_at: new Date().toISOString(), result: { files: 2, bytes: 17, empty: 1 },
+      steps: [{ provider: id, version: "1.0.0", operation: action, elapsed_ms: 12, valid: true }],
     }
     receipts.unshift(receipt)
     if (drop) return route.abort()
@@ -99,20 +109,23 @@ export async function verifyPackageServices(context, base) {
   const submit = page.locator("[data-package-operation]")
   const output = page.locator("[data-package-service-result] [data-package-output]")
   const refresh = () => page.evaluate(() => window.dispatchEvent(new Event("focus")))
-  const selectDirectory = async () => {
+  const enter = async () => {
     await select.selectOption(workspace)
     await page.getByRole("button", { name: "Next page" }).click()
     await page.locator('[data-package-folder="Invoices"]').click()
     await page.getByText("/Invoices", { exact: true }).waitFor()
+    await submit.waitFor()
     assert.equal(await submit.count(), 1)
-    await submit.click()
   }
   await select.selectOption(team)
   await waiting
-  await selectDirectory()
+  await enter()
+  await submit.click()
   resolveSlow()
   await output.waitFor()
   assert.deepEqual(await output.locator("dd").allTextContents(), ["2", "17", "1"])
+  await output.locator("[data-package-steps] summary").click()
+  await output.getByText("12 ms", { exact: true }).waitFor()
   assert.equal(await page.locator('[data-package-folder="Slow"]').count(), 0)
   revoked = true
   await refresh()
@@ -124,13 +137,35 @@ export async function verifyPackageServices(context, base) {
   const verify = page.getByRole("button", { name: "Check receipt" })
   await verify.waitFor()
   await page.reload()
+  const reads = checked
   await verify.click()
   await page.locator("[data-package-output]:visible").first().waitFor()
-  assert.equal(checked, 1)
+  assert.equal(checked, reads + 1)
   assert.equal(receipts.length, 2)
+  await enter()
+  membership = false
+  revoked = true
+  await refresh()
+  await submit.waitFor({ state: "detached" })
+  await page.locator("[data-package-result-hidden]").first().waitFor()
+  assert.equal(await page.getByText("/Invoices", { exact: true }).count(), 0)
+  assert.equal(await select.inputValue(), "")
+  assert.equal(await select.locator('option[value="' + workspace + '"]').count(), 0)
+  membership = true
+  revoked = false
+  await refresh()
+  await select.locator('option[value="' + workspace + '"]').waitFor({ state: "attached" })
+  assert.equal(await select.inputValue(), "")
+  await enter()
+  directoryAccess = false
+  await refresh()
+  await submit.waitFor({ state: "detached" })
+  assert.equal(await select.inputValue(), "")
+  directoryAccess = true
   drop = false
   stale = true
-  await selectDirectory()
+  await enter()
+  await submit.click()
   await page.waitForFunction(() => document.querySelector("[data-package-workspace]")?.value === "")
   assert.equal(await page.locator("[data-package-output]").count(), 0)
   assert.equal(receipts.length, 3)

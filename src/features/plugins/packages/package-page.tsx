@@ -11,7 +11,7 @@ import { captureAuthSession } from "@/lib/api/auth-session-runtime"
 import { detailPath, directoryOperations, packageUrl, type Installation, type Session } from "./api"
 import { DirectoryOperations } from "./directory-operations"
 import { usePackageHost } from "./host"
-import { ReceiptHistory, useReceiptHistory, type usePackageOperations } from "./operations"
+import { PackageHistory, type usePackageOperations } from "./operations"
 import { renderPackage, type PackageView } from "./sandbox"
 import { ConnectionSummary } from "./connection-summary"
 
@@ -45,7 +45,6 @@ function PackageContent({ installation, module, session, operations }: Props & {
 }) {
   const { t, i18n } = useTranslation()
   const { manifest, revision } = installation
-  const history = useReceiptHistory(manifest.id, session)
   const [submitted, setSubmitted] = useState<{ view: PackageView | null; result: unknown }>()
   const [files, setFiles] = useState<{ name: string; size: number }[]>([])
   const [text, setText] = useState("")
@@ -89,7 +88,7 @@ function PackageContent({ installation, module, session, operations }: Props & {
     {view.body && <p className="text-sm wrap-anywhere whitespace-pre-line">{view.body}</p>}
     <ConnectionSummary installation={installation} session={session} />
     {directoryOperations(installation).length > 0 &&
-      <DirectoryOperations installation={installation} session={session} operations={operations} history={history} />}
+      <DirectoryOperations installation={installation} session={session} operations={operations} />}
     {submit && <form className="space-y-4" onSubmit={event => { event.preventDefault(); void invoke() }}>
       {submit.input === "files" && <FormField label={t("packages.files")}
         description={t("packages.metadata")} error={invalid ? t("packages.invalidFiles") : undefined}>
@@ -110,6 +109,6 @@ function PackageContent({ installation, module, session, operations }: Props & {
         {JSON.stringify(submitted.result, null, 2)}
       </pre>
     </FormSection>}
-    <ReceiptHistory id={manifest.id} history={history} />
+    <PackageHistory id={manifest.id} session={session} />
   </div>
 }

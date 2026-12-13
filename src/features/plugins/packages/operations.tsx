@@ -68,6 +68,7 @@ export function usePackageOperations(session: Session, scope: string) {
     const active = freeze()
     const owns = captureAuthSession(session.accessToken, session.expectedSessionId)
     const { operation_id, id } = item
+    let verifiedService = false
     if (write) remember(item)
     try {
       const receipt = await requestApiJson<Receipt>(
@@ -78,6 +79,7 @@ export function usePackageOperations(session: Session, scope: string) {
         },
       )
       if (!owns()) return
+      verifiedService = receipt.operation_id === operation_id && receipt.status === "succeeded" && Boolean(receipt.binding)
       if (receipt.operation_id !== operation_id || !["succeeded", "failed", "interrupted"].includes(receipt.status)) {
         if (active() && receipt.operation_id === operation_id) setChecked({ id, receipt })
         return
@@ -109,8 +111,8 @@ export function usePackageOperations(session: Session, scope: string) {
       if (owns()) {
         setBusy(false)
         invalidateApiResourceCache(receiptsKey(session.expectedSessionId, id), true)
-        if (!write || write.path.endsWith("/invoke")) void host?.catalog.reload()
-        else host?.changed()
+        if (write?.path.endsWith("/change")) host?.changed()
+        else if (!verifiedService) void host?.catalog.reload()
       }
     }
   }
@@ -133,18 +135,42 @@ export function usePackageOperations(session: Session, scope: string) {
         <Button variant="outline" size="sm" disabled={busy} onClick={() => void request(released)}>{t("packages.verify")}</Button>
       </details>}
       {checked && (checked.receipt.binding
-        ? <CheckedServiceReceipt session={session} {...checked} />
+        ? <CurrentServiceReceipt session={session} {...checked} />
         : <ReceiptResult {...checked} />)}
     </>,
   }
 }
 
-function CheckedServiceReceipt({ session, receipt, id }: { session: Session; receipt: Receipt; id: string }) {
-  const history = useReceiptHistory(id, session)
-  const verified = history.data?.receipts.find(item =>
-    item.operation_id === receipt.operation_id && item.binding === receipt.binding &&
-    item.action === receipt.action && item.revision === receipt.revision)
-  return <ReceiptResult id={id} receipt={verified && !history.error ? verified : { ...receipt, result: null }} />
+// The receipt may be older than every row in the history window, even when
+// another tab submitted those operations while the POST was in flight.
+export function CurrentServiceReceipt({ session, receipt, id }: { session: Session; receipt: Receipt; id: string }) {
+  const host = usePackageHost()
+  const { accessToken, expectedSessionId } = session
+  const catalog = host?.catalog.data
+  const [first] = useState(catalog)
+  const installation = host?.active.find(item => item.installation.manifest.id === id)?.installation
+  const current = !host?.catalog.error && installation && installation.binding === receipt.binding &&
+    installation.revision === receipt.revision
+  const exact = useApiResource({
+    enabled: Boolean(current && catalog !== first),
+    load: useCallback(async () => {
+      const next = await requestApiJson<Receipt>(packagesPath + "/receipts/" + encodeURIComponent(receipt.operation_id),
+        { accessToken, expectedSessionId, cache: "no-store" })
+      if (next.operation_id !== receipt.operation_id || next.action !== receipt.action ||
+        next.revision !== receipt.revision || next.binding !== receipt.binding) throw new TypeError()
+      return next
+    }, [accessToken, expectedSessionId, receipt]),
+  })
+  const { reload } = exact
+  useLayoutEffect(() => {
+    if (catalog && catalog !== first && current) void reload()
+  }, [catalog, first, current, reload])
+  const verified = catalog === first ? receipt : exact.data
+  return <>
+    <ErrorState error={exact.error} onRetry={exact.reload} />
+    <ReceiptResult id={id} receipt={current && verified && !exact.error ? verified :
+      { ...receipt, result: null, steps: undefined }} />
+  </>
 }
 
 export function ReceiptResult({ receipt, id }: { receipt: Receipt; id: string }) {
@@ -156,7 +182,7 @@ export function ReceiptResult({ receipt, id }: { receipt: Receipt; id: string })
   </div>
 }
 
-export function useReceiptHistory(id: string, { accessToken, expectedSessionId }: Session) {
+function useReceiptHistory(id: string, { accessToken, expectedSessionId }: Session) {
   const host = usePackageHost()
   const catalog = host?.catalog.data
   const installation = host?.active.find(item => item.installation.manifest.id === id)?.installation
