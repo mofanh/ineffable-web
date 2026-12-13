@@ -29,7 +29,7 @@
     "check:admin-capability-families": "tsx scripts/check-admin-capability-family-selection.mjs",
     "check:admin-usage-timeseries": "tsx scripts/check-admin-usage-timeseries.mjs",
     "check:automation-runtime": "node scripts/check-automation-runtime-browser.mjs",
-    "check:packages": "node scripts/check-package-browser.mjs",
+    "check:packages": "tsx scripts/check-package-outputs.mjs && node scripts/check-package-browser.mjs",
     "check:builtin-plugins": "node scripts/check-builtin-plugins-browser.mjs",
     "check:native-workbench": "node scripts/check-native-workbench-browser.mjs && node scripts/check-workbench-dsh-history-browser.mjs && node scripts/check-quote-composer-browser.mjs",
     "check:subagent-conversations": "node scripts/check-subagent-conversation-browser.mjs",
