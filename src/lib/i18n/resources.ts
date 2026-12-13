@@ -438,7 +438,7 @@ export const resources = {
       },
       channels: {
         navigation: "渠道",
-        socketBinding: "先允许本人 QQ 号私聊并启用连接，再绑定本人以使用附件、审批和任务通知。",
+        socketBinding: "先允许本人 QQ 号私聊并启用连接，再绑定本人。只有本人可以发起任务，群内也一样。",
         socketAfterBind: "请用允许私聊的本人 QQ 号发送。绑定成功会停用连接，刷新核对身份后再启用。",
         notifications: {
           title: "本人私聊通知",
@@ -448,10 +448,11 @@ export const resources = {
           summary: "私聊通知 · {{sources}}",
           allowOwner: "先将本人加入允许的私聊。",
           enable: "启用连接后可选择通知。停用连接会清空选择。",
-          scope: "仅向本人私聊发送完成、失败或取消状态。详情留在 Web，停用连接会清空选择。",
+          scope: "仅向本人私聊发送完成、失败或取消状态。保存连接会取消待发消息，停用会清空选择。",
         },
         guide: {
           title: "附件与审批",
+          upgrade: "请先升级消息机器人和平台插件到 1.1.0 或更高版本，再使用附件和私聊审批。",
           scope: "请在已绑定且获准的本人私聊中操作。附件和命令请分开发送。",
           files: "收发附件",
           receive: "一次最多 4 个，共 10 MiB。支持静态 PNG、JPEG、WebP，TXT、Markdown、CSV、JSON、PDF、DOCX、XLSX 和 PPTX。收到的文件保存在个人空间的「会话附件/消息」。",
@@ -3142,7 +3143,7 @@ export const resources = {
       },
       channels: {
         navigation: "Channels",
-        socketBinding: "Allow your QQ number and enable the connection, then verify your identity for files, approvals and task notifications.",
+        socketBinding: "Allow your QQ number and enable the connection, then verify your identity. Only you can start tasks, including in groups.",
         socketAfterBind: "Send from your allowed QQ account. Verification disables the connection. Refresh, check your identity and enable it again.",
         notifications: {
           title: "Direct message notifications",
@@ -3152,10 +3153,11 @@ export const resources = {
           summary: "Direct messages · {{sources}}",
           allowOwner: "Allow direct messages from your verified account first.",
           enable: "Enable the connection to choose notifications. Disabling it clears your choices.",
-          scope: "Only completion, failure and cancellation alerts go to your private chat. Details stay on the web. Disabling the connection clears these choices.",
+          scope: "Only completion, failure and cancellation alerts go to your private chat. Saving cancels pending deliveries. Disabling the connection clears these choices.",
         },
         guide: {
           title: "Attachments and approvals",
+          upgrade: "Update Messaging bots and the platform plugin to 1.1.0 or later for attachments and approvals.",
           scope: "Use your verified, authorized private chat. Send files and commands separately.",
           files: "Send and receive files",
           receive: "Send up to 4 files per message, 10 MiB in total. Supported formats include static PNG, JPEG, WebP, TXT, Markdown, CSV, JSON, PDF, DOCX, XLSX and PPTX. Received files are saved under 会话附件/消息 in your personal workspace.",

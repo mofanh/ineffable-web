@@ -233,7 +233,10 @@ function Connections({ token, session, adapters, selected, rotationUnknown, mark
     window.dispatchEvent(new Event("ineffable:right-sidebar:open"))
     setDetail(null)
   }
+  // A newly loaded adapter changes the editor identity. Wait for the
+  // relevant modules before offering controls that would immediately unmount.
   const loading = !host?.catalog.data || host.active.some(item => item.module === undefined &&
+    (!selected || selected === item.installation.manifest.id) &&
     item.installation.manifest.permissions.includes("channels.adapter"))
   return <AppPage title={t("channels.title")} description={t(selectedAdapter
     ? socket ? "channels.socketHint" : "packages.botHint"
@@ -260,7 +263,7 @@ function Connections({ token, session, adapters, selected, rotationUnknown, mark
       <Button asChild variant="outline"><Link to="/plugins">{t("channels.browsePlugins")}</Link></Button>}
     <ErrorState error={resource.error} onRetry={resource.reload} />
     {!draft && <ErrorState error={error} />}
-    {!rows ? <p className="text-sm text-muted-foreground">{t("common.loading")}</p>
+    {loading || !rows ? <p className="text-sm text-muted-foreground">{t("common.loading")}</p>
       : !rows.length ? <EmptyState title={t("channels.empty")} />
         : <div className="space-y-3">{rows.map(row => <ConnectionCard key={row.id} row={row} adapter={adapters.get(row.protocol)}
           busy={busy} rotationUnknown={rotationUnknown(row.id)} onCheck={() => void checkRotation(row.id)} packageLink={detailPath}
@@ -342,7 +345,7 @@ function Connections({ token, session, adapters, selected, rotationUnknown, mark
               setDetail(null)
             }}>{t("channels.allowContact")}</Button>
         </div>)}
-        <PrivateChatGuide profile={detail.connection.adapter_profile} />
+        <PrivateChatGuide connection={detail.connection} />
         <ConnectionEndpoint connection={detail.connection} />
         <ChannelDeliverySummary deliveries={detail.value.deliveries} profile={detail.connection.adapter_profile} />
         {detail.value.chats.length === 0 ? <EmptyState title={t("channels.noChats")} /> : detail.value.chats.map(chat =>

@@ -21,9 +21,9 @@ try {
  const runtime={model_profile_id:"model-a",workspace_id:null,sandbox:{environment_id:"sandbox-offline"},capability_exposure:{mode:"smart"}}
  let nextSaveStatus=400;let connections=[];let saved;let patches=0;let delayedRefresh=false;let releaseRefresh;let refreshStarted=false
  const installation = (id, name, transport) => ({
-   manifest: { api_version: 1, id, name, publisher: "tests", description: name, slots: ["page"], actions: [],
+   manifest: { api_version: 1, id, name, publisher: "tests", description: name, slots: ["page"], actions: transport ? ["normalize_event", "render_message", "render_attachment"] : ["parse_command"],
      dependencies: transport ? ["ineffable.im"] : [], permissions: [transport ? "channels.adapter" : "channels.manage"],
-     channel: transport && { transport }, version: "1.0.0" },
+     channel: transport && { transport }, version: "1.1.0" },
    digest: "a".repeat(64), revision: randomUUID(), enabled: true, active: true, approved: true, config: {},
  })
  const im = installation("ineffable.im", "Messaging bots")
@@ -34,6 +34,7 @@ try {
  let socketCreated = 0
  let loseRotation = false
  let badModule = false
+ let pendingModule
  const socketUrl = id => `ws://127.0.0.1:${server.httpServer.address().port}/gateway/v1/channel-connections/${id}/onebot/ws`
  await context.route("**/gateway/v1/**",async route=>{
   const req=route.request(),url=new URL(req.url());let body={}
@@ -41,6 +42,10 @@ try {
   else if (url.pathname.endsWith("/module")) {
     const item = installed.find(entry => entry.manifest.id === url.pathname.split("/").at(-2))
     assert.ok(item.active && item.enabled && item.approved)
+    if (pendingModule && item.manifest.id === pendingModule.id) {
+      pendingModule.started()
+      await pendingModule.ready
+    }
     assert.equal(url.searchParams.get("revision"), item.revision)
     body = { revision: item === qq && badModule ? randomUUID() : item.revision, digest: item.digest,
       web: `() => ({api_version:1,title:${JSON.stringify(item.manifest.name)},body:""})` }
@@ -432,6 +437,23 @@ try {
    display_name: "My Feishu", account_id: "cli_fixture", package_revision: feishu.revision,
    webhook_verified_at: new Date().toISOString(), owner_external_id: "456", enabled: true }]
  await page.setViewportSize({ width: 1280, height: 800 })
+ for (const legacy of [im, feishu]) {
+   const current = legacy.manifest
+   legacy.manifest = { ...current, version: "1.0.0", actions: current.actions.filter(key => key !== "render_attachment") }
+   const hold = Promise.withResolvers()
+   const started = Promise.withResolvers()
+   pendingModule = { id: feishu.manifest.id, started: started.resolve, ready: hold.promise }
+   await page.goto(fixture + "?adapter=" + feishu.manifest.id)
+   await started.promise
+   await page.getByRole("combobox", { name: "Platform" }).waitFor()
+   assert.equal(await page.getByRole("button", { name: "Chats and delivery" }).count(), 0)
+   hold.resolve()
+   pendingModule = null
+   await page.getByRole("button", { name: "Chats and delivery" }).click()
+   await page.getByText("Update Messaging bots and the platform plugin", { exact: false }).waitFor()
+   assert.equal(await page.getByText("/pending", { exact: true }).count(), 0)
+   legacy.manifest = current
+ }
  await page.goto(fixture + "?adapter=" + feishu.manifest.id)
  await page.getByRole("button", { name: "Chats and delivery" }).click()
  await checkGuide(page.getByRole("dialog"), "Feishu bot")
