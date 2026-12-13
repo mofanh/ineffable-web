@@ -166,19 +166,40 @@ function useReceiptHistory(id: string, { accessToken, expectedSessionId }: Sessi
 
 export function PackageHistory({ id, session }: { id: string; session: Session }) {
   const history = useReceiptHistory(id, session)
-  return <ReceiptHistory id={id} history={history} />
+  return <ReceiptHistory key={JSON.stringify(receiptsKey(session.expectedSessionId, id))} id={id} history={history} />
 }
 
 export function ReceiptHistory({ id, history }: { id: string; history: ReturnType<typeof useReceiptHistory> }) {
   const { t, i18n } = useTranslation()
+  // A fresh authorization clears all rows, including open <details>.
+  // Carry only disclosure flags, bounded by the current page of operation IDs.
+  const [expanded, setExpanded] = useState(new Map<string, { row?: boolean; steps?: boolean }>())
+  const rows = history.data?.receipts
+  function toggle(id: string, part: "row" | "steps", open: boolean) {
+    setExpanded(previous => {
+      if (Boolean(previous.get(id)?.[part]) === open) return previous
+      const next = new Map(previous)
+      const visible = new Set(rows?.map(row => row.operation_id))
+      for (const key of next.keys()) if (!visible.has(key)) next.delete(key)
+      next.set(id, { ...next.get(id), [part]: open })
+      return next
+    })
+  }
   return <FormSection title={t("packages.history")}>
     <ErrorState error={history.error} onRetry={history.refresh} />
-    {history.data?.receipts.length === 0 && <p className="text-sm text-muted-foreground">{t("packages.noHistory")}</p>}
-    {!history.error && history.data?.receipts.map(item => <details key={item.operation_id} className="border-b pb-2 text-sm">
+    {rows?.length === 0 && <p className="text-sm text-muted-foreground">{t("packages.noHistory")}</p>}
+    {!history.error && rows?.map(item => <details key={item.operation_id} className="border-b pb-2 text-sm"
+      open={expanded.get(item.operation_id)?.row ?? false}
+      onToggle={event => {
+        if (event.target === event.currentTarget) toggle(item.operation_id, "row", event.currentTarget.open)
+      }}>
       <summary className="cursor-pointer pb-2 wrap-anywhere">
         {new Date(item.created_at).toLocaleString(i18n.language)} · {item.action} · {t(`packages.${item.status}`)}
       </summary>
-      <ReceiptResult id={id} receipt={item} />
+      <ReceiptResult id={id} receipt={item} disclosure={{
+        open: expanded.get(item.operation_id)?.steps ?? false,
+        setOpen: open => toggle(item.operation_id, "steps", open),
+      }} />
     </details>)}
     <Button variant="outline" size="sm" disabled={history.isRefreshing}
       data-package-history-refresh onClick={() => void history.refresh()}>{t("common.refresh")}</Button>

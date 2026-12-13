@@ -31,6 +31,7 @@ export async function verifyPackageServices(context, base) {
   let drop
   let inject
   let stale
+  let showRecent = false
   let revoked = false
   let membership = true
   let directoryAccess = true
@@ -80,8 +81,8 @@ export async function verifyPackageServices(context, base) {
     // Other tabs can fill the entire recent window before the first receipt
     // reaches the UI. Also check explicit redaction of a recent receipt.
     if (path.endsWith("/receipts")) return route.fulfill({ json: {
-      receipts: Array.from({ length: 10 }, (_, index) => revoked && index === 0
-        ? { ...receipts[0], result: null, steps: [] } : ({
+      receipts: Array.from({ length: 10 }, (_, index) => (showRecent || revoked) && index === 0
+        ? (revoked ? { ...receipts[0], result: null, steps: [] } : receipts[0]) : ({
         operation_id: randomUUID(), action: "configure", revision: installed.revision,
         status: "succeeded", result: {}, created_at: new Date().toISOString(),
       })),
@@ -145,6 +146,22 @@ export async function verifyPackageServices(context, base) {
   await output.locator("[data-package-steps] summary").click()
   await output.getByText("12 ms", { exact: true }).waitFor()
   assert.equal(await page.locator('[data-package-folder="Slow"]').count(), 0)
+  // Background refresh must replace the data without collapsing an open row.
+  showRecent = true
+  const refreshRows = async () => {
+    const response = page.waitForResponse(r => new URL(r.url()).pathname.endsWith("/" + id + "/receipts"))
+    await refresh()
+    assert.equal((await (await response).json()).receipts[0].operation_id, receipts[0].operation_id)
+  }
+  await refreshRows()
+  const row = page.locator('details:has(> [data-package-receipt="' + receipts[0].operation_id + '"])')
+  await row.locator(":scope > summary").click()
+  await row.locator("[data-package-steps] summary").click()
+  await row.getByText("12 ms", { exact: true }).waitFor()
+  await refreshRows()
+  await row.getByText("12 ms", { exact: true }).waitFor()
+  await row.locator(":scope > summary").click()
+  showRecent = false
   const refreshHistory = async () => {
     const response = page.waitForResponse(r => new URL(r.url()).pathname.endsWith("/" + id + "/receipts"))
     await page.locator("[data-package-history-refresh]").click()
