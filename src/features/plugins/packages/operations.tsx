@@ -33,7 +33,7 @@ export function usePackageOperations(session: Session, scope: string) {
   const [busy, setBusy] = useState(false)
   const locked = useRef(false)
   const [error, setError] = useState("")
-  const [checked, setChecked] = useState<{ id: string; receipt: Receipt } | null>(null)
+  const [checked, setChecked] = useState<{ id: string; receipt: Receipt; requestedAt?: number } | null>(null)
   function remember(value: Pending | null) {
     setPending(value)
     try {
@@ -68,6 +68,7 @@ export function usePackageOperations(session: Session, scope: string) {
     const active = freeze()
     const owns = captureAuthSession(session.accessToken, session.expectedSessionId)
     const { operation_id, id } = item
+    const requestedAt = host?.catalog.data?.generation
     let verifiedService = false
     if (write) remember(item)
     try {
@@ -81,7 +82,7 @@ export function usePackageOperations(session: Session, scope: string) {
       if (!owns()) return
       verifiedService = receipt.operation_id === operation_id && receipt.status === "succeeded" && Boolean(receipt.binding)
       if (receipt.operation_id !== operation_id || !["succeeded", "failed", "interrupted"].includes(receipt.status)) {
-        if (active() && receipt.operation_id === operation_id) setChecked({ id, receipt })
+        if (active() && receipt.operation_id === operation_id) setChecked({ id, receipt, requestedAt })
         return
       }
       remember(null)
@@ -90,7 +91,7 @@ export function usePackageOperations(session: Session, scope: string) {
         try { sessionStorage.removeItem(releasedKey) } catch { /* Browser storage may be unavailable. */ }
       }
       if (!active()) return
-      if (!write || receipt.status === "failed") setChecked({ id, receipt })
+      if (!write || receipt.status === "failed") setChecked({ id, receipt, requestedAt })
       if (receipt.status === "succeeded") return receipt
       const failure = (receipt.result as { error?: string } | null)?.error
       setError(t(receipt.status === "interrupted" ? "packages.interrupted" :
@@ -153,16 +154,13 @@ function useReceiptHistory(id: string, { accessToken, expectedSessionId }: Sessi
   })
   // An old receipt may still exist but its result can be withdrawn by Gateway.
   // Recheck on each catalog refresh, even when the package version is unchanged.
-  const { reload } = history
+  const authority = installation?.binding ? catalog?.generation : undefined
   useLayoutEffect(() => {
     invalidateApiResourceCache(receiptsKey(expectedSessionId, id), true)
-  }, [expectedSessionId, id, installation?.binding, installation?.revision])
-  useLayoutEffect(() => {
-    if (catalog && installation?.binding) void reload()
-  }, [catalog, installation?.binding, reload])
+  }, [expectedSessionId, id, installation?.binding, installation?.revision, authority])
   // A manual refresh covers the same authority as a focus refresh. The host
   // catalog refresh drives the exact receipt and directory checks as well.
-  const refresh = () => installation?.binding && host ? host.catalog.reload() : history.reload()
+  const refresh = () => installation?.binding && host ? host.revalidate() : history.reload()
   return { ...history, refresh }
 }
 

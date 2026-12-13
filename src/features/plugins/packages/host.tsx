@@ -13,8 +13,12 @@ import { renderPackage, type PackageView } from "./sandbox"
 
 type Module = { source: string; view: PackageView }
 type Mounted = { installation: Installation; module: Module | null | undefined }
+// Membership can change between identical catalog responses. This value
+// belongs to a single browser read and is never sent as authorization.
+let catalogGeneration = 0
 type Host = {
-  catalog: ReturnType<typeof useApiResource<Catalog>>
+  catalog: ReturnType<typeof useApiResource<Catalog & { generation: number }>>
+  revalidate: () => void
   active: Mounted[]
   retry: (id: string) => void
   changed: () => void
@@ -79,7 +83,10 @@ export function PackageHost({ children }: { children: ReactNode }) {
   const catalog = useApiResource({
     enabled: Boolean(accessToken && currentSessionId),
     cacheKey: catalogKey(session.expectedSessionId),
-    load: useCallback(() => readCatalog(session), [session]),
+    load: useCallback(async () => {
+      const generation = ++catalogGeneration
+      return { ...await readCatalog(session), generation }
+    }, [session]),
   })
   const [modules, setModules] = useState(() => new Map<string, Module | null>())
   const [attempts, setAttempts] = useState(() => new Map<string, number>())
@@ -90,7 +97,10 @@ export function PackageHost({ children }: { children: ReactNode }) {
     setRetired(catalog.data)
     reload(session.expectedSessionId)
   })
-  const { reload: refresh } = catalog
+  const refresh = useCallback(() => {
+    // A new focus or explicit recheck supersedes even a pending catalog GET.
+    invalidateApiResourceCache(catalogKey(session.expectedSessionId))
+  }, [session.expectedSessionId])
   useEffect(() => {
     if (!currentSessionId) return
     const channel = typeof BroadcastChannel === "function" ? new BroadcastChannel(channelName) : null
@@ -128,7 +138,7 @@ export function PackageHost({ children }: { children: ReactNode }) {
       const key = JSON.stringify([currentSessionId, manifest.id, revision, digest, installation.binding, locale, attempts.get(manifest.id)])
       return { installation, module: modules.get(key), key }
     })
-  return <PackageContext.Provider value={{ catalog, active, retry, changed }}>
+  return <PackageContext.Provider value={{ catalog, active, retry, changed, revalidate: refresh }}>
     {active.map(({ key, installation }) => <Activation key={key} session={session} locale={locale} installation={installation}
       publish={module => setModules(old => {
         if (module === undefined && !old.has(key)) return old

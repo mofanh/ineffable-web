@@ -35,15 +35,22 @@ export async function verifyPackageServices(context, base) {
   let membership = true
   let directoryAccess = true
   let checked = 0
+  let holdGet
+  let holdPost
+  let holdSpaces
   let resolveSlow
   let started
   const waiting = new Promise(resolve => { started = resolve })
   const delay = new Promise(resolve => { resolveSlow = resolve })
   const folder = (workspace_id, name) => ({ workspace_id, kind: "folder", id: randomUUID(), name, path: name })
   page.setDefaultTimeout(12000)
-  await page.route("**/gateway/v1/workspaces/list", route => route.fulfill({ json: {
-    workspaces: [...(membership ? [{ id: workspace, name: "One" }] : []), { id: team, name: "Two" }],
-  } }))
+  await page.route("**/gateway/v1/workspaces/list", route => {
+    const workspaces = [...(membership ? [{ id: workspace, name: "One" }] : []), { id: team, name: "Two" }]
+    const send = () => route.fulfill({ json: { workspaces } })
+    if (!holdSpaces) return send()
+    holdSpaces(send)
+    holdSpaces = undefined
+  })
   await page.route("**/gateway/v1/workspaces/*/directory?*", async route => {
     const url = new URL(route.request().url())
     const workspace_id = url.pathname.split("/").at(-2)
@@ -83,6 +90,11 @@ export async function verifyPackageServices(context, base) {
       checked++
       const receipt = receipts.find(row => path === "/receipts/" + row.operation_id)
       assert.ok(receipt)
+      if (holdGet) {
+        holdGet(() => route.fulfill({ json: receipt }))
+        holdGet = undefined
+        return
+      }
       return route.fulfill({ json: revoked ? { ...receipt, result: null, steps: [] } : receipt })
     }
     assert.equal(path, "/" + id + "/invoke")
@@ -96,6 +108,11 @@ export async function verifyPackageServices(context, base) {
       steps: [{ provider: id, version: "1.0.0", operation: action, elapsed_ms: 12, valid: true }],
     }
     receipts.unshift(receipt)
+    if (holdPost) {
+      holdPost(() => route.fulfill({ json: receipt }))
+      holdPost = undefined
+      return
+    }
     if (drop) return route.abort()
     if (stale) {
       installed.binding = "replacement"
@@ -128,9 +145,37 @@ export async function verifyPackageServices(context, base) {
   await output.locator("[data-package-steps] summary").click()
   await output.getByText("12 ms", { exact: true }).waitFor()
   assert.equal(await page.locator('[data-package-folder="Slow"]').count(), 0)
+  const refreshHistory = async () => {
+    const response = page.waitForResponse(r => new URL(r.url()).pathname.endsWith("/" + id + "/receipts"))
+    await page.locator("[data-package-history-refresh]").click()
+    assert.equal((await (await response).json()).receipts[0].result, null)
+  }
+  // Hold the old exact read. A manual refresh must start another GET without
+  // first waiting for the stale authorized response.
+  const exact = new Promise(resolve => { holdGet = resolve })
+  await refresh()
+  const releaseExact = await exact
   revoked = true
-  await page.locator("[data-package-history-refresh]").click()
+  await refreshHistory()
   await output.waitFor({ state: "hidden" })
+  await page.locator("[data-package-service-result] [data-package-result-hidden]").waitFor()
+  await releaseExact()
+  await page.waitForLoadState("networkidle")
+  assert.equal(await page.locator("[data-package-steps]").count(), 0)
+  revoked = false
+  await refresh()
+  await output.getByText("12 ms", { exact: true }).waitFor()
+
+  // An authorized POST can also arrive after a later catalog invalidation.
+  // Mounting the result then must recheck its operation, not reuse the body.
+  const submitResponse = new Promise(resolve => { holdPost = resolve })
+  await submit.click()
+  const releasePost = await submitResponse
+  revoked = true
+  await refreshHistory()
+  const postLookup = page.waitForResponse(r => new URL(r.url()).pathname.endsWith("/receipts/" + receipts[0].operation_id))
+  await releasePost()
+  assert.equal((await (await postLookup).json()).result, null)
   await page.locator("[data-package-service-result] [data-package-result-hidden]").waitFor()
   assert.equal(await page.locator("[data-package-steps]").count(), 0)
   revoked = false
@@ -140,15 +185,32 @@ export async function verifyPackageServices(context, base) {
   await verify.waitFor()
   await page.reload()
   const reads = checked
+  const byNumber = new Promise(resolve => { holdGet = resolve })
   await verify.click()
+  const releaseChecked = await byNumber
+  revoked = true
+  await refreshHistory()
+  const verification = page.waitForResponse(async r =>
+    new URL(r.url()).pathname.endsWith("/receipts/" + receipts[0].operation_id) && (await r.json()).result === null)
+  await releaseChecked()
+  await verification
+  await page.locator("[data-package-result-hidden]:visible").first().waitFor()
+  assert.equal(await page.locator("[data-package-output]").count(), 0)
+  assert.equal(checked, reads + 2)
+  assert.equal(receipts.length, 3)
+  revoked = false
+  await refresh()
   await page.locator("[data-package-output]:visible").first().waitFor()
-  assert.equal(checked, reads + 1)
-  assert.equal(receipts.length, 2)
   await enter()
+  const oldSpaces = new Promise(resolve => { holdSpaces = resolve })
+  await refresh()
+  const releaseSpaces = await oldSpaces
   membership = false
   revoked = true
   await refresh()
   await submit.waitFor({ state: "detached" })
+  await releaseSpaces()
+  await page.waitForLoadState("networkidle")
   await page.locator("[data-package-result-hidden]").first().waitFor()
   assert.equal(await page.getByText("/Invoices", { exact: true }).count(), 0)
   assert.equal(await select.inputValue(), "")
@@ -170,7 +232,7 @@ export async function verifyPackageServices(context, base) {
   await submit.click()
   await page.waitForFunction(() => document.querySelector("[data-package-workspace]")?.value === "")
   assert.equal(await page.locator("[data-package-output]").count(), 0)
-  assert.equal(receipts.length, 3)
+  assert.equal(receipts.length, 4)
   inject = true
   installed.binding = "undeclared-action"
   await refresh()

@@ -34,7 +34,11 @@ export async function verifyToolReceipt(browser, port) {
     assert.equal(request.method(), "GET")
     assert.equal(other, false)
     calls++
-    if (delayed) return delayed(route)
+    if (delayed) {
+      delayed(route)
+      delayed = undefined
+      return
+    }
     return route.fulfill({ json: revoked ? { ...receipt, result: null, steps: [] } : receipt })
   })
   const url = "http://127.0.0.1:" + port + "/scripts/tool-action-fixture.html?receipts"
@@ -53,11 +57,18 @@ export async function verifyToolReceipt(browser, port) {
     await details.locator("summary").click()
     await details.getByText("37 ms", { exact: true }).waitFor()
     assert.equal(calls, before + 1, "only a user request reopens a tool receipt")
+    const old = new Promise(resolve => { delayed = resolve })
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")))
+    const held = await old
     revoked = true
     await page.evaluate(() => window.dispatchEvent(new Event("focus")))
     await page.locator("[data-package-result-hidden]").waitFor()
+    await held.fulfill({ json: receipt })
+    await page.waitForLoadState("networkidle")
     assert.equal(await details.count(), 0)
     revoked = false
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")))
+    await details.getByText("37 ms", { exact: true }).waitFor()
     await toggle.click()
   }
   const held = new Promise(resolve => { delayed = resolve })

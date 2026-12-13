@@ -23,12 +23,16 @@ type Selection = Props & { workspace: string; checking: boolean; clear: () => vo
 
 // Membership and directory access can change independently of an installation.
 // Follow the host's visibility, focus, reconnect and periodic catalog reads.
-function useRevalidateDirectory(reload: () => Promise<unknown>) {
+function useDirectoryRead<T>(load: () => Promise<T>) {
   const host = usePackageHost()
-  const catalog = host?.catalog.data
-  useLayoutEffect(() => {
-    if (catalog) void reload()
-  }, [catalog, reload])
+  const generation = host?.catalog.data?.generation
+  const resource = useApiResource({
+    enabled: generation !== undefined && !host?.catalog.error,
+    load: useCallback(async () => ({ value: await load(), generation }), [load, generation]),
+  })
+  const error = host?.catalog.error ?? resource.error
+  const data = !error && resource.data?.generation === generation ? resource.data?.value : undefined
+  return { data, error, pending: !data && !error, reload: host?.catalog.error ? host.catalog.reload : resource.reload }
 }
 
 // Directory selection is private to this page. It never changes the workspace
@@ -38,8 +42,7 @@ export function DirectoryOperations(props: Props) {
   const { session: { accessToken }, operations } = props
   const [workspace, setWorkspace] = useState("")
   const [lostAccess, setLostAccess] = useState(false)
-  const spaces = useApiResource({ load: useCallback(() => listWorkspaces(accessToken), [accessToken]) })
-  useRevalidateDirectory(spaces.reload)
+  const spaces = useDirectoryRead(useCallback(() => listWorkspaces(accessToken), [accessToken]))
   const choices = spaces.error ? [] : spaces.data?.workspaces ?? []
   const selected = choices.some(space => space.id === workspace) ? workspace : ""
   const clear = useCallback(() => {
@@ -53,20 +56,21 @@ export function DirectoryOperations(props: Props) {
     <div className="flex items-end gap-2">
       <FormField label={t("packages.workspace")} className="min-w-0">
         <FormControl>
-          <select data-package-workspace value={selected} disabled={operations.blocked || !choices.length || spaces.isRefreshing}
+          <select data-package-workspace value={selected} disabled={operations.blocked || !choices.length || spaces.pending}
             className="h-9 w-full min-w-0 rounded-md border bg-background px-2 text-sm max-md:h-11 max-md:text-base"
             onChange={event => { setLostAccess(false); setWorkspace(event.target.value) }}>
-            <option value="">{t(spaces.isLoading ? "common.loading" : !choices.length ? "packages.noSpaces" : "packages.chooseSpace")}</option>
+            <option value="">{t(spaces.pending ? "common.loading" : !choices.length ? "packages.noSpaces" : "packages.chooseSpace")}</option>
             {choices.map(space => <option key={space.id} value={space.id}>{space.name}</option>)}
           </select>
         </FormControl>
       </FormField>
-      <Button type="button" size="sm" variant="outline" disabled={operations.blocked || spaces.isLoading || spaces.isRefreshing}
+      <Button type="button" size="sm" variant="outline" disabled={operations.blocked || spaces.pending}
         onClick={() => { setLostAccess(false); setWorkspace(""); void spaces.reload() }}>{t("common.refresh")}</Button>
     </div>
     <ErrorState error={spaces.error} onRetry={spaces.reload} />
     {lostAccess && !spaces.error && <p role="status" className="text-sm text-muted-foreground">{t("packages.directoryChanged")}</p>}
-    {selected && <DirectoryBrowser key={selected} {...props} workspace={selected} clear={clear} checking={spaces.isRefreshing} />}
+    {workspace && (selected || spaces.pending) && <DirectoryBrowser key={workspace} {...props}
+      workspace={workspace} clear={clear} checking={spaces.pending} />}
   </FormSection>
 }
 
@@ -96,15 +100,13 @@ function DirectoryPage({
   const { manifest, revision, binding } = installation
   const cursor = cursors.at(-1)
   const scope = useActionScope(JSON.stringify([workspace, path, cursor, binding, revision]))
-  const [completed, setCompleted] = useState<Receipt>()
-  const listing = useApiResource({
-    load: useCallback(async () => {
-      const page = await listWorkspaceDirectory(accessToken, workspace, path, cursor)
-      if (page.workspace_id !== workspace) throw new TypeError()
-      return page
-    }, [accessToken, workspace, path, cursor]),
-  })
-  useRevalidateDirectory(listing.reload)
+  const host = usePackageHost()
+  const [completed, setCompleted] = useState<{ receipt: Receipt; requestedAt?: number }>()
+  const listing = useDirectoryRead(useCallback(async () => {
+    const page = await listWorkspaceDirectory(accessToken, workspace, path, cursor)
+    if (page.workspace_id !== workspace) throw new TypeError()
+    return page
+  }, [accessToken, workspace, path, cursor]))
   const withdrawn = [401, 403, 404].includes(listing.error?.status ?? 0)
   useLayoutEffect(() => {
     if (withdrawn) clear()
@@ -112,17 +114,18 @@ function DirectoryPage({
   const page = listing.error ? null : listing.data
   const folders = page?.objects.filter(item => item.workspace_id === workspace && item.kind === "folder") ?? []
   const next = page?.next_cursor
-  const disabled = operations.blocked || checking || listing.isRefreshing || !page
+  const disabled = operations.blocked || checking || listing.pending || !page
   async function invoke(action: string) {
     if (disabled || !binding) return
     const active = scope()
+    const requestedAt = host?.catalog.data?.generation
     const owns = captureAuthSession(accessToken, expectedSessionId)
     setCompleted(undefined)
     const result = await operations.send(manifest.id, packageUrl(manifest.id) + "/invoke", {
       revision, binding, action, input: { directory: { workspace_id: workspace, path } },
     })
     if (active() && owns() && result && result.action === action &&
-      result.revision === revision && result.binding === binding) setCompleted(result)
+      result.revision === revision && result.binding === binding) setCompleted({ receipt: result, requestedAt })
   }
   return <>
     <div className="space-y-1 rounded-lg border p-2 text-sm">
@@ -134,7 +137,7 @@ function DirectoryPage({
           onClick={() => navigate(path.split("/").slice(0, -1).join("/"))}>{t("packages.up")}</Button>}
       </div>
       <ErrorState error={listing.error} onRetry={listing.reload} />
-      {listing.isLoading && <p role="status" className="p-2 text-muted-foreground">{t("common.loading")}</p>}
+      {listing.pending && <p role="status" className="p-2 text-muted-foreground">{t("common.loading")}</p>}
       {page && !folders.length && <p className="p-2 text-muted-foreground">{t("packages.noFolders")}</p>}
       <div className="max-h-52 overflow-y-auto">
         {folders.map(folder => <Button type="button" key={folder.id} size="sm" variant="ghost"
@@ -154,8 +157,9 @@ function DirectoryPage({
       <Button type="button" disabled={disabled} data-package-operation={id}
         onClick={() => void invoke(id)}>{operation.title}</Button>
     </div>)}
-    {completed && page && <div role="status" data-package-service-result={completed.operation_id}>
-      <CurrentServiceReceipt key={completed.operation_id} operation={completed.operation_id} id={manifest.id} receipt={completed} session={session} />
+    {completed && !listing.error && <div role="status" data-package-service-result={completed.receipt.operation_id}>
+      <CurrentServiceReceipt key={completed.receipt.operation_id} operation={completed.receipt.operation_id}
+        id={manifest.id} {...completed} session={session} />
     </div>}
   </>
 }
