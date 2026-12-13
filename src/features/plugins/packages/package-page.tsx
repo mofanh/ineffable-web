@@ -8,9 +8,10 @@ import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { notify } from "@/lib/app/notifications"
 import { captureAuthSession } from "@/lib/api/auth-session-runtime"
-import { detailPath, packageUrl, type Installation, type Session } from "./api"
+import { detailPath, directoryOperations, packageUrl, type Installation, type Session } from "./api"
+import { DirectoryOperations } from "./directory-operations"
 import { usePackageHost } from "./host"
-import { ReceiptHistory, type usePackageOperations } from "./operations"
+import { ReceiptHistory, useReceiptHistory, type usePackageOperations } from "./operations"
 import { renderPackage, type PackageView } from "./sandbox"
 import { ConnectionSummary } from "./connection-summary"
 
@@ -29,7 +30,8 @@ export function PackagePage({ id, session, operations }: Props & { id: string })
     </Button>}>
     {operations.feedback}
     <ErrorState error={catalog?.error} onRetry={catalog?.reload} />
-    {mounted && module ? <PackageContent key={mounted.installation.revision}
+    {mounted && module ? <PackageContent key={JSON.stringify([session.expectedSessionId, id,
+      mounted.installation.revision, mounted.installation.digest, mounted.installation.binding])}
       installation={mounted.installation} module={module} session={session} operations={operations} />
       : mounted && module === null ? <ErrorState error={t("packages.webFailed")} onRetry={() => host?.retry(id)} />
         : <DataState state={!catalog?.data || mounted ? "loading" : "success"} empty
@@ -43,6 +45,7 @@ function PackageContent({ installation, module, session, operations }: Props & {
 }) {
   const { t, i18n } = useTranslation()
   const { manifest, revision } = installation
+  const history = useReceiptHistory(manifest.id, session)
   const [submitted, setSubmitted] = useState<{ view: PackageView | null; result: unknown }>()
   const [files, setFiles] = useState<{ name: string; size: number }[]>([])
   const [text, setText] = useState("")
@@ -74,7 +77,7 @@ function PackageContent({ installation, module, session, operations }: Props & {
     const receipt = await operations.send(manifest.id, packageUrl(manifest.id) + "/invoke", {
       revision, action: submit.action, input,
     })
-    if (!receipt || signal.aborted || !owns()) return
+    if (!receipt || signal.aborted || !owns() || receipt.binding || receipt.action !== submit.action || receipt.revision !== revision) return
     setRendering(true)
     const next = await renderPackage(module.source, installation, i18n.language, receipt.result, signal)
     if (signal.aborted || !owns()) return
@@ -85,6 +88,8 @@ function PackageContent({ installation, module, session, operations }: Props & {
   return <div className="max-w-2xl space-y-6" data-package-page={manifest.id} data-package-revision={revision}>
     {view.body && <p className="text-sm wrap-anywhere whitespace-pre-line">{view.body}</p>}
     <ConnectionSummary installation={installation} session={session} />
+    {directoryOperations(installation).length > 0 &&
+      <DirectoryOperations installation={installation} session={session} operations={operations} history={history} />}
     {submit && <form className="space-y-4" onSubmit={event => { event.preventDefault(); void invoke() }}>
       {submit.input === "files" && <FormField label={t("packages.files")}
         description={t("packages.metadata")} error={invalid ? t("packages.invalidFiles") : undefined}>
@@ -105,6 +110,6 @@ function PackageContent({ installation, module, session, operations }: Props & {
         {JSON.stringify(submitted.result, null, 2)}
       </pre>
     </FormSection>}
-    <ReceiptHistory id={manifest.id} {...session} />
+    <ReceiptHistory id={manifest.id} history={history} />
   </div>
 }

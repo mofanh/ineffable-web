@@ -1,4 +1,4 @@
-import type { Installation } from "./api"
+import { serviceOperations, type Installation } from "./api"
 
 type Submission = { action: string; label: string; input: "files" | "text" | "none" }
 export type PackageView = {
@@ -35,6 +35,7 @@ function validateView(value: unknown, installation: Installation): PackageView |
   if (submit != null) {
     if (!slots.includes("page") || !record(submit) || !validText(submit.action, 100) ||
       !actions.includes(submit.action) || !validText(submit.label, 100) || !submit.label.trim() ||
+      serviceOperations(installation.manifest).some(([id, op]) => id === submit.action || op.handler === submit.action) ||
       (submit.input !== "text" && submit.input !== "files" && submit.input !== "none") ||
       (submit.input === "files" && !permissions.includes("files.metadata"))) return null
     view.submit = { action: submit.action, label: submit.label, input: submit.input }

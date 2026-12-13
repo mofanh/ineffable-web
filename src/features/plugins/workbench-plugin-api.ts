@@ -4,7 +4,7 @@ import { requestApiJson } from "@/lib/api/base-client"
 import { useApiResource } from "@/lib/app/use-api-resource"
 import { getApiResourceEntry, invalidateApiResourceCache } from "@/lib/app/api-resource-cache"
 import { usePackageHost } from "./packages/host"
-import type { WorkbenchView } from "./packages/api"
+import { serviceOperations, type WorkbenchView } from "./packages/api"
 
 export const workbenchPluginsPath = "/gateway/v1/plugins/workbench"
 
@@ -87,6 +87,17 @@ export function useSessionWorkbenchPluginCatalog(accessToken: string | null, cur
       accessToken, expectedSessionId: currentSessionId ?? undefined,
     }), [accessToken, currentSessionId]),
   })
+}
+
+// This key invalidates conversation catalogs. Only the Gateway knows which
+// tools can be offered for a particular request, independently of Web loading.
+export function usePackageToolRevision() {
+  const host = usePackageHost()
+  return JSON.stringify((host?.active ?? []).flatMap(({ installation }) => {
+    const { manifest, revision, digest, binding } = installation
+    if (!serviceOperations(manifest).some(([, op]) => op.surfaces.includes("tool"))) return []
+    return [JSON.stringify([manifest.id, revision, digest, binding])]
+  }).sort())
 }
 
 // The separate workbench request only supplies file preferences and export

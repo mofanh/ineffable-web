@@ -4,6 +4,7 @@ import { existsSync } from "node:fs"
 import { chromium } from "playwright-core"
 import { createServer, preview } from "vite"
 import { installShellFixture } from "./shell-performance-fixture.mjs"
+import { verifyPackageServices } from "./package-service-fixture.mjs"
 
 const executablePath = [process.env.CHROME_PATH, "/usr/bin/google-chrome", "/usr/bin/chromium",
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"].find(path => path && existsSync(path))
@@ -283,6 +284,7 @@ try {
   }
   assert.deepEqual(channelFixture.errors, [])
   assert.deepEqual(channelFixture.unexpected, [])
+  await verifyPackageServices(await browser.newContext({ viewport: { width: 390, height: 844 } }), base)
   console.log("Signed-package browser fixture passed", { production, actionCount })
 } finally {
   await browser?.close()

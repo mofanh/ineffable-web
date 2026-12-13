@@ -6,6 +6,7 @@ import { ComposerSingleSelect } from "@/features/chat/components/composer-single
 import { ModelProfileSelect } from "./model-profile-select"
 import { CapabilityExposurePicker } from "@/features/chat/components/capability-exposure-picker"
 import { useApiResource } from "@/lib/app/use-api-resource"
+import { usePackageToolRevision } from "@/features/plugins/workbench-plugin-api"
 import { getCapabilityExposureDraft, listConversationCapabilityCatalog, listModelProfiles, listSandboxWorkspaceEnvironments, listWorkspaces, type AutomationRuntimeConfig } from "@/lib/api/api-client"
 
 export function RuntimeConfigurationFields({ accessToken, conversationId, value, onChange, title, description, allowWorkspaceBinding = true }: {
@@ -18,6 +19,7 @@ export function RuntimeConfigurationFields({ accessToken, conversationId, value,
   onChange: (value: AutomationRuntimeConfig) => void
 }) {
   const { t } = useTranslation()
+  const packageToolRevision = usePackageToolRevision()
   const choices = useApiResource({
     cacheKey: ["automation-runtime-choices", accessToken, allowWorkspaceBinding],
     load: React.useCallback(async () => {
@@ -35,7 +37,8 @@ export function RuntimeConfigurationFields({ accessToken, conversationId, value,
   })
   const catalog = useApiResource({
     enabled: value.capability_exposure.mode === "custom",
-    cacheKey: ["automation-capabilities", accessToken, conversationId, value.workspace_id, value.sandbox?.environment_id],
+    cacheKey: ["automation-capabilities", accessToken, conversationId, value.workspace_id, value.sandbox?.environment_id, packageToolRevision],
+    staleTime: 0,
     load: React.useCallback(() => listConversationCapabilityCatalog(accessToken, conversationId || null, value.sandbox?.environment_id, value.workspace_id), [accessToken, conversationId, value.sandbox?.environment_id, value.workspace_id]),
     errorMessage: t("automation.runtime.loadFailed"),
   })

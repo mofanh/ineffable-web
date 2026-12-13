@@ -83,11 +83,18 @@ export function PackageHost({ children }: { children: ReactNode }) {
   })
   const [modules, setModules] = useState(() => new Map<string, Module | null>())
   const [attempts, setAttempts] = useState(() => new Map<string, number>())
+  // Withdraw signed contributions together on an explicit lifecycle change.
+  // Keep the catalog visible so an interrupted installation can still be checked.
+  const [retired, setRetired] = useState<Catalog | null>(null)
+  const onChange = useEffectEvent(() => {
+    setRetired(catalog.data)
+    reload(session.expectedSessionId)
+  })
   const { reload: refresh } = catalog
   useEffect(() => {
     if (!currentSessionId) return
     const channel = typeof BroadcastChannel === "function" ? new BroadcastChannel(channelName) : null
-    if (channel) channel.onmessage = () => reload(currentSessionId)
+    if (channel) channel.onmessage = () => onChange()
     const revalidate = () => { if (!document.hidden) void refresh() }
     const timer = window.setInterval(revalidate, 15000)
     window.addEventListener("online", revalidate)
@@ -104,6 +111,7 @@ export function PackageHost({ children }: { children: ReactNode }) {
     }
   }, [currentSessionId, refresh])
   function changed() {
+    setRetired(catalog.data)
     reload(session.expectedSessionId)
     if (typeof BroadcastChannel !== "function") return
     const sender = new BroadcastChannel(channelName)
@@ -113,10 +121,11 @@ export function PackageHost({ children }: { children: ReactNode }) {
   function retry(id: string) {
     setAttempts(old => new Map(old).set(id, (old.get(id) ?? 0) + 1))
   }
-  const active = (catalog.data?.installed ?? []).filter(item => !item.builtin && item.enabled && item.approved && item.active)
+  const active = (retired === catalog.data ? [] : catalog.data?.installed ?? [])
+    .filter(item => !item.builtin && item.enabled && item.approved && item.active)
     .map(installation => {
       const { manifest, revision, digest } = installation
-      const key = JSON.stringify([currentSessionId, manifest.id, revision, digest, locale, attempts.get(manifest.id)])
+      const key = JSON.stringify([currentSessionId, manifest.id, revision, digest, installation.binding, locale, attempts.get(manifest.id)])
       return { installation, module: modules.get(key), key }
     })
   return <PackageContext.Provider value={{ catalog, active, retry, changed }}>

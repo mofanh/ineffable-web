@@ -26,7 +26,7 @@ import { useActionScope } from "@/lib/app/use-action-scope"
 import { useApiResource } from "@/lib/app/use-api-resource"
 import { useWorkbenchPlugins } from "@/features/plugins/workbench-plugin-manager"
 import { PluginCatalogRow, type PluginEntry } from "@/features/plugins/plugin-catalog-row"
-import { useWorkbenchPluginCatalog } from "@/features/plugins/workbench-plugin-api"
+import { usePackageToolRevision, useWorkbenchPluginCatalog } from "@/features/plugins/workbench-plugin-api"
 import { usePackageManager } from "@/features/plugins/packages/manager"
 import { PackagePage } from "@/features/plugins/packages/package-page"
 import { cn } from "@/lib/utils"
@@ -155,6 +155,7 @@ function SandboxEnvironmentPreview({ token, session }: { token: string; session:
   const [space, setSpace] = useState("")
   const [environment, setEnvironment] = useState("")
   const [showCapabilities, setShowCapabilities] = useState(false)
+  const packageToolRevision = usePackageToolRevision()
   const prefs = useApiResource({
     cacheKey: ["conversation-defaults", session],
     load: useCallback(() => getConversationPreferences(token), [token]),
@@ -165,7 +166,8 @@ function SandboxEnvironmentPreview({ token, session }: { token: string; session:
   })
   const capabilities = useApiResource({
     enabled: showCapabilities,
-    cacheKey: ["builtin-catalog", session, currentConversationId, space, environment],
+    cacheKey: ["builtin-catalog", session, currentConversationId, space, environment, packageToolRevision],
+    staleTime: 0,
     load: useCallback(() => listConversationCapabilityCatalog(token, currentConversationId, environment || null, space || null), [token, currentConversationId, environment, space]),
   })
   const providerNames = new Map(envs.data?.providers.map((provider) => [provider.provider_id, provider.display_name]))

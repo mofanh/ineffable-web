@@ -5,8 +5,17 @@ export type WorkbenchView = {
   name: string
   source: "background_tasks" | "subagents" | "task_mailboxes"
 }
+export type ServiceOperation = {
+  title: string
+  description: string
+  input: "DirectoryRef"
+  output: "FileCounts" | "EmptyFileCheck"
+  handler: string
+  bindings: Record<string, { import: string; argument: string }>
+  surfaces: ("page" | "tool")[]
+}
 export type Manifest = {
-  api_version: 1
+  api_version: 1 | 2
   id: string
   publisher: string
   name: string
@@ -17,6 +26,9 @@ export type Manifest = {
   permissions: string[]
   slots: string[]
   actions: string[]
+  imports?: Record<string, { from: string; service: string; method: string }>
+  operations?: Record<string, ServiceOperation>
+  exports?: Record<string, Record<string, string>>
   delegation?: import("../delegation-plugin-api").DelegationPluginManifest
   channel?: { transport: string; endpoints?: { base: string } }
 }
@@ -24,6 +36,7 @@ export type Release = { manifest: Manifest; digest: string; approved: boolean }
 export type Installation = Release & {
   // Assigned only by the Gateway for host-distributed, immutable packages.
   builtin?: string
+  binding?: string | null
   revision: string
   enabled: boolean
   active: boolean
@@ -44,6 +57,7 @@ export type Change = {
 }
 export type Receipt = {
   operation_id: string
+  binding?: string | null
   action: string
   revision: string | null
   status: "running" | "interrupted" | "succeeded" | "failed"
@@ -57,6 +71,18 @@ export const receiptsKey = (session: string, id: string) => ["package-receipts",
 export const packageUrl = (id: string) => packagesPath + "/" + encodeURIComponent(id)
 export const pagePath = (id: string) => "/plugins?page=" + encodeURIComponent(id)
 export const detailPath = (id: string) => "/plugins?plugin=" + encodeURIComponent("package:" + id)
+
+export function serviceOperations(manifest: Manifest) {
+  return manifest.api_version === 2 ? Object.entries(manifest.operations ?? {}) : []
+}
+
+export function directoryOperations({ manifest, binding }: Installation) {
+  if (!binding || !manifest.slots.includes("page")) return []
+  return serviceOperations(manifest).filter(([, operation]) =>
+    operation.surfaces.includes("page") && operation.input === "DirectoryRef" &&
+    (operation.output === "FileCounts" || operation.output === "EmptyFileCheck") &&
+    manifest.actions.includes(operation.handler))
+}
 
 export async function readCatalog(session: Session) {
   const data = await requestApiJson<Catalog>(packagesPath, { ...session, cache: "no-store" })

@@ -1,5 +1,6 @@
 import { useRef, useState, type ReactNode } from "react"
 import { useTranslation } from "react-i18next"
+import { Link } from "react-router-dom"
 import { AppDialog, AppDialogFooter, ErrorState, FormField, Notice } from "@/components/app"
 import { FormControl } from "@/components/app/form"
 import { Input } from "@/components/ui/input"
@@ -9,19 +10,68 @@ import { normalizeAppError } from "@/lib/app/api-errors"
 import { useActionScope } from "@/lib/app/use-action-scope"
 import { onebotPackage, qqPackage } from "@/features/channels/adapters"
 import { PluginFacts } from "../plugin-details"
-import { packagesPath, type Bundle, type Catalog, type Change, type Installation, type Preview, type Release, type Session } from "./api"
+import { detailPath, packagesPath, serviceOperations, type Bundle, type Catalog, type Change, type Installation, type Preview, type Release, type Session } from "./api"
 import type { usePackageOperations } from "./operations"
 
 const permissionKeys = new Map([
   ["workbench.views", "pluginHub.viewPermission"],
   ["delegation.execute", "delegationPlugins.permission"],
   ["files.metadata", "packages.filesPermission"], ["compute", "packages.compute"],
+  ["workspace.metadata", "packages.workspacePermission"], ["agent.tools", "packages.toolsPermission"],
   ["channels.manage", "packages.channelPermission"], ["channels.adapter", "packages.adapterPermission"],
 ])
 
-export function ReleaseFacts({ release }: { release: Release }) {
+export function dependents(catalog: Catalog | null | undefined, id: string) {
+  const downstream = new Map<string, Installation[]>()
+  for (const installed of catalog?.installed ?? []) {
+    for (const dependency of installed.manifest.dependencies) {
+      const followers = downstream.get(dependency) ?? []
+      followers.push(installed)
+      downstream.set(dependency, followers)
+    }
+  }
+  const seen = new Set([id])
+  const result: Installation[] = []
+  for (const provider of seen) {
+    for (const consumer of downstream.get(provider) ?? []) {
+      if (seen.has(consumer.manifest.id)) continue
+      seen.add(consumer.manifest.id)
+      result.push(consumer)
+    }
+  }
+  return result
+}
+
+export function ReleaseFacts({ release, catalog, links = false }: {
+  release: Release
+  catalog?: Catalog | null
+  links?: boolean
+}) {
   const { t } = useTranslation()
   const { manifest, digest } = release
+  const services = serviceOperations(manifest)
+  const handlers = new Set(services.map(([, op]) => op.handler))
+  const local = manifest.actions.filter(id => !handlers.has(id))
+  const consumers = dependents(catalog, manifest.id)
+  const imports = Object.values(manifest.imports ?? {})
+  const exports = Object.entries(manifest.exports ?? {})
+  const relations: [string, ReactNode][] = []
+  function plugin(id: string) {
+    const installed = catalog?.installed.find(item => item.manifest.id === id)
+    const available = catalog?.available.find(item => item.manifest.id === id && item.approved)
+    const label = (installed ?? available)?.manifest.name ?? id
+    const link = links && (installed || available)
+    return <div key={id}>
+      {link ? <Link className="text-primary hover:underline" to={detailPath(id)}>{label}</Link> : label}
+      {!installed ? " · " + t("packages.notInstalled") : !installed.active && " · " + t("packages.paused")}
+    </div>
+  }
+  if (consumers.length) relations.push([t("packages.consumers"), consumers.map(item => plugin(item.manifest.id))])
+  if (imports.length) relations.push([t("packages.imports"), imports.map(({ from, service, method }, index) =>
+    <div key={index}>{from} · <code className="text-xs">{service}.{method}</code></div>)])
+  if (exports.length) relations.push([t("packages.exports"), exports.map(([name, methods]) =>
+    <div key={name}><code className="text-xs">{name}</code> · {Object.keys(methods).join(", ")}</div>)])
+  if (services.length) relations.push([t("packages.scope"), t("packages.directoryScope")])
   return <PluginFacts rows={[
     [t("pluginHub.identity"), manifest.id],
     [t("packages.publisher"), manifest.publisher],
@@ -40,8 +90,16 @@ export function ReleaseFacts({ release }: { release: Release }) {
     ...(manifest.workbench_views?.length ? [[t("pluginHub.views"), manifest.workbench_views.map(
       view => view.name + " · " + t(`pluginHub.${view.source}`),
     ).join(", ")] as [string, string]] : []),
-    [t("packages.dependencies"), manifest.dependencies.join(", ") || "—"],
-    [t("packages.actions"), manifest.actions.join(", ") || "—"],
+    [t("packages.dependencies"), manifest.dependencies.length ? manifest.dependencies.map(plugin) : "—"],
+    ...relations,
+    [t("packages.actions"), services.length ? <div className="space-y-2">
+      {services.map(([id, operation]) => <div key={id} data-package-declaration={id}>
+        <div>{operation.title} · {operation.surfaces.map(surface => t(surface === "tool" ? "packages.tool" : "packages.page")).join(" / ")}</div>
+        <code className="text-xs">{id}</code>
+        <p className="text-muted-foreground">{operation.description}</p>
+      </div>)}
+      {local.length > 0 && <div>{local.join(", ")}</div>}
+    </div> : local.join(", ") || "—"],
   ]} />
 }
 
@@ -127,7 +185,7 @@ export function InstallDialog({ session, catalog, target, operations, change, cl
         </div>
         {!rollback && (preview.manifest.id === qqPackage || preview.manifest.id === onebotPackage) &&
           <Notice tone="warning">{t(preview.manifest.id === qqPackage ? "channels.qqAdoption" : "channels.onebotAdoption")}</Notice>}
-        <ReleaseFacts release={preview} />
+        <ReleaseFacts release={preview} catalog={catalog} />
         {preview.manifest.workbench_views?.length && !rollback
           ? <p className="text-sm text-muted-foreground">{t("pluginHub.workbenchMigration")}</p>
           : current && !rollback && <p className="text-sm text-muted-foreground">{t("packages.upgradeHint")}</p>}

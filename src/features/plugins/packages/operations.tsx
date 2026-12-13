@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from "react"
+import { useCallback, useLayoutEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { Button } from "@/components/ui/button"
 import { ErrorState, FormSection, Notice } from "@/components/app"
@@ -10,6 +10,7 @@ import { useActionScope } from "@/lib/app/use-action-scope"
 import { useApiResource, invalidateApiResourceCache } from "@/lib/app/use-api-resource"
 import { operationId, packagesPath, packageUrl, receiptsKey, type Receipt, type Session } from "./api"
 import { usePackageHost } from "./host"
+import { ServiceResult } from "./service-result"
 
 type Pending = { id: string; operation_id: string }
 function readPending(key: string): Pending | null {
@@ -32,7 +33,7 @@ export function usePackageOperations(session: Session, scope: string) {
   const [busy, setBusy] = useState(false)
   const locked = useRef(false)
   const [error, setError] = useState("")
-  const [checked, setChecked] = useState<Receipt | null>(null)
+  const [checked, setChecked] = useState<{ id: string; receipt: Receipt } | null>(null)
   function remember(value: Pending | null) {
     setPending(value)
     try {
@@ -78,7 +79,7 @@ export function usePackageOperations(session: Session, scope: string) {
       )
       if (!owns()) return
       if (receipt.operation_id !== operation_id || !["succeeded", "failed", "interrupted"].includes(receipt.status)) {
-        if (active() && receipt.operation_id === operation_id) setChecked(receipt)
+        if (active() && receipt.operation_id === operation_id) setChecked({ id, receipt })
         return
       }
       remember(null)
@@ -87,7 +88,7 @@ export function usePackageOperations(session: Session, scope: string) {
         try { sessionStorage.removeItem(releasedKey) } catch { /* Browser storage may be unavailable. */ }
       }
       if (!active()) return
-      if (!write || receipt.status === "failed") setChecked(receipt)
+      if (!write || receipt.status === "failed") setChecked({ id, receipt })
       if (receipt.status === "succeeded") return receipt
       const failure = (receipt.result as { error?: string } | null)?.error
       setError(t(receipt.status === "interrupted" ? "packages.interrupted" :
@@ -107,8 +108,8 @@ export function usePackageOperations(session: Session, scope: string) {
       locked.current = false
       if (owns()) {
         setBusy(false)
-        invalidateApiResourceCache(receiptsKey(session.expectedSessionId, id))
-        if (write?.path.endsWith("/invoke")) void host?.catalog.reload()
+        invalidateApiResourceCache(receiptsKey(session.expectedSessionId, id), true)
+        if (!write || write.path.endsWith("/invoke")) void host?.catalog.reload()
         else host?.changed()
       }
     }
@@ -131,35 +132,67 @@ export function usePackageOperations(session: Session, scope: string) {
         <code className="me-3 text-xs">{released.operation_id}</code>
         <Button variant="outline" size="sm" disabled={busy} onClick={() => void request(released)}>{t("packages.verify")}</Button>
       </details>}
-      {checked && <ReceiptResult receipt={checked} />}
+      {checked && (checked.receipt.binding
+        ? <CheckedServiceReceipt session={session} {...checked} />
+        : <ReceiptResult {...checked} />)}
     </>,
   }
 }
 
-function ReceiptResult({ receipt }: { receipt: Receipt }) {
+function CheckedServiceReceipt({ session, receipt, id }: { session: Session; receipt: Receipt; id: string }) {
+  const history = useReceiptHistory(id, session)
+  const verified = history.data?.receipts.find(item =>
+    item.operation_id === receipt.operation_id && item.binding === receipt.binding &&
+    item.action === receipt.action && item.revision === receipt.revision)
+  return <ReceiptResult id={id} receipt={verified && !history.error ? verified : { ...receipt, result: null }} />
+}
+
+export function ReceiptResult({ receipt, id }: { receipt: Receipt; id: string }) {
   const { t } = useTranslation()
   return <div data-package-receipt={receipt.operation_id} className="min-w-0 space-y-2">
     <div className="text-xs wrap-anywhere text-muted-foreground">{receipt.action} · {t(`packages.${receipt.status}`)} · {receipt.operation_id}</div>
-    <pre className="max-h-64 overflow-auto rounded-lg bg-muted p-3 text-xs wrap-anywhere whitespace-pre-wrap">{JSON.stringify(receipt.result, null, 2)}</pre>
+    {receipt.binding ? <ServiceResult id={id} receipt={receipt} /> :
+      <pre className="max-h-64 overflow-auto rounded-lg bg-muted p-3 text-xs wrap-anywhere whitespace-pre-wrap">{JSON.stringify(receipt.result, null, 2)}</pre>}
   </div>
 }
 
-export function ReceiptHistory({ id, accessToken, expectedSessionId }: Session & { id: string }) {
-  const { t, i18n } = useTranslation()
+export function useReceiptHistory(id: string, { accessToken, expectedSessionId }: Session) {
+  const host = usePackageHost()
+  const catalog = host?.catalog.data
+  const installation = host?.active.find(item => item.installation.manifest.id === id)?.installation
   const history = useApiResource({
     cacheKey: receiptsKey(expectedSessionId, id),
     staleTime: 0,
     load: useCallback(() => requestApiJson<{ receipts: Receipt[] }>(packageUrl(id) + "/receipts",
       { accessToken, expectedSessionId, cache: "no-store" }), [accessToken, expectedSessionId, id]),
   })
+  // An old receipt may still exist but its result can be withdrawn by Gateway.
+  // Recheck on each catalog refresh, even when the package version is unchanged.
+  const { reload } = history
+  useLayoutEffect(() => {
+    invalidateApiResourceCache(receiptsKey(expectedSessionId, id), true)
+  }, [expectedSessionId, id, installation?.binding, installation?.revision])
+  useLayoutEffect(() => {
+    if (catalog && installation?.binding) void reload()
+  }, [catalog, installation?.binding, reload])
+  return history
+}
+
+export function PackageHistory({ id, session }: { id: string; session: Session }) {
+  const history = useReceiptHistory(id, session)
+  return <ReceiptHistory id={id} history={history} />
+}
+
+export function ReceiptHistory({ id, history }: { id: string; history: ReturnType<typeof useReceiptHistory> }) {
+  const { t, i18n } = useTranslation()
   return <FormSection title={t("packages.history")}>
     <ErrorState error={history.error} onRetry={history.reload} />
     {history.data?.receipts.length === 0 && <p className="text-sm text-muted-foreground">{t("packages.noHistory")}</p>}
-    {history.data?.receipts.map(item => <details key={item.operation_id} className="border-b pb-2 text-sm">
+    {!history.error && history.data?.receipts.map(item => <details key={item.operation_id} className="border-b pb-2 text-sm">
       <summary className="cursor-pointer pb-2 wrap-anywhere">
         {new Date(item.created_at).toLocaleString(i18n.language)} · {item.action} · {t(`packages.${item.status}`)}
       </summary>
-      <ReceiptResult receipt={item} />
+      <ReceiptResult id={id} receipt={item} />
     </details>)}
     <Button variant="outline" size="sm" disabled={history.isRefreshing}
       onClick={() => void history.reload()}>{t("common.refresh")}</Button>

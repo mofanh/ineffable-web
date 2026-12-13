@@ -73,7 +73,7 @@ import { useConversationViews } from "@/app/dsh/workbench-profile"
 import { DockActions } from "@/app/dsh/resource-actions"
 import { SessionPanel } from "@/features/chat/components/session-panel"
 import { ConversationTabs } from "@/features/chat/components/conversation-tabs"
-import { useWorkbenchPluginCatalog, useWorkbenchContributions } from "@/features/plugins/workbench-plugin-api"
+import { usePackageToolRevision, useWorkbenchPluginCatalog, useWorkbenchContributions } from "@/features/plugins/workbench-plugin-api"
 import { WorkbenchPluginDocument } from "@/features/plugins/workbench-plugin-view"
 import {
   createEmptySubagent,
@@ -547,6 +547,7 @@ export function GatewayChatSidebar({
   })
   const selectedView = currentConversationId ? selectedViews.get(currentConversationId) : undefined
   const nativeCatalog = useWorkbenchPluginCatalog(visible && !!currentConversationId)
+  const packageToolRevision = usePackageToolRevision()
   const { views: registeredViews, pageSize: activityPageSize, reload: reloadPackages, loaded: packagesLoaded } = useWorkbenchContributions()
   const nativeViews = registeredViews.map(view => ({ id: view.key, label: view.name }))
   const extraViews = [...bundledViews, ...nativeViews]
@@ -1296,6 +1297,7 @@ export function GatewayChatSidebar({
     accessToken,
     capabilityExposureSelection?.mode,
     capabilityCatalogRevision,
+    packageToolRevision,
     catalogOpen,
     imageDraft.items.length,
     currentConversationId,

@@ -14,8 +14,8 @@ import type { PluginEntry } from "../plugin-catalog-row"
 import { packagesPath, pagePath, type Change, type Installation, type Release, type Session } from "./api"
 import { ConnectionSummary } from "./connection-summary"
 import { usePackageHost } from "./host"
-import { InstallDialog, ReleaseFacts } from "./install"
-import { ReceiptHistory, usePackageOperations } from "./operations"
+import { dependents, InstallDialog, ReleaseFacts } from "./install"
+import { PackageHistory, usePackageOperations } from "./operations"
 
 function Configuration({ installation, busy, save }: {
   installation: Installation
@@ -101,8 +101,10 @@ export function usePackageManager(session: Session, selected: string | null) {
   const { t } = useTranslation()
   const scope = useActionScope(selected ?? "")
   const host = usePackageHost()
-  const operations = usePackageOperations(session, selected ?? "")
   const catalog = host?.catalog.data
+  const selection = catalog?.installed.find(row => selected === "page:" + row.manifest.id || selected === "package:" + row.manifest.id)
+  const operations = usePackageOperations(session, JSON.stringify([session.expectedSessionId, selected,
+    selection?.revision, selection?.digest, selection?.binding]))
   const [target, setTarget] = useState<Target>()
   const { clear } = operations
   useLayoutEffect(() => { setTarget(undefined); clear() }, [selected, clear])
@@ -114,12 +116,29 @@ export function usePackageManager(session: Session, selected: string | null) {
     if (receipt) notify.success({ title: t("packages.saved") })
     return Boolean(receipt)
   }
+  function impact(id: string) {
+    const names = dependents(catalog, id).filter(item => item.active).map(item => item.manifest.name)
+    return names.length ? t("packages.dependentImpact", { names: names.join(", ") }) : ""
+  }
+  async function toggle(enabled: boolean, current: Installation) {
+    const { manifest: { id, name }, digest, revision } = current
+    const description = !enabled && impact(id)
+    if (description) {
+      const active = scope()
+      const accepted = await confirm({
+        title: t("packages.disablePrompt", { name }), description,
+        confirmLabel: t("packages.disable"),
+      })
+      if (!accepted || !active()) return
+    }
+    await change({ action: enabled ? "enable" : "disable", id, digest, revision })
+  }
   async function remove(row: Release, current?: Installation) {
     const active = scope()
     const { name, version, id } = row.manifest
     const accepted = await confirm({
       title: current ? t("workbenchPlugins.removePrompt", { name }) : t("packages.withdrawPrompt", { name, version }),
-      description: t(current ? "packages.removeHint" : "packages.withdrawHint"), variant: "destructive",
+      description: [t(current ? "packages.removeHint" : "packages.withdrawHint"), impact(id)].filter(Boolean).join(" "), variant: "destructive",
       confirmLabel: t(current ? "workbenchPlugins.remove" : "packages.withdraw"),
     })
     if (!accepted || !active()) return
@@ -163,7 +182,7 @@ export function usePackageManager(session: Session, selected: string | null) {
       version: manifest.version, description: manifest.description, keywords: [manifest.publisher, ...manifest.actions],
       attributes: { "data-package-id": id, "data-package-version": manifest.version, "data-package-ready": String(!!module) }, icon: <Package className="text-primary" />, status,
       action: current ? <Switch aria-label={manifest.name} disabled={busy || !approved} checked={current.enabled}
-        onCheckedChange={enabled => void change({ action: enabled ? "enable" : "disable", id, digest, revision })} />
+        onCheckedChange={enabled => void toggle(enabled, current)} />
         : approved && <Button size="sm" variant="outline" disabled={busy} data-package-install={id}
           onClick={() => open({ release })}>{t("workbenchPlugins.install")}</Button>,
       detail: {
@@ -181,7 +200,7 @@ export function usePackageManager(session: Session, selected: string | null) {
             <p className="text-sm wrap-anywhere whitespace-pre-line">{module.view.body}</p>}
           {active && module === null && <Button variant="outline" size="sm" onClick={() => host?.retry(id)}>{t("packages.retryWeb")}</Button>}
           {active && current && <ConnectionSummary installation={current} session={session} />}
-          <ReleaseFacts release={release} />
+          <ReleaseFacts release={release} catalog={catalog} links />
           {current && approved && <Configuration key={revision} installation={current} busy={busy || !active}
             save={config => void change({ action: "configure", id, digest, revision, config })} />}
           <FormSection title={t("packages.versions")}>
@@ -196,7 +215,7 @@ export function usePackageManager(session: Session, selected: string | null) {
                 data-package-revoke={row.manifest.version} onClick={() => void remove(row)}>{t("packages.withdraw")}</Button>}
             </div>)}
           </FormSection>
-          <ReceiptHistory id={id} {...session} />
+          <PackageHistory id={id} session={session} />
         </>,
       },
     })
