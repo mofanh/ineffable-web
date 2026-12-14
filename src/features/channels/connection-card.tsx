@@ -34,7 +34,7 @@ export function ConnectionCard({ row, adapter, busy, rotationUnknown, onEdit, on
       <StatusBadge status={!available || !row.enabled ? "disabled" : socket && !row.connected ? "pending" : "active"} label={t(status)} />
     </div>
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs wrap-anywhere text-muted-foreground">
-      {!socket && <span>{t(row.webhook_verified_at ? "channels.verified" : "channels.unverified")}</span>}
+      {!socket && <span>{row.webhook_verified_at ? t("channels.verified", { time: new Date(row.webhook_verified_at).toLocaleString(i18n.language) }) : t("channels.unverified")}</span>}
       <span>{t("channels.lastReceived", { time: row.last_received_at ? new Date(row.last_received_at).toLocaleString(i18n.language) : t("channels.neverReceived") })}</span>
       <span>{t("channels.scope", { private: row.allowed_private_ids.length, groups: row.allowed_group_ids.length })}</span>
       {available && row.enabled && row.owner_external_id && <NotificationSummary value={row.notification_sources ?? []} />}
@@ -43,6 +43,8 @@ export function ConnectionCard({ row, adapter, busy, rotationUnknown, onEdit, on
       {t("packages.adapterMissing")} <Link className="underline" to={packageLink(id)}>{name}</Link>
     </Notice>}
     {available && !socket && !row.webhook_verified_at && <Notice>{t("channels.checkCallback")}</Notice>}
+    {available && row.adapter_profile === "qqbot" && row.webhook_verified_at &&
+      <p className="text-xs text-muted-foreground">{t("channels.verifyAddress")}</p>}
     {row.owner_external_id
       ? <p className="text-sm wrap-anywhere">{t("packages.owner", { owner: row.owner_external_id })}</p>
       : socket
