@@ -6,7 +6,15 @@
 
 平台管理员从「添加插件」或「官方插件」进入官方目录，可搜索名称、标识、权限与操作。点击条目查看发布者、版本、摘要、权限和依赖。以 QQ 为例，第一次安装时确认框会同时列出消息机器人及其权限。确认后批准所列版本供本部署用户安装，并为当前账号安装和启用。进入 QQ 详情，点击「管理机器人」配置连接。已启用且发布者一致的依赖会复用，已停用的依赖须先从详情手动启用。更高版本在官方目录显示「升级」。
 
-Web 只在管理员打开官方目录或相应详情时，通过 Gateway 的 `GET /gateway/v1/plugins/packages/official` 读取目录。GitHub 暂不可用时，页面标明随 Gateway 分发的官方版本，点击「重试」可重新获取在线目录。服务端需要支持隔离的 Linux Gateway。macOS 浏览器可以连接该 Gateway。普通账号继续从「可安装」筛选已批准版本。
+Web 只在管理员打开官方目录或相应详情时，通过 Gateway 的 `GET /gateway/v1/plugins/packages/official` 读取目录。GitHub 暂不可用时，页面标明随 Gateway 分发的官方版本，点击「重试」可重新获取在线目录。管理员在官方目录按「已安装」或「未安装」筛选。普通账号继续从「可安装」筛选已批准版本。
+
+官方目录以 Gateway 的 `runtime_supported` 判断插件能否在服务端运行，浏览器所在系统不影响结果。值为 `false` 时仍可查看详情，安装和升级按钮停用。管理员可按 `runtime_issue` 检查 Gateway 主机，修复后刷新官方目录。
+
+- `unsupported_platform` 需要将 Gateway 部署在 macOS 或 Linux 上。
+- `missing_node` 请安装 Node.js 24，或将 Gateway 的环境变量 `INEFFABLE_PLUGIN_NODE` 设为该版本 `node` 可执行文件的绝对路径，再重启 Gateway。
+- `missing_isolator` 请检查 Gateway 能否执行隔离工具。macOS 使用 `sandbox-exec`，Linux 使用 `bubblewrap` 和 `prlimit`。
+
+缺失或未知的原因会显示通用检查提示。`runtime_supported=true` 时 `runtime_issue` 为 `null`，安装和升级仍须通过版本、权限与依赖检查。
 
 官方目录的 `max_install` 限制一次安装的插件总数，包含目标插件和去重后的全部缺失依赖。超限时请先单独安装部分依赖。已安装同一版本且开关开启时，若 Gateway 返回 `active=false`，页面显示“服务暂停”。打开官方详情可直接查看已暂停的依赖并核对开关。
 
@@ -81,7 +89,7 @@ Web 视图协议在 v1 和 v2 签名包中均保持版本 1。宿主从该视图
 
 ## 验证
 
-- `npm run check:packages` 通过浏览器和模拟 Gateway 验证官方目录按需读取、在线失败与随附版本、运行环境、依赖变动、QQ 联合安装与升级、普通账号目录、上传误选提示，以及包预检、失败、回执恢复、版本隔离、文件元数据、双页撤回、账号切换、网络限制和受控渠道表单。先构建再加 `-- --production` 可复验生产静态包。另运行 `npm run check:builtin-plugins` 和 `npm run check:channels` 核对原有入口。
+- `npm run check:packages` 通过浏览器和模拟 Gateway 验证官方目录按需读取、在线失败与随附版本、平台与运行依赖提示、禁用及刷新恢复、依赖变动、QQ 联合安装与升级、普通账号目录、上传误选提示，以及包预检、失败、回执恢复、版本隔离、文件元数据、双页撤回、账号切换、网络限制和受控渠道表单。先构建再加 `-- --production` 可复验生产静态包。另运行 `npm run check:builtin-plugins` 和 `npm run check:channels` 核对原有入口。主机上的实际插件隔离需分别在 macOS 和 Linux 验证。
 - `node scripts/check-package-live.mjs` 用于有管理员与普通测试账号的全新隔离部署。该脚本会撤回一个发布版本并卸载文件统计插件，验证六个内置详情和受保护操作，安装、修改并移除会话活动和 Codex，保留 IM、QQ、飞书、OneBot 安装。通过环境变量提供 `BASE_URL`、`ADMIN_EMAIL`、`ADMIN_PASSWORD`、`MEMBER_EMAIL`、`MEMBER_PASSWORD` 和 `BUNDLE_DIR`。包目录需含 `report.json`、`report-v2.json`、`im.json`、`qq.json`、`feishu.json`、`onebot.json`、`conversation-activity.json`、`subagent-codex.json`。第二版统计结果须带 `version: "2.0.0"`。可选的 `REAL_FILES_DIR` 需指向含 1 至 500 个普通 SQL 文件的目录，脚本会逐个读取核算报告，页面仍只提交元数据。
 - `node scripts/check-package-services-live.mjs` 使用独立隔离部署和 `BASE_URL`、`ADMIN_EMAIL`、`ADMIN_PASSWORD`、`USER_EMAIL`、`USER_PASSWORD`、`BUNDLE_DIR` 与 `CHROME_PATH`。将签名的统计和检查包命名为 `report.json` 与 `empty.json`。为两个测试账号提供可用的工具模型配置，并在测试套餐允许 `custom` 模式。脚本创建含归档子目录、空文件和多字节文本的线上对账目录，实测双账号工具选择菜单、跨账号拒绝、丢失响应后原号核对、跨页停用和重新启用。测试会保留隔离账号中的安装、文件和回执供核验。
 - `node scripts/check-package-tool-live.mjs` 使用同一测试部署、管理员账号、`PACKAGE_CONVERSATION` 会话 ID 和逗号分隔的 `PACKAGE_RECEIPTS` 操作编号。在已授权的会话完成统计与检查后执行，按原编号逐一核验实际步骤。应在停用或替换提供者之前核对这些记录。

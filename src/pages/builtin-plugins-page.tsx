@@ -508,7 +508,7 @@ function PluginManager({ accessToken, currentSessionId }: { accessToken: string;
         <select className="h-9 max-w-[46%] rounded-lg border border-input bg-background px-2 text-sm max-md:h-11"
           value={filter} aria-label={t("pluginHub.filter")} onChange={event => setFilter(event.target.value)}>
           {filters.map(kind =>
-            <option key={kind} value={kind}>{t(`pluginHub.${kind}`)}</option>)}
+            <option key={kind} value={kind}>{t(discover && kind === "available" ? "packages.notInstalled" : `pluginHub.${kind}`)}</option>)}
         </select>
       </div>
       {builtinRows.length > 0 && <section className="space-y-3">

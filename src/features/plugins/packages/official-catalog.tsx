@@ -10,6 +10,15 @@ import { detailPath, officialCatalogKey, readOfficialCatalog, type Catalog, type
 import { ReleaseFacts, type InstallTarget } from "./install"
 import { officialPlans } from "./official-plan"
 
+function runtimeIssueKey(issue?: string | null) {
+  switch (issue) {
+    case "unsupported_platform": return "official.unsupportedPlatform"
+    case "missing_node": return "official.missingNode"
+    case "missing_isolator": return "official.missingIsolator"
+    default: return "official.runtime"
+  }
+}
+
 export function useOfficialCatalog({ session, catalog, enabled, selected, blocked, open }: {
   session: Session
   catalog?: Catalog | null
@@ -28,14 +37,17 @@ export function useOfficialCatalog({ session, catalog, enabled, selected, blocke
   const store = resource.data
   const plans = store && catalog?.admin ? officialPlans(store, catalog) : []
   const ready = store?.runtime_supported && !resource.error && !resource.isRefreshing
+  const disabled = blocked || !ready
+  const runtimeWarning = store && !store.runtime_supported ? t(runtimeIssueKey(store.runtime_issue)) : undefined
   const entries: PluginEntry[] = []
   if (store) for (const plan of plans) {
     const { release, current, issue } = plan
     const { manifest } = release
     const { id, name, description, publisher, version } = manifest
     const entryId = "official:" + id
-    const status = issue ? t(issue.key, { name: issue.name, limit: issue.limit }) : current
-      ? t("official.upgradeFrom", { version: current.manifest.version })
+    const status = issue ? t(issue.key, { name: issue.name, limit: issue.limit })
+      : current ? t(disabled ? "official.installedVersion" : "official.upgradeFrom", { version: current.manifest.version })
+      : disabled ? t("packages.notInstalled")
       : plan.dependencies.length ? t("official.includes", { names: plan.dependencies.map(row => row.manifest.name).join(", ") })
       : t("pluginHub.available")
     entries.push({
@@ -44,7 +56,7 @@ export function useOfficialCatalog({ session, catalog, enabled, selected, blocke
       keywords: [publisher, ...manifest.actions, ...manifest.permissions, ...manifest.dependencies],
       attributes: { "data-official-id": id },
       action: !issue ? <Button size="sm" variant="outline" className="max-md:min-h-11"
-        data-official-install={id} disabled={blocked || !ready}
+        data-official-install={id} disabled={disabled}
         onClick={() => open({ release, current, official: { store, plan } })}>
         {t(current ? "official.upgrade" : "workbenchPlugins.install")}
       </Button> : current && <Button size="sm" variant="outline" asChild className="max-md:min-h-11">
@@ -67,6 +79,7 @@ export function useOfficialCatalog({ session, catalog, enabled, selected, blocke
     entries, resource,
     previewError(target: InstallTarget) {
       if (target === "upload" || !target.official) return
+      if (runtimeWarning) return runtimeWarning
       const { store: preview, plan } = target.official
       const live = plans.find(row => row.release.manifest.id === target.release.manifest.id)
       if (live?.issue?.limit !== undefined) return t(live.issue.key, { limit: live.issue.limit })
@@ -87,7 +100,7 @@ export function useOfficialCatalog({ session, catalog, enabled, selected, blocke
               onClick={() => void resource.reload()}>{t("common.retry")}</Button>
           </div>
         </Notice>}
-        {!store.runtime_supported && <Notice tone="warning">{t("official.runtime")}</Notice>}
+        {runtimeWarning && <Notice tone="warning" className="wrap-anywhere">{runtimeWarning}</Notice>}
       </div>}
     </>,
   }

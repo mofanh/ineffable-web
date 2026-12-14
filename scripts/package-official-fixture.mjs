@@ -67,6 +67,7 @@ export async function verifyOfficialPackages(context, base) {
   await page.locator("[data-package-options]").click()
   await page.locator("[data-package-upload]").click()
   const dialog = page.getByRole("dialog")
+  await dialog.getByText(/Node\.js 24 and process isolation on a macOS or Linux Gateway host/).waitFor()
   const cancel = dialog.getByRole("button", { name: "Cancel", exact: true })
   for (const [name, hint] of [["plugins.zip", "Extract the ZIP"], ["publisher.json", "publisher.json only identifies"]]) {
     await dialog.locator("input[type=file]").setInputFiles({ name, mimeType: "application/json", buffer: Buffer.from("{}") })
@@ -79,13 +80,40 @@ export async function verifyOfficialPackages(context, base) {
   const retry = page.getByRole("button", { name: "Retry", exact: true })
   await retry.click()
   const start = page.locator('[data-official-install="ineffable.qq"]')
+  const qqRow = page.locator('[data-official-id="ineffable.qq"]')
+  const imRow = page.locator('[data-official-id="ineffable.im"]')
   await page.locator('[data-official-source="bundled"]').waitFor()
-  await page.getByText(/Linux Gateway.*macOS/).waitFor()
-  assert.ok(await start.isDisabled())
-  store = { ...store, runtime_supported: true }
+  const filter = page.getByRole("combobox", { name: "Filter plugins" })
+  assert.equal(await filter.locator('option[value="available"]').textContent(), "Not installed")
+  const fallback = /Gateway cannot run plugins.*Node\.js 24.*macOS or Linux/
+  const missingNode = /Node\.js 24.*INEFFABLE_PLUGIN_NODE.*absolute path/
+  const missingIsolator = /sandbox-exec on macOS.*bubblewrap and prlimit on Linux/
+  const issues = [
+    [undefined, fallback],
+    ["unsupported_platform", /Deploy Gateway on macOS or Linux/],
+    ["missing_node", missingNode],
+    ["missing_isolator", missingIsolator],
+    ["unknown_reason", fallback],
+  ]
+  for (const [runtime_issue, hint] of issues) {
+    if (runtime_issue) {
+      store = { ...store, runtime_issue }
+      await retry.click()
+    }
+    await page.getByText(hint).waitFor()
+    assert.ok(await start.isDisabled())
+    assert.ok(await imRow.getByRole("button").isDisabled())
+    assert.equal(await imRow.getByRole("status").innerText(), "Not installed")
+    assert.equal(await qqRow.getByRole("status").innerText(), "Not installed")
+  }
+  assert.equal(downloads, 0)
+  store = { ...store, runtime_supported: true, runtime_issue: null }
   await retry.click()
   await page.locator('[data-official-install="ineffable.qq"]:enabled').waitFor()
-  assert.equal(reads, 3)
+  assert.equal(reads, issues.length + 2)
+  assert.equal(await page.getByText(fallback).count(), 0)
+  assert.equal(await imRow.getByRole("status").innerText(), "Available")
+  assert.equal(await qqRow.getByRole("status").innerText(), "Also installs Messaging")
   await page.getByRole("searchbox").fill("qq")
   assert.equal(await page.locator("[data-official-id]").count(), 1)
   await page.locator('[data-plugin-link="official:ineffable.qq"]').click()
@@ -98,6 +126,7 @@ export async function verifyOfficialPackages(context, base) {
   await page.evaluate(() => window.dispatchEvent(new Event("focus")))
   await dialog.getByText(/The version or approval changed/).waitFor()
   assert.ok(await submit.isDisabled())
+  assert.equal(await dialog.getByText(/Dependencies to install and enable together/).count(), 0)
   await cancel.click()
   await page.getByText(/Enable Messaging before installing/).waitFor()
   assert.equal(await start.count(), 0)
@@ -117,9 +146,18 @@ export async function verifyOfficialPackages(context, base) {
   await page.getByRole("button", { name: "Back to plugins", exact: true }).click()
   await page.locator('[data-official-id="ineffable.qq"]').waitFor()
   assert.equal(await page.getByRole("searchbox").inputValue(), "qq")
-  store = { ...store, packages: [im, updated], source: "github", tag: "pack-2", registry_digest: "2".repeat(64), warning: null }
-  await page.getByRole("button", { name: "Refresh", exact: true }).click()
+  store = { ...store, packages: [im, updated], source: "github", tag: "pack-2", registry_digest: "2".repeat(64),
+    warning: null, runtime_supported: false, runtime_issue: "missing_isolator" }
+  const refresh = page.getByRole("button", { name: "Refresh", exact: true })
+  await refresh.click()
   await page.locator('[data-official-source="github"]').waitFor()
+  await page.getByText(missingIsolator).waitFor()
+  assert.ok(await start.isDisabled())
+  assert.equal(await qqRow.getByRole("status").innerText(), "Version 1.1.0 installed.")
+  store = { ...store, runtime_supported: true, runtime_issue: null }
+  await refresh.click()
+  await qqRow.getByText(/Upgrade available/).waitFor()
+  assert.equal(await page.getByText(missingIsolator).count(), 0)
   await page.getByRole("button", { name: "Upgrade", exact: true }).click()
   await dialog.getByText(/1\.1\.0 → 1\.2\.0/).waitFor()
   assert.equal(await dialog.locator("[data-official-dependency]").count(), 0)
@@ -129,7 +167,6 @@ export async function verifyOfficialPackages(context, base) {
 
   installed = [{ ...installed[0], enabled: false, active: false }, { ...installed[1], active: false }]
   await page.goto(base + "/plugins?catalog=official")
-  const qqRow = page.locator('[data-official-id="ineffable.qq"]')
   await qqRow.getByText("Service paused. Check dependencies and approval.", { exact: true }).waitFor()
   assert.equal(await start.count(), 0)
   await qqRow.locator('[data-plugin-link="official:ineffable.qq"]').click()
@@ -150,7 +187,6 @@ export async function verifyOfficialPackages(context, base) {
   await qqRow.getByText(/up to 8 plugins at once, including dependencies/).waitFor()
   assert.equal(await start.count(), 0)
   installed = [install(im)]
-  const refresh = page.getByRole("button", { name: "Refresh", exact: true })
   await refresh.click()
   await start.click()
   await dialog.locator("[data-official-dependency]").first().waitFor()

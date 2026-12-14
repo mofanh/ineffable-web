@@ -199,7 +199,7 @@ export function InstallDialog({ session, catalog, target, officialError, operati
             : file?.name || t("packages.catalog")}</p>
         </div>
         {official && official.plan.dependencies.length > 0 && <section className="space-y-2 rounded-lg border p-3">
-          <h4 className="text-sm font-medium">{t("official.together")}</h4>
+          <h4 className="text-sm font-medium">{t(stale ? "packages.dependencies" : "official.together")}</h4>
           {official.plan.dependencies.map(row => <div key={row.manifest.id} data-official-dependency={row.manifest.id}>
             <p className="text-sm font-medium wrap-anywhere">{row.manifest.name} · {row.manifest.version}</p>
             <ReleaseFacts release={row} catalog={catalog} official={official.store} />

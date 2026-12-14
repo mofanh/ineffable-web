@@ -40,6 +40,7 @@ export type OfficialCatalog = {
   max_install: number
   packages: PackageVersion[]
   runtime_supported: boolean
+  runtime_issue?: string | null
   source: "github" | "bundled"
   warning?: string | null
 }
@@ -115,6 +116,7 @@ export async function readOfficialCatalog(session: Session) {
   if (!data || typeof data.tag !== "string" || typeof data.registry_digest !== "string" || !data.registry_digest ||
     !Number.isSafeInteger(data.max_install) || data.max_install < 1 ||
     typeof data.runtime_supported !== "boolean" || !["github", "bundled"].includes(data.source) ||
+    (data.runtime_issue != null && typeof data.runtime_issue !== "string") ||
     !Array.isArray(data.packages)) throw new TypeError()
   const ids = new Set<string>()
   for (const row of data.packages) {
