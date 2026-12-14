@@ -6,7 +6,9 @@ import { Link, useSearchParams } from "react-router-dom"
 import { detailPath } from "@/features/plugins/packages/api"
 import { NotificationSettings } from "@/features/channels/notification-settings"
 import { PrivateChatGuide } from "@/features/channels/private-chat-guide"
-import { canBindOwner, isSocket, matchesAdapter, isTransportId, qqPackage, supportsAdapter, type ChannelAdapter } from "@/features/channels/adapters"
+import { canBindOwner, botPlatforms, imPackage, feishuPackage, isSocket, isStream, isWebhook, matchesAdapter, isTransportId, qqPackage, supportsAdapter, type ChannelAdapter } from "@/features/channels/adapters"
+import { AddBotDialog } from "@/features/channels/add-bot-dialog"
+import { BotSetupDialog } from "@/features/channels/bot-setup-dialog"
 import { ConnectionCard, type ChannelAction } from "@/features/channels/connection-card"
 import { ConnectionEndpoint, IssuedDialog } from "@/features/channels/connection-endpoint"
 import { usePackageHost } from "@/features/plugins/packages/host"
@@ -14,26 +16,15 @@ import { Plus, RefreshCw } from "lucide-react"
 import { AppPage, AppDialog, AppDialogFooter, FormField, ToggleField, Notice, ErrorState, EmptyState } from "@/components/app"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { Textarea } from "@/components/ui/textarea"
+import { ConnectionFields, runtimeDraft, validCredentials } from "@/features/channels/connection-fields"
 import { useAuthSession, useConversationSession } from "@/features/auth/app-session"
 import { RuntimeConfigurationFields } from "@/features/chat/components/runtime-configuration-fields"
 import { listConnections, createConnection, updateConnection, bindOwner, unbindOwner, type OwnerBinding, deleteConnection, connectionDetails, rotateConnection, type ChannelConnection, type ConnectionDraft, type IssuedConnection, type ConnectionDetails } from "@/features/channels/api"
-import { getConversationPreferences, type AutomationRuntimeConfig } from "@/lib/api/api-client"
+import { getConversationPreferences } from "@/lib/api/api-client"
 import { useApiResource } from "@/lib/app/use-api-resource"
 import type { AppError } from "@/lib/app/api-errors"
 import { normalizeChannelError, channelSaveOutcomeUncertain } from "@/features/channels/errors"
 import { confirm } from "@/lib/app/confirm"
-
-// Older disabled connections may have no runtime configuration. Keep their
-// model blank until the owner chooses one explicitly.
-function runtimeDraft(config: Partial<AutomationRuntimeConfig> | null): AutomationRuntimeConfig {
-  return {
-    model_profile_id: config?.model_profile_id ?? "",
-    workspace_id: config?.workspace_id ?? null,
-    sandbox: config?.sandbox ?? null,
-    capability_exposure: config?.capability_exposure ?? { mode: "smart" },
-  }
-}
 
 export function ChannelsPage() {
   const { accessToken, currentSessionId } = useAuthSession()
@@ -53,19 +44,23 @@ export function ChannelsPage() {
     })
   }
   const adapters = new Map<string, ChannelAdapter>()
+  const im = host?.active.find(item => item.installation.manifest.id === imPackage &&
+    item.installation.manifest.permissions.includes("channels.manage"))
   for (const { installation, module } of host?.active ?? []) {
     const { manifest, revision } = installation
     const transport = manifest.channel?.transport
+    if (botPlatforms.includes(manifest.id) && !im?.module) continue
     if (module && revision && manifest.permissions.includes("channels.adapter") && supportsAdapter(manifest.id, transport)) {
       adapters.set(manifest.id, { revision, transport, name: manifest.id === qqPackage ? t("channels.qq") : module.view.title,
-        fields: transport === "onebot_v11" ? [] : module.view.connection?.fields ?? [] })
+        fields: transport === "onebot_v11" ? [] : manifest.id === feishuPackage
+          ? ["encrypt_key", "verification_token"] : module.view.connection?.fields ?? [] })
     }
   }
   // Replacing an adapter closes all editors, binding codes and callback dialogs
   // that were created against the previous version.
   const requested = params.get("adapter") ?? ""
   const selected = isTransportId(requested) ? "" : requested
-  const key = JSON.stringify([currentSessionId, selected, selected ? adapters.get(selected) : Array.from(adapters)])
+  const key = JSON.stringify([currentSessionId, selected, im?.installation.revision, Array.from(adapters)])
   return accessToken && currentSessionId ? <Connections key={key} token={accessToken} session={currentSessionId}
     adapters={adapters} selected={selected} rotationUnknown={id => rotations.has(rotationKey(id))} markRotation={markRotation} /> : null
 }
@@ -78,9 +73,9 @@ function Connections({ token, session, adapters, selected, rotationUnknown, mark
   rotationUnknown: (id: string) => boolean
   markRotation: (id: string, pending: boolean) => void
 }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const host = usePackageHost()
-  const [, setParams] = useSearchParams()
+  const [params, setParams] = useSearchParams()
   const selectedAdapter = adapters.get(selected)
   const manageable = (row: ChannelConnection) => matchesAdapter(row, adapters.get(row.protocol)) && !rotationUnknown(row.id)
   const createLabel = selectedAdapter ? t("packages.connect", { platform: selectedAdapter.name }) : ""
@@ -106,9 +101,34 @@ function Connections({ token, session, adapters, selected, rotationUnknown, mark
   const protocol = editing?.protocol ?? selected
   const adapter = adapters.get(protocol)
   const socket = adapter?.transport === "onebot_v11"
-  const needsKeys = adapter && adapter.fields.length > 0
-  const updateKeys = !editing || draft?.client_secret || adapter?.fields.some(field => draft?.[field])
-  const missingKeys = needsKeys && updateKeys && (!draft?.client_secret || adapter.fields.some(field => !draft?.[field]))
+  const stream = !!editing && isStream(editing)
+  const [adding, setAdding] = React.useState(false)
+  const [initialToken, setInitialToken] = React.useState<{ id: string; version: number; token: string }>()
+  const setupId = params.get("setup")
+  const setup = resource.data?.find(row => row.id === setupId && botPlatforms.includes(row.protocol) && manageable(row))
+  function showSetup(row: ChannelConnection) {
+    setAdding(false)
+    setParams({ ...(selected ? { adapter: selected } : {}), setup: row.id }, { replace: true })
+  }
+  function closeSetup(stay = false) {
+    setAdding(false)
+    setInitialToken(undefined)
+    const filter = !stay && selected && setup ? setup.protocol : selected
+    if (params.has("add") || params.has("setup")) setParams(filter ? { adapter: filter } : {}, { replace: true })
+  }
+  function created({ connection: row, token: secret }: IssuedConnection) {
+    resource.setData(current => [row, ...(current ?? []).filter(previous => previous.id !== row.id)])
+    if (isSocket(row)) setInitialToken({ id: row.id, version: row.credential_version, token: secret })
+    showSetup(row)
+    void resource.reload()
+  }
+  function updateSetup(next: ChannelConnection) {
+    if (setup && next.id === setup.id && next.protocol === setup.protocol && next.credential_version > setup.credential_version &&
+      matchesAdapter(next, adapters.get(next.protocol))) {
+      resource.setData(current => (current ?? []).map(row => row.id === next.id && row.credential_version < next.credential_version ? next : row))
+    }
+    void resource.reload()
+  }
   React.useEffect(() => {
     if (!binding) return
     const timeout = window.setTimeout(() => setBinding(null), binding.expires_in_seconds * 1000)
@@ -236,18 +256,22 @@ function Connections({ token, session, adapters, selected, rotationUnknown, mark
   // A newly loaded adapter changes the editor identity. Wait for the
   // relevant modules before offering controls that would immediately unmount.
   const loading = !host?.catalog.data || host.active.some(item => item.module === undefined &&
-    (!selected || selected === item.installation.manifest.id) &&
-    item.installation.manifest.permissions.includes("channels.adapter"))
-  return <AppPage title={t("channels.title")} description={t(selectedAdapter
-    ? socket ? "channels.socketHint" : "packages.botHint"
-    : adapters.size ? "channels.selectPlatform" : "channels.description")} actions={<>
+    item.installation.manifest.permissions.some(permission => permission === "channels.adapter" || permission === "channels.manage"))
+  return <AppPage title={t("channels.title")} description={t("bots.private")} actions={<>
     <Button variant="ghost" size="toolbar" className="max-md:w-11 max-md:p-0" aria-label={t("channels.refresh")}
       disabled={busy || resource.isRefreshing} onClick={() => { void resource.reload(); void host?.catalog.reload() }}>
       <RefreshCw className={resource.isRefreshing ? "motion-safe:animate-spin" : undefined} />
       <span className="max-md:sr-only">{t("channels.refresh")}</span>
     </Button>
-    {selectedAdapter && <Button className="max-md:h-11" disabled={busy} data-channel-create={selected}
-      onClick={() => void startCreate()}><Plus className="max-md:hidden" />{createLabel}</Button>}
+    <Button className="max-md:h-11" disabled={busy || loading || !!host?.catalog.error}
+      data-channel-create={selectedAdapter ? selected : undefined} data-add-bot
+      onClick={() => {
+        if (selectedAdapter && !botPlatforms.includes(selected)) void startCreate()
+        else {
+          if (setupId) closeSetup()
+          setAdding(true)
+        }
+      }}><Plus className="max-md:hidden" />{createLabel || t("bots.add")}</Button>
   </>}>
     {(adapters.size > 0 || selected) && <select className="h-9 w-full max-w-xs rounded-lg border border-input bg-background px-2 text-sm max-md:h-11"
       value={selected} disabled={busy} aria-label={t("packages.adapter")} onChange={event => setParams(event.target.value ? { adapter: event.target.value } : {})}>
@@ -267,7 +291,17 @@ function Connections({ token, session, adapters, selected, rotationUnknown, mark
       : !rows.length ? <EmptyState title={t("channels.empty")} />
         : <div className="space-y-3">{rows.map(row => <ConnectionCard key={row.id} row={row} adapter={adapters.get(row.protocol)}
           busy={busy} rotationUnknown={rotationUnknown(row.id)} onCheck={() => void checkRotation(row.id)} packageLink={detailPath}
-          onEdit={() => edit(row)} onAction={kind => void action(row, kind)} />)}</div>}
+          onSetup={() => showSetup(row)} onEdit={() => edit(row)} onAction={kind => void action(row, kind)} />)}</div>}
+    {!loading && (adding || params.get("add") === "1") && !setupId && <AddBotDialog
+      session={{ accessToken: token, expectedSessionId: session }} selected={selected} adapters={adapters}
+      close={() => closeSetup()} created={created} refresh={() => void resource.reload()} />}
+    {!loading && setupId && !setup && rows && !resource.isRefreshing && <Notice tone="warning">
+      {t("channels.unavailable")} <Button size="sm" variant="ghost" onClick={() => closeSetup()}>{t("bots.toList")}</Button>
+    </Notice>}
+    {setup && <BotSetupDialog key={JSON.stringify([setup.id, setup.credential_version])} row={setup}
+      session={{ accessToken: token, expectedSessionId: session }} refresh={resource.reload} error={resource.error}
+      token={initialToken?.id === setup.id && initialToken.version === setup.credential_version ? initialToken.token : undefined}
+      close={() => closeSetup()} changed={updateSetup} edit={() => { closeSetup(true); edit(setup) }} />}
     <AppDialog open={binding !== null} title={t("packages.bind")} description={t(binding?.socket ? "channels.socketAfterBind" : "packages.afterBind")}
       onOpenChange={open => { if (!open) setBinding(null) }} footer={<AppDialogFooter>
         <Button onClick={() => { setBinding(null); void resource.reload() }}>{t("channels.refresh")}</Button>
@@ -277,48 +311,24 @@ function Connections({ token, session, adapters, selected, rotationUnknown, mark
         <code className="block rounded-lg bg-muted p-3 text-sm wrap-anywhere">{"/bind " + binding.code}</code>
       </div>}
     </AppDialog>
-    <AppDialog open={draft !== null} title={editing ? t("channels.edit") : createLabel} description={t(socket ? "channels.socketConfigHint" : "channels.configHint")}
+    <AppDialog open={draft !== null} title={editing ? t("channels.edit") : createLabel} description={t(socket || stream ? "channels.socketConfigHint" : "channels.configHint")}
       onOpenChange={open => { if (!open && !busy) { generation.current += 1; setDraft(null); setError(null) } }}
       footer={<AppDialogFooter>
         <Button disabled={busy || uncertain || changed || !draft?.runtime_config.model_profile_id || !draft?.account_id || !draft?.display_name ||
-          (!editing && !socket && !draft?.client_secret) || Boolean(missingKeys) || (!!editing && (!connection || !manageable(connection)))}
+          !adapter || !validCredentials(draft, adapter, stream, !!editing) || (!!editing && (!connection || !manageable(connection)))}
           onClick={() => void save()}>{t("channels.save")}</Button>
       </AppDialogFooter>}>
       {draft && <div className="space-y-5">
         <fieldset disabled={busy || uncertain || changed} className="space-y-4">
           <FormField label={t("channels.name")}><FormControl><Input value={draft.display_name} maxLength={80}
             onChange={e => setDraft({ ...draft, display_name: e.target.value })} /></FormControl></FormField>
-          <FormField label={t(socket ? "channels.socketAccount" : "channels.account")}><FormControl><Input inputMode={needsKeys ? "text" : "numeric"}
-            value={draft.account_id} disabled={!!editing} onChange={e => setDraft({ ...draft, account_id: e.target.value })} /></FormControl></FormField>
-          {!socket && <FormField label={t("channels.secret")}><FormControl><Input type="password" autoComplete="new-password"
-            value={draft.client_secret ?? ""} placeholder={editing ? t("channels.secretKeep") : ""}
-            onChange={e => setDraft({ ...draft, client_secret: e.target.value })} /></FormControl></FormField>}
-          {needsKeys && editing && <Notice>{t("packages.rotateHint")}</Notice>}
-          {adapter?.fields.map(key => <FormField key={key} label={t(key === "encrypt_key" ? "packages.encryptKey" : "packages.verificationToken")}>
-            <FormControl><Input name={key} type="password" autoComplete="new-password" value={draft[key] ?? ""}
-              placeholder={editing ? t("channels.secretKeep") : ""} onChange={e => setDraft({ ...draft, [key]: e.target.value })} /></FormControl>
-          </FormField>)}
-          {!socket && <Notice>{t("packages.privateHint")}</Notice>}
-          <FormField label={t(socket ? "channels.socketPrivate" : "channels.private")}><FormControl><Textarea value={draft.allowed_private_ids.join("\n")}
-            onChange={e => {
-              const ids = e.target.value.split(/[,，\s]+/)
-              setDraft({ ...draft, allowed_private_ids: ids,
-                notification_sources: editing?.owner_external_id && ids.includes(editing.owner_external_id) ? draft.notification_sources : [] })
-            }} /></FormControl></FormField>
-          {editing?.owner_external_id && (!socket || !draft.allowed_private_ids.includes(editing.owner_external_id)) &&
-            <Button type="button" variant="outline" size="sm" onClick={() => {
-              const owner = editing.owner_external_id
-              if (owner) setDraft({ ...draft, allowed_private_ids: socket ? [...draft.allowed_private_ids, owner] : [owner] })
-            }}>{t("packages.allowOwner")}</Button>}
-          <FormField label={t(socket ? "channels.socketGroups" : needsKeys ? "packages.feishuGroups" : "channels.groups")}><FormControl>
-            <Textarea value={draft.allowed_group_ids.join("\n")} onChange={e => setDraft({ ...draft, allowed_group_ids: e.target.value.split(/[,，\s]+/) })} />
-          </FormControl></FormField>
+          {adapter && <ConnectionFields adapter={adapter} draft={draft} editing={editing} stream={!!editing && isStream(editing)} setDraft={setDraft} />}
           <RuntimeConfigurationFields accessToken={token} conversationId="" value={draft.runtime_config}
-            onChange={runtime_config => setDraft({ ...draft, runtime_config })} title={t("channels.runtime")} description={t(socket ? "channels.socketConfigHint" : "channels.configHint")} />
+            onChange={runtime_config => setDraft({ ...draft, runtime_config })} title={t("channels.runtime")} description={t(socket || stream ? "channels.socketConfigHint" : "channels.configHint")} />
           {editing ? <>
-            {!socket && !connection?.webhook_verified_at && <Notice tone="warning">{t("channels.checkCallback")}</Notice>}
+            {isWebhook(editing) && !connection?.webhook_verified_at && <Notice tone="warning">{t("channels.checkCallback")}</Notice>}
             {!socket && !connection?.owner_external_id && <Notice tone="warning">{t("packages.unbound")}</Notice>}
-            <ToggleField label={t("channels.enable")} checked={draft.enabled} disabled={!socket && !draft.enabled && (!connection?.owner_external_id || !connection.webhook_verified_at)}
+            <ToggleField label={t("channels.enable")} checked={draft.enabled} disabled={!socket && !draft.enabled && (!connection?.owner_external_id || (!stream && !connection.webhook_verified_at))}
               onCheckedChange={enabled => setDraft({ ...draft, enabled, notification_sources: enabled ? draft.notification_sources : [] })} />
             {editing.owner_external_id && <NotificationSettings enabled={draft.enabled}
               allowed={draft.allowed_private_ids.includes(editing.owner_external_id)} value={draft.notification_sources}
@@ -346,7 +356,10 @@ function Connections({ token, session, adapters, selected, rotationUnknown, mark
             }}>{t("channels.allowContact")}</Button>
         </div>)}
         <PrivateChatGuide connection={detail.connection} />
-        <ConnectionEndpoint connection={detail.connection} />
+        {!isStream(detail.connection) && <ConnectionEndpoint connection={detail.connection} />}
+        <p className="text-sm text-muted-foreground">{t("bots.lastDelivered", {
+          time: detail.value.last_delivered_at ? new Date(detail.value.last_delivered_at).toLocaleString(i18n.language) : t("bots.waitingMessage"),
+        })}</p>
         <ChannelDeliverySummary deliveries={detail.value.deliveries} profile={detail.connection.adapter_profile} />
         {detail.value.chats.length === 0 ? <EmptyState title={t("channels.noChats")} /> : detail.value.chats.map(chat =>
           <Button key={chat.conversation_id} variant="outline" className="w-full justify-start" onClick={() => void openConversation(chat.conversation_id)

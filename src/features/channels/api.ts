@@ -18,6 +18,8 @@ export type ChannelConnection = {
   account_id: string
   enabled: boolean
   connected: boolean
+  transport_mode: "webhook" | "stream" | "reverse_ws"
+  stream_error: string | null
   allowed_private_ids: string[]
   allowed_group_ids: string[]
   notification_sources: NotificationSource[]
@@ -37,6 +39,9 @@ export type ConnectionDraft = {
 }
 export type IssuedConnection = { connection: ChannelConnection; token: string }
 export type ConnectionDetails = {
+  last_delivered_at: string | null
+  last_help_received_at: string | null
+  last_help_delivered_at: string | null
   contacts: { chat_type: string; external_chat_id: string }[]
   chats: { chat_type: string; external_chat_id: string; conversation_id: string }[]
   deliveries: {
@@ -55,12 +60,12 @@ export function listConnections(accessToken: string, expectedSessionId: string) 
 export function connectionDetails(accessToken: string, expectedSessionId: string, id: string) {
   return requestApiJson<ConnectionDetails>(`${root}/${encodeURIComponent(id)}`, { accessToken, expectedSessionId })
 }
-export function createConnection(accessToken: string, expectedSessionId: string, draft: ConnectionDraft, protocol: string, revision: string) {
+export function createConnection(accessToken: string, expectedSessionId: string, draft: ConnectionDraft, protocol: string, revision: string, stream = false) {
   // New bots have no verified owner. Opt-in is only available on edit.
   const { enabled, notification_sources, ...body } = draft
   void enabled
   void notification_sources
-  return requestApiJson<IssuedConnection>(root, { accessToken, expectedSessionId, method: "POST", body: { ...body, protocol, package_revision: revision } })
+  return requestApiJson<IssuedConnection>(stream ? root + "/stream" : root, { accessToken, expectedSessionId, method: "POST", body: { ...body, protocol, package_revision: revision } })
 }
 type ConnectionVersion = Pick<ChannelConnection, "id" | "credential_version" | "package_revision">
 function versionFields(original: ConnectionVersion) {
@@ -100,4 +105,42 @@ export function connectionUrl(connection: ChannelConnection) {
   const url = new URL(toApiUrl(`${root}/${encodeURIComponent(connection.id)}/${path}`), window.location.origin)
   if (socket) url.protocol = url.protocol === "https:" ? "wss:" : "ws:"
   return url.toString()
+}
+
+
+export type ProvisionNotice = {
+  id: string
+  url: string
+  code: string | null
+  interval_seconds: number
+  expires_in_seconds: number
+}
+type ProvisionState = { status: "pending" | "expired" | "denied" | "failed"; interval_seconds?: number }
+  | { status: "created"; connection: ChannelConnection }
+
+export type ChannelSession = { accessToken: string; expectedSessionId: string }
+
+export function startProvision(session: ChannelSession, protocol: string, package_revision: string,
+  display_name: string, runtime_config: AutomationRuntimeConfig) {
+  return requestApiJson<ProvisionNotice>(root + "/provision", {
+    ...session, method: "POST", cache: "no-store", signal: AbortSignal.timeout(30000),
+    body: { protocol, package_revision, display_name, runtime_config },
+  })
+}
+export function pollProvision(session: ChannelSession, id: string, signal: AbortSignal) {
+  return requestApiJson<ProvisionState>(root + "/provision/" + encodeURIComponent(id), {
+    ...session, method: "POST", cache: "no-store", signal,
+  })
+}
+export function cancelProvision(session: ChannelSession, id: string) {
+  return requestApiJson<{ cancelled: boolean }>(root + "/provision/" + encodeURIComponent(id), {
+    ...session, method: "DELETE", cache: "no-store", signal: AbortSignal.timeout(10000),
+  })
+}
+
+export type ReadinessIssue = { code: string; items: string[]; url: string | null }
+export function checkConnection(session: ChannelSession, connection: ConnectionVersion, signal: AbortSignal) {
+  return requestApiJson<{ issues: ReadinessIssue[] }>(root + "/" + encodeURIComponent(connection.id) + "/check", {
+    ...session, method: "POST", cache: "no-store", signal, body: versionFields(connection),
+  })
 }

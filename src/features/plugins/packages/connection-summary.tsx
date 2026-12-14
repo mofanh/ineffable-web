@@ -3,7 +3,7 @@ import { Link } from "react-router-dom"
 import { useTranslation } from "react-i18next"
 import { ErrorState, FormSection } from "@/components/app"
 import { Button } from "@/components/ui/button"
-import { isSocket, matchesAdapter, onebotPackage } from "@/features/channels/adapters"
+import { botPath, isSocket, isStream, isWebhook, matchesAdapter, onebotPackage } from "@/features/channels/adapters"
 import { listConnections } from "@/features/channels/api"
 import { useApiResource } from "@/lib/app/use-api-resource"
 import type { Installation, Session } from "./api"
@@ -24,23 +24,28 @@ export function ConnectionSummary({ installation, session }: { installation: Ins
     ? matchesAdapter(row, { revision: installation.revision, transport: channel?.transport ?? "" })
     : row.adapter_active && row.package_revision)
   const sockets = rows?.filter(isSocket)
+  const hooks = rows?.filter(isWebhook)
+  const streams = rows?.filter(isStream)
   return <FormSection title={t("channels.title")}>
     <ErrorState error={resource.error} onRetry={resource.reload} />
-    {rows && active && sockets && <p className="text-sm text-muted-foreground">
-      {id !== onebotPackage && (rows.length > sockets.length || !sockets.length) && t("packages.connections", {
-        total: rows.length - sockets.length, bound: rows.filter(row => !isSocket(row) && row.owner_external_id).length,
-        enabled: active.filter(row => !isSocket(row) && row.enabled).length, verified: rows.filter(row => row.webhook_verified_at).length,
+    {rows && active && sockets && hooks && streams && <p className="text-sm text-muted-foreground">
+      {id !== onebotPackage && (hooks.length > 0 || rows.length === 0) && t("packages.connections", {
+        total: hooks.length, bound: hooks.filter(row => row.owner_external_id).length,
+        enabled: active.filter(row => isWebhook(row) && row.enabled).length, verified: hooks.filter(row => row.webhook_verified_at).length,
       })}
+      {streams.length > 0 && <span className="block">{t("bots.streamSummary", {
+        total: streams.length, connected: active.filter(row => isStream(row) && row.connected).length,
+      })}</span>}
       {(id === onebotPackage || sockets.length > 0) && <span className="block">{t("channels.socketConnections", {
         total: sockets.length, bound: sockets.filter(row => row.owner_external_id).length, enabled: active.filter(row => isSocket(row) && row.enabled).length,
         connected: active.filter(row => isSocket(row) && row.enabled && row.connected).length,
       })}</span>}
     </p>}
-    {channel?.transport === "qqbot" && active?.some(row => !row.webhook_verified_at) &&
+    {channel?.transport === "qqbot" && active?.some(row => isWebhook(row) && !row.webhook_verified_at) &&
       <p className="text-sm">{t("channels.checkCallback")}</p>}
     {id === onebotPackage && active?.some(row => !row.enabled) &&
       <p className="text-sm">{t("channels.socketHint")}</p>}
-    <Button asChild variant="outline"><Link to={adapter ? "/channels?adapter=" + encodeURIComponent(id) : "/channels"}>
+    <Button asChild variant="outline"><Link to={botPath(adapter ? id : "")}>
       {t("packages.manage")}
     </Link></Button>
   </FormSection>

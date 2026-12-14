@@ -41,3 +41,20 @@ export function isSocket(row: ChannelConnection) {
 export function canBindOwner(row: ChannelConnection) {
   return !row.owner_external_id && (!isSocket(row) || (row.enabled && row.allowed_private_ids.length > 0))
 }
+
+
+export function isStream(row: ChannelConnection) {
+  return row.transport_mode === "stream"
+}
+
+export function isWebhook(row: ChannelConnection) {
+  return !isStream(row) && !isSocket(row)
+}
+
+export function supportsScan(id: string) {
+  return id === qqPackage || id === feishuPackage
+}
+
+export function botPath(id = "") {
+  return id ? "/channels?adapter=" + encodeURIComponent(id) : "/channels"
+}

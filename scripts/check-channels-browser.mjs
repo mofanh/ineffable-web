@@ -49,6 +49,11 @@ try {
     assert.equal(url.searchParams.get("revision"), item.revision)
     body = { revision: item === qq && badModule ? randomUUID() : item.revision, digest: item.digest,
       web: `() => ({api_version:1,title:${JSON.stringify(item.manifest.name)},body:""})` }
+  } else if (url.pathname.endsWith("/check")) {
+    const row = connections.find(entry => entry.id === url.pathname.split("/").at(-2))
+    assert.equal(req.method(), "POST")
+    assert.deepEqual(req.postDataJSON(), { package_revision: row.package_revision, expected_credential_version: row.credential_version })
+    body = { issues: [] }
   } else if (url.pathname.endsWith("/rotate-token")) {
     rotationAttempts++
     assert.equal(req.method(), "POST")
@@ -143,6 +148,7 @@ try {
    await dialog.getByText("10 MiB in total", { exact: false }).waitFor()
    assert.equal(await dialog.locator('[data-slot="app-dialog-body"]').evaluate(el => el.scrollWidth > el.clientWidth), false)
  }
+ const click = (dialog, name) => dialog.getByRole("button", { name, exact: true }).click()
  const enableSwitch = dialog => dialog.getByRole("switch", { name: "Enable connection", exact: true })
  const notification = (dialog, name) => dialog.getByRole("switch", { name, exact: true })
  let socketMode = false
@@ -154,7 +160,7 @@ try {
    adapter_profile: null, allowed_private_ids: [], allowed_group_ids: [] }))
  await page.goto(fixture + "?adapter=qqbot")
  // A stale response cannot restore native bots or suggest adopting them.
- await page.getByText("No message channels yet", { exact: true }).waitFor()
+ await page.getByText("No bots yet", { exact: true }).waitFor()
  await page.getByRole("link", { name: "Browse plugins" }).waitFor()
  assert.equal(await page.locator("[data-channel]").count(), 0)
  assert.doesNotMatch(await page.locator("body").innerText(), /migrate automatically|Pending (qqbot|onebot_v11)/)
@@ -172,7 +178,7 @@ try {
  await page.waitForFunction(() => document.querySelectorAll("select option").length === 3)
  assert.equal(await page.locator("[data-channel-create]").count(), 0)
  assert.equal(await page.locator("option[value=qqbot],option[value=onebot_v11]").count(), 0)
- await page.getByText("No message channels yet", { exact: true }).waitFor()
+ await page.getByText("No bots yet", { exact: true }).waitFor()
  assert.equal(await page.locator("[data-channel]").count(), 0)
  connections = []
  badModule = true
@@ -193,21 +199,27 @@ try {
  assert.equal(refreshBox.height, 44)
  await page.getByRole("button",{name:"Connect QQ bot",exact:true}).click()
  let dialog=page.getByRole("dialog",{name:"Connect QQ bot",exact:true})
+ await click(dialog, "Next")
  await dialog.getByText("Model A",{exact:true}).waitFor()
  const close = dialog.getByRole("button", { name: "Close", exact: true })
  assert.deepEqual(await close.evaluate(el => [el.offsetWidth, el.offsetHeight]), [44, 44])
  await dialog.locator("input").nth(0).fill("My QQ")
- await dialog.locator("input").nth(1).fill("123456")
+ await click(dialog, "Existing credentials")
+ await click(dialog, "Next")
+ await dialog.getByRole("combobox", { name: "Receive messages via" }).selectOption("webhook")
+ await dialog.locator("input").first().fill("123456")
  await dialog.locator("input[type=password]").fill("fixture-secret")
  await dialog.locator("textarea").nth(0).fill("456\n789\n")
  await dialog.getByRole("button",{name:"Save",exact:true}).click()
  await dialog.getByText("The sandbox is offline or unavailable. Start it, or select no sandbox before saving.",{exact:true}).waitFor()
  assert.equal(await dialog.locator("input").first().isEnabled(),true)
  assert.equal(await dialog.getByRole("button",{name:"Save",exact:true}).isEnabled(),true)
+ await click(dialog, "Back")
  await dialog.getByRole("button",{name:"Choose a Sandbox environment: Offline sandbox",exact:true}).click()
  await page.getByRole("option",{name:"None",exact:true}).click()
+ await click(dialog, "Next")
  await dialog.getByRole("button",{name:"Save",exact:true}).click()
- const secret=page.getByRole("dialog",{name:"Configure official bot callback"})
+ const secret=page.getByRole("dialog",{name:"My QQ",exact:true})
  await secret.waitFor()
  assert.equal(saved.allowed_private_ids.length,2)
  const url=await secret.locator("textarea").first().inputValue()
@@ -316,8 +328,12 @@ try {
  nextSaveStatus=503
  await page.getByRole("button",{name:"Connect QQ bot",exact:true}).click()
  dialog=page.getByRole("dialog",{name:"Connect QQ bot",exact:true})
+ await click(dialog, "Next")
  await dialog.locator("input").nth(0).fill("Uncertain QQ")
- await dialog.locator("input").nth(1).fill("456789")
+ await click(dialog, "Existing credentials")
+ await click(dialog, "Next")
+ await dialog.getByRole("combobox", { name: "Receive messages via" }).selectOption("webhook")
+ await dialog.locator("input").first().fill("456789")
  await dialog.locator("input[type=password]").fill("fixture-secret")
  await dialog.getByRole("button",{name:"Save",exact:true}).click()
  await dialog.getByText("service unavailable",{exact:true}).waitFor()
@@ -336,10 +352,12 @@ try {
  await page.goto(socketPath)
  await page.getByRole("button", { name: "Connect OneBot" }).click()
  const socketDialog = page.getByRole("dialog")
+ await click(socketDialog, "Next")
  await socketDialog.getByText("Model A", { exact: true }).waitFor()
  assert.equal(await socketDialog.locator("input[type=password]").count(), 0)
  await socketDialog.locator("input").nth(0).fill("My OneBot")
- await socketDialog.locator("input").nth(1).fill("7788")
+ await click(socketDialog, "Next")
+ await socketDialog.locator("input").first().fill("7788")
  await socketDialog.locator("textarea").nth(0).fill("456")
  await socketDialog.locator("textarea").nth(1).fill("9876")
  await socketDialog.getByRole("button", { name: "Save", exact: true }).click()

@@ -44,7 +44,7 @@ try {
     }
     try {
       await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/channels`)
-      await page.locator('[data-slot="app-page-header"]').getByRole("heading", { name: "Message channels", exact: true }).waitFor()
+      await page.locator('[data-slot="app-page-header"]').getByRole("heading", { name: "Bots", exact: true }).waitFor()
       await notify("Before chat")
       await toast("Before chat").waitFor()
       // Reveal the composer through the shell event used by workspace references.

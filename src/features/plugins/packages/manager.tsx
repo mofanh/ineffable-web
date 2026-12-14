@@ -209,7 +209,7 @@ export function usePackageManager(session: Session, selected: string | null, dis
           officialError={host?.catalog.error ? t("packages.stale") : official.previewError(target)}
           change={async request => {
             const saved = await change(request)
-            if (saved && request.action === "install" && (selected === null || request.official)) onInstall(request)
+            if (saved && request.action === "install") onInstall(request)
             return saved
           }}
           close={() => setTarget(undefined)} /> : null,

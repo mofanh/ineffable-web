@@ -1,0 +1,266 @@
+import assert from "node:assert/strict"
+import { randomUUID } from "node:crypto"
+import { existsSync } from "node:fs"
+import { chromium } from "playwright-core"
+import { createServer, preview } from "vite"
+import { installShellFixture } from "./shell-performance-fixture.mjs"
+
+const executablePath = [process.env.CHROME_PATH, "/usr/bin/google-chrome", "/usr/bin/chromium",
+  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"].find(path => path && existsSync(path))
+assert.ok(executablePath)
+const production = process.argv.includes("--production")
+const address = { host: "127.0.0.1", port: 0 }
+const server = production ? await preview({ preview: address }) : await createServer({ logLevel: "error", server: address })
+const root = "/gateway/v1/channel-connections"
+const packages = "/gateway/v1/plugins/packages"
+const runtime = { model_profile_id: "model", workspace_id: null, sandbox: null, capability_exposure: { mode: "smart" } }
+const release = (id, name, transport) => ({
+  manifest: { api_version: 1, id, publisher: "ineffable", name, description: name, version: "1.1.0",
+    permissions: [transport ? "channels.adapter" : "channels.manage"], dependencies: transport ? ["ineffable.im"] : [],
+    slots: ["sidebar", "detail", "page"], actions: transport ? ["normalize_event"] : ["parse_command"],
+    channel: transport ? { transport } : undefined },
+  digest: (transport ? "b" : "a").repeat(64), enabled: true, approved: true, active: true, revision: randomUUID(), config: {},
+})
+const im = release("ineffable.im", "Messaging bots")
+const qq = release("ineffable.qq", "QQ bot", "qqbot")
+const feishu = release("ineffable.feishu", "Feishu bot", "lark")
+const connection = (plugin, display_name, owner) => ({
+  id: randomUUID(), account_id: plugin === qq ? "1234567" : "cli_fixture", protocol: plugin.manifest.id, display_name,
+  package_revision: plugin.revision, adapter_active: true, adapter_profile: plugin.manifest.channel.transport,
+  transport_mode: "stream", credential_version: 1, enabled: false, connected: false, owner_external_id: owner,
+  allowed_private_ids: owner ? [owner] : [], allowed_group_ids: [], notification_sources: [], runtime_config_json: runtime,
+})
+let browser
+try {
+  if (!production) await server.listen()
+  const origin = "http://127.0.0.1:" + server.httpServer.address().port
+  browser = await chromium.launch({ executablePath, headless: true })
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+  const fixture = await installShellFixture(page, false, { role: "admin" })
+  page.setDefaultTimeout(12000)
+  const installed = []
+  const rows = []
+  const tickets = [], cancelled = [], polls = []
+  let checks = 0, installs = 0
+  let issues = [{ code: "scopes", items: ["im:message"], url: "javascript:alert(1)" }]
+  let receipt = { last_delivered_at: new Date().toISOString(), last_help_received_at: null, last_help_delivered_at: null }
+  await page.route("**/gateway/v1/plugins/delegation*", route => route.fulfill({ json: { targets: [], plugins: [] } }))
+  await page.route("**/gateway/v1/workspaces/list*", route => route.fulfill({ json: { workspaces: [] } }))
+  await page.route("**/gateway/v1/conversations/preferences*", route => route.fulfill({ json: { defaults_json: runtime } }))
+  await page.route("**" + packages, route => route.fulfill({ json: { admin: true, installed, available: installed } }))
+  await page.route("**" + packages + "/official", route => route.fulfill({ json: {
+    tag: "v1", registry_digest: "f".repeat(64), max_install: 8, packages: [im, qq],
+    runtime_supported: true, source: "github", warning: null,
+  } }))
+  await page.route("**" + packages + "/*/module?*", route => {
+    const item = installed.find(r => r.manifest.id === new URL(route.request().url()).pathname.split("/").at(-2))
+    return route.fulfill({ json: { revision: item.revision, digest: item.digest,
+      web: `() => ({ api_version: 1, title: ${JSON.stringify(item.manifest.name)}, body: "" })` } })
+  })
+  await page.route("**" + packages + "/change", route => {
+    const body = route.request().postDataJSON()
+    assert.equal(body.action, "install")
+    assert.equal(body.id, qq.manifest.id)
+    assert.deepEqual(body.official.dependencies, [{ id: im.manifest.id, digest: im.digest }])
+    installs++
+    installed.push(im, qq)
+    return route.fulfill({ json: { operation_id: body.operation_id, revision: qq.revision, status: "succeeded", action: "install" } })
+  })
+  await page.route("**" + root + "**", route => {
+    const req = route.request(), path = new URL(req.url()).pathname.slice(root.length)
+    const json = body => route.fulfill({ json: body })
+    if (!path) {
+      assert.equal(req.method(), "GET")
+      return json(rows)
+    }
+    if (path === "/stream") {
+      assert.deepEqual(req.postDataJSON(), { protocol: feishu.manifest.id, package_revision: feishu.revision,
+        display_name: "Manual Feishu", runtime_config: runtime, account_id: "cli_fixture", client_secret: "fixture-secret",
+        allowed_private_ids: [], allowed_group_ids: [] })
+      rows.push(connection(feishu, "Manual Feishu", null))
+      return json({ connection: rows.at(-1), token: "" })
+    }
+    if (path === "/provision") {
+      assert.deepEqual(req.postDataJSON(), { protocol: qq.manifest.id, package_revision: qq.revision, display_name: "Private QQ", runtime_config: runtime })
+      const id = randomUUID()
+      tickets.push(id)
+      return json({ id, url: "https://q.qq.com/qqbot/openclaw/connect.html?task_id=" + id, interval_seconds: 1, expires_in_seconds: 45 })
+    }
+    if (path.startsWith("/provision/")) {
+      const id = path.split("/").at(-1)
+      if (req.method() === "DELETE") { cancelled.push(id); return json({ cancelled: true }) }
+      assert.equal(req.method(), "POST")
+      assert.equal(req.postData(), null)
+      polls.push(id)
+      if (id === tickets[1]) return json({ status: "expired" })
+      if (id === tickets[2]) return json({ status: "denied" })
+      if (polls.filter(value => value === id).length === 1) return json({ status: "pending", interval_seconds: 1 })
+      rows.push(connection(qq, "Private QQ", "my-id"))
+      return json({ status: "created", connection: rows.at(-1) })
+    }
+    const row = rows.find(item => item.id === path.split("/")[1])
+    assert.ok(row, path)
+    if (path.endsWith("/check")) {
+      assert.equal(req.method(), "POST")
+      assert.deepEqual(req.postDataJSON(), { package_revision: row.package_revision, expected_credential_version: row.credential_version })
+      checks++
+      return json({ issues })
+    }
+    if (path.endsWith("/binding")) {
+      assert.equal(row.protocol, feishu.manifest.id)
+      assert.equal(req.method(), "POST")
+      return json({ code: "private-code", expires_in_seconds: 60 })
+    }
+    if (req.method() === "PATCH") {
+      const body = req.postDataJSON()
+      assert.equal(body.enabled, true)
+      assert.deepEqual(body.allowed_private_ids, [row.owner_external_id])
+      assert.equal(body.expected_credential_version, row.credential_version)
+      assert.equal(body.package_revision, row.package_revision)
+      assert.equal(body.transport_mode, undefined)
+      assert.equal(body.client_secret, undefined)
+      Object.assign(row, { enabled: true, connected: true, allowed_private_ids: body.allowed_private_ids,
+        credential_version: row.credential_version + 1 })
+      return json(row)
+    }
+    assert.equal(req.method(), "GET")
+    return json({ ...(row === rows[0] ? receipt : {}), contacts: [], chats: [], deliveries: [] })
+  })
+  const dialog = page.getByRole("dialog")
+  const button = name => dialog.getByRole("button", { name, exact: true })
+  const bots = page.getByRole("button", { name: "Bots", exact: true })
+  await page.goto(origin + "/channels")
+  await page.locator("[data-add-bot]").click()
+  assert.equal(await dialog.locator("[data-bot-platform]").count(), 3)
+  await dialog.getByRole("link", { name: "Review and install" }).click()
+  await page.locator('[data-official-install="ineffable.qq"]').click()
+  await dialog.locator('[data-official-dependency="ineffable.im"]').waitFor()
+  assert.equal(installs, 0)
+  await dialog.locator('[data-package-submit="install"]').click()
+  await dialog.locator('[data-bot-platform="ineffable.qq"][aria-pressed=true]').waitFor()
+  await button("Next").click()
+  assert.equal(installs, 1)
+  await dialog.getByText("Fixture model", { exact: true }).waitFor()
+  await dialog.getByRole("textbox", { name: "Bot name" }).fill("Private QQ")
+  await button("Get QR code").click()
+  await dialog.getByRole("img", { name: "Platform authorization QR code" }).waitFor()
+  const cancel = page.waitForRequest(r => r.method() === "DELETE" && r.url().endsWith(tickets[0]))
+  await button("Back").click()
+  await cancel
+  await button("Get QR code").click()
+  await dialog.getByText(/QR code expired/).waitFor()
+  await button("Retry").click()
+  await dialog.getByText(/Authorization was denied/).waitFor()
+  await button("Retry").click()
+  await dialog.getByText("im:message", { exact: true }).waitFor()
+  assert.equal(await dialog.getByRole("link").count(), 0)
+  assert.deepEqual(cancelled, [tickets[0]])
+  assert.equal(rows.length, 1)
+  assert.ok(!rows[0].enabled)
+  await dialog.getByText("Bound to my-id").waitFor()
+  assert.equal(checks, 1)
+  assert.equal(await dialog.locator("textarea").count(), 0)
+  issues = []
+  await button("Check again").click()
+  await dialog.getByText(/Available platform checks passed/).waitFor()
+  await button("Enable connection").click()
+  await dialog.getByText(/Last private \/help received · No record yet/).waitFor()
+  await dialog.getByText(/matching help reply · No record yet/).waitFor()
+  receipt = { ...receipt, last_help_received_at: new Date().toISOString() }
+  await button("Check again").click()
+  await dialog.getByText(/Last private \/help received · \d/).waitFor()
+  await dialog.getByText(/matching help reply · No record yet/).waitFor()
+  receipt.last_help_delivered_at = new Date().toISOString()
+  await page.reload()
+  await dialog.getByText(/matching help reply · \d/).waitFor()
+  await button("Back to bots").click()
+  await bots.waitFor()
+  assert.equal(await bots.count(), 1)
+  assert.equal(await page.getByRole("button", { name: "QQ bot", exact: true }).count(), 0)
+  await bots.click()
+  await page.waitForURL(origin + "/channels")
+  installed.push(feishu)
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")))
+  await page.locator('option[value="ineffable.feishu"]').waitFor({ state: "attached" })
+  await page.setViewportSize({ width: 320, height: 640 })
+  await page.locator("[data-add-bot]").click()
+  await dialog.locator('[data-bot-platform="ineffable.feishu"]').click()
+  await button("Next").click()
+  await dialog.getByRole("textbox", { name: "Bot name" }).fill("Manual Feishu")
+  await button("Existing credentials").click()
+  await button("Next").click()
+  const mode = dialog.getByRole("combobox", { name: "Receive messages via" })
+  assert.equal(await mode.inputValue(), "stream")
+  await mode.selectOption("webhook")
+  assert.equal(await dialog.locator("input[type=password]").count(), 3)
+  await dialog.getByRole("textbox", { name: "Bot AppID" }).fill("cli_fixture")
+  await dialog.locator("input[type=password]").first().fill("fixture-secret")
+  assert.ok(await button("Save").isDisabled())
+  await dialog.locator("input[name=encrypt_key]").fill("unused-webhook-key")
+  assert.ok(await button("Save").isDisabled())
+  await dialog.locator("input[name=verification_token]").fill("unused-webhook-token")
+  assert.ok(await button("Save").isEnabled())
+  await mode.selectOption("stream")
+  assert.equal(await dialog.locator("input[type=password]").count(), 1)
+  assert.ok(await button("Save").isEnabled())
+  await button("Save").click()
+  await button("Verify identity").click()
+  await dialog.getByText("/bind private-code", { exact: true }).waitFor()
+  Object.assign(rows[1], { owner_external_id: "feishu-uid", credential_version: 2 })
+  await button("Check again").click()
+  await button("Allow my direct messages and enable").click()
+  await dialog.getByText(/Test your private chat/).waitFor()
+  await dialog.getByText(/matching help reply · No record yet/).waitFor()
+  assert.equal(await dialog.locator('[data-slot="app-dialog-body"]').evaluate(el => el.scrollWidth > el.clientWidth), false)
+  assert.equal(await page.evaluate(() => /private-code|task_id|fixture-secret|unused-webhook/.test(JSON.stringify([localStorage, sessionStorage]))), false)
+  im.active = false
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")))
+  await dialog.waitFor({ state: "hidden" })
+  await bots.waitFor({ state: "hidden" })
+  assert.equal(await page.locator("[data-channel-bind]:enabled").count(), 0)
+  assert.deepEqual(fixture.errors, [])
+  assert.deepEqual(fixture.unexpected, [])
+  // A member never reads the official registry or approves a release for
+  // another account. Confirm each available version and return to the wizard.
+  const member = await browser.newPage({ viewport: { width: 390, height: 844 } })
+  const memberFixture = await installShellFixture(member, false, { leftOpen: false })
+  const approved = [{ ...im, active: true }, qq]
+  const mine = []
+  await member.route("**/gateway/v1/plugins/delegation*", route => route.fulfill({ json: { targets: [], plugins: [] } }))
+  await member.route("**" + packages, route => route.fulfill({ json: { admin: false, available: approved, installed: mine } }))
+  await member.route("**" + packages + "/*/receipts", route => route.fulfill({ json: { receipts: [] } }))
+  await member.route("**" + packages + "/*/module?*", route => {
+    const item = mine.find(r => r.manifest.id === new URL(route.request().url()).pathname.split("/").at(-2))
+    return route.fulfill({ json: { revision: item.revision, digest: item.digest,
+      web: `() => ({ api_version: 1, title: ${JSON.stringify(item.manifest.name)}, body: "" })` } })
+  })
+  await member.route("**" + packages + "/change", route => {
+    const next = approved[mine.length]
+    const body = route.request().postDataJSON()
+    assert.deepEqual(body, { action: "install", id: next.manifest.id, digest: next.digest,
+      revision: null, operation_id: body.operation_id })
+    mine.push(next)
+    return route.fulfill({ json: { operation_id: body.operation_id, revision: next.revision, status: "succeeded", action: "install" } })
+  })
+  await member.goto(origin + "/channels")
+  await member.locator("[data-add-bot]").click()
+  const add = member.getByRole("dialog")
+  for (const item of approved) {
+    await add.getByRole("link", { name: "Review and install" }).click()
+    await member.locator(`[data-package-install="${item.manifest.id}"]`).click()
+    await add.locator(`[data-package-preview="${item.manifest.id}"]`).waitFor()
+    await add.locator('[data-package-submit="install"]').click()
+    await add.locator('[data-bot-platform="ineffable.qq"][aria-pressed=true]').waitFor()
+  }
+  await add.getByRole("button", { name: "Next", exact: true }).and(add.locator("button:enabled")).waitFor()
+  await add.locator('[data-bot-platform="ineffable.feishu"]').click()
+  await add.getByText(/Ask an administrator to approve ineffable.feishu/).waitFor()
+  assert.equal(mine.length, 2)
+  assert.deepEqual(memberFixture.errors, [])
+  assert.deepEqual(memberFixture.unexpected, [])
+  console.log("Bot onboarding passed", { production, installs, tickets: tickets.length, checks, approvedInstalls: mine.length })
+} finally {
+  await browser?.close()
+  if (production) await new Promise(resolve => server.httpServer.close(resolve))
+  else await server.close()
+}

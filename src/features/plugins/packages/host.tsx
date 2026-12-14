@@ -160,7 +160,7 @@ export function usePackageLinks(slot: "sidebar" | "panel") {
     if (!module || !slots.includes(slot)) return []
     if (slot === "sidebar" && isBotPackage(id)) {
       return id === imPackage && permissions.includes("channels.manage")
-        ? [{ id: "package:" + imPackage, label: t("bots.title"), path: "/channels" }]
+        ? [{ id: "package:" + imPackage, label: t("channels.title"), path: "/channels" }]
         : []
     }
     return [{

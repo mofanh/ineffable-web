@@ -3,17 +3,18 @@ import { Link } from "react-router-dom"
 import { Notice, StatusBadge } from "@/components/app"
 import { Button } from "@/components/ui/button"
 import { NotificationSummary } from "./notification-settings"
-import { canBindOwner, isSocket, matchesAdapter, onebotPackage, qqPackage, type ChannelAdapter } from "./adapters"
+import { botPlatforms, canBindOwner, isSocket, isStream, isWebhook, matchesAdapter, onebotPackage, qqPackage, type ChannelAdapter } from "./adapters"
 import type { ChannelConnection } from "./api"
 
 export type ChannelAction = "bind" | "unbind" | "rotate" | "delete" | "details"
 
-export function ConnectionCard({ row, adapter, busy, rotationUnknown, onEdit, onAction, onCheck, packageLink }: {
+export function ConnectionCard({ row, adapter, busy, rotationUnknown, onEdit, onAction, onSetup, onCheck, packageLink }: {
   row: ChannelConnection
   adapter?: ChannelAdapter
   busy: boolean
   rotationUnknown: boolean
   onEdit: () => void
+  onSetup: () => void
   onAction: (kind: ChannelAction) => void
   onCheck: () => void
   packageLink: (id: string) => string
@@ -23,18 +24,20 @@ export function ConnectionCard({ row, adapter, busy, rotationUnknown, onEdit, on
   const name = id === qqPackage ? t("channels.qq") : id === onebotPackage ? t("channels.onebot") : adapter?.name ?? id
   const available = matchesAdapter(row, adapter)
   const socket = isSocket(row)
+  const webhook = isWebhook(row)
   const status = !available ? "channels.unavailable" : !row.enabled ? "channels.disabled"
-    : !socket ? "channels.enabled" : row.connected ? "channels.connected" : "channels.offline"
+    : webhook ? "channels.enabled" : row.connected ? "channels.connected" : "channels.offline"
   return <div data-channel={row.id} className="space-y-3 rounded-xl border p-4">
     <div className="flex flex-wrap items-start justify-between gap-2">
       <div className="min-w-0">
         <p className="text-sm leading-5 font-medium wrap-anywhere">{row.display_name}</p>
         <p className="text-[13px] leading-[18px] wrap-anywhere text-muted-foreground">{name} · {row.account_id}</p>
       </div>
-      <StatusBadge status={!available || !row.enabled ? "disabled" : socket && !row.connected ? "pending" : "active"} label={t(status)} />
+      <StatusBadge status={!available || !row.enabled ? "disabled" : !webhook && !row.connected ? "pending" : "active"} label={t(status)} />
     </div>
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs wrap-anywhere text-muted-foreground">
-      {!socket && <span>{row.webhook_verified_at ? t("channels.verified", { time: new Date(row.webhook_verified_at).toLocaleString(i18n.language) }) : t("channels.unverified")}</span>}
+      {isStream(row) && <span>{t("bots.stream")}</span>}
+      {webhook && <span>{row.webhook_verified_at ? t("channels.verified", { time: new Date(row.webhook_verified_at).toLocaleString(i18n.language) }) : t("channels.unverified")}</span>}
       <span>{t("channels.lastReceived", { time: row.last_received_at ? new Date(row.last_received_at).toLocaleString(i18n.language) : t("channels.neverReceived") })}</span>
       <span>{t("channels.scope", { private: row.allowed_private_ids.length, groups: row.allowed_group_ids.length })}</span>
       {available && row.enabled && row.owner_external_id && <NotificationSummary value={row.notification_sources ?? []} />}
@@ -42,8 +45,8 @@ export function ConnectionCard({ row, adapter, busy, rotationUnknown, onEdit, on
     {!available && <Notice tone="warning">
       {t("packages.adapterMissing")} <Link className="underline" to={packageLink(id)}>{name}</Link>
     </Notice>}
-    {available && !socket && !row.webhook_verified_at && <Notice>{t("channels.checkCallback")}</Notice>}
-    {available && row.adapter_profile === "qqbot" && row.webhook_verified_at &&
+    {available && webhook && !row.webhook_verified_at && <Notice>{t("channels.checkCallback")}</Notice>}
+    {available && webhook && row.adapter_profile === "qqbot" && row.webhook_verified_at &&
       <p className="text-xs text-muted-foreground">{t("channels.verifyAddress")}</p>}
     {row.owner_external_id
       ? <p className="text-sm wrap-anywhere">{t("packages.owner", { owner: row.owner_external_id })}</p>
@@ -55,6 +58,8 @@ export function ConnectionCard({ row, adapter, busy, rotationUnknown, onEdit, on
       <Button type="button" variant="outline" size="sm" className="mt-2" disabled={busy} onClick={onCheck}>{t("channels.checkRotation")}</Button>
     </Notice>}
     <div className="flex flex-wrap gap-2 max-md:[&>button]:min-h-11">
+      {available && botPlatforms.includes(id) && <Button size="sm" variant={row.enabled ? "outline" : "default"}
+        disabled={busy || rotationUnknown} onClick={onSetup}>{t("bots.setup")}</Button>}
       <Button size="sm" variant="outline" disabled={busy || !available || rotationUnknown} onClick={onEdit}>{t("channels.edit")}</Button>
       {row.owner_external_id
         ? <Button size="sm" variant="ghost" disabled={busy || rotationUnknown} onClick={() => onAction("unbind")}>{t("packages.unbind")}</Button>

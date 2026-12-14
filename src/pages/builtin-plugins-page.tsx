@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next"
 import { Link, useNavigate, useSearchParams } from "react-router-dom"
 import { Boxes, ChevronDown, Globe2, Plus, RotateCw, Terminal, Workflow } from "lucide-react"
 import { draftPath } from "@/routes/conversation-path"
-import { isBotPackage } from "@/features/channels/adapters"
+import { botPath, botPlatforms, isBotPackage, imPackage } from "@/features/channels/adapters"
 import { PluginDetailPage, usePluginNavigation } from "@/features/plugins/plugin-detail-page"
 import { Contribution } from "@/app/dsh/frame-seats"
 import { AppPage, DataState, ErrorState, FormField, FormSection } from "@/components/app"
@@ -398,12 +398,22 @@ function PluginManager({ accessToken, currentSessionId }: { accessToken: string;
       ...entry, attributes: { ...entry.attributes, "data-host-package": source.manifest.id },
     })
   }
+  const requestedPlatform = params.get("botPlatform") ?? ""
+  const returnPlatform = botPlatforms.includes(requestedPlatform) && [imPackage, requestedPlatform].some(id =>
+    selected === "package:" + id || selected === "official:" + id) ? requestedPlatform : ""
+  function returnToBots() {
+    void navigate(botPath(returnPlatform) + "&add=1", { replace: true })
+  }
   const dialogs = <>
     {packages.renderDialog(request => {
+      if (selected !== null && !request.official && !returnPlatform) return
       setFilter("all")
-      if (request.official) installed(request.id)
+      if (returnPlatform) returnToBots()
+      else if (request.official) installed(request.id)
       else setQuery("")
     })}
+    {returnPlatform && <Button type="button" variant="outline" className="max-md:min-h-11"
+      onClick={returnToBots}>{t("bots.backToBots")}</Button>}
     {machines.dialog}
   </>
   const error = workbenchCatalog.error

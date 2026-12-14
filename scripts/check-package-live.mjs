@@ -273,7 +273,21 @@ try {
       assert.equal((await create.innerText()).trim(), { feishu: "Connect Feishu bot", qq: "Connect QQ bot", onebot: "Connect OneBot" }[name])
       await create.click()
       const editor = admin.getByRole("dialog")
-      await editor.locator("input").first().waitFor()
+      const next = editor.getByRole("button", { name: "Next", exact: true })
+      await next.click()
+      await editor.getByRole("textbox", { name: "Bot name" }).fill("Credential form review")
+      if (name !== "onebot") await editor.getByRole("button", { name: "Existing credentials" }).click()
+      if (await next.isDisabled()) {
+        await editor.getByRole("button", { name: /^Choose a model:/ }).click()
+        await admin.locator('[role="option"]:enabled').first().click()
+      }
+      await next.click()
+      if (name !== "onebot") {
+        const mode = editor.getByRole("combobox", { name: "Receive messages via" })
+        assert.equal(await mode.inputValue(), "stream")
+        assert.equal(await editor.locator("input[type=password]").count(), 1)
+        await mode.selectOption("webhook")
+      }
       assert.equal(await editor.locator("input[type=password]").count(), { feishu: 3, qq: 1, onebot: 0 }[name])
       await editor.getByRole("button", { name: "Close", exact: true }).click()
     }
