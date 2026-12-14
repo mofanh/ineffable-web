@@ -76,6 +76,7 @@ export function useProvision(session: ChannelSession, onCreated: (row: ChannelCo
         return
       }
       const deadline = Date.now() + notice.expires_in_seconds * 1000
+      let retries = 0
       let expires = deadline
       const schedule = (interval = notice.interval_seconds) => {
         attempt.timer = window.setTimeout(poll, Math.min(expires - Date.now(), Math.max(1, interval) * 1000))
@@ -87,6 +88,7 @@ export function useProvision(session: ChannelSession, onCreated: (row: ChannelCo
         try {
           const result = await pollProvision(session, notice.id, AbortSignal.any([signal, AbortSignal.timeout(30000)]))
           if (signal.aborted) return
+          retries = 0
           if (result.status === "pending") {
             if (result.redeeming) expires = deadline + 90_000
             schedule(Number.isFinite(result.interval_seconds) ? result.interval_seconds : notice.interval_seconds)
@@ -104,6 +106,13 @@ export function useProvision(session: ChannelSession, onCreated: (row: ChannelCo
         } catch (error) {
           if (signal.aborted) return
           const failure = normalizeChannelError(error)
+          // Poll the same ticket after an ambiguous response. Never start a second registration.
+          if ((channelSaveOutcomeUncertain(failure.status) || failure.status === 429) &&
+            ++retries <= 2 && Date.now() + 3000 < deadline + 90_000) {
+            expires = deadline + 90_000
+            schedule(3)
+            return
+          }
           failed(failure.message)
           if (channelSaveOutcomeUncertain(failure.status)) onUncertain()
         }

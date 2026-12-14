@@ -283,7 +283,7 @@ function Connections({ token, session, adapters, selected, rotationUnknown, mark
       const current = getConversationSelectionIdentity()
       return mounted.current && request === generation.current && current.sessionId === selection.sessionId && current.version === selection.version
     }
-    try { await refreshConversations() } catch (e) {
+    try { await refreshConversations({ preserveSelection: true }) } catch (e) {
       if (ownsSelection()) setError(normalizeChannelError(e))
       return
     }

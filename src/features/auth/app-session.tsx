@@ -97,7 +97,7 @@ type ConversationSessionContextValue = {
   loadMoreActiveConversations: () => Promise<boolean>
   currentConversationId: string | null
   selectionVersion: number
-  refreshConversations: () => Promise<void>
+  refreshConversations: (options?: { preserveSelection?: boolean }) => Promise<void>
   updateSidebar: (conversationId: string, action: SidebarAction) => Promise<void>
   archiveDirectory: (directory: string | null) => Promise<number>
   renameConversation: (conversationId: string, title: string) => Promise<void>
@@ -361,6 +361,7 @@ export function AppSessionProvider({
     async (
       _workspaceIdOverride?: string | null,
       tokenOverride?: string | null,
+      preserveSelection = false,
     ) => {
       const token = tokenOverride ?? accessToken
       if (!captureAuthSession(token)()) return false
@@ -449,6 +450,8 @@ export function AppSessionProvider({
         nextActiveConversationPageRef.current = nextActivePage
         setHasMoreActiveConversations(nextActivePage !== null)
       }
+      // Explicit navigation owns the next selection, including an empty account’s first chat.
+      if (preserveSelection) return true
       const nextId = reconcileConversationSelection({
         currentConversationId: conversationSelectionRef.current.conversationId,
         availableConversationIds: child ? [...items.map(item => item.id), child.id] : items.map(item => item.id),
@@ -763,7 +766,9 @@ export function AppSessionProvider({
   }, [restoreConversation, onConversationNavigation])
 
   const refreshConversationList = React.useCallback(
-    async () => { await refreshConversations() },
+    async (options?: { preserveSelection?: boolean }) => {
+      await refreshConversations(undefined, undefined, options?.preserveSelection)
+    },
     [refreshConversations],
   )
   const loadMoreActiveConversations = React.useCallback(async () => {
