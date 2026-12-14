@@ -89,6 +89,8 @@ Web 视图协议在 v1 和 v2 签名包中均保持版本 1。宿主从该视图
 
 可从列表的「检查配置与试聊」重新打开试聊页。列表与试聊页读取 Gateway 批量返回的最近本人普通私聊 `last_chat`，打开「会话与投递」时单独读取详情。仅当前连接版本的 `delivered` 状态代表平台已接收智能体回复。回复过长时会提示在 Web 会话中查看全文，平台接收了提示也不计作完整回复。模型鉴权失败时点击「更换模型」或核对模型服务凭据，保存后重新私聊。配置更新前的失败标为历史记录，不重发旧消息。新消息成功后，刷新并打开「会话与投递」，展开「上一次私聊失败」可查看服务端保留的失败时间和脱敏原因。编辑连接时可展开「平台凭据与聊天权限」管理额外授权。
 
+使用官方 QQ 机器人时，绑定本人并允许本人私聊后，可在「编辑连接」中打开「私聊流式回复」并保存。该设置默认关闭，建议用手机 QQ 查看，电脑端 QQ 可能无法显示流式消息。它仅用于本人私聊，与长连接或 Webhook 接收方式无关。移除本人私聊权限或解除绑定后，需重新开启。
+
 扫码创建请求通过 `enable_for_owner` 请求为平台确认的本人开启私聊。对未启用、未绑定、无私聊和群聊授权的机器人，绑定码请求携带 `enable_at_version`，由 Gateway 核对版本并在身份验证成功后启用。首次创建流程中仅请求一次，重新打开页面需主动点击「绑定本人」获取新码。扫码任务、密钥、绑定码与一次性令牌不写入浏览器存储。关闭扫码会停止轮询并请求取消，若结果不明，请先刷新列表核对，避免重复创建。
 
 只管理有插件修订的连接。旧版 QQ 和 OneBot 连接已在 Gateway 升级时删除，历史会话保留。安装插件后请重新创建并绑定。已有插件连接无需重建。
@@ -99,7 +101,7 @@ Web 视图协议在 v1 和 v2 签名包中均保持版本 1。宿主从该视图
 
 ## 验证
 
-- `npm run check:channels` 包括原连接管理和机器人接入两组浏览器回归。后者用模拟 Gateway 验证官方安装返回、单一侧栏入口、扫码取消与失败重试、长连接、回调凭据、许可撤回、绑定、普通私聊回执、模型鉴权失败及历史状态。执行 `npm run build` 后可单独运行 `node scripts/check-bot-onboarding-browser.mjs --production`。真实平台扫码和私聊需在已部署 Gateway 上另验。
+- `npm run check:channels` 包括原连接管理和机器人接入两组浏览器回归。后者用模拟 Gateway 验证官方安装返回、单一侧栏入口、扫码取消与失败重试、长连接、回调凭据、许可撤回、绑定、普通私聊回执、QQ 流式开关保存与刷新、模型鉴权失败及历史状态。执行 `npm run build` 后可单独运行 `node scripts/check-bot-onboarding-browser.mjs --production`。真实平台扫码和私聊需在已部署 Gateway 上另验。
 - `npm run check:packages` 通过浏览器和模拟 Gateway 验证官方目录按需读取、在线失败与随附版本、平台与运行依赖提示、禁用及刷新恢复、依赖变动、QQ 联合安装与升级、普通账号目录、上传误选提示，以及包预检、失败、回执恢复、版本隔离、文件元数据、双页撤回、账号切换、网络限制和受控渠道表单。先构建再加 `-- --production` 可复验生产静态包。另运行 `npm run check:builtin-plugins` 和 `npm run check:channels` 核对原有入口。主机上的实际插件隔离需分别在 macOS 和 Linux 验证。
 - `node scripts/check-package-live.mjs` 用于有管理员与普通测试账号的全新隔离部署。该脚本会撤回一个发布版本并卸载文件统计插件，验证六个内置详情和受保护操作，安装、修改并移除会话活动和 Codex，保留 IM、QQ、飞书、OneBot 安装。通过环境变量提供 `BASE_URL`、`ADMIN_EMAIL`、`ADMIN_PASSWORD`、`MEMBER_EMAIL`、`MEMBER_PASSWORD` 和 `BUNDLE_DIR`。包目录需含 `report.json`、`report-v2.json`、`im.json`、`qq.json`、`feishu.json`、`onebot.json`、`conversation-activity.json`、`subagent-codex.json`。第二版统计结果须带 `version: "2.0.0"`。可选的 `REAL_FILES_DIR` 需指向含 1 至 500 个普通 SQL 文件的目录，脚本会逐个读取核算报告，页面仍只提交元数据。
 - `node scripts/check-package-services-live.mjs` 使用独立隔离部署和 `BASE_URL`、`ADMIN_EMAIL`、`ADMIN_PASSWORD`、`USER_EMAIL`、`USER_PASSWORD`、`BUNDLE_DIR` 与 `CHROME_PATH`。将签名的统计和检查包命名为 `report.json` 与 `empty.json`。为两个测试账号提供可用的工具模型配置，并在测试套餐允许 `custom` 模式。脚本创建含归档子目录、空文件和多字节文本的线上对账目录，实测双账号工具选择菜单、跨账号拒绝、丢失响应后原号核对、跨页停用和重新启用。测试会保留隔离账号中的安装、文件和回执供核验。

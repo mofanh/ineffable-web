@@ -29,6 +29,7 @@ export type ChannelConnection = {
   allowed_private_ids: string[]
   allowed_group_ids: string[]
   notification_sources: NotificationSource[]
+  qq_stream_replies?: boolean
   runtime_config_json: Partial<AutomationRuntimeConfig> | null
 }
 export type ConnectionDraft = {
@@ -40,6 +41,7 @@ export type ConnectionDraft = {
   allowed_private_ids: string[]
   allowed_group_ids: string[]
   notification_sources: NotificationSource[]
+  qq_stream_replies?: boolean
   enabled: boolean
   runtime_config: AutomationRuntimeConfig
 }
@@ -68,9 +70,10 @@ export function connectionDetails(accessToken: string, expectedSessionId: string
 }
 export function createConnection(accessToken: string, expectedSessionId: string, draft: ConnectionDraft, protocol: string, revision: string, stream = false) {
   // New bots have no verified owner. Opt-in is only available on edit.
-  const { enabled, notification_sources, ...body } = draft
+  const { enabled, notification_sources, qq_stream_replies, ...body } = draft
   void enabled
   void notification_sources
+  void qq_stream_replies
   return requestApiJson<IssuedConnection>(stream ? root + "/stream" : root, { accessToken, expectedSessionId, method: "POST", body: { ...body, protocol, package_revision: revision } })
 }
 type ConnectionVersion = Pick<ChannelConnection, "id" | "credential_version" | "package_revision">

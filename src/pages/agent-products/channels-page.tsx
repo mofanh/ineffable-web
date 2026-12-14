@@ -114,6 +114,10 @@ function Connections({ token, session, adapters, selected, rotationUnknown, mark
   const adapter = adapters.get(protocol)
   const socket = adapter?.transport === "onebot_v11"
   const stream = !!editing && isStream(editing)
+  // Private replies use a separate opt-in from the inbound connection mode.
+  const canStreamReplies = editing?.protocol === qqPackage && adapter?.platformSetup &&
+    typeof editing.qq_stream_replies === "boolean" && !!editing.owner_external_id &&
+    draft?.allowed_private_ids.includes(editing.owner_external_id) && !draft.client_secret
   const [adding, setAdding] = React.useState(false)
   const [newConnection, setNewConnection] = React.useState<{ id: string; version: number; token: string; offerBinding: boolean }>()
   const setupId = params.get("setup")
@@ -182,6 +186,7 @@ function Connections({ token, session, adapters, selected, rotationUnknown, mark
     setBusy(true); setError(null)
     try {
       const payload = { ...draft, client_secret: draft.client_secret || undefined,
+        qq_stream_replies: canStreamReplies ? draft.qq_stream_replies : undefined,
         encrypt_key: draft.encrypt_key || undefined, verification_token: draft.verification_token || undefined, allowed_private_ids: draft.allowed_private_ids.filter(Boolean), allowed_group_ids: draft.allowed_group_ids.filter(Boolean) }
       if (editing) await updateConnection(token, session, editing, payload)
       else {
@@ -385,6 +390,11 @@ function Connections({ token, session, adapters, selected, rotationUnknown, mark
             {!socket && !connection?.owner_external_id && <Notice tone="warning">{t("packages.unbound")}</Notice>}
             <ToggleField label={t("channels.enable")} checked={draft.enabled} disabled={!socket && !draft.enabled && (!connection?.owner_external_id || (!stream && !connection.webhook_verified_at))}
               onCheckedChange={enabled => setDraft({ ...draft, enabled, notification_sources: enabled ? draft.notification_sources : [] })} />
+            {canStreamReplies && <div className="space-y-1.5">
+              <ToggleField label={t("channels.qqStreamReplies")} checked={draft.qq_stream_replies ?? editing.qq_stream_replies ?? false}
+                onCheckedChange={qq_stream_replies => setDraft({ ...draft, qq_stream_replies })} />
+              <p className="text-xs leading-relaxed text-muted-foreground">{t("channels.qqStreamHint")}</p>
+            </div>}
             {editing.owner_external_id && <NotificationSettings enabled={draft.enabled}
               allowed={draft.allowed_private_ids.includes(editing.owner_external_id)} value={draft.notification_sources}
               onChange={notification_sources => setDraft({ ...draft, notification_sources })} />}

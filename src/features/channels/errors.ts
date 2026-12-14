@@ -4,6 +4,7 @@ import { i18n } from "@/lib/i18n/i18n"
 const configurationErrors: Record<string, string> = {
   "allow the verified owner's private chat to receive notifications": "notificationOwner",
   "notifications require direct text delivery": "notificationDelivery",
+  "streaming requires an authorized private chat with the verified QQ owner": "qqStreamOwner",
   "invalid notification sources": "notificationSources",
   "stream capacity reached": "streamCapacity",
   "official bot AppSecret is required": "botSecret",

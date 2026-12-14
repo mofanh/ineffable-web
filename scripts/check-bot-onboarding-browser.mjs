@@ -28,7 +28,7 @@ const connection = (plugin, display_name, owner) => ({
   id: randomUUID(), account_id: plugin === qq ? "1234567" : "cli_fixture", protocol: plugin.manifest.id, display_name,
   package_revision: plugin.revision, adapter_active: true, adapter_profile: plugin.manifest.channel.transport,
   transport_mode: "stream", credential_version: 1, enabled: !!owner, connected: !!owner, owner_external_id: owner,
-  allowed_private_ids: owner ? [owner] : [], allowed_group_ids: [], notification_sources: [], runtime_config_json: runtime,
+  qq_stream_replies: false, allowed_private_ids: owner ? [owner] : [], allowed_group_ids: [], notification_sources: [], runtime_config_json: runtime,
 })
 let browser
 try {
@@ -119,7 +119,14 @@ try {
     if (req.method() === "PATCH") {
       const body = req.postDataJSON()
       patches++
-      assert.equal(body.enabled, !row.enabled)
+      if (body.qq_stream_replies === undefined) {
+        assert.equal(body.enabled, !row.enabled)
+      } else {
+        assert.equal(row.protocol, qq.manifest.id)
+        assert.equal(body.enabled, row.enabled)
+        assert.equal(body.qq_stream_replies, !row.qq_stream_replies)
+        row.qq_stream_replies = body.qq_stream_replies
+      }
       assert.deepEqual(body.allowed_private_ids, [row.owner_external_id])
       assert.equal(body.expected_credential_version, row.credential_version)
       assert.equal(body.package_revision, row.package_revision)
@@ -255,6 +262,16 @@ try {
   assert.doesNotMatch(await dialog.innerText(), /fixture-secret|Change model|Reply model authentication failed/)
   await button("Close").click()
   assert.ok(!patches && !bindings)
+  const streaming = dialog.getByRole("switch", { name: "Stream private replies" })
+  const edit = card.getByRole("button", { name: "Edit connection" })
+  await edit.click()
+  assert.equal(await streaming.getAttribute("aria-checked"), "false")
+  await dialog.getByText(/Desktop QQ may not display/).waitFor()
+  await streaming.click()
+  await button("Save").click()
+  await dialog.waitFor({ state: "hidden" })
+  assert.equal(rows[0].qq_stream_replies, true)
+  await page.reload()
   const toggle = page.getByRole("switch", { name: "Toggle Private QQ" })
   await toggle.click()
   await page.getByRole("alertdialog").getByRole("button", { name: "Disable bot" }).click()
@@ -263,6 +280,16 @@ try {
   await toggle.click()
   await page.locator('[data-channel] [role="switch"][aria-checked="true"]').waitFor()
   assert.equal(rows[0].enabled, true)
+  await edit.click()
+  assert.equal(await streaming.getAttribute("aria-checked"), "true")
+  await dialog.getByText("Platform credentials and chat access").click()
+  await dialog.locator("textarea").first().fill("")
+  await streaming.waitFor({ state: "hidden" })
+  await dialog.locator("textarea").first().fill(rows[0].owner_external_id)
+  await streaming.click()
+  await button("Save").click()
+  await dialog.waitFor({ state: "hidden" })
+  assert.equal(rows[0].qq_stream_replies, false)
   await bots.waitFor()
   assert.equal(await bots.count(), 1)
   assert.equal(await page.getByRole("button", { name: "QQ bot", exact: true }).count(), 0)
@@ -306,7 +333,7 @@ try {
   await dialog.getByText(/Test your private chat/).waitFor()
   await direct.waitFor()
   assert.doesNotMatch(await dialog.innerText(), /private-code|feishu-uid|\/help|Allow my direct messages/)
-  assert.equal(patches, 2, "only explicit switches issue PATCH")
+  assert.equal(patches, 4, "only explicit switches and saved stream preferences issue PATCH")
   assert.equal(await dialog.locator('[data-slot="app-dialog-body"]').evaluate(el => el.scrollWidth > el.clientWidth), false)
   assert.equal(await page.evaluate(() => /private-code|task_id|fixture-secret|unused-webhook/.test(JSON.stringify([localStorage, sessionStorage]))), false)
   im.active = false

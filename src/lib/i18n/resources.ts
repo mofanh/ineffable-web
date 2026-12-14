@@ -566,6 +566,8 @@ export const resources = {
       },
       channels: {
         navigation: "机器人",
+        qqStreamReplies: "私聊流式回复",
+        qqStreamHint: "仅在本人私聊中逐步显示回复。请用手机 QQ 查看，电脑端可能无法显示。",
         socketAfterBind: "请用允许私聊的本人 QQ 号发送。绑定成功会停用连接，刷新核对身份后再启用。",
         notifications: {
           title: "本人私聊通知",
@@ -635,6 +637,7 @@ export const resources = {
         validation: {
           notificationOwner: "请先绑定本人，并将本人加入允许的私聊。",
           notificationDelivery: "此连接无法主动发送文字，请关闭通知。",
+          qqStreamOwner: "请先在官方 QQ 机器人中绑定本人并允许本人私聊。",
           notificationSources: "通知类型无效，请重新选择。",
           streamCapacity: "长连接名额已满。请先停用不用的机器人，或等临时绑定码过期后再试。",
           botSecret: "请填写机器人的 AppSecret。",
@@ -3396,6 +3399,8 @@ export const resources = {
       },
       channels: {
         navigation: "Bots",
+        qqStreamReplies: "Stream private replies",
+        qqStreamHint: "Replies appear as they are generated in your own private chat only. Use QQ on your phone. Desktop QQ may not display these messages.",
         socketAfterBind: "Send from your allowed QQ account. Verification disables the connection. Refresh, check your identity and enable it again.",
         notifications: {
           title: "Direct message notifications",
@@ -3465,6 +3470,7 @@ export const resources = {
         validation: {
           notificationOwner: "Verify your identity and allow your direct messages first.",
           notificationDelivery: "This connection cannot initiate text messages. Turn off notifications.",
+          qqStreamOwner: "Verify your identity with the official QQ bot and allow your own private chat first.",
           notificationSources: "Choose valid notification types.",
           streamCapacity: "No connection slots available. Disable an unused bot or wait for a temporary binding code to expire and retry.",
           botSecret: "Enter the bot AppSecret.",
