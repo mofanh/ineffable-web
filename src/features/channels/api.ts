@@ -5,7 +5,7 @@ import type { AutomationRuntimeConfig } from "@/lib/api/api-client"
 export type NotificationSource = "automation" | "task" | "subagent"
 
 export type OwnerChat = {
-  status: "pending" | "held" | "awaiting_human" | "failed" | "model_authentication_failed" | "delivery_failed" | "reply_too_long" | "delivered"
+  status: "pending" | "held" | "suspended" | "no_reply" | "awaiting_human" | "failed" | "model_authentication_failed" | "delivery_failed" | "reply_too_long" | "delivered"
   received_at: string
   current: boolean
 }

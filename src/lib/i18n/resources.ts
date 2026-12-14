@@ -74,6 +74,8 @@ export const resources = {
         pastFailure: "该次消息处理失败，详情请查看对应的 Web 会话。",
         chatStatus: {
           pending: "已收到消息，正在处理。",
+          suspended: "任务已暂停，请在 Web 会话中查看进度。",
+          no_reply: "任务已完成，没有可投递的私聊正文。请在 Web 会话中查看结果。",
           held: "消息已排队，请在 Web 会话中核对暂停、待确认或此前失败的任务。",
           awaiting_human: "需要你在会话中确认或补充信息。",
           failed: "处理失败，请在 Web 会话中查看原因。",
@@ -2902,6 +2904,8 @@ export const resources = {
         pastFailure: "That message could not be processed. See the conversation in the web app for details.",
         chatStatus: {
           pending: "Message received. Processing your request.",
+          suspended: "Task paused. Check its progress in the web conversation.",
+          no_reply: "The task completed without a private reply. View the result in the web conversation.",
           held: "Message queued. Check the web conversation for paused tasks, pending requests or earlier failures.",
           awaiting_human: "Open the conversation to approve an action or provide more information.",
           failed: "Processing failed. Open the conversation in the web app to see why.",
