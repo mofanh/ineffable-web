@@ -75,13 +75,14 @@ export function useProvision(session: ChannelSession, onCreated: (row: ChannelCo
         failed(t("bots.scanFailed"))
         return
       }
+      const verifiedNotice = { ...notice, url }
       const deadline = Date.now() + notice.expires_in_seconds * 1000
       let retries = 0
       let expires = deadline
       const schedule = (interval = notice.interval_seconds) => {
         attempt.timer = window.setTimeout(poll, Math.min(expires - Date.now(), Math.max(1, interval) * 1000))
       }
-      setState({ waiting: true, notice: { ...notice, url } })
+      setState({ waiting: true, notice: verifiedNotice })
       async function poll() {
         if (signal.aborted) return
         if (Date.now() >= expires) {
@@ -97,7 +98,7 @@ export function useProvision(session: ChannelSession, onCreated: (row: ChannelCo
           const result = await pollProvision(session, notice.id, AbortSignal.any([signal, AbortSignal.timeout(30000)]))
           if (signal.aborted) return
           if (result.status === "pending") {
-            if (retries) setState({ waiting: true, notice: { ...notice, url } })
+            if (retries) setState({ waiting: true, notice: verifiedNotice })
             retries = 0
             if (result.redeeming) expires = deadline + 90_000
             schedule(Number.isFinite(result.interval_seconds) ? result.interval_seconds : notice.interval_seconds)
@@ -118,7 +119,7 @@ export function useProvision(session: ChannelSession, onCreated: (row: ChannelCo
           // Poll the same ticket after an ambiguous response. Never start a second registration.
           if (channelSaveOutcomeUncertain(failure.status) || failure.status === 429) {
             expires = deadline + 90_000
-            setState({ waiting: true, notice: { ...notice, url }, retrying: true })
+            setState({ waiting: true, notice: verifiedNotice, retrying: true })
             schedule(Math.max(notice.interval_seconds, 2 ** Math.min(retries++, 4)))
             return
           }
