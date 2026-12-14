@@ -34,7 +34,7 @@ export function useOfficialCatalog({ session, catalog, enabled, selected, blocke
     const { manifest } = release
     const { id, name, description, publisher, version } = manifest
     const entryId = "official:" + id
-    const status = issue ? t(issue.key, { name: issue.name }) : current
+    const status = issue ? t(issue.key, { name: issue.name, limit: issue.limit }) : current
       ? t("official.upgradeFrom", { version: current.manifest.version })
       : plan.dependencies.length ? t("official.includes", { names: plan.dependencies.map(row => row.manifest.name).join(", ") })
       : t("pluginHub.available")
@@ -65,13 +65,14 @@ export function useOfficialCatalog({ session, catalog, enabled, selected, blocke
   }
   return {
     entries, resource,
-    stale(target: InstallTarget) {
-      if (target === "upload" || !target.official) return false
+    previewError(target: InstallTarget) {
+      if (target === "upload" || !target.official) return
       const { store: preview, plan } = target.official
       const live = plans.find(row => row.release.manifest.id === target.release.manifest.id)
-      return !ready || preview.registry_digest !== store?.registry_digest || !live || !!live.issue ||
+      if (live?.issue?.limit !== undefined) return t(live.issue.key, { limit: live.issue.limit })
+      if (!ready || preview.registry_digest !== store?.registry_digest || !live || !!live.issue ||
         live.release.digest !== target.release.digest || live.dependencies.length !== plan.dependencies.length ||
-        live.dependencies.some((row, index) => row.digest !== plan.dependencies[index].digest)
+        live.dependencies.some((row, index) => row.digest !== plan.dependencies[index].digest)) return t("packages.stale")
     },
     feedback: <>
       <ErrorState error={resource.error && t("official.loadFailed")} title={t("official.title")} onRetry={resource.reload} />

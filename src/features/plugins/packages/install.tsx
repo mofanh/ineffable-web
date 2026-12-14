@@ -115,11 +115,11 @@ export type InstallTarget = "upload" | {
   official?: { store: OfficialCatalog; plan: OfficialPlan }
 }
 type Summary = Omit<Preview, "approved"> & { bundle?: Bundle }
-export function InstallDialog({ session, catalog, target, officialStale, operations, change, close }: {
+export function InstallDialog({ session, catalog, target, officialError, operations, change, close }: {
   session: Session
   catalog: Catalog
   target: InstallTarget
-  officialStale: boolean
+  officialError?: string
   operations: ReturnType<typeof usePackageOperations>
   change: (request: Change) => Promise<boolean>
   close: () => void
@@ -141,7 +141,7 @@ export function InstallDialog({ session, catalog, target, officialStale, operati
   const removedViews = current?.manifest.workbench_views?.filter(previous =>
     !preview?.manifest.workbench_views?.some(next => previous.id === next.id && previous.source === next.source))
   const stale = preview && ((current?.revision ?? null) !== preview.revision ||
-    (official ? officialStale : !upload && !catalog.available.some(row => row.approved && row.digest === preview.digest)))
+    (official ? officialError !== undefined : !upload && !catalog.available.some(row => row.approved && row.digest === preview.digest)))
   const busy = checking || operations.busy
   async function inspect() {
     if (!file || inspecting.current) return
@@ -212,7 +212,7 @@ export function InstallDialog({ session, catalog, target, officialStale, operati
         {removedViews && removedViews.length > 0 &&
           <Notice tone="warning">{t("pluginHub.removed", { names: removedViews.map(view => view.name).join(", ") })}</Notice>}
         {preview.added_permissions.length > 0 && <Notice tone="warning">{t("packages.newPermissions", { names: preview.added_permissions.join(", ") })}</Notice>}
-        {stale && <ErrorState error={t("packages.stale")} />}
+        {stale && <ErrorState error={officialError ?? t("packages.stale")} />}
       </> : <FormField label={t("packages.bundle")}>
         <FormControl><Input type="file" accept="application/json,.json" disabled={busy} onChange={event => {
           const chosen = event.target.files?.[0]

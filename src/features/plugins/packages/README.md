@@ -8,6 +8,8 @@
 
 Web 只在管理员打开官方目录或相应详情时，通过 Gateway 的 `GET /gateway/v1/plugins/packages/official` 读取目录。GitHub 暂不可用时，页面标明随 Gateway 分发的官方版本，点击「重试」可重新获取在线目录。服务端需要支持隔离的 Linux Gateway。macOS 浏览器可以连接该 Gateway。普通账号继续从「可安装」筛选已批准版本。
 
+官方目录的 `max_install` 限制一次安装的插件总数，包含目标插件和去重后的全部缺失依赖。超限时请先单独安装部分依赖。已安装同一版本且开关开启时，若 Gateway 返回 `active=false`，页面显示“服务暂停”。打开官方详情可直接查看已暂停的依赖并核对开关。
+
 确认官方安装复用 `POST /gateway/v1/plugins/packages/change` 和操作回执。`action` 为 `install`，目标使用顶层 `id`、`digest` 和当前安装的 `revision`（未安装时为空）。`official.registry_digest` 固定已预览的目录，`official.dependencies` 列出缺失依赖的 `id` 和 `digest`。浏览器不提交插件包、下载地址或信任密钥。Gateway 重新校验权限、目录和依赖，统一提交。遇到目录变更时关闭确认框并刷新后重新核对。
 
 需要导入本地包时，管理员从「添加插件」旁边的安装选项选择「上传签名插件包」。文件为不超过 512 KiB 的 JSON，含 `payload` 原文和 `signature`。ZIP 需先解压，`publisher.json` 仅提供发布者信息。Gateway 在预检时核验签名、发布者、版本与依赖，页面显示原文件名、内容摘要、权限差异和版本变化。确认时重新提交同一包、预期摘要和当前账号的安装修订。

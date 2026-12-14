@@ -5,7 +5,7 @@ export type OfficialPlan = {
   release: PackageVersion
   current?: Installation
   dependencies: PackageVersion[]
-  issue?: { key: string; name?: string; installedId?: string }
+  issue?: { key: string; name?: string; installedId?: string; limit?: number }
 }
 
 // Preview the exact operations the administrator is about to approve. The
@@ -23,11 +23,19 @@ export function officialPlans(store: OfficialCatalog, catalog: Catalog) {
       return { ...plan, issue: { key: "official.publisherConflict", name: current.manifest.name } }
     }
     if (withdrawn.has(release.digest)) return { ...plan, issue: { key: "packages.withdrawn" } }
+    if (current?.digest === release.digest) {
+      if (!current.approved) return { ...plan, issue: { key: "packages.withdrawn" } }
+      if (!current.enabled) return { ...plan, issue: { key: "builtin.disabled" } }
+      if (!current.active) {
+        const paused = current.manifest.dependencies.map(id => installed.get(id)).find(row => row && !row.active)
+        return { ...plan, issue: {
+          key: "packages.inactive", name: paused?.manifest.name, installedId: paused?.manifest.id,
+        } }
+      }
+      return { ...plan, issue: { key: "pluginHub.installed" } }
+    }
     if (current && !isUpgrade(version, current.manifest.version)) {
-      const key = current.digest === release.digest
-        ? !current.approved ? "packages.withdrawn" : current.enabled ? "pluginHub.installed" : "builtin.disabled"
-        : "pluginHub.machineOrder"
-      return { ...plan, issue: { key } }
+      return { ...plan, issue: { key: "pluginHub.machineOrder" } }
     }
     const seen = new Set<string>()
     const visiting = new Set([id])
@@ -59,6 +67,9 @@ export function officialPlans(store: OfficialCatalog, catalog: Catalog) {
     for (const dependency of release.manifest.dependencies) {
       const issue = visit(dependency)
       if (issue) return { ...plan, issue }
+    }
+    if (dependencies.length + 1 > store.max_install) {
+      return { ...plan, issue: { key: "official.installLimit", limit: store.max_install } }
     }
     return plan
   })

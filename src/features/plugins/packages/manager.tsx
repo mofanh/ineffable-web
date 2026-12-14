@@ -206,7 +206,7 @@ export function usePackageManager(session: Session, selected: string | null, dis
     </>,
     renderDialog: (onInstall: (request: Change) => void) => target && catalog && (catalog.admin || (target !== "upload" && !target.official))
       ? <InstallDialog session={session} catalog={catalog} operations={operations} target={target}
-          officialStale={official.stale(target) || !!host?.catalog.error}
+          officialError={host?.catalog.error ? t("packages.stale") : official.previewError(target)}
           change={async request => {
             const saved = await change(request)
             if (saved && request.action === "install" && (selected === null || request.official)) onInstall(request)

@@ -23,7 +23,7 @@ export async function verifyOfficialPackages(context, base) {
   const fixture = await installShellFixture(page, false, { role: "admin", leftOpen: false })
   const changes = [], receipts = []
   let installed = [], admin = true, reads = 0, downloads = 0
-  let store = { tag: "pack-1", registry_digest: "1".repeat(64), packages: [im, qq],
+  let store = { tag: "pack-1", registry_digest: "1".repeat(64), max_install: 8, packages: [im, qq],
     runtime_supported: false, source: "bundled", warning: "official_download_failed" }
   await page.route("**/gateway/v1/plugins/delegation*", route => route.fulfill({ json: { targets: [], plugins: [] } }))
   await page.route("**" + root, route => route.fulfill({ json: {
@@ -125,6 +125,48 @@ export async function verifyOfficialPackages(context, base) {
   assert.equal(await dialog.locator("[data-official-dependency]").count(), 0)
   await submit.click()
   await page.locator('[data-plugin-detail="package:ineffable.qq"]').getByText("1.2.0", { exact: true }).waitFor()
+  assert.equal(changes.length, 2)
+
+  installed = [{ ...installed[0], enabled: false, active: false }, { ...installed[1], active: false }]
+  await page.goto(base + "/plugins?catalog=official")
+  const qqRow = page.locator('[data-official-id="ineffable.qq"]')
+  await qqRow.getByText("Service paused. Check dependencies and approval.", { exact: true }).waitFor()
+  assert.equal(await start.count(), 0)
+  await qqRow.locator('[data-plugin-link="official:ineffable.qq"]').click()
+  await page.getByRole("link", { name: "View Messaging", exact: true }).click()
+  const toggle = page.locator('[data-plugin-detail="package:ineffable.im"]').getByRole("switch")
+  await toggle.waitFor()
+  assert.equal(await toggle.getAttribute("aria-checked"), "false")
+
+  // Seven direct dependencies share one more missing package. Reusing it leaves exactly eight installs.
+  const dependencies = Array.from({ length: 7 }, (_, index) => ({
+    manifest: { ...im.manifest, name: "Provider " + index, id: "example.provider" + index, dependencies: [im.manifest.id] },
+    digest: String(index).repeat(64),
+  }))
+  const bundle = { manifest: { ...qq.manifest, dependencies: dependencies.map(row => row.manifest.id) }, digest: "d".repeat(64) }
+  installed = []
+  store = { ...store, registry_digest: "3".repeat(64), packages: [im, ...dependencies, bundle] }
+  await page.goto(base + "/plugins?catalog=official")
+  await qqRow.getByText(/up to 8 plugins at once, including dependencies/).waitFor()
+  assert.equal(await start.count(), 0)
+  installed = [install(im)]
+  const refresh = page.getByRole("button", { name: "Refresh", exact: true })
+  await refresh.click()
+  await start.click()
+  await dialog.locator("[data-official-dependency]").first().waitFor()
+  assert.equal(await dialog.locator("[data-official-dependency]").count(), 7)
+  assert.equal(await dialog.locator('[data-official-dependency="ineffable.im"]').count(), 0)
+  assert.ok(await submit.isEnabled())
+  installed = []
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")))
+  await dialog.getByText(/up to 8 plugins at once, including dependencies/).waitFor()
+  assert.ok(await submit.isDisabled())
+  await cancel.click()
+  installed = [install(im)]
+  store = { ...store, max_install: 7 }
+  await refresh.click()
+  await qqRow.getByText(/up to 7 plugins at once, including dependencies/).waitFor()
+  assert.equal(await start.count(), 0)
   assert.equal(changes.length, 2)
   const previousReads = reads
   admin = false
