@@ -115,7 +115,7 @@ export type ProvisionNotice = {
   interval_seconds: number
   expires_in_seconds: number
 }
-type ProvisionState = { status: "pending" | "expired" | "denied" | "failed"; interval_seconds?: number }
+type ProvisionState = { status: "pending" | "expired" | "denied" | "failed"; interval_seconds?: number; redeeming?: boolean }
   | { status: "created"; connection: ChannelConnection }
 
 export type ChannelSession = { accessToken: string; expectedSessionId: string }

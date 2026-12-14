@@ -15,7 +15,7 @@ const root = "/gateway/v1/channel-connections"
 const packages = "/gateway/v1/plugins/packages"
 const runtime = { model_profile_id: "model", workspace_id: null, sandbox: null, capability_exposure: { mode: "smart" } }
 const release = (id, name, transport) => ({
-  manifest: { api_version: 1, id, publisher: "ineffable", name, description: name, version: "1.1.0",
+  manifest: { api_version: 1, id, publisher: "ineffable-im-local", name, description: name, version: "1.1.0",
     permissions: [transport ? "channels.adapter" : "channels.manage"], dependencies: transport ? ["ineffable.im"] : [],
     slots: ["sidebar", "detail", "page"], actions: transport ? ["normalize_event"] : ["parse_command"],
     channel: transport ? { transport } : undefined },

@@ -38,8 +38,8 @@ export function AddBotDialog({ session, selected, adapters, close, created, refr
   const freeze = useActionScope(platform)
   const adapter = adapters.get(platform)
   const socket = platform === onebotPackage
-  const stream = !socket && mode === "stream"
-  const scan = !socket && method === "scan"
+  const stream = !!adapter?.platformSetup && mode === "stream"
+  const scan = !!adapter?.platformSetup && method === "scan"
   const provision = useProvision(session, row => finish({ connection: row, token: "" }), unknown)
   const locked = busy || uncertain
   const title = adapters.has(selected) && platform === selected
@@ -155,7 +155,7 @@ export function AddBotDialog({ session, selected, adapters, close, created, refr
           onChange={event => setDraft({ ...draft, display_name: event.target.value })} /></FormControl></FormField>
         <RuntimeConfigurationFields accessToken={session.accessToken} conversationId="" value={draft.runtime_config}
           onChange={runtime_config => setDraft({ ...draft, runtime_config })} title={t("channels.runtime")} description="" />
-        {!socket && <FormField label={t("bots.method")} group>
+        {adapter?.platformSetup && <FormField label={t("bots.method")} group>
           <div className="flex flex-wrap gap-2">
             {(["scan", "credentials"] as const).map(value => <Button key={value} type="button"
               variant={method === value ? "secondary" : "outline"} aria-pressed={method === value}
@@ -173,7 +173,8 @@ export function AddBotDialog({ session, selected, adapters, close, created, refr
       </fieldset>}
       {step === "connect" && scan && provision.state && <ScanView platform={platform} state={provision.state} />}
       {step === "connect" && !scan && draft && adapter && <fieldset className="min-w-0 space-y-4" disabled={locked}>
-        {!socket && <FormField label={t("bots.mode")} description={t(stream ? "bots.streamHint" : "bots.webhookHint")}>
+        {!socket && !adapter.platformSetup && <p>{t("bots.webhookHint")}</p>}
+        {adapter.platformSetup && <FormField label={t("bots.mode")} description={t(stream ? "bots.streamHint" : "bots.webhookHint")}>
           <FormControl><select value={mode} className="h-10 rounded-md border border-input bg-background px-2 text-sm max-md:h-11"
             onChange={event => {
               setMode(event.target.value === "webhook" ? "webhook" : "stream")

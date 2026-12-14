@@ -5,6 +5,7 @@ const configurationErrors: Record<string, string> = {
   "allow the verified owner's private chat to receive notifications": "notificationOwner",
   "notifications require direct text delivery": "notificationDelivery",
   "invalid notification sources": "notificationSources",
+  "stream capacity reached": "streamCapacity",
   "official bot AppSecret is required": "botSecret",
   "official bot credentials could not be verified": "botCredentials",
   "verify the webhook before enabling the bot": "botWebhook",

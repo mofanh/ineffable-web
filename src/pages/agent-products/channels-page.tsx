@@ -6,7 +6,7 @@ import { Link, useSearchParams } from "react-router-dom"
 import { detailPath } from "@/features/plugins/packages/api"
 import { NotificationSettings } from "@/features/channels/notification-settings"
 import { PrivateChatGuide } from "@/features/channels/private-chat-guide"
-import { canBindOwner, botPlatforms, imPackage, feishuPackage, isSocket, isStream, isWebhook, matchesAdapter, isTransportId, qqPackage, supportsAdapter, type ChannelAdapter } from "@/features/channels/adapters"
+import { canBindOwner, botPlatforms, imPackage, feishuPackage, isSocket, isStream, isWebhook, matchesAdapter, isTransportId, qqPackage, supportsAdapter, supportsScan, type ChannelAdapter } from "@/features/channels/adapters"
 import { AddBotDialog } from "@/features/channels/add-bot-dialog"
 import { BotSetupDialog } from "@/features/channels/bot-setup-dialog"
 import { ConnectionCard, type ChannelAction } from "@/features/channels/connection-card"
@@ -51,7 +51,7 @@ export function ChannelsPage() {
     const transport = manifest.channel?.transport
     if (botPlatforms.includes(manifest.id) && !im?.module) continue
     if (module && revision && manifest.permissions.includes("channels.adapter") && supportsAdapter(manifest.id, transport)) {
-      adapters.set(manifest.id, { revision, transport, name: manifest.id === qqPackage ? t("channels.qq") : module.view.title,
+      adapters.set(manifest.id, { revision, transport, platformSetup: supportsScan(manifest.id, manifest.publisher), name: manifest.id === qqPackage ? t("channels.qq") : module.view.title,
         fields: transport === "onebot_v11" ? [] : manifest.id === feishuPackage
           ? ["encrypt_key", "verification_token"] : module.view.connection?.fields ?? [] })
     }
@@ -338,6 +338,7 @@ function Connections({ token, session, adapters, selected, rotationUnknown, mark
       {t("channels.unavailable")} <Button size="sm" variant="ghost" onClick={() => closeSetup()}>{t("bots.toList")}</Button>
     </Notice>}
     {setup && <BotSetupDialog key={JSON.stringify([setup.id, setup.credential_version])} row={setup}
+      platformSetup={!!adapters.get(setup.protocol)?.platformSetup}
       session={{ accessToken: token, expectedSessionId: session }} refresh={resource.reload} error={resource.error}
       token={initialToken?.id === setup.id && initialToken.version === setup.credential_version ? initialToken.token : undefined}
       close={() => closeSetup()} changed={updateSetup} edit={() => { closeSetup(true); edit(setup) }} />}

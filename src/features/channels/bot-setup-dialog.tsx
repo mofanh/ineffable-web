@@ -9,7 +9,7 @@ import { copyTextToClipboard } from "@/lib/app/clipboard"
 import { useActionScope } from "@/lib/app/use-action-scope"
 import { useApiResource } from "@/lib/app/use-api-resource"
 import type { AppError } from "@/lib/app/api-errors"
-import { canBindOwner, isSocket, isStream, isWebhook, supportsScan } from "./adapters"
+import { canBindOwner, isSocket, isStream, isWebhook } from "./adapters"
 import { bindOwner, checkConnection, connectionDetails, updateConnection,
   type ChannelConnection, type ChannelSession, type OwnerBinding, type ReadinessIssue } from "./api"
 import { ConnectionEndpoint } from "./connection-endpoint"
@@ -39,9 +39,10 @@ function Readiness({ platform, issues }: { platform: string; issues: ReadinessIs
   </Notice>
 }
 
-export function BotSetupDialog({ session, row, token, close, refresh, changed, edit, error }: {
+export function BotSetupDialog({ session, row, token, platformSetup, close, refresh, changed, edit, error }: {
   session: ChannelSession
   row: ChannelConnection
+  platformSetup: boolean
   token?: string
   close: () => void
   refresh: () => Promise<ChannelConnection[] | null>
@@ -62,7 +63,7 @@ export function BotSetupDialog({ session, row, token, close, refresh, changed, e
   const [busy, setBusy] = useState(false)
   const freeze = useActionScope(id)
   const check = useApiResource({
-    enabled: supportsScan(row.protocol),
+    enabled: platformSetup,
     cacheKey: ["bot-check", expectedSessionId, id, package_revision, credential_version], staleTime: 0,
     load: useCallback(() => checkConnection({ accessToken, expectedSessionId }, { id, credential_version, package_revision },
       AbortSignal.timeout(30000)), [accessToken, expectedSessionId, id, credential_version, package_revision]),
@@ -133,7 +134,7 @@ export function BotSetupDialog({ session, row, token, close, refresh, changed, e
       const current = (await refresh())?.find(item => item.id === id)
       if (!owns() || current?.credential_version !== credential_version || current.package_revision !== package_revision ||
         !current.adapter_active || current.protocol !== row.protocol) return
-      if (!socket) void check.reload()
+      if (platformSetup) void check.reload()
       if (test) void reloadDetails()
     } finally {
       if (owns()) setBusy(false)

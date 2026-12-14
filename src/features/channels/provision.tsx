@@ -75,7 +75,8 @@ export function useProvision(session: ChannelSession, onCreated: (row: ChannelCo
         failed(t("bots.scanFailed"))
         return
       }
-      const expires = Date.now() + notice.expires_in_seconds * 1000
+      const deadline = Date.now() + notice.expires_in_seconds * 1000
+      let expires = deadline
       const schedule = (interval = notice.interval_seconds) => {
         attempt.timer = window.setTimeout(poll, Math.min(expires - Date.now(), Math.max(1, interval) * 1000))
       }
@@ -87,6 +88,7 @@ export function useProvision(session: ChannelSession, onCreated: (row: ChannelCo
           const result = await pollProvision(session, notice.id, AbortSignal.any([signal, AbortSignal.timeout(30000)]))
           if (signal.aborted) return
           if (result.status === "pending") {
+            if (result.redeeming) expires = deadline + 90_000
             schedule(Number.isFinite(result.interval_seconds) ? result.interval_seconds : notice.interval_seconds)
             return
           }

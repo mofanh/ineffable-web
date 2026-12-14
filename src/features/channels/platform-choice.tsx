@@ -23,7 +23,7 @@ export function PlatformChoice({ platform, adapters, choose }: {
         <span className="grid min-w-0 flex-1 gap-0.5">
           <span className="font-medium">{name}</span>
           <span className="text-[13px] text-muted-foreground">{t(!adapters.has(id) ? "bots.pluginRequired"
-            : id === onebotPackage ? "bots.reverse" : "bots.methods")}</span>
+            : id === onebotPackage ? "bots.reverse" : adapters.get(id)?.platformSetup ? "bots.methods" : "bots.webhook")}</span>
         </span>
         {platform === id && <Check className="size-4 shrink-0" aria-hidden />}
       </button>

@@ -18,6 +18,7 @@ export type ChannelAdapter = {
   revision: string
   name: string
   transport: string
+  platformSetup?: boolean
   fields: ("encrypt_key" | "verification_token")[]
 }
 
@@ -51,8 +52,9 @@ export function isWebhook(row: ChannelConnection) {
   return !isStream(row) && !isSocket(row)
 }
 
-export function supportsScan(id: string) {
-  return id === qqPackage || id === feishuPackage
+// Only the server-verified official publisher can use hosted platform endpoints.
+export function supportsScan(id: string, publisher: string) {
+  return publisher === "ineffable-im-local" && (id === qqPackage || id === feishuPackage)
 }
 
 export function botPath(id = "") {

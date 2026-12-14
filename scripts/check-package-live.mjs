@@ -276,7 +276,7 @@ try {
       const next = editor.getByRole("button", { name: "Next", exact: true })
       await next.click()
       await editor.getByRole("textbox", { name: "Bot name" }).fill("Credential form review")
-      if (name !== "onebot") await editor.getByRole("button", { name: "Existing credentials" }).click()
+      assert.equal(await editor.getByRole("button", { name: "Get QR code" }).count(), 0)
       if (await next.isDisabled()) {
         await editor.getByRole("button", { name: /^Choose a model:/ }).click()
         await admin.locator('[role="option"]:enabled').first().click()
@@ -284,9 +284,8 @@ try {
       await next.click()
       if (name !== "onebot") {
         const mode = editor.getByRole("combobox", { name: "Receive messages via" })
-        assert.equal(await mode.inputValue(), "stream")
-        assert.equal(await editor.locator("input[type=password]").count(), 1)
-        await mode.selectOption("webhook")
+        // The private test signer is never eligible for official credentials.
+        assert.equal(await mode.count(), 0)
       }
       assert.equal(await editor.locator("input[type=password]").count(), { feishu: 3, qq: 1, onebot: 0 }[name])
       await editor.getByRole("button", { name: "Close", exact: true }).click()
