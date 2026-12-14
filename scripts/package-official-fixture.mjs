@@ -83,6 +83,10 @@ export async function verifyOfficialPackages(context, base) {
   const qqRow = page.locator('[data-official-id="ineffable.qq"]')
   const imRow = page.locator('[data-official-id="ineffable.im"]')
   await page.locator('[data-official-source="bundled"]').waitFor()
+  const botGroup = page.locator("[data-official-bots]")
+  await botGroup.getByRole("heading", { name: "Messaging bots (IM)" }).waitFor()
+  assert.equal(await botGroup.locator("[data-official-id]").count(), 2)
+  assert.equal(await botGroup.getByRole("link", { name: "Manage bots" }).getAttribute("href"), "/channels")
   const filter = page.getByRole("combobox", { name: "Filter plugins" })
   assert.equal(await filter.locator('option[value="available"]').textContent(), "Not installed")
   const fallback = /Gateway cannot run plugins.*Node\.js 24.*macOS or Linux/

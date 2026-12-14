@@ -4,6 +4,7 @@ import {
 } from "react"
 import { useTranslation } from "react-i18next"
 import { Link } from "react-router-dom"
+import { imPackage, isBotPackage } from "@/features/channels/adapters"
 import { useAuthSession } from "@/features/auth/app-session"
 import { requestApiJson } from "@/lib/api/base-client"
 import { captureAuthSession } from "@/lib/api/auth-session-runtime"
@@ -153,9 +154,15 @@ export function PackageHost({ children }: { children: ReactNode }) {
 
 export function usePackageLinks(slot: "sidebar" | "panel") {
   const host = usePackageHost()
+  const { t } = useTranslation()
   return (host?.active ?? []).flatMap(({ installation, module }) => {
-    const { id, slots } = installation.manifest
+    const { id, slots, permissions } = installation.manifest
     if (!module || !slots.includes(slot)) return []
+    if (slot === "sidebar" && isBotPackage(id)) {
+      return id === imPackage && permissions.includes("channels.manage")
+        ? [{ id: "package:" + imPackage, label: t("bots.title"), path: "/channels" }]
+        : []
+    }
     return [{
       id: "package:" + id, label: slot === "panel" ? module.view.panel || module.view.title : module.view.title,
       path: slots.includes("page") ? pagePath(id) : detailPath(id),

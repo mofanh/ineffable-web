@@ -13,6 +13,8 @@ import "@deepseek-ai/dsh-client-ui-theme/src/styles/design-platform.css"
 import "@deepseek-ai/dsh-client-ui-theme/src/styles/gradient-shadow-text.css"
 import { IneffableLogo } from "@/components/ineffable-logo"
 import { SidebarAccountMenu } from "./sidebar-account-menu"
+import { Bot } from "lucide-react"
+import { imPackage } from "@/features/channels/adapters"
 import { usePackageLinks } from "@/features/plugins/packages/host"
 import { useAuthSession } from "@/features/auth/app-session"
 import { viewLocale } from "./view-locale"
@@ -22,6 +24,7 @@ import { matchSidebarShortcut, sidebarShortcut } from "./sidebar-shortcuts"
 const noAction = () => {}
 const panelIcon = (name, { id, size }) => {
   if (name !== "sidebar.panel.icon") return null
+  if (id === "package:" + imPackage) return <Bot size={size} aria-hidden="true" />
   const Icon = id === "schedules" ? IconClockOutlineRegular : IconPluginPinwheelOutlineRegular
   return <Icon size={size} />
 }

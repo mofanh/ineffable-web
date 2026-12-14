@@ -1,7 +1,14 @@
 import type { ChannelConnection } from "./api"
 
+export const imPackage = "ineffable.im"
+export const feishuPackage = "ineffable.feishu"
 export const qqPackage = "ineffable.qq"
 export const onebotPackage = "ineffable.onebot"
+
+export const botPlatforms = [qqPackage, feishuPackage, onebotPackage]
+export function isBotPackage(id: string) {
+  return id === imPackage || botPlatforms.includes(id)
+}
 
 export function isTransportId(id: string) {
   return id === "qqbot" || id === "onebot_v11"
@@ -16,6 +23,7 @@ export type ChannelAdapter = {
 
 export function supportsAdapter(id: string, transport: string | undefined): transport is string {
   if (isTransportId(id) || !transport) return false
+  if (id === feishuPackage) return transport === "lark"
   if (id === qqPackage) return transport === "qqbot"
   if (id === onebotPackage || transport === "onebot_v11") return id === onebotPackage && transport === "onebot_v11"
   return true

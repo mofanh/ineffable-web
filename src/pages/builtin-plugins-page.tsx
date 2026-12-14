@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next"
 import { Link, useNavigate, useSearchParams } from "react-router-dom"
 import { Boxes, ChevronDown, Globe2, Plus, RotateCw, Terminal, Workflow } from "lucide-react"
 import { draftPath } from "@/routes/conversation-path"
+import { isBotPackage } from "@/features/channels/adapters"
 import { PluginDetailPage, usePluginNavigation } from "@/features/plugins/plugin-detail-page"
 import { Contribution } from "@/app/dsh/frame-seats"
 import { AppPage, DataState, ErrorState, FormField, FormSection } from "@/components/app"
@@ -428,7 +429,9 @@ function PluginManager({ accessToken, currentSessionId }: { accessToken: string;
   }
 
   const builtinRows = discover ? [] : builtins.filter(matches)
-  const extensionRows = (discover ? official.entries : extensions).filter(matches)
+  const matching = (discover ? official.entries : extensions).filter(matches)
+  const botEntries = discover ? matching.filter(item => isBotPackage(item.attributes?.["data-official-id"] ?? "")) : []
+  const extensionRows = matching.filter(item => !botEntries.includes(item))
   function showOfficial() {
     setQuery("")
     setFilter("all")
@@ -521,6 +524,18 @@ function PluginManager({ accessToken, currentSessionId }: { accessToken: string;
       </section>}
       {!discover && <>{error}{machines.error}</>}{packages.feedback}
       {discover && official.feedback}
+      {botEntries.length > 0 && <section data-official-bots className="space-y-2 rounded-xl border px-3 py-3 sm:px-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-medium">{t("bots.bundle")}</h2>
+          <Button asChild variant="outline" size="sm" className="max-md:min-h-11">
+            <Link to="/channels">{t("packages.manage")}</Link>
+          </Button>
+        </div>
+        <p className="text-[13px] leading-[18px] text-muted-foreground">{t("bots.bundleHint")}</p>
+        <ul className="grid grid-cols-1 gap-0.5">
+          {botEntries.map(entry => <PluginCatalogRow key={entry.id} entry={entry} {...row} />)}
+        </ul>
+      </section>}
       {extensionRows.length > 0 && <section data-workbench-plugins={!discover || undefined} data-official-plugins={discover || undefined} className="space-y-2">
         {!discover && <h2 className="text-sm font-medium">{t("workbenchPlugins.title")}</h2>}
         <ul className="grid grid-cols-1 gap-0.5">
@@ -530,7 +545,7 @@ function PluginManager({ accessToken, currentSessionId }: { accessToken: string;
         </ul>
       </section>}
       {loading && <DataState state="loading">{null}</DataState>}
-      {!loading && !packages.resource?.error && !official.resource.error && !error && !machines.error && !builtinRows.length && !extensionRows.length &&
+      {!loading && !packages.resource?.error && !official.resource.error && !error && !machines.error && !builtinRows.length && !matching.length &&
         <p className="py-8 text-center text-sm text-muted-foreground">{t("pluginHub.empty")}</p>}
       {dialogs}
     </AppPage>

@@ -1,6 +1,11 @@
 export const resources = {
   "zh-CN": {
     translation: {
+      bots: {
+        title: "机器人",
+        bundle: "消息机器人（IM）",
+        bundleHint: "选择平台后，安装确认会同时列出缺少的消息机器人插件。每个平台可独立安装和管理。",
+      },
       official: {
         local: "插件管理",
         title: "官方插件",
@@ -2733,6 +2738,11 @@ export const resources = {
   },
   "en-US": {
     translation: {
+      bots: {
+        title: "Bots",
+        bundle: "Messaging bots (IM)",
+        bundleHint: "Choose a platform to review its permissions and install Messaging bots if needed. Manage each platform separately.",
+      },
       official: {
         local: "Manage plugins",
         title: "Official plugins",
