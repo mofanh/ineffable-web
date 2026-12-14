@@ -209,8 +209,9 @@ async function setup(page, role = "user") {
     const name = shared ? "Team server" : "Home machine"
     if (machineState === "removed") return route.fulfill({ json: { providers: [], environments: [] } })
     return route.fulfill({ json: {
-      providers: [{ provider_id: "runner", display_name: name, provider_type: "local_daemon", runtime_kind: "local_daemon", status: machineState }],
+      providers: [{ provider_id: "runner", display_name: name, provider_type: "local_daemon", runtime_kind: "local_daemon", status: machineState === "viewer" ? "online" : machineState }],
       environments: [{ environment_id: shared ? "team-env" : "home-env", provider_id: "runner", environment_type: "local", status: "ready" }],
+      ...(machineState === "viewer" ? { execution_availability: { "team-env": "unavailable" } } : {}),
     } })
   })
   await page.route(`**${catalogPath}*`, (route) => {
@@ -428,8 +429,15 @@ try {
   assert.equal(await page.getByText("Shell command", { exact: true }).count(), 0)
   assert.equal(await environment.inputValue(), "team-env")
   assert.deepEqual(fixture.catalogScopes.at(-1), { environment: "team-env", workspace: team })
+  fixture.setMachineState("viewer")
+  await refreshMachine.click()
+  await page.getByText(/Check your access to this machine/).waitFor()
+  assert.equal(await preview.isDisabled(), true)
+  assert.equal(await environment.getByRole("option", { name: "Team server" }).isDisabled(), true)
+  assert.equal(await page.getByText("Read workspace", { exact: true }).count(), 0)
   fixture.setMachineState("removed")
   await refreshMachine.click()
+  await environment.getByRole("option", { name: "Team server" }).waitFor({ state: "detached" })
   await page.getByText(/Check your access to this machine/).waitFor()
   assert.equal(await preview.isDisabled(), true)
   assert.equal(await page.getByText("Read workspace", { exact: true }).count(), 0)

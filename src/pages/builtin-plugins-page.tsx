@@ -240,7 +240,7 @@ function SandboxEnvironmentPreview({ token, session }: { token: string; session:
                 <option value="">{t("chat.composer.noSandbox")}</option>
                 {environment && !selected && <option disabled value={environment}>{t("sandboxMachine.unavailable")}</option>}
                 {machines.map((item) => (
-                  <option key={item.environmentId} value={item.environmentId}>
+                  <option key={item.environmentId} value={item.environmentId} disabled={item.availability === "unavailable"}>
                     {item.label}
                   </option>
                 ))}

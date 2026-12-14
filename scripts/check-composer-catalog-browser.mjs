@@ -80,8 +80,9 @@ try {
       environments: [{ environment_id: "environment", provider_id: "provider", status: "ready" }],
     }
     if (offline) {
-      sandbox.providers[0].status = "offline"
       sandbox.environments[0].environment_id = "00000000-0000-0000-0000-000000000020"
+      // A stale heartbeat can make an online-looking row unavailable to execute.
+      sandbox.execution_availability = { [sandbox.environments[0].environment_id]: "offline", other: "ready" }
       sandbox.providers.push({ provider_id: "other", display_name: "Other machine", status: "online" })
       sandbox.environments.push({ environment_id: "other", provider_id: "other", status: "ready" })
     }
@@ -220,6 +221,9 @@ try {
         body = { items: [], skills: searchParams.get("sandbox_environment_id") === "environment" ? [{
           key: { provider_id: "remote-sandbox", capability_id: "sandbox:environment:filesystem:fixture" },
           name: "directory-overview", description: "Inspect a directory", provider_name: "Device", source: "remote",
+        }, {
+          key: { provider_id: "remote-sandbox", capability_id: "builtin:sandbox-office" },
+          name: "sandbox-office", description: "Edit an Office document", provider_name: "Device", source: "remote",
         }] : [] }
       }
       else if (path.endsWith("models/profiles")) {
@@ -500,6 +504,20 @@ try {
       await page.getByRole("button", { name: "Select first", exact: true }).click()
       await message.locator("[data-chat-skill-reference]").waitFor()
       assert.equal(await message.textContent(), "/directory-overview 查看当前目录", "restored history uses the same display name")
+      await sandboxPicker.filter({ hasText: "Device" }).waitFor()
+      await input.fill("/sandbox-office")
+      await page.getByRole("option", { name: "sandbox-office" }).waitFor()
+      await input.press("Enter")
+      await visible.waitFor()
+      await input.press("End")
+      await page.keyboard.insertText("Edit the report")
+      await input.press("Enter")
+      await wait(() => sends.length === 2, "built-in Office skills use the selected online machine")
+      assert.equal(sends[1].content, "[sandbox-office]($<remote-sandbox::builtin:sandbox-office>) Edit the report")
+      assert.deepEqual(sends[1].sandbox, { environment_id: "environment", required: true })
+      await send("Inspect $<remote-sandbox::sandbox:other:filesystem:fixture>")
+      await page.getByText(/Reconnect the original machine/).waitFor()
+      assert.equal(sends.length, 2, "a discovered skill cannot switch to another machine")
     } else if (scenario === "service-ownership") {
       await openModelList()
       const platform = page.getByRole("group", { name: "Connection · Platform", exact: true })
@@ -557,19 +575,34 @@ try {
       await send("/goal Check a report")
       await page.getByText(/This goal requires the selected machine/).waitFor()
       assert.equal(goalUpdates.length, 0)
+      await send("Edit $<remote-sandbox::builtin:sandbox-office>")
+      await page.getByText(/Reconnect the original machine/).waitFor()
+      assert.equal(sends.length, 1, "built-in Office also requires a connected machine")
       const message = `Inspect [report.txt](dsh-resource://sandbox-file/${id}/report.txt)`
       await page.locator("textarea").fill(message)
       const input = page.getByRole("textbox", { name: "Conversation message" })
       await input.press("Enter")
-      await page.getByText(/Reconnect the original machine/).waitFor()
+      await page.getByText(/Reconnect the original machine/).last().waitFor()
       assert.equal(sends.length, 1)
       sandbox.providers[0].status = "busy"
+      sandbox.execution_availability[id] = "ready"
       await page.getByRole("button", { name: "Refresh machine status" }).click()
       await warning.waitFor({ state: "hidden" })
       await input.press("Enter")
       await wait(() => sends.length === 2, "the reference is still in the draft after reconnecting")
       assert.deepEqual(sends[1].sandbox, { environment_id: id, required: true })
       assert.equal(sends[1].content, message)
+      for (const projection of [{ [id]: "unavailable" }, {}]) {
+        sandbox.execution_availability = projection
+        await sandboxPicker.click()
+        const unavailable = page.getByRole("option", { name: /The selected environment is unavailable/ })
+        await unavailable.waitFor()
+        assert.equal(await unavailable.isDisabled(), true)
+        await page.keyboard.press("Escape")
+        await send("Preserve this draft")
+        assert.equal(sends.length, 2, "a visible team machine without execution access cannot be used offline")
+        assert.equal(await page.locator("textarea").inputValue(), "Preserve this draft")
+      }
     } else if (scenario === "sandbox-refresh") {
       await sandboxPicker.filter({ hasText: "Device" }).waitFor()
       const deliveryWarning = /Delivering Sandbox results|Sandbox result delivery|Result pending confirmation/i

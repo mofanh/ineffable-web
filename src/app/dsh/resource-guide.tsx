@@ -7,6 +7,7 @@ import { useAuthSession, useWorkspaceSession } from "@/features/auth/app-session
 import { useWorkbenchTerminal } from "@/features/workspace/hooks/use-workbench-terminal"
 import { listSandboxWorkspaceEnvironments } from "@/lib/api/api-client"
 import { useApiResource } from "@/lib/app/use-api-resource"
+import { sandboxEnvironmentChoices } from "@/lib/app/sandbox-environments"
 import { isWorkspaceResourceId } from "@/lib/workspace-file-reference"
 import { CompassGlyph, GuideArtworkFiles, GuideMoreIcon, PluginArtworkTerminal, ShortcutKeys } from "./document-primitives.js"
 import { DockActions } from "./resource-actions"
@@ -54,17 +55,11 @@ function TerminalEntry({ tabId }: { tabId: string }) {
     cacheKey: ["chat-sandbox-environments", currentSessionId, accessToken],
     load: useCallback(() => listSandboxWorkspaceEnvironments(accessToken, null), [accessToken]),
   })
-  const providers = new Map(machines.data?.providers.map(provider => [provider.provider_id, provider]))
-  const available = machines.data?.environments.filter(environment => (
-    isWorkspaceResourceId(environment.environment_id)
-    && providers.get(environment.provider_id)?.status === "online"
-    && ["bound", "ready", "busy"].includes(environment.status)
-  )).map(environment => ({
-    environment,
-    name: providers.get(environment.provider_id)?.display_name || environment.environment_id,
-  })) ?? []
+  const available = sandboxEnvironmentChoices(machines.data).filter(machine =>
+    isWorkspaceResourceId(machine.environmentId) && machine.availability === "ready"
+  )
   const nameCounts = new Map<string, number>()
-  for (const { name } of available) nameCounts.set(name, (nameCounts.get(name) ?? 0) + 1)
+  for (const { label } of available) nameCounts.set(label, (nameCounts.get(label) ?? 0) + 1)
   return <>
     <DropdownMenu open={open} onOpenChange={setOpen}>
       <DropdownMenuTrigger asChild>
@@ -85,7 +80,7 @@ function TerminalEntry({ tabId }: { tabId: string }) {
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" sideOffset={6}>
-        {available.map(({ environment, name }) => {
+        {available.map(({ environment, label: name }) => {
           const duplicate = (nameCounts.get(name) ?? 0) > 1
           const space = duplicate && workspaces.find(workspace => workspace.id === environment.workspace_id)?.name
           return <DropdownMenuItem key={environment.environment_id} title={duplicate ? environment.environment_id : undefined}

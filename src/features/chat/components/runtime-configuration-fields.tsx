@@ -54,10 +54,11 @@ export function RuntimeConfigurationFields({ accessToken, conversationId, value,
   const sandboxOptions = [{ value: "__none__", label: t("automation.runtime.none") }, ...machines.map(env => ({
     value: env.environmentId,
     label: env.label,
+    disabled: env.availability === "unavailable",
     supportingContent: <StatusBadge status={env.availability} label={t(`sandboxMachine.${env.availability}`)} />,
   }))]
   if (sandbox && !selected) {
-    sandboxOptions.push({ value: sandbox.environment_id, label: t(environments.data ? "sandboxMachine.unavailable" : "chat.composer.sandboxUnconfirmed") })
+    sandboxOptions.push({ value: sandbox.environment_id, disabled: true, label: t(environments.data ? "sandboxMachine.unavailable" : "chat.composer.sandboxUnconfirmed") })
   }
   return <FormSection title={title ?? t("automation.runtime.title")} description={description ?? t("automation.runtime.description")}>
     {choices.error ? <ErrorState error={choices.error.message} onRetry={choices.reload} /> : null}

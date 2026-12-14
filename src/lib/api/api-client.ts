@@ -567,10 +567,13 @@ export type SandboxProjectEnvironmentSummary = {
   recommended: SandboxEnvironmentSelection
 }
 
+export type SandboxAvailability = "ready" | "offline" | "unavailable"
+
 export type SandboxWorkspaceEnvironmentListResponse = {
   workspace_id?: string | null
   providers: SandboxProviderStatusView[]
   environments: SandboxEnvironmentView[]
+  execution_availability?: Record<string, SandboxAvailability>
 }
 
 export type SandboxPathGrant = {

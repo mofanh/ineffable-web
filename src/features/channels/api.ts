@@ -1,7 +1,6 @@
 import { isSocket, supportsAdapter } from "./adapters"
 import { requestApiJson, toApiUrl } from "@/lib/api/base-client"
-import type { AutomationRuntimeConfig } from "@/lib/api/api-client"
-import type { SandboxAvailability } from "@/lib/app/sandbox-environments"
+import type { AutomationRuntimeConfig, SandboxAvailability } from "@/lib/api/api-client"
 
 export type NotificationSource = "automation" | "task" | "subagent"
 

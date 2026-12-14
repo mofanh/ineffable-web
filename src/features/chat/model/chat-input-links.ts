@@ -34,7 +34,10 @@ export function machineReferenceRequirement(content: string, environmentId: stri
   if (content.includes("$<remote-sandbox::")) {
     for (const { token } of splitChatInput(content, "").skillReferences) {
       if (!token.startsWith("$<remote-sandbox::")) continue
-      if (!environmentId || !token.startsWith(`$<remote-sandbox::sandbox:${environmentId}:`)) return "mismatch"
+      // Built-in skills run on the selected machine. Discovered skills also
+      // carry the identity of the machine on which they were discovered.
+      const builtIn = token.startsWith("$<remote-sandbox::builtin:")
+      if (!environmentId || (!builtIn && !token.startsWith(`$<remote-sandbox::sandbox:${environmentId}:`))) return "mismatch"
       required = true
     }
   }

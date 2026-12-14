@@ -9,6 +9,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { useAuthSession, useConversationSession, useWorkspaceSession } from "@/features/auth/app-session"
 import { listSandboxWorkspaceEnvironments } from "@/lib/api/api-client"
 import { useApiResource } from "@/lib/app/use-api-resource"
+import { sandboxEnvironmentChoices } from "@/lib/app/sandbox-environments"
 import { normalizeAppError } from "@/lib/app/api-errors"
 import { type FileTarget } from "@/app/dsh/resource-address"
 import { OpenResource } from "@/app/dsh/resource-actions"
@@ -32,16 +33,12 @@ export function FileLocations({ terminalForeground, workspaceAvailable = true, s
     cacheKey: ["sandbox-environments", currentSessionId, machineScope],
     load: useCallback(() => listSandboxWorkspaceEnvironments(accessToken, machineScope), [accessToken, machineScope]),
   })
-  const providers = new Map(machines.data?.providers.map(provider => [provider.provider_id, provider]))
-  const environments = machines.data?.environments.map(env => ({
-    env,
-    name: providers.get(env.provider_id)?.display_name || env.environment_id,
-  })) ?? []
+  const environments = sandboxEnvironmentChoices(machines.data)
   const names = new Map<string, number>()
-  for (const { name } of environments) names.set(name, (names.get(name) ?? 0) + 1)
+  for (const { label } of environments) names.set(label, (names.get(label) ?? 0) + 1)
   const directoryId = conversations.find(item => item.id === currentConversationId)?.working_directory_id
   const directory = workingDirectories.find(item => item.id === directoryId)
-  const currentDirectory = directory && environments.some(({ env }) => env.environment_id === directory.environment_id)
+  const currentDirectory = directory && environments.some(item => item.environmentId === directory.environment_id)
     ? directory : undefined
 
   return (
@@ -101,19 +98,19 @@ export function FileLocations({ terminalForeground, workspaceAvailable = true, s
               <ChevronRightIcon size={14} className={styles.icon} aria-hidden="true" />
             </OpenResource>
           </li>}
-          {environments.map(({ env, name }) => {
+          {environments.map(({ environment: env, label: name, availability, status }) => {
             const label = (names.get(name) ?? 0) > 1 ? name + " · " + env.environment_id.slice(-8) : name
             return <li key={env.environment_id} className={styles.row}>
               <OpenResource className={styles.action} title={label}
                 target={{ kind: "machine", environment: env.environment_id, directory: true, path: "." }}>
                 <MonitorIcon size={16} className={styles.icon} aria-hidden="true" />
                 <span className={styles.name}>{label}</span>
-                <span className={styles.detail}>{t([
-                  "fileBrowser.machineStatus." + env.status, "fileBrowser.machineStatus.unknown",
+                <span className={styles.detail}>{availability === "unavailable" ? t("sandboxMachine.unavailable") : t([
+                  "fileBrowser.machineStatus." + status, "fileBrowser.machineStatus.unknown",
                 ])}</span>
                 <ChevronRightIcon size={14} className={styles.icon} aria-hidden="true" />
               </OpenResource>
-              {terminal.available && <button type="button" className={styles.toolbarButton + " " + styles.rowTool}
+              {terminal.available && availability === "ready" && <button type="button" className={styles.toolbarButton + " " + styles.rowTool}
                 disabled={terminal.starting} aria-label={t("sessionPanel.terminal") + " · " + label}
                 title={t("sessionPanel.terminal") + " · " + label}
                 onClick={() => void terminal.start(env.environment_id)}>

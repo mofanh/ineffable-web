@@ -5,6 +5,7 @@ import { AppDialog, AppDialogFooter } from "@/components/app/app-dialog"
 import { FormControl, FormField } from "@/components/app/form"
 import { Button } from "@/components/ui/button"
 import { useApiResource } from "@/lib/app/use-api-resource"
+import { sandboxEnvironmentChoices } from "@/lib/app/sandbox-environments"
 import { normalizeAppError } from "@/lib/app/api-errors"
 import { listSandboxWorkspaceEnvironments } from "@/lib/api/api-client"
 import { readMachinePage, type MachineFilePage } from "@/features/workspace/api/sandbox-file-browser"
@@ -26,9 +27,9 @@ export function WorkingDirectoryPicker({ token, onClose, onPick }: {
     enabled: true,
     load: useCallback(() => listSandboxWorkspaceEnvironments(token, null), [token]),
   })
-  const options = environments.data?.environments.filter(item => ["bound", "ready", "busy"].includes(item.status)) ?? []
+  const options = sandboxEnvironmentChoices(environments.data).filter(machine => machine.availability === "ready")
   const [selection, setSelection] = useState({ environment: "", path: "." })
-  const environment = selection.environment || options[0]?.environment_id
+  const environment = selection.environment || options[0]?.environmentId
   const [listing, setListing] = useState<Listing | null>(null)
   const [handle, setHandle] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
@@ -73,17 +74,13 @@ export function WorkingDirectoryPicker({ token, onClose, onPick }: {
     setSelection({ environment: env, path })
   }
 
-  function environmentTitle(id: string) {
-    const option = options.find(item => item.environment_id === id)
-    return environments.data?.providers.find(item => item.provider_id === option?.provider_id)?.display_name || id
-  }
-
   async function pick() {
-    if (!environment || !listing || saving) return
+    const machine = options.find(item => item.environmentId === environment)
+    if (!machine || !listing || saving) return
     setSaving(true)
     setError("")
     try {
-      await onPick({ environment_id: environment, path, title: path === "." ? environmentTitle(environment) : path.split("/").at(-1)! })
+      await onPick({ environment_id: machine.environmentId, path, title: path === "." ? machine.label : path.split("/").at(-1)! })
     } catch (caught) {
       setError(normalizeAppError(caught).message)
       setSaving(false)
@@ -98,7 +95,7 @@ export function WorkingDirectoryPicker({ token, onClose, onPick }: {
       {options.length ? <FormField label={t("sidebarDirectory.machine")} htmlFor={environmentLabel}>
         <FormControl><select id={environmentLabel} className="h-9 w-full rounded-md border bg-background px-2 text-sm"
           value={environment} disabled={saving} onChange={event => navigate(event.target.value, ".")}>
-          {options.map(item => <option key={item.environment_id} value={item.environment_id}>{environmentTitle(item.environment_id)}</option>)}
+          {options.map(item => <option key={item.environmentId} value={item.environmentId}>{item.label}</option>)}
         </select></FormControl>
       </FormField> : <p role="status" className="text-sm text-muted-foreground">
         {environments.isLoading ? t("common.loading") : t("sidebarDirectory.noEnvironments")}
