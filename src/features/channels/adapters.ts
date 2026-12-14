@@ -39,7 +39,16 @@ export function isSocket(row: ChannelConnection) {
   return row.adapter_profile === "onebot_v11"
 }
 
+// Auto-start is an explicit, versioned request for an empty grant set.
+// Never replace custom access or enable a managed connection on refresh.
+export function canStartOnBinding(row: ChannelConnection) {
+  return botPlatforms.includes(row.protocol) && !row.enabled && !row.owner_external_id &&
+    !row.allowed_private_ids.length && !row.allowed_group_ids.length && !!row.runtime_config_json?.model_profile_id &&
+    (!isWebhook(row) || !!row.webhook_verified_at)
+}
+
 export function canBindOwner(row: ChannelConnection) {
+  if (canStartOnBinding(row)) return true
   return !row.owner_external_id && (!isSocket(row) || (row.enabled && row.allowed_private_ids.length > 0))
 }
 

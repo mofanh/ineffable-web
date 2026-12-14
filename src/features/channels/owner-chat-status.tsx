@@ -1,0 +1,26 @@
+import { useTranslation } from "react-i18next"
+import { AlertCircle, CheckCircle2 } from "lucide-react"
+import type { OwnerChat } from "./api"
+
+// A platform receipt can also be for an error notification. Only the
+// Gateway can correlate a regular private input with its model run and reply.
+export function OwnerChatStatus({ chat, showPrompt = false }: { chat?: OwnerChat | null; showPrompt?: boolean }) {
+  const { t, i18n } = useTranslation()
+  const failure = chat?.status === "model_authentication_failed" || chat?.status === "failed" || chat?.status === "delivery_failed"
+  const current = chat?.current === true
+  const delivered = current && chat.status === "delivered"
+  const showResult = chat && (current || failure)
+  if (!showResult && !showPrompt) return null
+  return <div className="space-y-1 text-sm wrap-anywhere" role="status">
+    {showResult && <div data-owner-chat={chat.status} className="flex items-start gap-2">
+      {failure && <AlertCircle className="mt-0.5 size-4 shrink-0 text-destructive" aria-hidden />}
+      {delivered && <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-emerald-600" aria-hidden />}
+      <div>
+        <p className="text-xs text-muted-foreground">{t(current ? "bots.latestChat" : "bots.previousChat",
+          { time: new Date(chat.received_at).toLocaleString(i18n.language) })}</p>
+        <p>{t(`bots.chatStatus.${chat.status}`)}</p>
+      </div>
+    </div>}
+    {showPrompt && !current && <p>{t("bots.sendMessage")}</p>}
+  </div>
+}

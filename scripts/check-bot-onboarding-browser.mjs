@@ -27,7 +27,7 @@ const feishu = release("ineffable.feishu", "Feishu bot", "lark")
 const connection = (plugin, display_name, owner) => ({
   id: randomUUID(), account_id: plugin === qq ? "1234567" : "cli_fixture", protocol: plugin.manifest.id, display_name,
   package_revision: plugin.revision, adapter_active: true, adapter_profile: plugin.manifest.channel.transport,
-  transport_mode: "stream", credential_version: 1, enabled: false, connected: false, owner_external_id: owner,
+  transport_mode: "stream", credential_version: 1, enabled: !!owner, connected: !!owner, owner_external_id: owner,
   allowed_private_ids: owner ? [owner] : [], allowed_group_ids: [], notification_sources: [], runtime_config_json: runtime,
 })
 let browser
@@ -41,9 +41,9 @@ try {
   const installed = []
   const rows = []
   const tickets = [], cancelled = [], polls = []
-  let checks = 0, installs = 0
+  let checks = 0, installs = 0, bindings = 0, patches = 0
   let issues = [{ code: "scopes", items: ["im:message"], url: "javascript:alert(1)" }]
-  let receipt = { last_delivered_at: new Date().toISOString(), last_help_received_at: null, last_help_delivered_at: null }
+  const help = new Date().toISOString()
   await page.route("**/gateway/v1/plugins/delegation*", route => route.fulfill({ json: { targets: [], plugins: [] } }))
   await page.route("**/gateway/v1/workspaces/list*", route => route.fulfill({ json: { workspaces: [] } }))
   await page.route("**/gateway/v1/conversations/preferences*", route => route.fulfill({ json: { defaults_json: runtime } }))
@@ -81,7 +81,7 @@ try {
       return json({ connection: rows.at(-1), token: "" })
     }
     if (path === "/provision") {
-      assert.deepEqual(req.postDataJSON(), { protocol: qq.manifest.id, package_revision: qq.revision, display_name: "Private QQ", runtime_config: runtime })
+      assert.deepEqual(req.postDataJSON(), { protocol: qq.manifest.id, package_revision: qq.revision, display_name: "Private QQ", runtime_config: runtime, enable_for_owner: true })
       const id = randomUUID()
       tickets.push(id)
       return json({ id, url: "https://q.qq.com/qqbot/openclaw/connect.html?task_id=" + id, interval_seconds: 1, expires_in_seconds: 45 })
@@ -111,10 +111,13 @@ try {
     if (path.endsWith("/binding")) {
       assert.equal(row.protocol, feishu.manifest.id)
       assert.equal(req.method(), "POST")
+      assert.deepEqual(req.postDataJSON(), { package_revision: row.package_revision, enable_at_version: row.credential_version })
+      bindings++
       return json({ code: "private-code", expires_in_seconds: 60 })
     }
     if (req.method() === "PATCH") {
       const body = req.postDataJSON()
+      patches++
       assert.equal(body.enabled, !row.enabled)
       assert.deepEqual(body.allowed_private_ids, [row.owner_external_id])
       assert.equal(body.expected_credential_version, row.credential_version)
@@ -126,7 +129,7 @@ try {
       return json(row)
     }
     assert.equal(req.method(), "GET")
-    return json({ ...(row === rows[0] ? receipt : {}), contacts: [], chats: [], deliveries: [] })
+    return json({ ...row, contacts: [], chats: [], deliveries: [] })
   })
   const dialog = page.getByRole("dialog")
   const button = name => dialog.getByRole("button", { name, exact: true })
@@ -155,29 +158,59 @@ try {
   await dialog.getByText(/Authorization was denied/).waitFor()
   await button("Retry").click()
   await dialog.getByText(/Checking authorization again/).waitFor()
+  // The same ticket must recover from both throttling and an upstream error.
+  await page.waitForResponse(response => response.url().endsWith("/provision/" + tickets[3]) && response.status() === 429)
   await dialog.getByText("im:message", { exact: true }).waitFor()
   assert.equal(await dialog.getByRole("link").count(), 0)
   assert.deepEqual(cancelled, [tickets[0]])
   assert.equal(polls.filter(id => id === tickets[3]).length, 5)
   assert.equal(rows.length, 1)
-  assert.ok(!rows[0].enabled)
-  await dialog.getByText("Bound to my-id").waitFor()
+  assert.ok(rows[0].enabled)
+  await dialog.getByText("Reply model Fixture model").waitFor()
+  assert.doesNotMatch(await dialog.innerText(), /my-id|\/bind|Enable connection|Allow my direct messages/)
   assert.equal(checks, 1)
   assert.equal(await dialog.locator("textarea").count(), 0)
   issues = []
   await button("Check again").click()
   await dialog.getByText(/Available platform checks passed/).waitFor()
-  await button("Enable connection").click()
-  await dialog.getByText(/Last private \/help received · No record yet/).waitFor()
-  await dialog.getByText(/matching help reply · No record yet/).waitFor()
-  receipt = { ...receipt, last_help_received_at: new Date().toISOString() }
+  const direct = dialog.getByText(/Send a direct message such as/)
+  await direct.waitFor()
+  assert.equal(bindings, 0)
+  assert.equal(patches, 0)
+  // Delivery of a command or failure notice never implies model success.
+  Object.assign(rows[0], { last_delivered_at: help, last_help_received_at: help, last_help_delivered_at: help })
   await button("Check again").click()
-  await dialog.getByText(/Last private \/help received · \d/).waitFor()
-  await dialog.getByText(/matching help reply · No record yet/).waitFor()
-  receipt.last_help_delivered_at = new Date().toISOString()
+  await direct.waitFor()
+  assert.equal(await dialog.locator("[data-owner-chat]").count(), 0)
+  const state = async (status, current = true) => {
+    rows[0].last_chat = { status, current, received_at: new Date().toISOString() }
+    await button("Check again").click()
+    await dialog.locator(`[data-owner-chat="${status}"]`).waitFor()
+  }
+  for (const status of ["pending", "awaiting_human", "failed", "delivery_failed", "model_authentication_failed"]) {
+    await state(status)
+  }
   await page.reload()
-  await dialog.getByText(/matching help reply · \d/).waitFor()
+  await dialog.getByText(/Reply model authentication failed/).waitFor()
+  await button("Change model").click()
+  await dialog.getByText("Fixture model", { exact: true }).waitFor()
+  await button("Close").click()
+  const card = page.locator("[data-channel]")
+  await card.getByText(/Reply model authentication failed/).waitFor()
+  await card.getByText("Only me", { exact: true }).waitFor()
+  await card.getByRole("button", { name: "Change model" }).waitFor()
+  await card.locator("[data-channel-setup]").click()
+  await state("model_authentication_failed", false)
+  await dialog.getByText(/Private chat before settings changed/).waitFor()
+  await direct.waitFor()
+  rows[0].last_chat = { status: "delivered", current: false, received_at: help }
+  await button("Check again").click()
+  await dialog.locator("[data-owner-chat]").waitFor({ state: "hidden" })
+  await direct.waitFor()
+  await state("delivered")
+  await dialog.getByText(/The platform accepted the agent/).waitFor()
   await button("Back to bots").click()
+  assert.ok(!patches && !bindings)
   const toggle = page.getByRole("switch", { name: "Toggle Private QQ" })
   await toggle.click()
   await page.getByRole("alertdialog").getByRole("button", { name: "Disable bot" }).click()
@@ -216,13 +249,20 @@ try {
   assert.equal(await dialog.locator("input[type=password]").count(), 1)
   assert.ok(await button("Save").isEnabled())
   await button("Save").click()
+  await dialog.getByText("/bind private-code", { exact: true }).waitFor()
+  assert.equal(bindings, 1)
+  await page.reload()
+  await button("Verify identity").waitFor()
+  assert.equal(bindings, 1, "refresh must not create a new verification code")
   await button("Verify identity").click()
   await dialog.getByText("/bind private-code", { exact: true }).waitFor()
-  Object.assign(rows[1], { owner_external_id: "feishu-uid", credential_version: 2 })
+  assert.equal(bindings, 2)
+  Object.assign(rows[1], { owner_external_id: "feishu-uid", credential_version: 2, allowed_private_ids: ["feishu-uid"], enabled: true, connected: true })
   await button("Check again").click()
-  await button("Allow my direct messages and enable").click()
   await dialog.getByText(/Test your private chat/).waitFor()
-  await dialog.getByText(/matching help reply · No record yet/).waitFor()
+  await direct.waitFor()
+  assert.doesNotMatch(await dialog.innerText(), /private-code|feishu-uid|\/help|Allow my direct messages/)
+  assert.equal(patches, 2, "only explicit switches issue PATCH")
   assert.equal(await dialog.locator('[data-slot="app-dialog-body"]').evaluate(el => el.scrollWidth > el.clientWidth), false)
   assert.equal(await page.evaluate(() => /private-code|task_id|fixture-secret|unused-webhook/.test(JSON.stringify([localStorage, sessionStorage]))), false)
   im.active = false

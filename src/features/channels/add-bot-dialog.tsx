@@ -116,7 +116,7 @@ export function AddBotDialog({ session, selected, adapters, close, created, refr
     try {
       const result = await createConnection(session.accessToken, session.expectedSessionId, {
         ...draft, display_name: displayName, account_id: draft.account_id.trim(),
-        allowed_private_ids: draft.allowed_private_ids.filter(Boolean), allowed_group_ids: draft.allowed_group_ids.filter(Boolean),
+        allowed_private_ids: [], allowed_group_ids: [],
       }, platform, adapter.revision, stream)
       if (owns()) finish(result)
     } catch (cause) {
@@ -184,8 +184,8 @@ export function AddBotDialog({ session, selected, adapters, close, created, refr
             <option value="webhook">{t("bots.webhook")}</option>
           </select></FormControl>
         </FormField>}
-        {socket && <Notice>{t("channels.socketBinding")}</Notice>}
-        <ConnectionFields adapter={adapter} draft={draft} editing={null} stream={stream} setDraft={setDraft} />
+        <p className="text-sm text-muted-foreground">{t("bots.activateOnBind")}</p>
+        <ConnectionFields credentialsOnly adapter={adapter} draft={draft} editing={null} stream={stream} setDraft={setDraft} />
       </fieldset>}
       <ErrorState error={error} />
       {uncertain && <Notice tone="warning">{t("channels.uncertain")}</Notice>}

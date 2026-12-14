@@ -27,7 +27,8 @@ export function validCredentials(draft: ConnectionDraft, adapter: ChannelAdapter
   return Boolean(draft.client_secret?.trim()) && keys.every(key => draft[key]?.trim())
 }
 
-export function ConnectionFields({ adapter, draft, editing, stream, setDraft }: {
+export function ConnectionFields({ adapter, draft, editing, stream, setDraft, credentialsOnly = false }: {
+  credentialsOnly?: boolean
   adapter: ChannelAdapter
   draft: ConnectionDraft
   editing: ChannelConnection | null
@@ -49,20 +50,22 @@ export function ConnectionFields({ adapter, draft, editing, stream, setDraft }: 
       <FormControl><Input name={key} type="password" autoComplete="new-password" value={draft[key] ?? ""}
         placeholder={editing ? t("channels.secretKeep") : ""} onChange={e => setDraft({ ...draft, [key]: e.target.value })} /></FormControl>
     </FormField>)}
-    {!socket && <Notice>{t("packages.privateHint")}</Notice>}
-    <FormField label={t(socket ? "channels.socketPrivate" : "channels.private")}><FormControl><Textarea value={draft.allowed_private_ids.join("\n")}
-      onChange={e => {
-        const ids = e.target.value.split(/[,，\s]+/)
-        setDraft({ ...draft, allowed_private_ids: ids,
-          notification_sources: editing?.owner_external_id && ids.includes(editing.owner_external_id) ? draft.notification_sources : [] })
-      }} /></FormControl></FormField>
-    {editing?.owner_external_id && (!socket || !draft.allowed_private_ids.includes(editing.owner_external_id)) &&
-      <Button type="button" variant="outline" size="sm" onClick={() => {
-        const owner = editing.owner_external_id
-        if (owner) setDraft({ ...draft, allowed_private_ids: socket ? [...draft.allowed_private_ids, owner] : [owner] })
-      }}>{t("packages.allowOwner")}</Button>}
-    <FormField label={t(socket ? "channels.socketGroups" : feishu ? "packages.feishuGroups" : "channels.groups")}><FormControl>
-      <Textarea value={draft.allowed_group_ids.join("\n")} onChange={e => setDraft({ ...draft, allowed_group_ids: e.target.value.split(/[,，\s]+/) })} />
-    </FormControl></FormField>
+    {!credentialsOnly && <>
+      {!socket && <Notice>{t("packages.privateHint")}</Notice>}
+      <FormField label={t(socket ? "channels.socketPrivate" : "channels.private")}><FormControl><Textarea value={draft.allowed_private_ids.join("\n")}
+        onChange={e => {
+          const ids = e.target.value.split(/[,，\s]+/)
+          setDraft({ ...draft, allowed_private_ids: ids,
+            notification_sources: editing?.owner_external_id && ids.includes(editing.owner_external_id) ? draft.notification_sources : [] })
+        }} /></FormControl></FormField>
+      {editing?.owner_external_id && !draft.allowed_private_ids.includes(editing.owner_external_id) &&
+        <Button type="button" variant="outline" size="sm" onClick={() => {
+          const owner = editing.owner_external_id
+          if (owner) setDraft({ ...draft, allowed_private_ids: socket ? [...draft.allowed_private_ids, owner] : [owner] })
+        }}>{t("packages.allowOwner")}</Button>}
+      <FormField label={t(socket ? "channels.socketGroups" : feishu ? "packages.feishuGroups" : "channels.groups")}><FormControl>
+        <Textarea value={draft.allowed_group_ids.join("\n")} onChange={e => setDraft({ ...draft, allowed_group_ids: e.target.value.split(/[,，\s]+/) })} />
+      </FormControl></FormField>
+    </>}
   </>
 }

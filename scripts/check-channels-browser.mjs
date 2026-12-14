@@ -72,7 +72,7 @@ try {
     socketCreated++
     const payload = req.postDataJSON()
     assert.deepEqual(payload, { protocol: onebot.manifest.id, package_revision: onebot.revision,
-      display_name: "My OneBot", account_id: "7788", allowed_private_ids: ["456"], allowed_group_ids: ["9876"],
+      display_name: "My OneBot", account_id: "7788", allowed_private_ids: [], allowed_group_ids: [],
       runtime_config: { ...runtime, sandbox: null } })
     const connection = { ...payload, id: randomUUID(), adapter_profile: "onebot_v11", adapter_active: true, credential_version: 1,
       owner_external_id: null, notification_sources: [], enabled: false, connected: false, runtime_config_json: payload.runtime_config }
@@ -98,10 +98,12 @@ try {
   } else if(url.pathname.endsWith("/channel-connections")) body=connections
   else if(url.pathname.endsWith("/binding")&&req.method()==="POST"){
     const row = connections.find(entry => entry.id === url.pathname.split("/").at(-2))
-    assert.deepEqual(req.postDataJSON(),{package_revision:row.package_revision})
-    if (row.protocol === onebot.manifest.id) {
-      assert.ok(row.enabled && !row.owner_external_id && row.allowed_private_ids.includes("456"))
-    }
+    const firstBinding = !row.allowed_private_ids.length && !row.allowed_group_ids.length
+    assert.deepEqual(req.postDataJSON(),{package_revision:row.package_revision,
+      ...(firstBinding ? { enable_at_version: row.credential_version } : {})})
+    assert.ok(!row.owner_external_id)
+    if (firstBinding) assert.ok(!row.enabled)
+    else assert.ok(row.enabled && row.allowed_private_ids.includes("456"))
     body={code:"fixture-only",expires_in_seconds:120}
   }
   else if(url.pathname.includes("/channel-connections/")&&req.method()==="PATCH") {
@@ -209,7 +211,7 @@ try {
  assert.equal(await dialog.getByRole("combobox", { name: "Receive messages via" }).count(), 0)
  await dialog.locator("input").first().fill("123456")
  await dialog.locator("input[type=password]").fill("fixture-secret")
- await dialog.locator("textarea").nth(0).fill("456\n789\n")
+ assert.equal(await dialog.locator("textarea").count(), 0)
  await dialog.getByRole("button",{name:"Save",exact:true}).click()
  await dialog.getByText("The sandbox is offline or unavailable. Start it, or select no sandbox before saving.",{exact:true}).waitFor()
  assert.equal(await dialog.locator("input").first().isEnabled(),true)
@@ -221,7 +223,9 @@ try {
  await dialog.getByRole("button",{name:"Save",exact:true}).click()
  const secret=page.getByRole("dialog",{name:"My QQ",exact:true})
  await secret.waitFor()
- assert.equal(saved.allowed_private_ids.length,2)
+ assert.deepEqual(saved.allowed_private_ids,[])
+ assert.deepEqual(saved.allowed_group_ids,[])
+ await secret.getByText("/bind fixture-only", { exact: true }).waitFor()
  const url=await secret.locator("textarea").first().inputValue()
  assert.match(url,/^http:\/\/127.0.0.1:\d+\/gateway\/v1\/channel-connections\//)
  assert.equal(await secret.locator("textarea").count(),1)
@@ -232,16 +236,23 @@ try {
  await page.getByRole("button",{name:"Edit connection",exact:true}).click()
  assert.equal(await page.getByRole("dialog").getByRole("switch").isEnabled(),false)
  await page.getByRole("dialog").getByRole("button",{name:"Close",exact:true}).click()
- await page.locator("[data-channel-bind]").click()
- await page.getByText("/bind fixture-only",{exact:true}).waitFor()
- connections=[{...connections[0],owner_external_id:"456",credential_version:2}]
- await page.getByRole("dialog").getByRole("button",{name:"Refresh",exact:true}).click()
- await page.getByText("Bound to 456",{exact:true}).waitFor()
+ await page.locator("[data-channel-setup]").click()
+ await secret.locator("[data-channel-bind]").click()
+ await secret.getByText("/bind fixture-only",{exact:true}).waitFor()
+ connections=[{...connections[0],owner_external_id:"456",credential_version:2,allowed_private_ids:["456"],enabled:true}]
+ await secret.getByRole("button",{name:"Check again",exact:true}).click()
+ await secret.getByText(/Send a direct message/).waitFor()
+ await secret.getByRole("button", { name:"Back to bots" }).click()
+ await page.getByText("Only me",{exact:true}).waitFor()
  assert.equal(await page.getByText("/bind fixture-only",{exact:true}).count(),0)
  await page.getByRole("button",{name:"Edit connection",exact:true}).click()
  dialog=page.getByRole("dialog",{name:"Edit connection",exact:true})
- await dialog.getByRole("button",{name:"Allow my direct messages"}).click()
+ const accessSettings = d => d.getByText("Platform credentials and chat access", { exact: true })
+ assert.equal(await dialog.locator("textarea").first().isVisible(),false)
+ await accessSettings(dialog).click()
+ assert.equal(await dialog.locator("textarea").first().inputValue(),"456")
  await dialog.locator("textarea").nth(1).fill("789")
+ await enableSwitch(dialog).click()
  assert.equal(await notification(dialog, "Automations").isEnabled(), false)
  await enableSwitch(dialog).click()
  for (const name of ["Automations", "Cross-conversation tasks", "Subagent tasks"]) {
@@ -269,7 +280,7 @@ try {
   const winning=other.getByRole("dialog")
   assert.equal(await notification(winning, "Automations").getAttribute("aria-checked"), "true")
   if(disable) await enableSwitch(winning).click()
-  else await winning.locator("textarea").nth(1).fill("")
+  else { await accessSettings(winning).click(); await winning.locator("textarea").nth(1).fill("") }
   const winnerReload=other.waitForResponse(r=>r.url().endsWith("/channel-connections")&&r.request().method()==="GET")
   await winning.getByRole("button",{name:"Save",exact:true}).click()
   await winnerReload
@@ -344,7 +355,8 @@ try {
  connections[0].package_revision = randomUUID()
  connections[0].owner_external_id = null
  await header.getByRole("button", { name: "Refresh" }).click()
- await page.locator("[data-channel-bind]:disabled").waitFor()
+ await page.getByText("Unavailable",{exact:true}).waitFor()
+ assert.equal(await page.locator("[data-channel-setup], [data-channel-bind]").count(),0)
  assert.equal(await page.getByRole("button", { name: "Edit connection" }).isEnabled(), false)
  assert.equal(patches, 5)
  socketMode = true
@@ -358,42 +370,50 @@ try {
  await socketDialog.locator("input").nth(0).fill("My OneBot")
  await click(socketDialog, "Next")
  await socketDialog.locator("input").first().fill("7788")
- await socketDialog.locator("textarea").nth(0).fill("456")
- await socketDialog.locator("textarea").nth(1).fill("9876")
+ assert.equal(await socketDialog.locator("textarea").count(),0)
  await socketDialog.getByRole("button", { name: "Save", exact: true }).click()
  await socketDialog.getByText("Reverse WebSocket URL", { exact: true }).waitFor()
  const created = connections[0]
  assert.equal(await socketDialog.locator("textarea").first().inputValue(), socketUrl(created.id))
  assert.equal(await socketDialog.locator("textarea").nth(1).inputValue(), "new-onebot-token")
  assert.equal(socketCreated, 1)
- await socketDialog.getByRole("button", { name: "Close", exact: true }).click()
+ await socketDialog.getByText("/bind fixture-only", { exact: true }).waitFor()
+ await socketDialog.getByText(/start automatically/).waitFor()
+ assert.doesNotMatch(await socketDialog.innerText(), /callback|webhook/i)
  const first = page.locator(`[data-channel="${created.id}"]`)
- await first.waitFor()
- assert.equal(await first.locator("[data-channel-bind]").isEnabled(), false)
- assert.doesNotMatch(await first.innerText(), /callback|webhook/i)
- await first.getByText("Allow your QQ number", { exact: false }).waitFor()
- await first.getByRole("button", { name: "Edit connection" }).click()
- assert.equal(await socketDialog.getByRole("switch").isEnabled(), true)
- await socketDialog.getByRole("switch").click()
- await socketDialog.getByRole("button", { name: "Save", exact: true }).click()
+ // A verified owner activates the new socket, without a preliminary grant or re-enable.
+ connections[0] = { ...created, owner_external_id: "456", enabled: true, allowed_private_ids: ["456"], connected: false,
+   credential_version: created.credential_version + 1 }
+ await socketDialog.getByRole("button", { name: "Check again", exact: true }).click()
+ await socketDialog.getByText(/Send a direct message/).waitFor()
+ assert.equal(await socketDialog.locator("textarea").count(), 1)
+ assert.doesNotMatch(await socketDialog.innerText(), /fixture-only/)
+ await socketDialog.getByRole("button", { name: "Close", exact: true }).click()
  await first.getByText("Waiting for connection", { exact: true }).waitFor()
  connections[0].connected = true
  await header.getByRole("button", { name: "Refresh" }).click()
  await first.getByText("Connected", { exact: true }).waitFor()
- await first.locator("[data-channel-bind]").click()
- await socketDialog.getByText("/bind fixture-only", { exact: true }).waitFor()
- await socketDialog.getByText("Verification disables the connection.", { exact: false }).waitFor()
- // The authenticated private event binds the owner and revokes the old socket.
- connections[0] = { ...connections[0], owner_external_id: "456", enabled: false, connected: false,
-   credential_version: connections[0].credential_version + 1 }
- await socketDialog.getByRole("button", { name: "Refresh", exact: true }).click()
- await first.getByText("Bound to 456", { exact: true }).waitFor()
- await first.getByText("Disabled", { exact: true }).waitFor()
+ await first.getByText("Only me", { exact: true }).waitFor()
  assert.equal(await first.locator("[data-channel-bind]").count(), 0)
  assert.equal(await first.getByRole("button", { name: "Unbind" }).isEnabled(), true)
+ // Existing custom access must survive a rebind. This flow does not opt into automatic activation.
+ connections[0] = { ...connections[0], owner_external_id: null, allowed_group_ids: ["9876"], credential_version: 3 }
+ await header.getByRole("button", { name: "Refresh" }).click()
+ await first.getByText("Identity verification required", { exact: true }).waitFor()
+ await first.locator("[data-channel-setup]").click()
+ await socketDialog.locator("[data-channel-bind]").click()
+ await socketDialog.getByText("/bind fixture-only", { exact: true }).waitFor()
+ await socketDialog.getByText("Verification disables the connection.", { exact: false }).waitFor()
+ connections[0] = { ...connections[0], owner_external_id: "456", enabled: false, connected: false,
+   credential_version: connections[0].credential_version + 1 }
+ await socketDialog.getByRole("button", { name: "Check again", exact: true }).click()
+ await socketDialog.getByText("Disabled", { exact: true }).waitFor()
+ await socketDialog.getByRole("button", { name: "Close", exact: true }).click()
+ await first.getByText("Disabled", { exact: true }).waitFor()
  await first.getByRole("button", { name: "Edit connection" }).click()
  await enableSwitch(socketDialog).click()
  await notification(socketDialog, "Subagent tasks").click()
+ await accessSettings(socketDialog).click()
  await socketDialog.locator("textarea").first().fill("789")
  assert.equal(await notification(socketDialog, "Subagent tasks").isEnabled(), false)
  await socketDialog.getByRole("button", { name: "Allow my direct messages" }).click()
@@ -421,7 +441,7 @@ try {
  await socketDialog.getByRole("button", { name: "Close", exact: true }).click()
  await first.getByText("Disabled", { exact: true }).waitFor()
  assert.equal(rotationAttempts, 1)
- assert.equal(await first.locator("[data-channel-bind]").isEnabled(), false)
+ assert.equal(await first.locator("[data-channel-bind]").count(), 0)
  assert.equal(await first.getByText("Direct messages · Subagent tasks", { exact: true }).count(), 0)
  assert.equal(await page.evaluate(() => /onebot-token/.test(JSON.stringify([localStorage,sessionStorage]))), false)
  connections.push({ ...connections[0], id: randomUUID(), account_id: "7789", display_name: "Second OneBot", runtime_config_json: null })

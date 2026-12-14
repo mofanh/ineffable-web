@@ -4,7 +4,13 @@ import type { AutomationRuntimeConfig } from "@/lib/api/api-client"
 
 export type NotificationSource = "automation" | "task" | "subagent"
 
+export type OwnerChat = {
+  status: "pending" | "awaiting_human" | "failed" | "model_authentication_failed" | "delivery_failed" | "delivered"
+  received_at: string
+  current: boolean
+}
 export type ChannelConnection = {
+  last_chat?: OwnerChat | null
   id: string
   protocol: string
   package_revision: string | null
@@ -40,8 +46,7 @@ export type ConnectionDraft = {
 export type IssuedConnection = { connection: ChannelConnection; token: string }
 export type ConnectionDetails = {
   last_delivered_at: string | null
-  last_help_received_at: string | null
-  last_help_delivered_at: string | null
+  last_chat?: OwnerChat | null
   contacts: { chat_type: string; external_chat_id: string }[]
   chats: { chat_type: string; external_chat_id: string; conversation_id: string }[]
   deliveries: {
@@ -91,9 +96,9 @@ export function deleteConnection(accessToken: string, expectedSessionId: string,
   return requestApiJson(`${root}/${encodeURIComponent(id)}`, { accessToken, expectedSessionId, method: "DELETE" })
 }
 export type OwnerBinding = { code: string; expires_in_seconds: number }
-export function bindOwner(accessToken: string, expectedSessionId: string, id: string, revision: string) {
+export function bindOwner(accessToken: string, expectedSessionId: string, id: string, revision: string, enableAtVersion?: number) {
   return requestApiJson<OwnerBinding>(`${root}/${encodeURIComponent(id)}/binding`, {
-    accessToken, expectedSessionId, method: "POST", body: { package_revision: revision },
+    accessToken, expectedSessionId, method: "POST", body: { package_revision: revision, enable_at_version: enableAtVersion },
   })
 }
 export function unbindOwner(accessToken: string, expectedSessionId: string, id: string) {
@@ -124,7 +129,7 @@ export function startProvision(session: ChannelSession, protocol: string, packag
   display_name: string, runtime_config: AutomationRuntimeConfig) {
   return requestApiJson<ProvisionNotice>(root + "/provision", {
     ...session, method: "POST", cache: "no-store", signal: AbortSignal.timeout(30000),
-    body: { protocol, package_revision, display_name, runtime_config },
+    body: { protocol, package_revision, display_name, runtime_config, enable_for_owner: true },
   })
 }
 export function pollProvision(session: ChannelSession, id: string, signal: AbortSignal) {
