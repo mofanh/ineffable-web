@@ -109,7 +109,7 @@ try {
   assert.equal(actionCount, 0)
   rejectChange = "startup_failed"
   await modal.locator('[data-package-submit="install"]').click()
-  await modal.getByText("Service startup failed.", { exact: false }).waitFor()
+  await modal.getByText(/plugin failed to start.*not activated.*Node\.js 24.*process isolation/i).waitFor()
   assert.equal(installed, undefined)
   rejectChange = undefined
   loseNextReceipt = true
