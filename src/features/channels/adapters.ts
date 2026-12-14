@@ -3,11 +3,8 @@ import type { ChannelConnection } from "./api"
 export const qqPackage = "ineffable.qq"
 export const onebotPackage = "ineffable.onebot"
 
-// Only for explaining migration and including pending rows in the appropriate
-// package's overview. Never substitute these IDs in a write or a callback URL.
-export function migrationTarget(protocol: string) {
-  if (protocol === "qqbot") return qqPackage
-  if (protocol === "onebot_v11") return onebotPackage
+export function isTransportId(id: string) {
+  return id === "qqbot" || id === "onebot_v11"
 }
 
 export type ChannelAdapter = {
@@ -18,7 +15,7 @@ export type ChannelAdapter = {
 }
 
 export function supportsAdapter(id: string, transport: string | undefined): transport is string {
-  if (migrationTarget(id) || !transport) return false
+  if (isTransportId(id) || !transport) return false
   if (id === qqPackage) return transport === "qqbot"
   if (id === onebotPackage || transport === "onebot_v11") return id === onebotPackage && transport === "onebot_v11"
   return true

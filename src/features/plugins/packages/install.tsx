@@ -8,7 +8,6 @@ import { Button } from "@/components/ui/button"
 import { requestApiJson } from "@/lib/api/base-client"
 import { normalizeAppError } from "@/lib/app/api-errors"
 import { useActionScope } from "@/lib/app/use-action-scope"
-import { onebotPackage, qqPackage } from "@/features/channels/adapters"
 import { PluginFacts } from "../plugin-details"
 import { detailPath, packagesPath, serviceOperations, type Bundle, type Catalog, type Change, type Installation, type Preview, type Release, type Session } from "./api"
 import type { usePackageOperations } from "./operations"
@@ -183,8 +182,6 @@ export function InstallDialog({ session, catalog, target, operations, change, cl
           <p className="text-sm wrap-anywhere text-muted-foreground">{preview.manifest.description}</p>
           <p className="mt-2 text-xs wrap-anywhere text-muted-foreground">{t("pluginHub.origin")} · {file?.name || t("packages.catalog")}</p>
         </div>
-        {!rollback && (preview.manifest.id === qqPackage || preview.manifest.id === onebotPackage) &&
-          <Notice tone="warning">{t(preview.manifest.id === qqPackage ? "channels.qqAdoption" : "channels.onebotAdoption")}</Notice>}
         <ReleaseFacts release={preview} catalog={catalog} />
         {preview.manifest.workbench_views?.length && !rollback
           ? <p className="text-sm text-muted-foreground">{t("pluginHub.workbenchMigration")}</p>

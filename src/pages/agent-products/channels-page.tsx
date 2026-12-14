@@ -6,7 +6,7 @@ import { Link, useSearchParams } from "react-router-dom"
 import { detailPath } from "@/features/plugins/packages/api"
 import { NotificationSettings } from "@/features/channels/notification-settings"
 import { PrivateChatGuide } from "@/features/channels/private-chat-guide"
-import { canBindOwner, isSocket, matchesAdapter, migrationTarget, qqPackage, supportsAdapter, type ChannelAdapter } from "@/features/channels/adapters"
+import { canBindOwner, isSocket, matchesAdapter, isTransportId, qqPackage, supportsAdapter, type ChannelAdapter } from "@/features/channels/adapters"
 import { ConnectionCard, type ChannelAction } from "@/features/channels/connection-card"
 import { ConnectionEndpoint, IssuedDialog } from "@/features/channels/connection-endpoint"
 import { usePackageHost } from "@/features/plugins/packages/host"
@@ -64,7 +64,7 @@ export function ChannelsPage() {
   // Replacing an adapter closes all editors, binding codes and callback dialogs
   // that were created against the previous version.
   const requested = params.get("adapter") ?? ""
-  const selected = migrationTarget(requested) ? "" : requested
+  const selected = isTransportId(requested) ? "" : requested
   const key = JSON.stringify([currentSessionId, selected, selected ? adapters.get(selected) : Array.from(adapters)])
   return accessToken && currentSessionId ? <Connections key={key} token={accessToken} session={currentSessionId}
     adapters={adapters} selected={selected} rotationUnknown={id => rotations.has(rotationKey(id))} markRotation={markRotation} /> : null
@@ -101,7 +101,7 @@ function Connections({ token, session, adapters, selected, rotationUnknown, mark
   const [busy, setBusy] = React.useState(false)
   const [uncertain, setUncertain] = React.useState(false)
   const [binding, setBinding] = React.useState<(OwnerBinding & { socket: boolean }) | null>(null)
-  const rows = resource.data?.filter(row => !selected || selected === (migrationTarget(row.protocol) ?? row.protocol))
+  const rows = resource.data?.filter(row => !selected || selected === row.protocol)
   const connection = resource.data?.find(row => row.id === editing?.id)
   const protocol = editing?.protocol ?? selected
   const adapter = adapters.get(protocol)
@@ -176,7 +176,7 @@ function Connections({ token, session, adapters, selected, rotationUnknown, mark
     setBusy(false)
   }
   async function action(row: ChannelConnection, kind: ChannelAction) {
-    if (busy || migrationTarget(row.protocol)) return
+    if (busy || !row.package_revision) return
     const adapter = adapters.get(row.protocol)
     if (kind === "bind" && (!manageable(row) || !canBindOwner(row))) return
     if (kind === "rotate" && (!manageable(row) || !isSocket(row))) return

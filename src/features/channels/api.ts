@@ -1,4 +1,4 @@
-import { isSocket } from "./adapters"
+import { isSocket, supportsAdapter } from "./adapters"
 import { requestApiJson, toApiUrl } from "@/lib/api/base-client"
 import type { AutomationRuntimeConfig } from "@/lib/api/api-client"
 
@@ -50,6 +50,7 @@ export type ConnectionDetails = {
 const root = "/gateway/v1/channel-connections"
 export function listConnections(accessToken: string, expectedSessionId: string) {
   return requestApiJson<ChannelConnection[]>(root, { accessToken, expectedSessionId })
+    .then(rows => rows.filter(row => row.package_revision && supportsAdapter(row.protocol, row.adapter_profile ?? undefined)))
 }
 export function connectionDetails(accessToken: string, expectedSessionId: string, id: string) {
   return requestApiJson<ConnectionDetails>(`${root}/${encodeURIComponent(id)}`, { accessToken, expectedSessionId })

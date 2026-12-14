@@ -264,8 +264,8 @@ try {
   await channels.waitForLoadState("networkidle")
   assert.deepEqual(channelFixture.errors, [])
   assert.deepEqual(channelFixture.unexpected, [])
-  // Both catalog installs have to explain automatic migration before consent.
-  const pending = [["ineffable.qq", "QQ", "qqbot", "callback URLs"], ["ineffable.onebot", "OneBot", "onebot_v11", "WebSocket URLs"]]
+  // Only the package is installed. No existing platform connection is imported.
+  const pending = [["ineffable.qq", "QQ", "qqbot"], ["ineffable.onebot", "OneBot", "onebot_v11"]]
   const available = pending.map(([id, name, transport], i) => ({
     ...release, digest: String(i + 1).repeat(64), manifest: { ...manifest, id, name, dependencies: ["ineffable.im"],
       permissions: ["channels.adapter"], channel: { transport } },
@@ -273,12 +273,11 @@ try {
   await channels.route("**/gateway/v1/plugins/delegation*", route => route.fulfill({ json: { targets: [], plugins: [] } }))
   await channels.route("**" + root, route => route.fulfill({ json: { admin: false, available, installed: [] } }))
   await channels.goto(base + "/plugins")
-  for (const [id, name, , urlType] of pending) {
+  for (const [id, name] of pending) {
     await channels.locator(`[data-package-install="${id}"]`).click()
     const dialog = channels.getByRole("dialog")
-    const notice = await dialog.getByText("Installation automatically migrates", { exact: false }).innerText()
-    assert.ok(notice.includes(name) && notice.includes("conversation history") && notice.includes(urlType))
-    assert.match(notice, /re-enable/)
+    await dialog.locator("h3").filter({ hasText: name }).waitFor()
+    assert.doesNotMatch(await dialog.innerText(), /automatically migrates|callback URLs|WebSocket URLs/)
     await dialog.getByRole("button", { name: "Cancel", exact: true }).click()
     await dialog.waitFor({ state: "hidden" })
   }

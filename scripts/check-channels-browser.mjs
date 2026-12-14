@@ -153,14 +153,11 @@ try {
    display_name: "Pending " + protocol, account_id: "9001", owner_external_id: "456", package_revision: null,
    adapter_profile: null, allowed_private_ids: [], allowed_group_ids: [] }))
  await page.goto(fixture + "?adapter=qqbot")
- for (const [protocol, target] of [["qqbot", qq], ["onebot_v11", onebot]]) {
-   const row = page.locator(`[data-channel="${protocol}"]`)
-   await row.getByText("The connection will migrate automatically.", { exact: false }).waitFor()
-   await row.getByText("Unavailable", { exact: true }).waitFor()
-   assert.equal(await row.locator("button").count(), 0)
-   assert.deepEqual(await row.locator("a").evaluateAll(links => links.map(a => a.getAttribute("href"))),
-     [im, target].map(item => "/plugins?plugin=package%3A" + item.manifest.id))
- }
+ // A stale response cannot restore native bots or suggest adopting them.
+ await page.getByText("No message channels yet", { exact: true }).waitFor()
+ await page.getByRole("link", { name: "Browse plugins" }).waitFor()
+ assert.equal(await page.locator("[data-channel]").count(), 0)
+ assert.doesNotMatch(await page.locator("body").innerText(), /migrate automatically|Pending (qqbot|onebot_v11)/)
  assert.equal(await page.locator("[data-channel-create]").count(), 0)
  connections = []
  const custom = installation("example.qq", "Private QQ adapter", "qqbot")
@@ -169,10 +166,15 @@ try {
  await page.locator('[data-channel-create="example.qq"]').waitFor()
  assert.equal(await page.locator('[data-channel-create="ineffable.qq"]').count(), 0)
  installed = [im, qq, onebot]
+ connections = ["qqbot", "onebot_v11"].map(protocol => ({ protocol, id: protocol,
+   package_revision: null, adapter_profile: null, enabled: false, display_name: "Obsolete" }))
  await page.goto(fixture + "?adapter=onebot_v11")
  await page.waitForFunction(() => document.querySelectorAll("select option").length === 3)
  assert.equal(await page.locator("[data-channel-create]").count(), 0)
  assert.equal(await page.locator("option[value=qqbot],option[value=onebot_v11]").count(), 0)
+ await page.getByText("No message channels yet", { exact: true }).waitFor()
+ assert.equal(await page.locator("[data-channel]").count(), 0)
+ connections = []
  badModule = true
  await page.goto(qqPath)
  await page.getByText("This platform plugin is unavailable", { exact: false }).waitFor()

@@ -3,7 +3,7 @@ import { Link } from "react-router-dom"
 import { useTranslation } from "react-i18next"
 import { ErrorState, FormSection } from "@/components/app"
 import { Button } from "@/components/ui/button"
-import { isSocket, matchesAdapter, migrationTarget, onebotPackage } from "@/features/channels/adapters"
+import { isSocket, matchesAdapter, onebotPackage } from "@/features/channels/adapters"
 import { listConnections } from "@/features/channels/api"
 import { useApiResource } from "@/lib/app/use-api-resource"
 import type { Installation, Session } from "./api"
@@ -19,11 +19,11 @@ export function ConnectionSummary({ installation, session }: { installation: Ins
     load: useCallback(() => listConnections(accessToken, expectedSessionId), [accessToken, expectedSessionId]),
   })
   if (!enabled) return null
-  const rows = resource.data?.filter(connection => !adapter || (migrationTarget(connection.protocol) ?? connection.protocol) === id)
+  const rows = resource.data?.filter(connection => !adapter || connection.protocol === id)
   const active = rows?.filter(row => adapter
     ? matchesAdapter(row, { revision: installation.revision, transport: channel?.transport ?? "" })
-    : row.adapter_active && row.package_revision && !migrationTarget(row.protocol))
-  const sockets = rows?.filter(row => isSocket(row) || migrationTarget(row.protocol) === onebotPackage)
+    : row.adapter_active && row.package_revision)
+  const sockets = rows?.filter(isSocket)
   return <FormSection title={t("channels.title")}>
     <ErrorState error={resource.error} onRetry={resource.reload} />
     {rows && active && sockets && <p className="text-sm text-muted-foreground">
