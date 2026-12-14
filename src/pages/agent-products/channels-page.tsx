@@ -21,7 +21,7 @@ import { useAuthSession, useConversationSession } from "@/features/auth/app-sess
 import { RuntimeConfigurationFields } from "@/features/chat/components/runtime-configuration-fields"
 import { listConnections, createConnection, updateConnection, bindOwner, unbindOwner, type OwnerBinding, deleteConnection, connectionDetails, rotateConnection, type ChannelConnection, type ConnectionDraft, type IssuedConnection, type ConnectionDetails } from "@/features/channels/api"
 import { modelChoiceLabel } from "@/features/models/api/model-services"
-import { OwnerChatStatus } from "@/features/channels/owner-chat-status"
+import { OwnerChatHistory, OwnerChatStatus } from "@/features/channels/owner-chat-status"
 import { getConversationPreferences, listModelProfiles } from "@/lib/api/api-client"
 import { useApiResource } from "@/lib/app/use-api-resource"
 import type { AppError } from "@/lib/app/api-errors"
@@ -399,6 +399,7 @@ function Connections({ token, session, adapters, selected, rotationUnknown, mark
       onOpenChange={open => { if (!open) { generation.current += 1; setDetail(null) } }}>
       {detail && <div className="space-y-4">
         <OwnerChatStatus chat={detail.value.last_chat} />
+        <OwnerChatHistory details={detail.value} />
         {!isSocket(detail.connection) && <Notice>{t("packages.privateHint")}</Notice>}
         {detail.value.contacts?.filter(contact =>
           !(contact.chat_type === "group" ? detail.connection.allowed_group_ids : detail.connection.allowed_private_ids).includes(contact.external_chat_id) &&

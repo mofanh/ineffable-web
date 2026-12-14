@@ -63,7 +63,6 @@ export function BotSetupDialog({ session, row, model, createdHere, autoBind, bin
   const test = row.enabled && allowed
   const canStart = canStartOnBinding(row)
   const mayBind = canBindOwner(row) && (!webhook || online)
-  const delivered = row.last_chat?.current && row.last_chat.status === "delivered"
   const authFailed = row.last_chat?.current && row.last_chat.status === "model_authentication_failed"
   const [binding, setBinding] = useState<OwnerBinding | null>(null)
   const [failure, setFailure] = useState<AppError | null>(null)
@@ -81,7 +80,8 @@ export function BotSetupDialog({ session, row, model, createdHere, autoBind, bin
     return () => window.clearTimeout(timer)
   }, [binding])
   useEffect(() => {
-    if (busy || error || (online && test && delivered) || (!binding && !row.enabled && !webhook)) return
+    // A second private message can arrive while the first result remains visible.
+    if (busy || error || (!binding && !row.enabled && !webhook)) return
     const update = () => {
       if (document.hidden) return
       void refresh()
@@ -92,7 +92,7 @@ export function BotSetupDialog({ session, row, model, createdHere, autoBind, bin
       window.clearInterval(timer)
       document.removeEventListener("visibilitychange", update)
     }
-  }, [test, delivered, online, busy, binding, row.enabled, webhook, error, refresh])
+  }, [busy, binding, row.enabled, webhook, error, refresh])
 
   async function bind() {
     if (busy || error || !package_revision || !mayBind || binding) return

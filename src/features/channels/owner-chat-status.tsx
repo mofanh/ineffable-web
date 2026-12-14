@@ -1,6 +1,6 @@
 import { useTranslation } from "react-i18next"
 import { AlertCircle, CheckCircle2 } from "lucide-react"
-import type { OwnerChat } from "./api"
+import type { ConnectionDetails, OwnerChat } from "./api"
 
 // A platform receipt can also be for an error notification. Only the
 // Gateway can correlate a regular private input with its model run and reply.
@@ -23,4 +23,20 @@ export function OwnerChatStatus({ chat, showPrompt = false }: { chat?: OwnerChat
     </div>}
     {showPrompt && !current && <p>{t("bots.sendMessage")}</p>}
   </div>
+}
+
+// Compare exact projected values only to avoid repeating the same notice.
+// A failed latest chat can coexist with a different historical failure.
+export function OwnerChatHistory({ details }: { details: ConnectionDetails }) {
+  const { t, i18n } = useTranslation()
+  const { last_chat: latest, last_failure: failure } = details
+  if (failure?.status !== "failed" && failure?.status !== "model_authentication_failed") return null
+  if (latest?.status === failure.status && latest.received_at === failure.received_at &&
+    latest.current === failure.current) return null
+  return <details className="text-sm text-muted-foreground wrap-anywhere" data-owner-chat-history>
+    <summary className="cursor-pointer py-2 max-md:min-h-11">
+      {t("bots.lastFailure", { time: new Date(failure.received_at).toLocaleString(i18n.language) })}
+    </summary>
+    <p>{t(failure.status === "model_authentication_failed" ? "bots.pastModelFailure" : "bots.pastFailure")}</p>
+  </details>
 }

@@ -43,6 +43,7 @@ try {
   const tickets = [], cancelled = [], polls = []
   let checks = 0, installs = 0, bindings = 0, patches = 0
   let issues = [{ code: "scopes", items: ["im:message"], url: "javascript:alert(1)" }]
+  let lastFailure = null
   const help = new Date().toISOString()
   await page.route("**/gateway/v1/plugins/delegation*", route => route.fulfill({ json: { targets: [], plugins: [] } }))
   await page.route("**/gateway/v1/workspaces/list*", route => route.fulfill({ json: { workspaces: [] } }))
@@ -129,7 +130,7 @@ try {
       return json(row)
     }
     assert.equal(req.method(), "GET")
-    return json({ ...row, contacts: [], chats: [], deliveries: [] })
+    return json({ ...row, last_failure: row === rows[0] ? lastFailure : null, contacts: [], chats: [], deliveries: [] })
   })
   const dialog = page.getByRole("dialog")
   const button = name => dialog.getByRole("button", { name, exact: true })
@@ -187,6 +188,12 @@ try {
     await button("Check again").click()
     await dialog.locator(`[data-owner-chat="${status}"]`).waitFor()
   }
+  await state("held")
+  await dialog.getByText(/Message queued/).waitFor()
+  assert.equal(await dialog.locator("[data-owner-chat=pending]").count(), 0)
+  await state("reply_too_long")
+  await dialog.getByText(/The reply was too long/).waitFor()
+  assert.equal(await dialog.locator("[data-owner-chat=delivered]").count(), 0)
   for (const status of ["pending", "awaiting_human", "failed", "delivery_failed", "model_authentication_failed"]) {
     await state(status)
   }
@@ -199,8 +206,25 @@ try {
   await card.getByText(/Reply model authentication failed/).waitFor()
   await card.getByText("Only me", { exact: true }).waitFor()
   await card.getByRole("button", { name: "Change model" }).waitFor()
+  lastFailure = { ...rows[0].last_chat, error_message: "fixture-secret" }
+  const history = dialog.locator("[data-owner-chat-history]")
+  const details = card.getByRole("button", { name: "Chats and delivery" })
+  await details.click()
+  await dialog.getByText(/Reply model authentication failed/).waitFor()
+  assert.equal(await history.count(), 0, "the current failure must not be shown twice")
+  await button("Close").click()
+  // A separate authentication failure stays visible even if the latest
+  // attempt failed with no generated answer.
+  const authFailure = rows[0].last_chat
+  rows[0].last_chat = { ...authFailure, status: "failed", received_at: new Date().toISOString() }
+  await details.click()
+  await dialog.locator("[data-owner-chat=failed]").waitFor()
+  await history.locator("summary").waitFor()
+  await button("Close").click()
+  rows[0].last_chat = authFailure
   await card.locator("[data-channel-setup]").click()
   await state("model_authentication_failed", false)
+  lastFailure = { ...lastFailure, current: false }
   await dialog.getByText(/Private chat before settings changed/).waitFor()
   await direct.waitFor()
   rows[0].last_chat = { status: "delivered", current: false, received_at: help }
@@ -209,7 +233,22 @@ try {
   await direct.waitFor()
   await state("delivered")
   await dialog.getByText(/The platform accepted the agent/).waitFor()
+  // Stay in the wizard. A later private message must replace the successful
+  // result automatically, without a click on Check again.
+  rows[0].last_chat = { status: "pending", current: true, received_at: new Date().toISOString() }
+  await dialog.locator("[data-owner-chat=pending]").waitFor()
+  rows[0].last_chat.status = "delivered"
+  await dialog.locator("[data-owner-chat=delivered]").waitFor()
   await button("Back to bots").click()
+  await page.reload()
+  await card.locator("[data-owner-chat=delivered]").waitFor()
+  assert.doesNotMatch(await card.innerText(), /authentication failed|Previous private chat failure/)
+  await details.click()
+  await dialog.locator("[data-owner-chat=delivered]").waitFor()
+  await history.getByText(/Previous private chat failure · .+\d/).click()
+  await history.getByText(/The reply model used for that message failed authentication/).waitFor()
+  assert.doesNotMatch(await dialog.innerText(), /fixture-secret|Change model|Reply model authentication failed/)
+  await button("Close").click()
   assert.ok(!patches && !bindings)
   const toggle = page.getByRole("switch", { name: "Toggle Private QQ" })
   await toggle.click()

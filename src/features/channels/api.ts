@@ -5,7 +5,7 @@ import type { AutomationRuntimeConfig } from "@/lib/api/api-client"
 export type NotificationSource = "automation" | "task" | "subagent"
 
 export type OwnerChat = {
-  status: "pending" | "awaiting_human" | "failed" | "model_authentication_failed" | "delivery_failed" | "delivered"
+  status: "pending" | "held" | "awaiting_human" | "failed" | "model_authentication_failed" | "delivery_failed" | "reply_too_long" | "delivered"
   received_at: string
   current: boolean
 }
@@ -45,6 +45,7 @@ export type ConnectionDraft = {
 }
 export type IssuedConnection = { connection: ChannelConnection; token: string }
 export type ConnectionDetails = {
+  last_failure?: OwnerChat | null
   last_delivered_at: string | null
   last_chat?: OwnerChat | null
   contacts: { chat_type: string; external_chat_id: string }[]
