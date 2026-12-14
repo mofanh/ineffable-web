@@ -5,6 +5,7 @@ import { ArrowLeft } from "lucide-react"
 import { AppPage, DataState } from "@/components/app"
 import { Button } from "@/components/ui/button"
 import { PluginArtwork, type PluginEntry } from "./plugin-catalog-row"
+import { detailPath, officialPath } from "./packages/api"
 
 const filters = ["all", "builtin", "installed", "available", "source"] as const
 type ListPosition = { key: string; query: string; filter: string; top: number }
@@ -20,7 +21,7 @@ function readPosition(storageKey: string, key: unknown) {
 
 // Keep one return position per login in this tab. A copied detail URL always
 // returns to the catalog, never to an unrelated browser history entry.
-export function usePluginNavigation(session: string, selected: string | null, loading: boolean) {
+export function usePluginNavigation(session: string, selected: string | null, loading: boolean, discover: boolean) {
   const location = useLocation()
   const navigate = useNavigate()
   const back = useRef<HTMLButtonElement>(null)
@@ -30,18 +31,26 @@ export function usePluginNavigation(session: string, selected: string | null, lo
   const [position] = useState(() => readPosition(key, selected === null ? location.key : parent))
   const saved = useRef(position)
   const [query, setQuery] = useState(position?.query ?? "")
-  const [filter, setFilter] = useState(position?.filter ?? "all")
+  const [choice, setFilter] = useState(position?.filter ?? "all")
+  const filter = discover && (choice === "builtin" || choice === "source") ? "all" : choice
   const previous = useRef<string | null>(null)
   const term = query.trim().toLocaleLowerCase()
 
-  function remember(link: HTMLAnchorElement) {
+  function remember(link: HTMLElement) {
     const top = link.closest('[data-slot="app-page-scroll"]')?.scrollTop ?? 0
     saved.current = { key: location.key, query, filter, top }
     try { sessionStorage.setItem(key, JSON.stringify(saved.current)) } catch { /* optional */ }
   }
+  function installed(id: string) {
+    if (selected === null && search.current) remember(search.current)
+    void navigate(detailPath(id), {
+      replace: selected !== null,
+      state: { fromPluginList: selected === null ? location.key : parent },
+    })
+  }
   function goBack() {
     if (typeof parent === "string" && parent === saved.current?.key) void navigate(-1)
-    else void navigate("/plugins", { replace: true })
+    else void navigate(discover ? officialPath : "/plugins", { replace: true })
   }
   useLayoutEffect(() => {
     if (selected !== null) {
@@ -55,7 +64,8 @@ export function usePluginNavigation(session: string, selected: string | null, lo
     if (loading || previous.current === null || !search.current) return
     const scroll = search.current.closest('[data-slot="app-page-scroll"]')
     const links = scroll?.querySelectorAll<HTMLAnchorElement>("[data-plugin-link]")
-    const link = Array.from(links ?? []).find(item => item.dataset.pluginLink === previous.current)
+    const original = discover ? previous.current.replace(/^package:/, "official:") : previous.current
+    const link = Array.from(links ?? []).find(item => item.dataset.pluginLink === original)
     previous.current = null
     if (scroll) scroll.scrollTop = saved.current?.key === location.key ? saved.current.top : 0
     if (document.activeElement === document.body) {
@@ -67,10 +77,11 @@ export function usePluginNavigation(session: string, selected: string | null, lo
         if (top < bounds.top || bottom > bounds.bottom) target.scrollIntoView({ block: "nearest" })
       }
     }
-  }, [selected, location.key, loading])
+  }, [selected, location.key, loading, discover])
 
   return {
-    back, goBack, search, query, setQuery, filter, setFilter, filters,
+    back, goBack, installed, search, query, setQuery, filter, setFilter,
+    filters: discover ? filters.filter(item => item !== "builtin" && item !== "source") : filters,
     row: { listKey: location.key, remember },
     matches(entry: PluginEntry) {
       return (filter === "all" || filter === entry.kind || (filter === "builtin" && !!entry.attributes?.["data-host-package"])) &&

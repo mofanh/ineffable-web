@@ -1,6 +1,6 @@
 import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { useTranslation } from "react-i18next"
-import { useNavigate, useSearchParams } from "react-router-dom"
+import { Link, useNavigate, useSearchParams } from "react-router-dom"
 import { Boxes, ChevronDown, Globe2, Plus, RotateCw, Terminal, Workflow } from "lucide-react"
 import { draftPath } from "@/routes/conversation-path"
 import { PluginDetailPage, usePluginNavigation } from "@/features/plugins/plugin-detail-page"
@@ -28,6 +28,7 @@ import { useWorkbenchPlugins } from "@/features/plugins/workbench-plugin-manager
 import { PluginCatalogRow, type PluginEntry } from "@/features/plugins/plugin-catalog-row"
 import { usePackageToolRevision, useWorkbenchPluginCatalog } from "@/features/plugins/workbench-plugin-api"
 import { usePackageManager } from "@/features/plugins/packages/manager"
+import { officialPath } from "@/features/plugins/packages/api"
 import { PackagePage } from "@/features/plugins/packages/package-page"
 import { cn } from "@/lib/utils"
 
@@ -312,18 +313,21 @@ function PluginManager({ accessToken, currentSessionId }: { accessToken: string;
   const page = params.get("page")
   const selected = page === null ? params.get("plugin") : "page:" + page
   const session = { accessToken, expectedSessionId: currentSessionId }
-  const packages = usePackageManager(session, selected)
+  const requested = selected === null ? params.get("catalog") === "official" : selected.startsWith("official:")
+  const packages = usePackageManager(session, selected, requested)
+  const { official } = packages
+  const discover = requested && packages.resource?.data?.admin !== false
   const settings = plugins.filter(plugin => packages.builtin.has(plugin.id))
   const builtin = settings.find(plugin => plugin.id === selected)
   const addPluginButton = useRef<HTMLButtonElement>(null)
   const [optionsOpen, setOptionsOpen] = useState(false)
   const [installerOpen, setInstallerOpen] = useState(false)
-  useLayoutEffect(() => { setInstallerOpen(false); setOptionsOpen(false) }, [selected])
+  useLayoutEffect(() => { setInstallerOpen(false); setOptionsOpen(false) }, [selected, discover])
 
   // The address selects an entry from this session's catalog. Never use it
   // directly as a provider, installation or write target.
-  const showWorkbench = selected === null || selected.startsWith("source:")
-  const showMachines = selected === null || selected.startsWith("delegation:") || selected.startsWith("package:")
+  const showWorkbench = !discover && (selected === null || selected.startsWith("source:"))
+  const showMachines = !discover && (selected === null || selected.startsWith("delegation:") || selected.startsWith("package:"))
   const workbenchCatalog = useWorkbenchPluginCatalog(showWorkbench)
   const managed = useApiResource({
     enabled: showMachines,
@@ -339,10 +343,12 @@ function PluginManager({ accessToken, currentSessionId }: { accessToken: string;
     ),
   })
   const loading = (!!packages.resource && !packages.resource.data && !packages.resource.error) ||
+    (discover && !!packages.resource?.data?.admin && !official.resource.data && !official.resource.error) ||
     (showWorkbench && !workbenchCatalog.data && !workbenchCatalog.error) ||
     (showMachines && !managed.data && !managed.error)
-  const refreshing = managed.isRefreshing || workbenchCatalog.isRefreshing || packages.resource?.isRefreshing
-  const { back, search, query, setQuery, filter, setFilter, filters, matches, goBack, row } = usePluginNavigation(currentSessionId, selected, loading)
+  const refreshing = managed.isRefreshing || workbenchCatalog.isRefreshing || packages.resource?.isRefreshing || official.resource.isRefreshing
+  const { back, search, query, setQuery, filter, setFilter, filters, matches, goBack, installed, row } =
+    usePluginNavigation(currentSessionId, selected, loading, discover)
   const workbench = useWorkbenchPlugins(workbenchCatalog, selected)
   const machines = useDelegationPlugins({
     selected, goBack, token: accessToken, session: currentSessionId,
@@ -392,12 +398,28 @@ function PluginManager({ accessToken, currentSessionId }: { accessToken: string;
     })
   }
   const dialogs = <>
-    {packages.renderDialog(() => { setQuery(""); setFilter("all") })}
+    {packages.renderDialog(request => {
+      setFilter("all")
+      if (request.official) installed(request.id)
+      else setQuery("")
+    })}
     {machines.dialog}
   </>
   const error = workbenchCatalog.error
     ? <ErrorState error={workbenchCatalog.error} onRetry={workbenchCatalog.reload} /> : null
   if (selected !== null) {
+    if (discover) {
+      const entry = official.entries.find(item => item.id === selected)
+      return <PluginDetailPage key={selected} entry={entry} back={back} goBack={goBack} loading={loading}
+        error={<>
+          {packages.feedback}
+          {official.feedback}
+          {!entry && !packages.resource?.error && !official.resource.error &&
+            <DataState state={loading ? "loading" : "success"} empty emptyTitle={t("pluginHub.unavailable")}>{null}</DataState>}
+        </>}>
+        {dialogs}
+      </PluginDetailPage>
+    }
     const entry = [...builtins, ...extensions].find(item => item.id === selected) ?? machines.legacyDetail
     return <PluginDetailPage key={selected} entry={entry} back={back} goBack={goBack}
       loading={loading} error={packages.resource?.error || selected.startsWith("package:") ? packages.feedback : error ?? machines.error}>
@@ -405,14 +427,23 @@ function PluginManager({ accessToken, currentSessionId }: { accessToken: string;
     </PluginDetailPage>
   }
 
-  const builtinRows = builtins.filter(matches)
-  const extensionRows = extensions.filter(matches)
+  const builtinRows = discover ? [] : builtins.filter(matches)
+  const extensionRows = (discover ? official.entries : extensions).filter(matches)
+  function showOfficial() {
+    setQuery("")
+    setFilter("all")
+    void navigate(officialPath)
+  }
   return (
     <AppPage contentClassName="max-w-5xl" title={t("builtin.title")} actions={
       <>
         <Button type="button" variant="outline" size="toolbar" className="max-md:w-11 max-md:p-0" aria-label={t("common.refresh")}
           disabled={loading || refreshing}
           onClick={() => {
+            if (discover) {
+              void Promise.all([official.resource.reload(), packages.resource?.reload()])
+              return
+            }
             // Detail queries stay lazy but explicit refresh must expire their snapshots.
             invalidateApiResourceCache(["builtin-config", currentSessionId], true)
             invalidateApiResourceCache(["web-plugin-settings", currentSessionId, currentUser?.role === "admin"], true)
@@ -421,9 +452,9 @@ function PluginManager({ accessToken, currentSessionId }: { accessToken: string;
           <RotateCw className={refreshing ? "motion-safe:animate-spin" : ""} />
           <span className="max-md:sr-only">{t("common.refresh")}</span>
         </Button>
-        <div className="inline-flex items-center">
+        {!discover && <div className="inline-flex items-center">
           <Button ref={addPluginButton} type="button" size="toolbar" className="rounded-e-none max-md:min-h-11"
-            disabled={!accessToken || !currentSessionId} onClick={packages.upload ?? (() => setOptionsOpen(true))}>
+            disabled={!accessToken || !currentSessionId} onClick={packages.upload ? showOfficial : () => setOptionsOpen(true)}>
             <Plus aria-hidden="true" />
             {t("delegationPlugins.add")}
           </Button>
@@ -436,6 +467,7 @@ function PluginManager({ accessToken, currentSessionId }: { accessToken: string;
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="max-h-[min(70dvh,var(--radix-dropdown-menu-content-available-height))] w-max max-w-[calc(100vw-2rem)] overflow-y-auto max-md:[&>[role=menuitem]]:min-h-11">
+              {packages.upload && <DropdownMenuItem onSelect={showOfficial}>{t("official.title")}</DropdownMenuItem>}
               {packages.upload && <DropdownMenuItem onSelect={packages.upload} data-package-upload>
                 {t("packages.upload")}
               </DropdownMenuItem>}
@@ -459,9 +491,17 @@ function PluginManager({ accessToken, currentSessionId }: { accessToken: string;
               })}>{t("pluginHub.create")}</DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
-        </div>
+        </div>}
       </>
     }>
+      {packages.resource?.data?.admin && <nav aria-label={t("builtin.title")} className="flex flex-wrap gap-1">
+        <Button asChild size="toolbar" variant={discover ? "ghost" : "secondary"}>
+          <Link to="/plugins" aria-current={!discover ? "page" : undefined}>{t("official.local")}</Link>
+        </Button>
+        <Button asChild size="toolbar" variant={discover ? "secondary" : "ghost"}>
+          <Link to={officialPath} data-official-catalog aria-current={discover ? "page" : undefined}>{t("official.title")}</Link>
+        </Button>
+      </nav>}
       <div className="flex min-w-0 items-center gap-2">
         <Input ref={search} type="search" aria-label={t("pluginHub.search")} placeholder={t("pluginHub.search")}
           value={query} className="min-w-0 flex-1" onChange={event => setQuery(event.target.value)} />
@@ -479,9 +519,10 @@ function PluginManager({ accessToken, currentSessionId }: { accessToken: string;
           </Contribution>
         </ul>
       </section>}
-      {error}{machines.error}{packages.feedback}
-      {extensionRows.length > 0 && <section data-workbench-plugins className="space-y-2">
-        <h2 className="text-sm font-medium">{t("workbenchPlugins.title")}</h2>
+      {!discover && <>{error}{machines.error}</>}{packages.feedback}
+      {discover && official.feedback}
+      {extensionRows.length > 0 && <section data-workbench-plugins={!discover || undefined} data-official-plugins={discover || undefined} className="space-y-2">
+        {!discover && <h2 className="text-sm font-medium">{t("workbenchPlugins.title")}</h2>}
         <ul className="grid grid-cols-1 gap-0.5">
           <Contribution name="plugins.item" id="catalog">
             {extensionRows.map(entry => <PluginCatalogRow key={entry.id} entry={entry} {...row} />)}
@@ -489,7 +530,7 @@ function PluginManager({ accessToken, currentSessionId }: { accessToken: string;
         </ul>
       </section>}
       {loading && <DataState state="loading">{null}</DataState>}
-      {!loading && !error && !machines.error && !builtinRows.length && !extensionRows.length &&
+      {!loading && !packages.resource?.error && !official.resource.error && !error && !machines.error && !builtinRows.length && !extensionRows.length &&
         <p className="py-8 text-center text-sm text-muted-foreground">{t("pluginHub.empty")}</p>}
       {dialogs}
     </AppPage>

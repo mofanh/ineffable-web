@@ -8,8 +8,9 @@ import { normalizeAppError } from "@/lib/app/api-errors"
 import { confirm } from "@/lib/app/confirm"
 import { useActionScope } from "@/lib/app/use-action-scope"
 import { useApiResource, invalidateApiResourceCache } from "@/lib/app/use-api-resource"
-import { operationId, packagesPath, packageUrl, receiptsKey, type Receipt, type Session } from "./api"
+import { officialCatalogKey, operationId, packagesPath, packageUrl, receiptsKey, type Receipt, type Session } from "./api"
 import { usePackageHost } from "./host"
+import { officialErrorKeys } from "./official-plan"
 import { CurrentServiceReceipt, ReceiptResult } from "../package-receipt"
 
 type Pending = { id: string; operation_id: string }
@@ -34,6 +35,12 @@ export function usePackageOperations(session: Session, scope: string) {
   const locked = useRef(false)
   const [error, setError] = useState("")
   const [checked, setChecked] = useState<{ id: string; receipt: Receipt; requestedAt?: number } | null>(null)
+  function officialError(code: string) {
+    if (code === "official_registry_changed" || code === "official_runtime_unsupported") {
+      invalidateApiResourceCache(officialCatalogKey(session.expectedSessionId), true)
+    }
+    return officialErrorKeys.get(code)
+  }
   function remember(value: Pending | null) {
     setPending(value)
     try {
@@ -97,7 +104,7 @@ export function usePackageOperations(session: Session, scope: string) {
       setError(t(receipt.status === "interrupted" ? "packages.interrupted" :
         failure === "revision_changed" ? "packages.stale" :
         failure === "startup_failed" ? "packages.startupFailed" :
-        failure === "execution_failed" ? "packages.actionFailed" : "common.operationFailed"))
+        failure === "execution_failed" ? "packages.actionFailed" : officialError(failure ?? "") ?? "common.operationFailed"))
     } catch (cause) {
       if (!owns()) return
       const failure = normalizeAppError(cause)
@@ -105,7 +112,8 @@ export function usePackageOperations(session: Session, scope: string) {
       if (active()) {
         const missing = !write && failure.status === 404
         if (!write) setUnconfirmed(true)
-        setError(missing ? t("packages.noReceipt") : failure.message)
+        const official = officialError(failure.message)
+        setError(missing ? t("packages.noReceipt") : official ? t(official) : failure.message)
       }
     } finally {
       locked.current = false

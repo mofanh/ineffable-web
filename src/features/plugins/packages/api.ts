@@ -32,7 +32,16 @@ export type Manifest = {
   delegation?: import("../delegation-plugin-api").DelegationPluginManifest
   channel?: { transport: string; endpoints?: { base: string } }
 }
-export type Release = { manifest: Manifest; digest: string; approved: boolean }
+export type PackageVersion = { manifest: Manifest; digest: string }
+export type Release = PackageVersion & { approved: boolean }
+export type OfficialCatalog = {
+  tag: string
+  registry_digest: string
+  packages: PackageVersion[]
+  runtime_supported: boolean
+  source: "github" | "bundled"
+  warning?: string | null
+}
 export type Installation = Release & {
   // Assigned only by the Gateway for host-distributed, immutable packages.
   builtin?: string
@@ -53,6 +62,7 @@ export type Change = {
   digest: string
   revision: string | null
   bundle?: Bundle
+  official?: { registry_digest: string; dependencies: Array<{ id: string; digest: string }> }
   config?: Record<string, unknown>
 }
 export type Receipt = {
@@ -69,10 +79,13 @@ export type Receipt = {
 export type Session = { accessToken: string; expectedSessionId: string }
 export const packagesPath = "/gateway/v1/plugins/packages"
 export const catalogKey = (session: string) => ["package-catalog", session]
+export const officialCatalogKey = (session: string) => ["official-packages", session]
 export const receiptsKey = (session: string, id: string) => ["package-receipts", session, id]
 export const packageUrl = (id: string) => packagesPath + "/" + encodeURIComponent(id)
 export const pagePath = (id: string) => "/plugins?page=" + encodeURIComponent(id)
 export const detailPath = (id: string) => "/plugins?plugin=" + encodeURIComponent("package:" + id)
+export const officialPath = "/plugins?catalog=official"
+export const officialDetailPath = (id: string) => "/plugins?plugin=" + encodeURIComponent("official:" + id)
 
 export function serviceOperations(manifest: Manifest) {
   return manifest.api_version === 2 ? Object.entries(manifest.operations ?? {}) : []
@@ -90,6 +103,25 @@ export async function readCatalog(session: Session) {
   const data = await requestApiJson<Catalog>(packagesPath, { ...session, cache: "no-store" })
   if (typeof data?.admin !== "boolean" || !Array.isArray(data.available) || !Array.isArray(data.installed)) {
     throw new TypeError()
+  }
+  return data
+}
+
+export async function readOfficialCatalog(session: Session) {
+  const data = await requestApiJson<OfficialCatalog>(packagesPath + "/official", {
+    ...session, cache: "no-store", signal: AbortSignal.timeout(60000),
+  })
+  if (!data || typeof data.tag !== "string" || typeof data.registry_digest !== "string" || !data.registry_digest ||
+    typeof data.runtime_supported !== "boolean" || !["github", "bundled"].includes(data.source) ||
+    !Array.isArray(data.packages)) throw new TypeError()
+  const ids = new Set<string>()
+  for (const row of data.packages) {
+    const manifest = row?.manifest
+    if (!manifest || !row.digest || typeof row.digest !== "string" || ids.has(manifest.id) ||
+      ![manifest.id, manifest.name, manifest.version, manifest.description, manifest.publisher].every(value => typeof value === "string") ||
+      ![manifest.dependencies, manifest.permissions, manifest.actions, manifest.slots].every(values =>
+        Array.isArray(values) && values.every(value => typeof value === "string"))) throw new TypeError()
+    ids.add(manifest.id)
   }
   return data
 }

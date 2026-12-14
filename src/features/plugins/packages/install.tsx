@@ -9,7 +9,11 @@ import { requestApiJson } from "@/lib/api/base-client"
 import { normalizeAppError } from "@/lib/app/api-errors"
 import { useActionScope } from "@/lib/app/use-action-scope"
 import { PluginFacts } from "../plugin-details"
-import { detailPath, packagesPath, serviceOperations, type Bundle, type Catalog, type Change, type Installation, type Preview, type Release, type Session } from "./api"
+import {
+  detailPath, officialDetailPath, packagesPath, serviceOperations, type Bundle, type Catalog, type Change,
+  type Installation, type OfficialCatalog, type PackageVersion, type Preview, type Session,
+} from "./api"
+import { officialRequest, type OfficialPlan } from "./official-plan"
 import type { usePackageOperations } from "./operations"
 
 const permissionKeys = new Map([
@@ -41,9 +45,10 @@ export function dependents(catalog: Catalog | null | undefined, id: string) {
   return result
 }
 
-export function ReleaseFacts({ release, catalog, links = false }: {
-  release: Release
+export function ReleaseFacts({ release, catalog, official, links = false }: {
+  release: PackageVersion
   catalog?: Catalog | null
+  official?: OfficialCatalog
   links?: boolean
 }) {
   const { t } = useTranslation()
@@ -58,10 +63,11 @@ export function ReleaseFacts({ release, catalog, links = false }: {
   function plugin(id: string) {
     const installed = catalog?.installed.find(item => item.manifest.id === id)
     const available = catalog?.available.find(item => item.manifest.id === id && item.approved)
-    const label = (installed ?? available)?.manifest.name ?? id
-    const link = links && (installed || available)
+    const offered = official?.packages.find(item => item.manifest.id === id)
+    const label = (installed ?? offered ?? available)?.manifest.name ?? id
+    const link = installed ? detailPath(id) : offered ? officialDetailPath(id) : available && detailPath(id)
     return <div key={id}>
-      {link ? <Link className="text-primary hover:underline" to={detailPath(id)}>{label}</Link> : label}
+      {links && link ? <Link className="text-primary hover:underline" to={link}>{label}</Link> : label}
       {!installed ? " · " + t("packages.notInstalled") : !installed.active && " · " + t("packages.paused")}
     </div>
   }
@@ -102,12 +108,18 @@ export function ReleaseFacts({ release, catalog, links = false }: {
   ]} />
 }
 
-type Target = { release: Release; current?: Installation; rollback?: boolean }
-type Summary = Preview & { bundle?: Bundle }
-export function InstallDialog({ session, catalog, target, operations, change, close }: {
+export type InstallTarget = "upload" | {
+  release: PackageVersion
+  current?: Installation
+  rollback?: boolean
+  official?: { store: OfficialCatalog; plan: OfficialPlan }
+}
+type Summary = Omit<Preview, "approved"> & { bundle?: Bundle }
+export function InstallDialog({ session, catalog, target, officialStale, operations, change, close }: {
   session: Session
   catalog: Catalog
-  target: Target | "upload"
+  target: InstallTarget
+  officialStale: boolean
   operations: ReturnType<typeof usePackageOperations>
   change: (request: Change) => Promise<boolean>
   close: () => void
@@ -119,6 +131,7 @@ export function InstallDialog({ session, catalog, target, operations, change, cl
   const [file, setFile] = useState<File>()
   const [error, setError] = useState("")
   const upload = target === "upload"
+  const official = upload ? undefined : target.official
   const rollback = !upload && target.rollback
   const [preview, setPreview] = useState<Summary | undefined>(() => upload ? undefined : {
     ...target.release, revision: target.current?.revision ?? null,
@@ -128,7 +141,7 @@ export function InstallDialog({ session, catalog, target, operations, change, cl
   const removedViews = current?.manifest.workbench_views?.filter(previous =>
     !preview?.manifest.workbench_views?.some(next => previous.id === next.id && previous.source === next.source))
   const stale = preview && ((current?.revision ?? null) !== preview.revision ||
-    (!upload && !catalog.available.some(row => row.approved && row.digest === preview.digest)))
+    (official ? officialStale : !upload && !catalog.available.some(row => row.approved && row.digest === preview.digest)))
   const busy = checking || operations.busy
   async function inspect() {
     if (!file || inspecting.current) return
@@ -163,11 +176,12 @@ export function InstallDialog({ session, catalog, target, operations, change, cl
     const saved = await change({
       id: preview.manifest.id, digest: rollback ? current!.digest : preview.digest,
       action: rollback ? "rollback" : "install", revision: preview.revision, bundle: preview.bundle,
+      official: official && officialRequest(official.store, official.plan),
     })
     if (saved && active()) close()
   }
   return <AppDialog open maxWidth="lg" title={t(upload ? "packages.upload" : rollback ? "packages.rollback" : "packages.install")}
-    description={t(preview ? upload ? "packages.approveHint" : rollback ? "packages.rollbackHint" : "packages.installHint" : "packages.checkHint")}
+    description={t(official ? "official.approve" : preview ? upload ? "packages.approveHint" : rollback ? "packages.rollbackHint" : "packages.installHint" : "packages.checkHint")}
     onOpenChange={open => { if (!open && !busy) close() }} footer={<AppDialogFooter>
       <Button variant="outline" disabled={busy} onClick={close}>{t("common.cancel")}</Button>
       <Button disabled={busy || operations.blocked || Boolean(stale) || (!preview && !file)} data-package-submit={preview ? "install" : "inspect"}
@@ -180,9 +194,18 @@ export function InstallDialog({ session, catalog, target, operations, change, cl
         <div data-package-preview={preview.manifest.id}>
           <h3 className="text-sm font-medium wrap-anywhere">{preview.manifest.name} · {current && current.manifest.version + " → "}{preview.manifest.version}</h3>
           <p className="text-sm wrap-anywhere text-muted-foreground">{preview.manifest.description}</p>
-          <p className="mt-2 text-xs wrap-anywhere text-muted-foreground">{t("pluginHub.origin")} · {file?.name || t("packages.catalog")}</p>
+          <p className="mt-2 text-xs wrap-anywhere text-muted-foreground">{t("pluginHub.origin")} · {official
+            ? t(official.store.source === "github" ? "official.github" : "official.bundled", { tag: official.store.tag })
+            : file?.name || t("packages.catalog")}</p>
         </div>
-        <ReleaseFacts release={preview} catalog={catalog} />
+        {official && official.plan.dependencies.length > 0 && <section className="space-y-2 rounded-lg border p-3">
+          <h4 className="text-sm font-medium">{t("official.together")}</h4>
+          {official.plan.dependencies.map(row => <div key={row.manifest.id} data-official-dependency={row.manifest.id}>
+            <p className="text-sm font-medium wrap-anywhere">{row.manifest.name} · {row.manifest.version}</p>
+            <ReleaseFacts release={row} catalog={catalog} official={official.store} />
+          </div>)}
+        </section>}
+        <ReleaseFacts release={preview} catalog={catalog} official={official?.store} />
         {preview.manifest.workbench_views?.length && !rollback
           ? <p className="text-sm text-muted-foreground">{t("pluginHub.workbenchMigration")}</p>
           : current && !rollback && <p className="text-sm text-muted-foreground">{t("packages.upgradeHint")}</p>}
@@ -192,7 +215,11 @@ export function InstallDialog({ session, catalog, target, operations, change, cl
         {stale && <ErrorState error={t("packages.stale")} />}
       </> : <FormField label={t("packages.bundle")}>
         <FormControl><Input type="file" accept="application/json,.json" disabled={busy} onChange={event => {
-          setFile(event.target.files?.[0]); setError("")
+          const chosen = event.target.files?.[0]
+          const name = chosen?.name.toLowerCase()
+          const invalid = name === "publisher.json" ? t("official.publisherFile") : name?.endsWith(".zip") ? t("official.zip") : ""
+          setFile(invalid ? undefined : chosen)
+          setError(invalid)
         }} /></FormControl>
       </FormField>}
       <ErrorState error={error} />

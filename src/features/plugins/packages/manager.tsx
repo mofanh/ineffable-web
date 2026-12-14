@@ -15,7 +15,8 @@ import type { PluginEntry } from "../plugin-catalog-row"
 import { packagesPath, pagePath, type Change, type Installation, type Release, type Session } from "./api"
 import { ConnectionSummary } from "./connection-summary"
 import { usePackageHost } from "./host"
-import { dependents, InstallDialog, ReleaseFacts } from "./install"
+import { dependents, InstallDialog, ReleaseFacts, type InstallTarget } from "./install"
+import { useOfficialCatalog } from "./official-catalog"
 import { PackageHistory, usePackageOperations } from "./operations"
 
 function Configuration({ installation, busy, save }: {
@@ -66,22 +67,26 @@ function Configuration({ installation, busy, save }: {
     : form
 }
 
-type Target = { release: Release; current?: Installation; rollback?: boolean } | "upload"
-
-export function usePackageManager(session: Session, selected: string | null) {
+export function usePackageManager(session: Session, selected: string | null, discover: boolean) {
   const { t } = useTranslation()
   const scope = useActionScope(selected ?? "")
   const host = usePackageHost()
   const catalog = host?.catalog.data
   const selection = catalog?.installed.find(row => selected === "page:" + row.manifest.id || selected === "package:" + row.manifest.id)
-  const operations = usePackageOperations(session, JSON.stringify([session.expectedSessionId, selected,
+  const operations = usePackageOperations(session, JSON.stringify([session.expectedSessionId, selected, discover,
     selection?.revision, selection?.digest, selection?.binding]))
-  const [target, setTarget] = useState<Target>()
+  const [target, setTarget] = useState<InstallTarget>()
   const { clear } = operations
-  useLayoutEffect(() => { setTarget(undefined); clear() }, [selected, clear])
+  useLayoutEffect(() => { setTarget(undefined); clear() }, [selected, discover, clear])
+  useLayoutEffect(() => {
+    if (!catalog?.admin && (target === "upload" || target?.official)) setTarget(undefined)
+  }, [catalog?.admin, target])
 
   const entries: PluginEntry[] = []
-  const open = (next: Target) => { operations.clear(); setTarget(next) }
+  const open = (next: InstallTarget) => { operations.clear(); setTarget(next) }
+  const official = useOfficialCatalog({
+    session, catalog, enabled: discover, selected, blocked: operations.blocked || !!host?.catalog.error, open,
+  })
   async function change(request: Change) {
     const receipt = await operations.send(request.id, packagesPath + "/change", request)
     if (receipt) notify.success({ title: t("packages.saved") })
@@ -192,18 +197,19 @@ export function usePackageManager(session: Session, selected: string | null) {
     })
   }
   return {
-    builtin, entries, operations, resource: host?.catalog, upload: catalog?.admin ? () => open("upload") : undefined,
+    builtin, entries, official, operations, resource: host?.catalog, upload: catalog?.admin ? () => open("upload") : undefined,
     feedback: <>
       <ErrorState error={host?.catalog.error} onRetry={host?.catalog.reload} />
       {!target && operations.feedback}
-      {catalog && selected?.startsWith("package:") && !entries.some(entry => entry.id === selected) &&
+      {catalog && !host?.catalog.isRefreshing && selected?.startsWith("package:") && !entries.some(entry => entry.id === selected) &&
         <p className="text-sm text-muted-foreground">{t("pluginHub.unavailable")}</p>}
     </>,
-    renderDialog: (onInstall: () => void) => target && catalog && (target !== "upload" || catalog.admin)
+    renderDialog: (onInstall: (request: Change) => void) => target && catalog && (catalog.admin || (target !== "upload" && !target.official))
       ? <InstallDialog session={session} catalog={catalog} operations={operations} target={target}
+          officialStale={official.stale(target) || !!host?.catalog.error}
           change={async request => {
             const saved = await change(request)
-            if (saved && request.action === "install" && selected === null) onInstall()
+            if (saved && request.action === "install" && (selected === null || request.official)) onInstall(request)
             return saved
           }}
           close={() => setTarget(undefined)} /> : null,
