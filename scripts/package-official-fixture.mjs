@@ -22,7 +22,7 @@ export async function verifyOfficialPackages(context, base) {
   page.setDefaultTimeout(10000)
   const fixture = await installShellFixture(page, false, { role: "admin", leftOpen: false })
   const changes = [], receipts = []
-  let installed = [], admin = true, reads = 0
+  let installed = [], admin = true, reads = 0, downloads = 0
   let store = { tag: "pack-1", registry_digest: "1".repeat(64), packages: [im, qq],
     runtime_supported: false, source: "bundled", warning: "official_download_failed" }
   await page.route("**/gateway/v1/plugins/delegation*", route => route.fulfill({ json: { targets: [], plugins: [] } }))
@@ -53,6 +53,7 @@ export async function verifyOfficialPackages(context, base) {
       operation_id: body.operation_id, action: "install",
       official: { registry_digest: store.registry_digest, dependencies: changes.length ? [] : [{ id: im.manifest.id, digest: im.digest }] },
     })
+    if (++downloads === 1) return route.fulfill({ status: 503, json: { error: "official_download_failed" } })
     changes.push(body)
     installed = [installed[0] ?? install(im), install(target)]
     const receipt = { operation_id: body.operation_id, plugin_id: body.id, action: "install", status: "succeeded",
@@ -106,6 +107,9 @@ export async function verifyOfficialPackages(context, base) {
   await start.click()
   await dialog.getByText(im.digest).waitFor()
   await dialog.getByText(qq.digest).waitFor()
+  await submit.click()
+  await dialog.getByText(/The official package download failed/).waitFor()
+  assert.equal(changes.length, 0)
   await submit.click()
   await page.locator('[data-plugin-detail="package:ineffable.qq"]').waitFor()
   await page.locator('a[href="/channels?adapter=ineffable.qq"]').waitFor()

@@ -108,7 +108,11 @@ export function usePackageOperations(session: Session, scope: string) {
     } catch (cause) {
       if (!owns()) return
       const failure = normalizeAppError(cause)
-      if (write && failure.status && failure.status < 500 && failure.status !== 408) remember(null)
+      // The Gateway only reports an explicit download failure before recording
+      // the install. An unknown transport failure still requires reconciliation.
+      const downloadFailed = write?.path === packagesPath + "/change" && "official" in write.body &&
+        failure.status === 503 && failure.message === "official_download_failed"
+      if (write && (downloadFailed || (failure.status && failure.status < 500 && failure.status !== 408))) remember(null)
       if (active()) {
         const missing = !write && failure.status === 404
         if (!write) setUnconfirmed(true)
