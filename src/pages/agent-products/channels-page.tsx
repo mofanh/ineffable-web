@@ -9,6 +9,7 @@ import { PrivateChatGuide } from "@/features/channels/private-chat-guide"
 import { canBindOwner, botPlatforms, imPackage, feishuPackage, isSocket, isStream, isWebhook, matchesAdapter, isTransportId, qqPackage, supportsAdapter, supportsScan, type ChannelAdapter } from "@/features/channels/adapters"
 import { AddBotDialog } from "@/features/channels/add-bot-dialog"
 import { BotSetupDialog } from "@/features/channels/bot-setup-dialog"
+import { BotMachineStatus } from "@/features/channels/bot-machine-status"
 import { ConnectionCard, type ChannelAction } from "@/features/channels/connection-card"
 import { ConnectionEndpoint, IssuedDialog } from "@/features/channels/connection-endpoint"
 import { usePackageHost } from "@/features/plugins/packages/host"
@@ -376,7 +377,7 @@ function Connections({ token, session, adapters, selected, rotationUnknown, mark
         <fieldset disabled={busy || uncertain || changed} className="space-y-4">
           <FormField label={t("channels.name")}><FormControl><Input value={draft.display_name} maxLength={80}
             onChange={e => setDraft({ ...draft, display_name: e.target.value })} /></FormControl></FormField>
-          <RuntimeConfigurationFields accessToken={token} conversationId="" value={draft.runtime_config}
+          <RuntimeConfigurationFields allowSandboxRequirement accessToken={token} conversationId="" value={draft.runtime_config}
             onChange={runtime_config => setDraft({ ...draft, runtime_config })} title={t("channels.runtime")} description={t(socket || stream ? "channels.socketConfigHint" : "channels.configHint")} />
           {adapter && (editing && botPlatforms.includes(editing.protocol)
             ? <details className="space-y-4" open={draft.allowed_private_ids !== editing.allowed_private_ids ||
@@ -408,6 +409,7 @@ function Connections({ token, session, adapters, selected, rotationUnknown, mark
     <AppDialog open={detail !== null} title={detail?.connection.display_name ?? t("channels.details")} description={t("packages.deliveryHint")}
       onOpenChange={open => { if (!open) { generation.current += 1; setDetail(null) } }}>
       {detail && <div className="space-y-4">
+        {detail.value.sandbox_availability && <BotMachineStatus row={detail.value} />}
         <OwnerChatStatus chat={detail.value.last_chat} />
         <OwnerChatHistory details={detail.value} />
         {!isSocket(detail.connection) && <Notice>{t("packages.privateHint")}</Notice>}

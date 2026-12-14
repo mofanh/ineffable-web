@@ -44,7 +44,7 @@ export function ComposerAttachmentPicker({
   const { t } = useTranslation()
   const [environment, setEnvironment] = useState(preferredMachine ?? "")
   const selected = machines.find(machine => machine.environmentId === environment)
-    ?? (machines.length === 1 ? machines[0] : undefined)
+    ?? (!environment && machines.length === 1 ? machines[0] : undefined)
   const machineAvailable = Boolean(workspace && machines.length)
   const [sourceChoice, setSource] = useState<"machine" | "workspace">()
   const source = sourceChoice === "workspace" && browseWorkspace ? "workspace" : machineAvailable ? "machine" : "workspace"

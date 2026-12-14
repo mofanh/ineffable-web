@@ -1,16 +1,18 @@
 import { isSocket, supportsAdapter } from "./adapters"
 import { requestApiJson, toApiUrl } from "@/lib/api/base-client"
 import type { AutomationRuntimeConfig } from "@/lib/api/api-client"
+import type { SandboxAvailability } from "@/lib/app/sandbox-environments"
 
 export type NotificationSource = "automation" | "task" | "subagent"
 
 export type OwnerChat = {
-  status: "pending" | "held" | "suspended" | "no_reply" | "awaiting_human" | "failed" | "model_authentication_failed" | "delivery_failed" | "reply_too_long" | "delivered"
+  status: "pending" | "held" | "suspended" | "no_reply" | "awaiting_human" | "failed" | "model_authentication_failed" | "delivery_failed" | "reply_too_long" | "delivered" | "input_rejected" | "sandbox_unavailable"
   received_at: string
   current: boolean
 }
 export type ChannelConnection = {
   last_chat?: OwnerChat | null
+  sandbox_availability?: SandboxAvailability | null
   id: string
   protocol: string
   package_revision: string | null
@@ -48,6 +50,7 @@ export type ConnectionDraft = {
 export type IssuedConnection = { connection: ChannelConnection; token: string }
 export type ConnectionDetails = {
   last_failure?: OwnerChat | null
+  sandbox_availability?: SandboxAvailability | null
   last_delivered_at: string | null
   last_chat?: OwnerChat | null
   contacts: { chat_type: string; external_chat_id: string }[]

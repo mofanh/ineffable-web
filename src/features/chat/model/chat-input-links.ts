@@ -1,6 +1,7 @@
 import { targetOf } from "@/app/dsh/resource-address"
 import { isWorkspaceResourceId } from "@/lib/workspace-file-reference"
 import { quotedOffsets } from "@/lib/message-quotes"
+import { splitChatInput } from "./chat-input-references"
 
 // Draft decorations and sent links share validation. No lookup occurs here.
 export function* inputLinks(text: string) {
@@ -19,4 +20,23 @@ export function* inputLinks(text: string) {
       yield { ...range, text: label || conversation, target: { kind: "conversation" as const, conversation } }
     }
   }
+}
+
+// Use the same parsed links and skill references as the editor. Quoted
+// examples, Workspace attachments and ordinary prose don't bind a machine.
+export function machineReferenceRequirement(content: string, environmentId: string) {
+  let required = false
+  for (const { target } of inputLinks(content)) {
+    if (target.kind !== "machine") continue
+    if (target.environment !== environmentId) return "mismatch"
+    required = true
+  }
+  if (content.includes("$<remote-sandbox::")) {
+    for (const { token } of splitChatInput(content, "").skillReferences) {
+      if (!token.startsWith("$<remote-sandbox::")) continue
+      if (!environmentId || !token.startsWith(`$<remote-sandbox::sandbox:${environmentId}:`)) return "mismatch"
+      required = true
+    }
+  }
+  return required ? "required" : "optional"
 }

@@ -14,6 +14,7 @@ import { bindOwner, checkConnection,
   type ChannelConnection, type ChannelSession, type OwnerBinding, type ReadinessIssue } from "./api"
 import { ConnectionEndpoint } from "./connection-endpoint"
 import { OwnerChatStatus } from "./owner-chat-status"
+import { BotMachineStatus, machineNeedsAttention } from "./bot-machine-status"
 import { normalizeChannelError } from "./errors"
 import { platformUrl } from "./provision"
 
@@ -64,6 +65,8 @@ export function BotSetupDialog({ session, row, model, createdHere, autoBind, bin
   const canStart = canStartOnBinding(row)
   const mayBind = canBindOwner(row) && (!webhook || online)
   const authFailed = row.last_chat?.current && row.last_chat.status === "model_authentication_failed"
+  const rejected = row.last_chat?.current && row.last_chat.status === "input_rejected"
+  const checkMachine = machineNeedsAttention(row)
   const [binding, setBinding] = useState<OwnerBinding | null>(null)
   const [failure, setFailure] = useState<AppError | null>(null)
   const [busy, setBusy] = useState(false)
@@ -147,12 +150,14 @@ export function BotSetupDialog({ session, row, model, createdHere, autoBind, bin
     </AppDialogFooter>}>
     <div className="space-y-4 text-sm wrap-anywhere">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="me-auto">{t(socket ? "bots.reverse" : webhook ? "bots.webhook" : "bots.stream")}</span>
+        <span className="me-auto">{t("bots.transport")} · {t(socket ? "bots.reverse" : webhook ? "bots.webhook" : "bots.stream")}</span>
         <StatusBadge status={row.enabled ? "active" : "disabled"} label={t(row.enabled ? "channels.enabled" : "channels.disabled")} />
         <StatusBadge status={online ? "active" : "pending"} label={t(webhook ? online ? "bots.verified" : "channels.unverified"
           : online ? "channels.connected" : "channels.offline")} />
       </div>
       <p>{t("bots.replyModel", { model })}</p>
+      <BotMachineStatus row={row} />
+      {checkMachine && <Button variant="outline" disabled={busy || !!error} onClick={edit}>{t("sandboxMachine.edit")}</Button>}
       {!isStream(row) && <>
         <ConnectionEndpoint connection={row} />
         {socket && token && <FormField label={t("channels.socketToken")} description={t("channels.socketTokenHint")}>
@@ -185,7 +190,7 @@ export function BotSetupDialog({ session, row, model, createdHere, autoBind, bin
         <OwnerChatStatus chat={row.last_chat} showPrompt />
         {authFailed && <Button onClick={edit} disabled={busy || !!error}>{t("bots.changeModel")}</Button>}
       </section>}
-      {!test && (!!owner || (socket && !mayBind) || !row.runtime_config_json?.model_profile_id) &&
+      {!checkMachine && (rejected || (!test && (!!owner || (socket && !mayBind) || !row.runtime_config_json?.model_profile_id))) &&
         <Button variant="outline" disabled={busy || !!error} onClick={edit}>{t("channels.edit")}</Button>}
     </div>
   </AppDialog>

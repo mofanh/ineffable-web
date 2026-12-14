@@ -315,7 +315,7 @@ export type CapabilityExposureDraft = {
 export type AutomationRuntimeConfig = {
   model_profile_id: string
   workspace_id: string | null
-  sandbox: { environment_id: string } | null
+  sandbox: { environment_id: string; required?: boolean } | null
   capability_exposure: CapabilityExposureSelection
 }
 
@@ -2363,6 +2363,7 @@ export async function streamConversationSend(
     model_profile_id?: string
     sandbox?: {
       environment_id?: string
+      required?: boolean
     }
     agent_iteration_requested?: boolean
     runtime_overrides?: {

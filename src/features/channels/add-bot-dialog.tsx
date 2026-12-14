@@ -153,7 +153,7 @@ export function AddBotDialog({ session, selected, adapters, close, created, refr
       {step === "basics" && draft && <fieldset className="min-w-0 space-y-4" disabled={locked}>
         <FormField label={t("bots.name")}><FormControl><Input value={draft.display_name} maxLength={80}
           onChange={event => setDraft({ ...draft, display_name: event.target.value })} /></FormControl></FormField>
-        <RuntimeConfigurationFields accessToken={session.accessToken} conversationId="" value={draft.runtime_config}
+        <RuntimeConfigurationFields allowSandboxRequirement accessToken={session.accessToken} conversationId="" value={draft.runtime_config}
           onChange={runtime_config => setDraft({ ...draft, runtime_config })} title={t("channels.runtime")} description="" />
         {adapter?.platformSetup && <FormField label={t("bots.method")} group>
           <div className="flex flex-wrap gap-2">

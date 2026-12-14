@@ -1,16 +1,18 @@
 import * as React from "react"
 import { useTranslation } from "react-i18next"
 import { Box, Folder } from "lucide-react"
-import { FormField, FormSection, ErrorState } from "@/components/app"
+import { FormField, FormSection, ErrorState, StatusBadge, ToggleField } from "@/components/app"
 import { ComposerSingleSelect } from "@/features/chat/components/composer-single-select"
 import { ModelProfileSelect } from "./model-profile-select"
 import { CapabilityExposurePicker } from "@/features/chat/components/capability-exposure-picker"
 import { useApiResource } from "@/lib/app/use-api-resource"
+import { sandboxEnvironmentChoices } from "@/lib/app/sandbox-environments"
 import { usePackageToolRevision } from "@/features/plugins/workbench-plugin-api"
 import { getCapabilityExposureDraft, listConversationCapabilityCatalog, listModelProfiles, listSandboxWorkspaceEnvironments, listWorkspaces, type AutomationRuntimeConfig } from "@/lib/api/api-client"
 
-export function RuntimeConfigurationFields({ accessToken, conversationId, value, onChange, title, description, allowWorkspaceBinding = true }: {
+export function RuntimeConfigurationFields({ accessToken, conversationId, value, onChange, title, description, allowWorkspaceBinding = true, allowSandboxRequirement = false }: {
   allowWorkspaceBinding?: boolean
+  allowSandboxRequirement?: boolean
   title?: string
   description?: string
   accessToken: string
@@ -37,21 +39,25 @@ export function RuntimeConfigurationFields({ accessToken, conversationId, value,
   })
   const catalog = useApiResource({
     enabled: value.capability_exposure.mode === "custom",
-    cacheKey: ["automation-capabilities", accessToken, conversationId, value.workspace_id, value.sandbox?.environment_id, packageToolRevision],
+    cacheKey: ["automation-capabilities", accessToken, conversationId, value.workspace_id, value.sandbox?.environment_id, value.model_profile_id, packageToolRevision],
     staleTime: 0,
-    load: React.useCallback(() => listConversationCapabilityCatalog(accessToken, conversationId || null, value.sandbox?.environment_id, value.workspace_id), [accessToken, conversationId, value.sandbox?.environment_id, value.workspace_id]),
+    load: React.useCallback(() => listConversationCapabilityCatalog(accessToken, conversationId || null, value.sandbox?.environment_id, value.workspace_id, value.model_profile_id), [accessToken, conversationId, value.sandbox?.environment_id, value.workspace_id, value.model_profile_id]),
     errorMessage: t("automation.runtime.loadFailed"),
   })
   const workspaceOptions = [{ value: "__none__", label: t("automation.runtime.none") }, ...(choices.data?.workspaces.map((w) => ({ value: w.id, label: w.name })) ?? [])]
   if (value.workspace_id && !workspaceOptions.some((w) => w.value === value.workspace_id)) {
     workspaceOptions.push({ value: value.workspace_id, label: t("automation.runtime.unavailable", { name: value.workspace_id }) })
   }
-  const sandboxOptions = [{ value: "__none__", label: t("automation.runtime.none") }, ...(environments.data?.environments.map((env) => ({
-    value: env.environment_id,
-    label: environments.data?.providers.find((p) => p.provider_id === env.provider_id)?.display_name || env.environment_id,
-  })) ?? [])]
-  if (value.sandbox && !sandboxOptions.some((env) => env.value === value.sandbox?.environment_id)) {
-    sandboxOptions.push({ value: value.sandbox.environment_id, label: t("automation.runtime.unavailable", { name: value.sandbox.environment_id }) })
+  const sandbox = value.sandbox
+  const machines = sandboxEnvironmentChoices(environments.data)
+  const selected = machines.find(env => env.environmentId === sandbox?.environment_id)
+  const sandboxOptions = [{ value: "__none__", label: t("automation.runtime.none") }, ...machines.map(env => ({
+    value: env.environmentId,
+    label: env.label,
+    supportingContent: <StatusBadge status={env.availability} label={t(`sandboxMachine.${env.availability}`)} />,
+  }))]
+  if (sandbox && !selected) {
+    sandboxOptions.push({ value: sandbox.environment_id, label: t(environments.data ? "sandboxMachine.unavailable" : "chat.composer.sandboxUnconfirmed") })
   }
   return <FormSection title={title ?? t("automation.runtime.title")} description={description ?? t("automation.runtime.description")}>
     {choices.error ? <ErrorState error={choices.error.message} onRetry={choices.reload} /> : null}
@@ -70,8 +76,18 @@ export function RuntimeConfigurationFields({ accessToken, conversationId, value,
       <ComposerSingleSelect value={value.workspace_id ?? "__none__"} options={workspaceOptions} icon={<Folder className="size-4" />} label={t("automation.runtime.workspace")} placeholder={t("automation.runtime.none")} emptyLabel={t("automation.runtime.none")} onValueChange={(workspace) => onChange({ ...value, workspace_id: workspace === "__none__" ? null : workspace, sandbox: null })} />
     </FormField>}
     <FormField label={t("chat.composer.sandboxPickerLabel")}>
-      <ComposerSingleSelect value={value.sandbox?.environment_id ?? "__none__"} options={sandboxOptions} icon={<Box className="size-4" />} label={t("chat.composer.sandboxPickerLabel")} placeholder={t("automation.runtime.none")} emptyLabel={t("chat.composer.noMatchingSandboxes")} searchPlaceholder={t("chat.composer.sandboxSearch")} onValueChange={(environment_id) => onChange({ ...value, sandbox: environment_id === "__none__" ? null : { environment_id } })} />
+      <ComposerSingleSelect value={sandbox?.environment_id ?? "__none__"} options={sandboxOptions} icon={<Box className="size-4" />} label={t("chat.composer.sandboxPickerLabel")} placeholder={t("automation.runtime.none")} emptyLabel={t("chat.composer.noMatchingSandboxes")} searchPlaceholder={t("chat.composer.sandboxSearch")}
+        onOpenChange={open => { if (open) void environments.reload() }}
+        onValueChange={environment_id => onChange({ ...value, sandbox: environment_id === "__none__" ? null : { ...sandbox, environment_id } })} />
     </FormField>
+    {allowSandboxRequirement && sandbox && <div className="space-y-1.5">
+      <ToggleField label={t("sandboxMachine.requireOnline")} checked={sandbox.required === true}
+        onCheckedChange={required => onChange({ ...value, sandbox: { ...sandbox, required } })} />
+      <p className="text-xs leading-relaxed text-muted-foreground">{t(sandbox.required ? "sandboxMachine.requiredHint" : "sandboxMachine.preferredHint")}</p>
+      {environments.data && selected?.availability !== "ready" && <p className="text-xs text-amber-700 dark:text-amber-400" role="status">
+        {t(selected?.availability === "offline" ? "sandboxMachine.offline" : "sandboxMachine.checkAccess")}
+      </p>}
+    </div>}
     <FormField label={t("chat.composer.capabilityModeLabel")}>
       <CapabilityExposurePicker capabilityExposureSelection={value.capability_exposure} capabilityExposurePolicy={choices.data?.policy ?? null} capabilityExposureDraftStatus={choices.state === "error" ? "error" : choices.data ? "ready" : "loading"} capabilityCatalog={catalog.data?.items ?? []} capabilitySkills={catalog.data?.skills} capabilityCatalogStatus={catalog.state === "error" ? "error" : catalog.data ? "ready" : "loading"} onCapabilityCatalogRefresh={catalog.reload} onCapabilityExposureDraftRefresh={choices.reload} onCapabilityExposureChange={(capability_exposure) => onChange({ ...value, capability_exposure })} />
     </FormField>

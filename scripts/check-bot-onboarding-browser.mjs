@@ -245,6 +245,45 @@ try {
   await direct.waitFor()
   await state("delivered")
   await dialog.getByText(/The platform accepted the agent/).waitFor()
+  // A newer rejection supersedes an earlier successful delivery even when
+  // the messaging socket stays connected and a local machine is optional.
+  rows[0].runtime_config_json = { ...runtime, sandbox: { environment_id: "private-machine" } }
+  rows[0].sandbox_availability = "offline"
+  await state("input_rejected")
+  await dialog.getByText(/Message rejected/).waitFor()
+  await dialog.locator('[data-bot-machine="offline"]').getByText(/Chat remains available/).waitFor()
+  assert.equal(await dialog.locator("[data-owner-chat=delivered]").count(), 0)
+  assert.equal(rows[0].connected, true)
+  rows[0].runtime_config_json.sandbox.required = true
+  await state("sandbox_unavailable")
+  await dialog.getByText(/The required machine was unavailable/).waitFor()
+  await dialog.getByText(/This bot requires an online machine/).waitFor()
+  assert.equal(await dialog.locator("[data-owner-chat] .text-emerald-600").count(), 0)
+  await button("Edit execution settings").waitFor()
+  await button("Back to bots").click()
+  await card.locator('[data-bot-machine="offline"]').waitFor()
+  await card.getByText("Connected", { exact: true }).waitFor()
+  rows[0].sandbox_availability = "ready"
+  await details.click()
+  await dialog.locator('[data-bot-machine="ready"]').waitFor()
+  await dialog.locator("[data-owner-chat=sandbox_unavailable]").waitFor()
+  await button("Close").click()
+  rows[0].sandbox_availability = "offline"
+  await card.getByRole("button", { name: "Edit execution settings" }).click()
+  assert.equal(await dialog.getByRole("switch", { name: "Require the selected machine to be online" }).getAttribute("aria-checked"), "true")
+  await button("Close").click()
+  await card.locator("[data-channel-setup]").click()
+  for (const availability of ["unavailable", null, "ready"]) {
+    rows[0].sandbox_availability = availability
+    await button("Check again").click()
+    await dialog.locator(`[data-bot-machine="${availability ?? "unavailable"}"]`).waitFor()
+    assert.doesNotMatch(await dialog.innerText(), /private-machine/)
+    await dialog.locator("[data-owner-chat=sandbox_unavailable]").waitFor()
+  }
+  rows[0].runtime_config_json = runtime
+  rows[0].sandbox_availability = null
+  await state("delivered")
+  await dialog.locator('[data-bot-machine="none"]').waitFor()
   // Stay in the wizard. A later private message must replace the successful
   // result automatically, without a click on Check again.
   rows[0].last_chat = { status: "pending", current: true, received_at: new Date().toISOString() }

@@ -28,6 +28,7 @@ try {
     let releaseCreate;let releaseSend;let holdRefresh=false;let created=false;let releaseRefresh;let uploads=0;const sends=[]
     let finishAttachment
     let listedPath
+    let machineStatus = "online"
     let browserFileUploads = 0
     const copies = new Map()
     let releaseCopy
@@ -50,7 +51,7 @@ try {
       ]:[],next_cursor:null}
       else if(path.endsWith("/messages"))body={messages: scenario === "human-none" ? [{id:"canonical-wait",conversation_id:"first",run_id:"existing-run",role:"assistant",message_type:"text",content:"Waiting for your answer",timeline_seq:1,timeline_unit_id:"canonical-wait",canonical_seq:1,metadata_json:{},created_at:"2026-09-29T00:00:00Z",updated_at:"2026-09-29T00:00:00Z"}] : idleInput && sends.length && url.searchParams.get("conversation_id")==="created" ? [{id:"message",conversation_id:"created",role:"user",message_type:"input",content:sends[0].content,timeline_seq:1,timeline_unit_id:"message:message",canonical_seq:1,metadata_json:{images:sends[0].images,input_request_id:sends[0].input_request_id,input_progress:{message_id:"message",conversation_id:"created",kind:"pre_input",phase:"queued",queued_in_timeline:true}},created_at:"2026-10-28T00:00:00Z"}] : [],next_seq:0,page:{has_older:false,before:null}}
       else if(path.endsWith("models/profiles"))body={profiles:[{id:"vision",display_name:"Vision",supports_vision:true,is_default:true,enabled:true},{id:"vision-b",display_name:"Vision B",supports_vision:true,enabled:true}]}
-      else if(path.endsWith("sandbox/environments"))body={providers:[{provider_id:"a",display_name:"Sandbox A",status:"online"},{provider_id:"b",display_name:"Sandbox B",status:"online"}],environments:[{environment_id:"sandbox-a",provider_id:"a",status:"ready"},{environment_id:"sandbox-b",provider_id:"b",status:"ready"}]}
+      else if(path.endsWith("sandbox/environments"))body={providers:[{provider_id:"a",display_name:"Sandbox A",status:"online"},{provider_id:"b",display_name:"Sandbox B",status:machineStatus}],environments:[{environment_id:"sandbox-a",provider_id:"a",status:"ready"},{environment_id:"sandbox-b",provider_id:"b",status:"ready"}]}
       else if(path.endsWith("/images")){uploads++;body={image:{workspace_id:"00000000-0000-0000-0000-000000000001",object_id:`00000000-0000-0000-0001-00000000000${uploads}`,version_id:`00000000-0000-0000-0002-00000000000${uploads}`,mime_type:"image/png",width:1,height:1,size_bytes:png.length}}}
       else if(path.endsWith("/plugins/workbench")) body={available:[],installed:[],sources:[{source:"sandbox",enabled:true},{source:"workspace",enabled:true}]}
       else if(path.endsWith("/sandbox/execution-requests/file")) {
@@ -184,9 +185,26 @@ try {
       await page.getByRole("option", {name:/Sandbox B/}).click()
       await page.evaluate(() => Object.defineProperty(crypto, "randomUUID", { configurable: true, value: undefined }))
       const dialog=page.getByRole("dialog", {name:"Add attachments"})
-      const openAttachments=async () => {
+      const showAttachments=async () => {
         await page.getByRole("button", {name:"Add attachments or run commands",exact:true}).click()
         await page.getByRole("listbox", {name:"Conversation commands"}).getByRole("option", {name:"Add attachments",exact:true}).click()
+      }
+      machineStatus = "offline"
+      await page.getByRole("button", {name:/Choose a Sandbox environment: Sandbox B/}).click()
+      await page.getByRole("option", {name:/Sandbox B.*Offline/}).waitFor()
+      await page.keyboard.press("Escape")
+      await showAttachments()
+      const picker = dialog.getByRole("combobox", {name:"Choose Sandbox"})
+      await picker.waitFor()
+      assert.doesNotMatch(await picker.innerText(), /Sandbox A/, "an offline choice cannot select the last remaining machine instead")
+      assert.equal(listedPath, undefined)
+      await page.keyboard.press("Escape")
+      machineStatus = "online"
+      const reconnect = page.getByRole("button", { name: "Refresh machine status" })
+      await reconnect.click()
+      await reconnect.waitFor({ state: "hidden" })
+      const openAttachments=async () => {
+        await showAttachments()
         await dialog.getByRole("option", {name:"reports",exact:true}).click()
         assert.match(await dialog.getByRole("combobox", {name:"Choose Sandbox"}).innerText(), /Sandbox B/)
       }

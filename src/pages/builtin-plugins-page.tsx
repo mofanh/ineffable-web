@@ -1,19 +1,20 @@
-import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react"
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { useTranslation } from "react-i18next"
 import { Link, useNavigate, useSearchParams } from "react-router-dom"
 import { Boxes, ChevronDown, Globe2, Plus, RotateCw, Terminal, Workflow } from "lucide-react"
 import { draftPath } from "@/routes/conversation-path"
 import { botPath, botPlatforms, isBotPackage, imPackage } from "@/features/channels/adapters"
 import { PluginDetailPage, usePluginNavigation } from "@/features/plugins/plugin-detail-page"
+import { usePluginChatSelection } from "@/features/plugins/plugin-details"
 import { Contribution } from "@/app/dsh/frame-seats"
-import { AppPage, DataState, ErrorState, FormField, FormSection } from "@/components/app"
+import { AppPage, DataState, ErrorState, FormField, FormSection, StatusBadge } from "@/components/app"
 import { FormControl } from "@/components/app/form"
 import { Button } from "@/components/ui/button"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
-import { useAuthSession, useConversationSession, useWorkspaceSession } from "@/features/auth/app-session"
+import { useAuthSession, useWorkspaceSession } from "@/features/auth/app-session"
 import { useDelegationPlugins } from "@/features/plugins/delegation-plugin-manager"
 import { readDelegationPlugins } from "@/features/plugins/delegation-plugin-api"
 import { WebPluginSettings } from "@/features/plugins/web-plugin-settings"
@@ -25,6 +26,9 @@ import { invalidateApiResourceCache } from "@/lib/app/api-resource-cache"
 import { notify } from "@/lib/app/notifications"
 import { useActionScope } from "@/lib/app/use-action-scope"
 import { useApiResource } from "@/lib/app/use-api-resource"
+import { usePageActive } from "@/lib/app/page-activity"
+import { sandboxEnvironmentChoices } from "@/lib/app/sandbox-environments"
+import { groupCapabilityCatalog } from "@/features/chat/model/capability-catalog-selection"
 import { useWorkbenchPlugins } from "@/features/plugins/workbench-plugin-manager"
 import { PluginCatalogRow, type PluginEntry } from "@/features/plugins/plugin-catalog-row"
 import { usePackageToolRevision, useWorkbenchPluginCatalog } from "@/features/plugins/workbench-plugin-api"
@@ -152,7 +156,8 @@ const environmentSelectClass = "h-9 w-full min-w-0 rounded-lg border border-inpu
 
 function SandboxEnvironmentPreview({ token, session }: { token: string; session: string | null }) {
   const { t } = useTranslation()
-  const { currentConversationId } = useConversationSession()
+  const { currentConversationId, selection } = usePluginChatSelection(session)
+  const model = selection?.model
   const { workspaces } = useWorkspaceSession()
   const [space, setSpace] = useState("")
   const [environment, setEnvironment] = useState("")
@@ -164,22 +169,42 @@ function SandboxEnvironmentPreview({ token, session }: { token: string; session:
   })
   const envs = useApiResource({
     cacheKey: ["sandbox-environments", session, space || null],
+    staleTime: 0,
     load: useCallback(() => listSandboxWorkspaceEnvironments(token, space || null), [token, space]),
   })
+  const machines = sandboxEnvironmentChoices(envs.data)
+  const selected = machines.find(machine => machine.environmentId === environment)
+  const state = environment ? selected?.availability ?? "unavailable" : null
+  const canPreview = !!envs.data && state !== "unavailable"
+  const active = usePageActive()
+  const refresh = envs.reload
+  useEffect(() => {
+    if (!active || !environment || !envs.data) return
+    const timer = window.setInterval(() => { void refresh() }, 15_000)
+    return () => window.clearInterval(timer)
+  }, [active, environment, envs.data, refresh])
   const capabilities = useApiResource({
-    enabled: showCapabilities,
-    cacheKey: ["builtin-catalog", session, currentConversationId, space, environment, packageToolRevision],
+    enabled: showCapabilities && canPreview,
+    cacheKey: ["builtin-catalog", session, currentConversationId, selection?.draft, model, space, environment, state, packageToolRevision],
     staleTime: 0,
-    load: useCallback(() => listConversationCapabilityCatalog(token, currentConversationId, environment || null, space || null), [token, currentConversationId, environment, space]),
+    load: useCallback(() => listConversationCapabilityCatalog(token, currentConversationId, environment || null, space || null, model), [token, currentConversationId, environment, space, model]),
   })
-  const providerNames = new Map(envs.data?.providers.map((provider) => [provider.provider_id, provider.display_name]))
   const defaultEnvironment = prefs.data?.defaults_json.sandbox?.environment_id
-  const defaultProvider = defaultEnvironment && envs.data?.environments.find((item) => item.environment_id === defaultEnvironment)
-  const defaultName = defaultProvider ? providerNames.get(defaultProvider.provider_id) : null
+  const defaultName = machines.find(machine => machine.environmentId === defaultEnvironment)?.label
   const delegationPlugins = capabilities.data?.items.filter(item => item.key.provider_id.startsWith("delegation-plugin/"))
+  const groups = groupCapabilityCatalog(capabilities.data?.items ?? [])
+  const skills = capabilities.data?.skills ?? []
+  async function refreshMachine() {
+    const catalog = await refresh()
+    if (!catalog || !showCapabilities || !canPreview) return
+    const next = sandboxEnvironmentChoices(catalog).find(item => item.environmentId === environment)
+    // A readiness transition already selects and reloads a different scoped catalog.
+    if (!environment || next?.availability === state) void capabilities.reload()
+  }
 
   return (
     <FormSection title={t("builtin.environmentPreview")}>
+      <p className="text-sm leading-5 text-muted-foreground">{t("builtin.sandboxServices")}</p>
       <DataState
         state={prefs.state}
         error={prefs.error}
@@ -213,9 +238,10 @@ function SandboxEnvironmentPreview({ token, session }: { token: string; session:
             <FormControl>
               <select className={environmentSelectClass} value={environment} onChange={(event) => setEnvironment(event.target.value)}>
                 <option value="">{t("chat.composer.noSandbox")}</option>
-                {envs.data?.environments.map((item) => (
-                  <option key={item.environment_id} value={item.environment_id}>
-                    {providerNames.get(item.provider_id) || item.environment_id}
+                {environment && !selected && <option disabled value={environment}>{t("sandboxMachine.unavailable")}</option>}
+                {machines.map((item) => (
+                  <option key={item.environmentId} value={item.environmentId}>
+                    {item.label}
                   </option>
                 ))}
               </select>
@@ -223,9 +249,21 @@ function SandboxEnvironmentPreview({ token, session }: { token: string; session:
           </FormField>
         </DataState>
       </div>
-      <Collapsible open={showCapabilities} onOpenChange={setShowCapabilities}>
+      {envs.data && <div className="space-y-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {state && <StatusBadge status={state} tone={state === "ready" ? "success" : "warning"} label={t(`sandboxMachine.${state}`)} />}
+          <Button type="button" variant="ghost" size="sm" className="max-md:min-h-11" disabled={envs.isRefreshing}
+            onClick={() => void refreshMachine()}>
+            <RotateCw className={cn("size-4", envs.isRefreshing && "motion-safe:animate-spin")} />{t("sandboxMachine.refresh")}
+          </Button>
+        </div>
+        {state && state !== "ready" && <p role="status" className="text-sm text-amber-700 dark:text-amber-400">
+          {t(state === "offline" ? "sandboxMachine.optionalOffline" : "sandboxMachine.checkAccess")}
+        </p>}
+      </div>}
+      <Collapsible open={showCapabilities && canPreview} onOpenChange={setShowCapabilities}>
         <CollapsibleTrigger asChild>
-          <Button type="button" variant="outline" className="max-md:min-h-11" disabled={!envs.data}>
+          <Button type="button" variant="outline" className="max-md:min-h-11" disabled={!canPreview}>
             {t("builtin.authorized")}
             <ChevronDown className={cn("motion-safe:transition-transform", showCapabilities && "rotate-180")} />
           </Button>
@@ -235,19 +273,17 @@ function SandboxEnvironmentPreview({ token, session }: { token: string; session:
           <DataState
             state={capabilities.state}
             error={capabilities.error}
-            empty={capabilities.data?.items.length === 0}
+            empty={!groups.length && !skills.length}
             emptyTitle={t("builtin.noCapabilities")}
             onRetry={capabilities.reload}
           >
-            <ul className="max-h-60 divide-y overflow-auto border-y text-sm">
-              {capabilities.data?.items.map((item) => (
-                <li key={JSON.stringify(item.key)} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 py-2 wrap-anywhere">
-                  <span className="min-w-0 font-medium">{item.name}</span>
-                  <span className="min-w-0 text-muted-foreground">{item.provider_name}</span>
-                </li>
+            <div className="max-h-72 divide-y overflow-auto border-y text-sm">
+              {groups.map(({ family, items }) => (
+                <CapabilityGroup key={family} title={family === "other" ? t("builtin.tools") : family} items={items} />
               ))}
-            </ul>
-            {environment && delegationPlugins?.length === 0 && (
+              {skills.length > 0 && <CapabilityGroup title={t("chat.composer.commandGroup.skills")} items={skills} />}
+            </div>
+            {state === "ready" && delegationPlugins?.length === 0 && (
               <p className="mt-2 text-sm text-muted-foreground">{t("builtin.noDelegationPlugins")}</p>
             )}
           </DataState>
@@ -255,6 +291,21 @@ function SandboxEnvironmentPreview({ token, session }: { token: string; session:
       </Collapsible>
     </FormSection>
   )
+}
+
+function CapabilityGroup({ title, items }: {
+  title: string
+  items: { key: { provider_id: string; capability_id: string }; name: string; provider_name: string }[]
+}) {
+  return <section className="min-w-0 space-y-1 py-2 wrap-anywhere">
+    <h3 className="text-xs font-medium text-muted-foreground">{title}</h3>
+    <ul className="space-y-1">
+      {items.map(item => <li key={JSON.stringify(item.key)} className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+        <span className="min-w-0 font-medium">{item.name}</span>
+        <span className="min-w-0 text-muted-foreground">{item.provider_name}</span>
+      </li>)}
+    </ul>
+  </section>
 }
 
 function PluginSettings({ id, data, token, session, onSaved, reload }: {

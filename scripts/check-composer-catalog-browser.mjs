@@ -10,12 +10,13 @@ try {
   await server.listen()
   browser = await chromium.launch({ executablePath, headless: true })
   for (const scenario of ["reasoning-desktop", "reasoning-mobile", "service-ownership", "model-failure",
-    "sandbox-refresh", "selection-during-load", "session-during-load", "model-malformed", "sandbox-malformed",
+    "sandbox-refresh", "sandbox-offline", "sandbox-rejected", "selection-during-load", "session-during-load", "model-malformed", "sandbox-malformed",
     "skill-reference", "goal-command", "goal-limit-edit", "goal-start-recovery", "goal-start-fast-completion", "goal-start-retry",
     "goal-start-existing", "goal-start-existing-retry", "goal-edit-image-retry"]) {
     if (process.env.GOAL_TEST_SCENARIO && scenario !== process.env.GOAL_TEST_SCENARIO) continue
     const reasoning = scenario.startsWith("reasoning-")
     const skillReference = scenario === "skill-reference"
+    const offline = scenario === "sandbox-offline"
     const goalCommand = scenario === "goal-command"
     const goalImageRetry = scenario === "goal-edit-image-retry"
     const goalLimitEdit = scenario === "goal-limit-edit"
@@ -42,6 +43,7 @@ try {
       }
       localStorage.setItem("ineffable.chat.model.other", "model-two")
       if (scenario.startsWith("sandbox-") || scenario === "skill-reference") localStorage.setItem("ineffable.chat.sandbox.first", "environment")
+      if (scenario === "sandbox-offline") localStorage.setItem("ineffable.chat.sandbox.first", "00000000-0000-0000-0000-000000000020")
       if (scenario === "skill-reference" || scenario.startsWith("goal-start-")) {
         localStorage.setItem("ineffable.chat.model.new", "model-one")
       }
@@ -77,6 +79,12 @@ try {
       }],
       environments: [{ environment_id: "environment", provider_id: "provider", status: "ready" }],
     }
+    if (offline) {
+      sandbox.providers[0].status = "offline"
+      sandbox.environments[0].environment_id = "00000000-0000-0000-0000-000000000020"
+      sandbox.providers.push({ provider_id: "other", display_name: "Other machine", status: "online" })
+      sandbox.environments.push({ environment_id: "other", provider_id: "other", status: "ready" })
+    }
     const previousGoal = scenario === "goal-start-existing-retry" || goalLimitEdit || goalImageRetry ? {
       id: "prior-goal", revision: 7, conversation_id: "first", objective: "Verify the report",
       state: goalLimitEdit ? "blocked" : goalImageRetry ? "active" : "completed", armed: false, rounds_started: goalLimitEdit ? 8 : 3, round_limit: 8,
@@ -106,6 +114,10 @@ try {
       let body = { items: [], profiles: [], environments: [], providers: [], pending_inputs: [], events: [], next_seq: 0 }
       if (path.endsWith("/send")) {
         const payload = route.request().postDataJSON(); sends.push(payload)
+        if (scenario === "sandbox-rejected" && sends.length === 1) {
+          sandbox.providers[0].status = "offline"
+          return route.fulfill({ status: 503, json: { reason: "selected_sandbox_not_ready", error: "selected sandbox is currently unavailable" } })
+        }
         return route.fulfill({ contentType: "text/event-stream", body: `data: ${JSON.stringify({ status: "queued", pending_id: sends.length, queue_len: sends.length, conversation_id: payload.conversation_id, message_id: `input-${sends.length}`, input_request_id: payload.input_request_id, ...(reasoning || skillReference ? { canonical_seq: sends.length + 3 } : {}) })}\n\n` })
       }
       if (path.endsWith("/subscribe")) return route.fulfill({ contentType: "text/event-stream", body: ": heartbeat\n\n" })
@@ -127,7 +139,7 @@ try {
         }
         body = goalReceipts.has(path.split("/").at(-1)) ? { goal } : null
       }
-      else if (path.endsWith("/goal") && (goalCommand || goalLimitEdit || goalStartRecovery || goalImageRetry)) {
+      else if (path.endsWith("/goal") && (goalCommand || goalLimitEdit || goalStartRecovery || goalImageRetry || offline)) {
         if (!path.endsWith("/first/goal")) return route.fulfill({ json: null })
         if (route.request().method() === "PUT") {
           const request = route.request().postDataJSON()
@@ -480,6 +492,7 @@ try {
       assert.equal(sends[0].conversation_id, "first")
       assert.equal(sends[0].content, "[directory-overview]($<remote-sandbox::sandbox:environment:filesystem:fixture>) 查看当前目录")
       assert.equal(sends[0].sandbox.environment_id, "environment")
+      assert.equal(sends[0].sandbox.required, true, "an explicit remote skill requires its original machine")
       const message = page.locator("[data-user-message-text]").filter({ hasText: "查看当前目录" })
       await message.locator("[data-chat-skill-reference]").waitFor()
       assert.equal(await message.textContent(), "/directory-overview 查看当前目录")
@@ -523,6 +536,40 @@ try {
       await page.keyboard.press("Escape")
       await send("confirmed missing model")
       assert.equal(sends.length, 1, "a successful empty directory must reject the removed selection")
+    } else if (scenario === "sandbox-rejected") {
+      await sandboxPicker.filter({ hasText: "Device" }).waitFor()
+      await send("Inspect a file")
+      await page.getByText(/Reconnect the original machine/).waitFor()
+      await page.getByText(/The selected machine is offline/).waitFor()
+      assert.equal(await page.locator("textarea").inputValue(), "Inspect a file")
+      await send("Explain what a file is")
+      await wait(() => sends.length === 2, "an explicit pre-admission rejection permits editing the draft")
+      assert.notEqual(sends[0].input_request_id, sends[1].input_request_id)
+      assert.equal(sends[1].content, "Explain what a file is")
+    } else if (offline) {
+      const id = sandbox.environments[0].environment_id
+      const warning = page.getByText(/The selected machine is offline/)
+      await sandboxPicker.filter({ hasText: "Device" }).waitFor()
+      await warning.waitFor()
+      await send("What is a CPU?")
+      await wait(() => sends.length === 1, "ordinary input is accepted with an authorized offline selection")
+      assert.deepEqual(sends[0].sandbox, { environment_id: id, required: false })
+      await send("/goal Check a report")
+      await page.getByText(/This goal requires the selected machine/).waitFor()
+      assert.equal(goalUpdates.length, 0)
+      const message = `Inspect [report.txt](dsh-resource://sandbox-file/${id}/report.txt)`
+      await page.locator("textarea").fill(message)
+      const input = page.getByRole("textbox", { name: "Conversation message" })
+      await input.press("Enter")
+      await page.getByText(/Reconnect the original machine/).waitFor()
+      assert.equal(sends.length, 1)
+      sandbox.providers[0].status = "busy"
+      await page.getByRole("button", { name: "Refresh machine status" }).click()
+      await warning.waitFor({ state: "hidden" })
+      await input.press("Enter")
+      await wait(() => sends.length === 2, "the reference is still in the draft after reconnecting")
+      assert.deepEqual(sends[1].sandbox, { environment_id: id, required: true })
+      assert.equal(sends[1].content, message)
     } else if (scenario === "sandbox-refresh") {
       await sandboxPicker.filter({ hasText: "Device" }).waitFor()
       const deliveryWarning = /Delivering Sandbox results|Sandbox result delivery|Result pending confirmation/i

@@ -333,7 +333,9 @@ export function ChatComposer({
   const referenceSourcesAvailable = !referenceCatalogEnabled || Boolean(referenceCatalog.data)
   const sources = referenceCatalog.data?.sources
   const sandboxSourceAvailable = referenceSourcesAvailable && sources?.find(source => source.source === "sandbox")?.enabled !== false
-  const machineReferenceAvailable = sandboxSourceAvailable && Boolean(selectedSandboxEnvironmentId && machineReferencePath)
+  const selectedMachine = sandboxOptions.find(item => item.environmentId === selectedSandboxEnvironmentId)
+  const machineOffline = selectedMachine?.status === "offline"
+  const machineReferenceAvailable = sandboxSourceAvailable && Boolean(selectedMachine && !machineOffline && machineReferencePath)
   const canReferenceFiles = referenceSourcesAvailable && workspaces.length > 0 && sources?.find(source => source.source === "workspace")?.enabled !== false
   const referenceSource = (preferredReferenceSource === "files" && !canReferenceFiles) || (preferredReferenceSource === "machine" && !machineReferenceAvailable)
     ? canReferenceFiles ? "files" : machineReferenceAvailable ? "machine" : "conversations"
@@ -350,7 +352,7 @@ export function ChatComposer({
   const slash = hasSkillReferences ? undefined : commandQuery(draft.text)
   const commandSource = editable && commandMenu?.scope === commandScope ? commandMenu.source : null
   const showCommands = commandSource === "plus" || (commandSource === "slash" && slash !== undefined)
-  const providerId = sandboxOptions.find(item => item.environmentId === selectedSandboxEnvironmentId)?.providerId
+  const providerId = selectedMachine?.providerId
   const catalogWanted = showCommands || runCatalogScope === commandScope
   React.useLayoutEffect(() => {
     setCommandMenu(null)
@@ -417,7 +419,7 @@ export function ChatComposer({
 
   const sandboxPickerOptions = React.useMemo<ComposerSingleSelectOption[]>(
     () => [
-      ...(selectedSandboxEnvironmentId && !sandboxOptions.some(option => option.environmentId === selectedSandboxEnvironmentId) ? [{ value: selectedSandboxEnvironmentId, label: t(isSandboxCatalogLoaded ? "interaction.unavailableEnvironment" : "chat.composer.sandboxUnconfirmed") }] : []),
+      ...(selectedSandboxEnvironmentId && !sandboxOptions.some(option => option.environmentId === selectedSandboxEnvironmentId) ? [{ value: selectedSandboxEnvironmentId, disabled: true, label: t(isSandboxCatalogLoaded ? "interaction.unavailableEnvironment" : "chat.composer.sandboxUnconfirmed") }] : []),
       {
         value: "__disabled__",
         label: t("chat.composer.noSandbox"),
@@ -805,6 +807,11 @@ export function ChatComposer({
         {imageCount > 0 && selectedModel && !selectedModel.supports_vision && auxiliaryVisionAvailable ? <Notice>{t("images.auxiliaryHint")}</Notice> : null}
         {imageCount > 0 && !supportsImageInput ? <Notice tone="warning">{t("images.visionRequired")}</Notice> : null}
         {inputDisabledReason && <Notice>{inputDisabledReason}</Notice>}
+        {machineOffline && <div role="status" className="flex flex-wrap items-center gap-x-2 px-2 text-xs leading-5 text-amber-700 dark:text-amber-400">
+          <span className="min-w-0 flex-1 basis-56">{t("sandboxMachine.offlineChat")}</span>
+          <Button type="button" variant="ghost" size="sm" disabled={isRefreshingSandboxOptions}
+            onClick={onSandboxOptionsRefresh}>{t("sandboxMachine.refresh")}</Button>
+        </div>}
 
         {showFileMenu && referenceSourcesLoading && <p role="status" className="px-2 text-sm text-muted-foreground">{t("common.loading")}</p>}
         {showFileMenu && referenceCatalog.state === "error" && <div className="flex items-center gap-2 px-2 text-sm text-muted-foreground">
@@ -862,7 +869,7 @@ export function ChatComposer({
         {attachmentOpen && accessToken && referenceCatalogSessionId && <ComposerAttachmentPicker
           key={attachmentOwner} token={accessToken} session={referenceCatalogSessionId}
           workspace={currentWorkspaceId} workspaces={workspaces} browseWorkspace={canReferenceFiles}
-          machines={sandboxSourceAvailable ? sandboxOptions : []} preferredMachine={selectedSandboxEnvironmentId}
+          machines={sandboxSourceAvailable ? sandboxOptions.filter(option => option.status !== "offline") : []} preferredMachine={selectedSandboxEnvironmentId}
           machinePath={machineReferencePath}
           sourcesLoading={referenceSourcesLoading || (sandboxSourceAvailable && isRefreshingSandboxOptions && !isSandboxCatalogLoaded)}
           sourceError={referenceCatalog.error ? t("common.loadFailed") : sandboxSourceAvailable ? sandboxCatalogError : null}

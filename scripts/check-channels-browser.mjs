@@ -83,7 +83,7 @@ try {
    assert.equal(req.postDataJSON().package_revision, qq.revision)
    if(nextSaveStatus) {
     const status=nextSaveStatus;nextSaveStatus=0
-    if(status===400) assert.deepEqual(req.postDataJSON().runtime_config.sandbox,{environment_id:"sandbox-offline"})
+    if(status===400) assert.deepEqual(req.postDataJSON().runtime_config.sandbox,{environment_id:"sandbox-offline",required:true})
     await route.fulfill({status,json:{error:status===400?"selected sandbox is currently unavailable":"service unavailable"}})
     return
    }
@@ -206,6 +206,10 @@ try {
  const close = dialog.getByRole("button", { name: "Close", exact: true })
  assert.deepEqual(await close.evaluate(el => [el.offsetWidth, el.offsetHeight]), [44, 44])
  await dialog.locator("input").nth(0).fill("My QQ")
+ const requiredMachine = dialog.getByRole("switch", { name: "Require the selected machine to be online" })
+ assert.equal(await requiredMachine.getAttribute("aria-checked"), "false")
+ await requiredMachine.click()
+ await dialog.getByText(/reject new chat requests/).waitFor()
  assert.equal(await dialog.getByRole("button", {name: "Get QR code"}).count(), 0)
  await click(dialog, "Next")
  assert.equal(await dialog.getByRole("combobox", { name: "Receive messages via" }).count(), 0)
@@ -217,8 +221,10 @@ try {
  assert.equal(await dialog.locator("input").first().isEnabled(),true)
  assert.equal(await dialog.getByRole("button",{name:"Save",exact:true}).isEnabled(),true)
  await click(dialog, "Back")
+ assert.equal(await requiredMachine.getAttribute("aria-checked"), "true")
  await dialog.getByRole("button",{name:"Choose a Sandbox environment: Offline sandbox",exact:true}).click()
  await page.getByRole("option",{name:"None",exact:true}).click()
+ await requiredMachine.waitFor({ state: "hidden" })
  await click(dialog, "Next")
  await dialog.getByRole("button",{name:"Save",exact:true}).click()
  const secret=page.getByRole("dialog",{name:"My QQ",exact:true})

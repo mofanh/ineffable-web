@@ -6,7 +6,8 @@ import type { ConnectionDetails, OwnerChat } from "./api"
 // Gateway can correlate a regular private input with its model run and reply.
 export function OwnerChatStatus({ chat, showPrompt = false }: { chat?: OwnerChat | null; showPrompt?: boolean }) {
   const { t, i18n } = useTranslation()
-  const failure = chat?.status === "model_authentication_failed" || chat?.status === "failed" || chat?.status === "delivery_failed"
+  const failure = chat?.status === "model_authentication_failed" || chat?.status === "failed" ||
+    chat?.status === "delivery_failed" || chat?.status === "input_rejected" || chat?.status === "sandbox_unavailable"
   const current = chat?.current === true
   const delivered = current && chat.status === "delivered"
   const showResult = chat && (current || failure)
@@ -30,13 +31,15 @@ export function OwnerChatStatus({ chat, showPrompt = false }: { chat?: OwnerChat
 export function OwnerChatHistory({ details }: { details: ConnectionDetails }) {
   const { t, i18n } = useTranslation()
   const { last_chat: latest, last_failure: failure } = details
-  if (failure?.status !== "failed" && failure?.status !== "model_authentication_failed") return null
+  if (!failure || !["failed", "model_authentication_failed", "input_rejected", "sandbox_unavailable"].includes(failure.status)) return null
   if (latest?.status === failure.status && latest.received_at === failure.received_at &&
     latest.current === failure.current) return null
   return <details className="text-sm text-muted-foreground wrap-anywhere" data-owner-chat-history>
     <summary className="cursor-pointer py-2 max-md:min-h-11">
       {t("bots.lastFailure", { time: new Date(failure.received_at).toLocaleString(i18n.language) })}
     </summary>
-    <p>{t(failure.status === "model_authentication_failed" ? "bots.pastModelFailure" : "bots.pastFailure")}</p>
+    <p>{t(failure.status === "model_authentication_failed" ? "bots.pastModelFailure"
+      : failure.status === "sandbox_unavailable" ? "bots.pastMachineFailure"
+      : failure.status === "input_rejected" ? "bots.pastRejection" : "bots.pastFailure")}</p>
   </details>
 }

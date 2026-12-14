@@ -28,6 +28,7 @@ import { ContextInjectionAccessProvider } from "@/features/chat/components/conte
 import { ConversationPageLoader } from "@/features/chat/model/conversation-page-loader"
 import { useConversationStatistics } from "@/features/chat/model/use-conversation-statistics"
 import { useApiResource } from "@/lib/app/use-api-resource"
+import { sandboxEnvironmentChoices } from "@/lib/app/sandbox-environments"
 import { createIdempotencyKey, requestApiJson } from "@/lib/api/base-client"
 import type { ConversationTimelineAction, QueuedInputIdentity } from "@/features/chat/model/conversation-entry-reconciliation"
 import { parseInputProgress } from "@/features/chat/model/input-progress"
@@ -58,6 +59,7 @@ import { ConversationGoalControls, type ConversationGoalHandle } from "@/feature
 import type { GoalRuntime } from "@/features/chat/api/conversation-goal"
 import { GOAL_COMMAND_PREFIX, readGoalCommand } from "@/features/chat/model/goal-command"
 import { joinChatInput, splitChatInput } from "@/features/chat/model/chat-input-references"
+import { machineReferenceRequirement } from "@/features/chat/model/chat-input-links"
 import type { AgentUserInputResponse } from "@/features/chat/components/agent-tool-renderers"
 import {
   ChatComposer,
@@ -204,8 +206,6 @@ import {
   type CapabilityCatalogEntry,
   type Conversation,
   type ResumeRunResponse,
-  type SandboxEnvironmentView,
-  type SandboxProviderStatusView,
 } from "@/features/chat/api/chat-api"
 import {
   capabilityExposureForSubmission,
@@ -235,15 +235,10 @@ function formatSendErrorMessage(message: string) {
   switch (message.trim()) {
     case "no_available_model": return i18n.t("chat.gateway.noModel")
     case "unsupported_model_reasoning_effort": return i18n.t("chat.composer.reasoningEffortUnavailable")
+    case "selected sandbox is currently unavailable": return i18n.t("sandboxMachine.needsMachine")
+    case "sandbox unavailable": return i18n.t("sandboxMachine.checkAccess")
     default: return message
   }
-}
-
-function sandboxOptionLabel(
-  environment: SandboxEnvironmentView,
-  provider?: SandboxProviderStatusView
-) {
-  return provider?.display_name || environment.environment_type || environment.environment_id
 }
 
 const INITIAL_RENDERED_ENTRY_COUNT = 40
@@ -1252,6 +1247,22 @@ export function GatewayChatSidebar({
     capabilityExposurePolicyRef.current = capabilityExposurePolicy
   }, [capabilityExposurePolicy])
 
+  const loadSandboxCatalog = React.useCallback(
+    () => listSandboxWorkspaceEnvironments(accessToken ?? "", null), [accessToken]
+  )
+  const sandboxCatalog = useApiResource({
+    enabled: Boolean(accessToken),
+    cacheKey: ["chat-sandbox-environments", currentSessionId, accessToken],
+    load: loadSandboxCatalog,
+  })
+  const sandboxOptions = React.useMemo(() =>
+    sandboxEnvironmentChoices(sandboxCatalog.data).filter(option => option.availability !== "unavailable"),
+    [sandboxCatalog.data])
+  const selectedMachine = sandboxOptions.find(option => option.environmentId === selectedSandboxEnvironmentId)
+  const machineAvailability = selectedMachine?.availability ?? (
+    !selectedSandboxEnvironmentId ? null : sandboxCatalog.data || sandboxCatalog.error ? "unavailable" : "loading"
+  )
+
   React.useEffect(() => {
     const requestId = ++capabilityCatalogRequestRef.current
     if (
@@ -1259,11 +1270,16 @@ export function GatewayChatSidebar({
       (!catalogOpen && capabilityExposureSelection?.mode !== "custom" && imageDraft.items.length === 0)
     ) {
       setCapabilityCatalog([])
+      setCapabilitySkills([])
       setCapabilityCatalogStatus("idle")
       return
     }
     setCapabilityCatalog([])
     setCapabilitySkills([])
+    if (machineAvailability === "unavailable" || machineAvailability === "loading") {
+      setCapabilityCatalogStatus(machineAvailability === "loading" ? "loading" : "error")
+      return
+    }
     setCapabilityCatalogStatus("loading")
     void listConversationCapabilityCatalog(
       accessToken,
@@ -1302,6 +1318,7 @@ export function GatewayChatSidebar({
     imageDraft.items.length,
     currentConversationId,
     selectedSandboxEnvironmentId,
+    machineAvailability,
     selectedModelProfileId,
   ])
 
@@ -1413,32 +1430,11 @@ export function GatewayChatSidebar({
     cacheKey: ["chat-model-profiles", currentSessionId, accessToken],
     load: loadModelCatalog,
   })
-  const loadSandboxCatalog = React.useCallback(
-    () => listSandboxWorkspaceEnvironments(accessToken ?? "", null), [accessToken]
-  )
-  const sandboxCatalog = useApiResource({
-    enabled: Boolean(accessToken),
-    cacheKey: ["chat-sandbox-environments", currentSessionId, accessToken],
-    load: loadSandboxCatalog,
-  })
   const modelProfiles = React.useMemo(() => modelCatalog.data?.profiles.filter((profile) => profile.usable !== false) ?? [], [modelCatalog.data])
   const isModelCatalogLoaded = modelCatalog.data !== null
   const isSandboxCatalogLoaded = sandboxCatalog.data !== null
   const isRefreshingSandboxOptions = sandboxCatalog.isLoading || sandboxCatalog.isRefreshing
   const refreshSandboxOptions = sandboxCatalog.reload
-  const sandboxOptions = React.useMemo(() => {
-    if (!sandboxCatalog.data) return []
-    const providersById = new Map(sandboxCatalog.data.providers.map(provider => [provider.provider_id, provider]))
-    return sandboxCatalog.data.environments.filter(environment => {
-      const provider = providersById.get(environment.provider_id)
-      return provider?.status === "online" && ["bound", "ready", "busy"].includes(environment.status)
-    }).map(environment => ({
-      environmentId: environment.environment_id,
-      providerId: environment.provider_id,
-      label: sandboxOptionLabel(environment, providersById.get(environment.provider_id)),
-      status: environment.status,
-    }))
-  }, [sandboxCatalog.data])
 
   // Publish exactly the request selection, including the draft directory override.
   React.useLayoutEffect(() => {
@@ -1447,10 +1443,10 @@ export function GatewayChatSidebar({
       session: currentSessionId, conversation: currentConversationId, draft: currentConversationId ? null : newDraftIdentity,
       readOnly: !currentConversationId && draftReadOnly,
       environment: selectedSandboxEnvironmentId || null, model: selectedModelProfileId || null,
-      label: sandboxOptions.find(option => option.environmentId === selectedSandboxEnvironmentId)?.label,
+      label: selectedMachine?.label,
     })
   }, [conversationReturn, currentSessionId, currentConversationId, hydratedConversationId,
-    newDraftIdentity, selectedSandboxEnvironmentId, selectedModelProfileId, sandboxOptions, draftReadOnly])
+    newDraftIdentity, selectedSandboxEnvironmentId, selectedModelProfileId, selectedMachine?.label, draftReadOnly])
 
   React.useEffect(() => {
     if (!accessToken) setModelSelection({ modelProfileId: "" })
@@ -3868,8 +3864,13 @@ export function GatewayChatSidebar({
       notify.error({ title: i18n.t("chat.gateway.sendFailedTitle"), description: i18n.t(sandboxCatalog.error ? "chat.composer.sandboxCatalogFailed" : "chat.composer.catalogLoading") })
       return false
     }
-    if (!retry && selectedSandboxEnvironmentId && !sandboxOptions.some(option => option.environmentId === selectedSandboxEnvironmentId)) {
+    if (!retry && selectedSandboxEnvironmentId && !selectedMachine) {
       notify.error({ title: i18n.t("chat.gateway.sendFailedTitle"), description: i18n.t("interaction.unavailableEnvironment") })
+      return false
+    }
+    const machineRequirement = retry ? null : machineReferenceRequirement(content, selectedSandboxEnvironmentId)
+    if (machineRequirement === "mismatch" || (machineRequirement === "required" && selectedMachine?.availability !== "ready")) {
+      notify.error({ title: i18n.t("chat.gateway.sendFailedTitle"), description: i18n.t("sandboxMachine.needsMachine") })
       return false
     }
     const submissionModelProfileId = resolveConfirmedComposerModelProfileId(
@@ -3883,7 +3884,7 @@ export function GatewayChatSidebar({
       sandboxEnvironmentId: selectedSandboxEnvironmentId,
     }
     const sandboxPayload = selectedSandboxEnvironmentId
-      ? { environment_id: selectedSandboxEnvironmentId }
+      ? { environment_id: selectedSandboxEnvironmentId, required: machineRequirement === "required" }
       : { environment_id: undefined }
     const submissionConversationId =
       currentConversationIdRef.current ?? currentConversationId
@@ -4220,8 +4221,12 @@ export function GatewayChatSidebar({
       // Once acknowledged, observation errors cannot undo admission or resend it.
       if (accepted) return true
       if (composerDraft.identity.getPendingAdmission() !== submitted) return false
-      const { status } = normalizeAppError(sendError)
-      const rejected = status != null && status >= 400 && status < 500 && status !== 408
+      const { status, cause } = normalizeAppError(sendError)
+      // Gateway rejects this specific condition before persisting the input.
+      // Other 5xx replies still require receipt reconciliation with the same ID.
+      const machineRejected = status === 503 && typeof cause === "object" && cause !== null &&
+        "reason" in cause && cause.reason === "selected_sandbox_not_ready"
+      const rejected = machineRejected || (status != null && status >= 400 && status < 500 && status !== 408)
       if (rejected && !retry) composerDraft.identity.clearAdmission(inputRequestId)
       if (!isCurrentSubmission()) return false
       if (!controller.signal.aborted && (!rejected || retry)) {
@@ -4237,11 +4242,12 @@ export function GatewayChatSidebar({
         }
       }
       reconcileAgentIterationHandoff(targetConversationId, submissionAgentEvolutionWorkspaceId)
+      if (machineRejected) void refreshSandboxOptions()
       if (!controller.signal.aborted) reportChatError(
         sendError,
         i18n.t("chat.gateway.sendFailed"),
         i18n.t("chat.gateway.sendFailedTitle"),
-        { format: formatSendErrorMessage }
+        { format: machineRejected ? () => i18n.t("sandboxMachine.needsMachine") : formatSendErrorMessage }
       )
       return false
     } finally {
@@ -4266,8 +4272,8 @@ export function GatewayChatSidebar({
       selectedModelProfileId, isModelCatalogLoaded, modelProfiles.map(profile => profile.id),
     )
     if (selectedModelProfileId && !modelId) throw new Error(i18n.t("interaction.unavailableModel"))
-    if (selectedSandboxEnvironmentId && !sandboxOptions.some(option => option.environmentId === selectedSandboxEnvironmentId)) {
-      throw new Error(i18n.t("interaction.unavailableEnvironment"))
+    if (selectedSandboxEnvironmentId && selectedMachine?.availability !== "ready") {
+      throw new Error(i18n.t(selectedMachine ? "sandboxMachine.goalNeedsMachine" : "interaction.unavailableEnvironment"))
     }
     return {
       model_profile_id: modelId || undefined,

@@ -26,12 +26,17 @@ type MachineProps = {
   session: string
 }
 
-function ConversationAvailability({ plugin, target, token, session }: MachineProps) {
-  const { t } = useTranslation()
+export function usePluginChatSelection(session: string | null) {
   const { currentConversationId } = useConversationSession()
   const store = useContext(ConversationReturnContext)?.selection ?? emptySelection
   const snapshot = useSyncExternalStore(store.subscribe, store.snapshot)
   const selection = snapshot?.session === session && snapshot.conversation === currentConversationId ? snapshot : null
+  return { currentConversationId, selection }
+}
+
+function ConversationAvailability({ plugin, target, token, session }: MachineProps) {
+  const { t } = useTranslation()
+  const { currentConversationId, selection } = usePluginChatSelection(session)
   const environment = selection?.environment ?? null
   const model = selection?.model ?? null
   const reason = !selection ? "pluginHub.waiting"

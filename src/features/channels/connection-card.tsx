@@ -4,6 +4,7 @@ import { Notice, StatusBadge } from "@/components/app"
 import { Switch } from "@/components/ui/switch"
 import { Button } from "@/components/ui/button"
 import { OwnerChatStatus } from "./owner-chat-status"
+import { BotMachineStatus, machineNeedsAttention } from "./bot-machine-status"
 import { NotificationSummary } from "./notification-settings"
 import { botPlatforms, canBindOwner, isSocket, isStream, isWebhook, matchesAdapter, onebotPackage, qqPackage, type ChannelAdapter } from "./adapters"
 import type { ChannelConnection } from "./api"
@@ -29,6 +30,8 @@ export function ConnectionCard({ row, model, adapter, busy, rotationUnknown, onE
   const socket = isSocket(row)
   const bot = botPlatforms.includes(id)
   const webhook = isWebhook(row)
+  const editLabel = row.last_chat?.current && row.last_chat.status === "model_authentication_failed" ? "bots.changeModel"
+    : machineNeedsAttention(row) ? "sandboxMachine.edit" : "channels.edit"
   const status = !available ? "channels.unavailable" : !row.enabled ? "channels.disabled"
     : webhook ? "channels.enabled" : row.connected ? "channels.connected" : "channels.offline"
   return <div data-channel={row.id} className="space-y-3 rounded-xl border p-4">
@@ -38,6 +41,7 @@ export function ConnectionCard({ row, model, adapter, busy, rotationUnknown, onE
         <p className="text-[13px] leading-[18px] wrap-anywhere text-muted-foreground">{name}{!bot && ` · ${row.account_id}`}</p>
       </div>
       <div className="flex items-center gap-3">
+      <span className="text-xs text-muted-foreground">{t("bots.transport")}</span>
       <StatusBadge status={!available || !row.enabled ? "disabled" : !webhook && !row.connected ? "pending" : "active"} label={t(status)} />
       {available && bot && <Switch checked={row.enabled} disabled={busy || rotationUnknown}
         aria-label={t("bots.toggle", { name: row.display_name })} onCheckedChange={() => onAction("toggle")} />}
@@ -52,6 +56,7 @@ export function ConnectionCard({ row, model, adapter, busy, rotationUnknown, onE
         ? t("bots.onlyMe") : t("channels.scope", { private: row.allowed_private_ids.length, groups: row.allowed_group_ids.length })}</span>
       {available && row.enabled && row.owner_external_id && <NotificationSummary value={row.notification_sources ?? []} />}
     </div>
+    <BotMachineStatus row={row} />
     {available && isStream(row) && row.stream_error &&
       <Notice tone="warning">{t(row.stream_error === "credentials" ? "bots.issuesList.credentials" : "bots.reconnecting")}</Notice>}
     {!available && <Notice tone="warning">
@@ -71,7 +76,7 @@ export function ConnectionCard({ row, model, adapter, busy, rotationUnknown, onE
     <div className="flex flex-wrap gap-2 max-md:[&>button]:min-h-11">
       {available && bot && <Button size="sm" variant={row.enabled ? "outline" : "default"}
         disabled={busy || rotationUnknown} data-channel-setup onClick={onSetup}>{t("bots.setup")}</Button>}
-      <Button size="sm" variant="outline" disabled={busy || !available || rotationUnknown} onClick={onEdit}>{t(row.last_chat?.current && row.last_chat.status === "model_authentication_failed" ? "bots.changeModel" : "channels.edit")}</Button>
+      <Button size="sm" variant="outline" disabled={busy || !available || rotationUnknown} onClick={onEdit}>{t(editLabel)}</Button>
       {row.owner_external_id
         ? <Button size="sm" variant="ghost" disabled={busy || rotationUnknown} onClick={() => onAction("unbind")}>{t("packages.unbind")}</Button>
         : !bot && <Button size="sm" variant="outline" disabled={busy || !available || rotationUnknown || !canBindOwner(row)} data-channel-bind

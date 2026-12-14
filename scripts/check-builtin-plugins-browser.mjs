@@ -65,6 +65,7 @@ async function mockModules(page, installed) {
 async function setup(page, role = "user") {
   const fixture = await installShellFixture(page, false, { leftOpen: false, role })
   const catalogScopes = []
+  let machineState = "online"
   const writes = []
   const pluginActions = []
   const pluginInspections = []
@@ -206,8 +207,9 @@ async function setup(page, role = "user") {
     const url = new URL(route.request().url())
     const shared = url.searchParams.get("workspace_id") === team
     const name = shared ? "Team server" : "Home machine"
+    if (machineState === "removed") return route.fulfill({ json: { providers: [], environments: [] } })
     return route.fulfill({ json: {
-      providers: [{ provider_id: "runner", display_name: name, provider_type: "local_daemon", runtime_kind: "local_daemon", status: "ready" }],
+      providers: [{ provider_id: "runner", display_name: name, provider_type: "local_daemon", runtime_kind: "local_daemon", status: machineState }],
       environments: [{ environment_id: shared ? "team-env" : "home-env", provider_id: "runner", environment_type: "local", status: "ready" }],
     } })
   })
@@ -215,7 +217,11 @@ async function setup(page, role = "user") {
     const request = route.request()
     const environment = new URL(request.url()).searchParams.get("sandbox_environment_id")
     catalogScopes.push({ environment, workspace: request.headers()["x-tenant-id"] ?? null })
+    if (machineState === "offline") return route.fulfill({ json: { items: [
+      { key: { provider_id: "gateway-workspace", capability_id: "read" }, name: "Read workspace", provider_name: "Workspace" },
+    ] } })
     return route.fulfill({ json: {
+      skills: environment ? [{ key: { provider_id: "remote-sandbox", capability_id: "report" }, name: "Report skill", provider_name: "Runner" }] : [],
       items: [
         ...(environment ? [{ key: { provider_id: "runner", capability_id: "terminal" }, name: "Shell command", provider_name: "Team server" }] : []),
         ...(environment === "team-env" ? [{ key: { provider_id: "delegation-plugin/subagent-codex", capability_id: "subagent_codex" }, name: "subagent_codex", provider_name: "Codex v1.0.1" }] : []),
@@ -224,6 +230,7 @@ async function setup(page, role = "user") {
   })
   return {
     ...fixture, writes, catalogScopes, pluginActions, pluginInspections, pluginInstalls, webSaves, webProbes,
+    setMachineState: value => { machineState = value },
     planRelease: action => { planned = action },
     changeRevision: revision => { installation = { ...installation, revision } },
     losePluginChange: () => { dropPluginChange = true },
@@ -408,9 +415,29 @@ try {
   await environment.selectOption({ label: "Team server" })
   await preview.click()
   await page.getByText("Shell command", { exact: true }).waitFor()
+  await page.getByText("Report skill", { exact: true }).waitFor()
   await page.getByText("subagent_codex", { exact: true }).waitFor()
   await page.getByText("Codex v1.0.1", { exact: true }).waitFor()
   assert.deepEqual(fixture.catalogScopes.at(-1), { environment: "team-env", workspace: team })
+  const refreshMachine = page.getByRole("button", { name: "Refresh machine status" })
+  fixture.setMachineState("offline")
+  await refreshMachine.click()
+  await page.getByText(/Chat remains available/).waitFor()
+  await page.getByText("Read workspace", { exact: true }).waitFor()
+  assert.equal(await page.getByText("Report skill", { exact: true }).count(), 0)
+  assert.equal(await page.getByText("Shell command", { exact: true }).count(), 0)
+  assert.equal(await environment.inputValue(), "team-env")
+  assert.deepEqual(fixture.catalogScopes.at(-1), { environment: "team-env", workspace: team })
+  fixture.setMachineState("removed")
+  await refreshMachine.click()
+  await page.getByText(/Check your access to this machine/).waitFor()
+  assert.equal(await preview.isDisabled(), true)
+  assert.equal(await page.getByText("Read workspace", { exact: true }).count(), 0)
+  assert.equal(await environment.inputValue(), "team-env")
+  fixture.setMachineState("busy")
+  await refreshMachine.click()
+  await page.getByText("Shell command", { exact: true }).waitFor()
+  fixture.setMachineState("online")
   await page.getByRole("combobox", { name: "Environment source" }).selectOption("")
   await environment.selectOption({ label: "Home machine" })
   await page.getByText("No delegation plugins are available to this conversation in the selected environment", { exact: true }).waitFor()
