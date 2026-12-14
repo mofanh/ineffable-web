@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { existsSync } from "node:fs"
 import { openSettings } from "./workbench-resource-browser.mjs"
-import { openWorkspaceRoot } from "./shell-performance-fixture.mjs"
+import { openWorkspaceRoot, waitForShell } from "./shell-performance-fixture.mjs"
 import { chromium } from "playwright-core"
 import { createServer } from "vite"
 const executablePath = [process.env.CHROME_PATH, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/chromium"].find(p => p && existsSync(p))
@@ -41,6 +41,10 @@ try {
     if (path.endsWith("auth/me")) {
       if (failRefresh) return route.fulfill({ status: 503, json: { error: "refresh offline" } })
       body = { user: { id: "actor", email: "actor@example.com", display_name: "Fixture owner", role: siteRole, status: "active" }, workspaces: [personal, ...(!archived && !left ? [team] : [])] }
+    } else if (path.endsWith("/capability-exposure/policy")) {
+      body = { selection: { mode: "smart" }, capability_exposure_policy: { policy: { allowed_modes: ["smart"], exposure_budget: { max_count: 24 } } } }
+    } else if (path.endsWith("/conversations/preferences")) {
+      body = { timezone: "UTC", version: 1, defaults_json: {} }
     } else if (path.endsWith("/access")) {
       accessRequests++
       if (accessFailure) return route.fulfill({ status: accessFailure, json: { error: "access refresh failed" } })
@@ -85,6 +89,8 @@ try {
   const dock = page.locator('[data-slot="resource-dock"]')
   const openRoot = async () => {
     await page.goto(origin + "/chat/new")
+    // A restored tab can change its provisional "Files" title as metadata arrives.
+    await waitForShell(page)
     await openWorkspaceRoot(page, team.name)
   }
   const openFile = async () => {

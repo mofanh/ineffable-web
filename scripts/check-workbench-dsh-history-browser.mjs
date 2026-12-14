@@ -293,9 +293,13 @@ try {
   await page.keyboard.press("Escape")
   const navigation = page.getByRole("navigation", { name: "Conversations", exact: true })
   await navigation.getByRole("treeitem", { name: "Plugin", exact: true }).hover()
+  const pluginInput = await input.elementHandle()
   await navigation.getByRole("button", { name: "New session in Plugin", exact: true }).click()
   await page.waitForFunction(() => history.state?.usr?.directoryDraft)
   await directory.filter({ hasText: "Plugin" }).waitFor()
+  // Both drafts show "Plugin". Wait for the new editor before checking its text.
+  await page.waitForFunction(previous => !previous.isConnected, pluginInput)
+  await input.waitFor()
   assert.equal(await input.inputValue(), "", "explicit directory starts an independent empty draft")
   await page.goBack()
   await input.waitFor()
