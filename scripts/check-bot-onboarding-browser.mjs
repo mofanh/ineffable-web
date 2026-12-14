@@ -113,13 +113,13 @@ try {
     }
     if (req.method() === "PATCH") {
       const body = req.postDataJSON()
-      assert.equal(body.enabled, true)
+      assert.equal(body.enabled, !row.enabled)
       assert.deepEqual(body.allowed_private_ids, [row.owner_external_id])
       assert.equal(body.expected_credential_version, row.credential_version)
       assert.equal(body.package_revision, row.package_revision)
       assert.equal(body.transport_mode, undefined)
       assert.equal(body.client_secret, undefined)
-      Object.assign(row, { enabled: true, connected: true, allowed_private_ids: body.allowed_private_ids,
+      Object.assign(row, { enabled: body.enabled, connected: body.enabled, allowed_private_ids: body.allowed_private_ids,
         credential_version: row.credential_version + 1 })
       return json(row)
     }
@@ -174,6 +174,14 @@ try {
   await page.reload()
   await dialog.getByText(/matching help reply · \d/).waitFor()
   await button("Back to bots").click()
+  const toggle = page.getByRole("switch", { name: "Toggle Private QQ" })
+  await toggle.click()
+  await page.getByRole("alertdialog").getByRole("button", { name: "Disable bot" }).click()
+  await page.locator('[data-channel] [role="switch"][aria-checked="false"]').waitFor()
+  assert.equal(rows[0].enabled, false)
+  await toggle.click()
+  await page.locator('[data-channel] [role="switch"][aria-checked="true"]').waitFor()
+  assert.equal(rows[0].enabled, true)
   await bots.waitFor()
   assert.equal(await bots.count(), 1)
   assert.equal(await page.getByRole("button", { name: "QQ bot", exact: true }).count(), 0)

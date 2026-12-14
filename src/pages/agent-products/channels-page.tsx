@@ -105,6 +105,19 @@ function Connections({ token, session, adapters, selected, rotationUnknown, mark
   const [adding, setAdding] = React.useState(false)
   const [initialToken, setInitialToken] = React.useState<{ id: string; version: number; token: string }>()
   const setupId = params.get("setup")
+  const watching = !busy && !draft && !adding && !setupId && !detail && !resource.error &&
+    rows?.some(row => row.adapter_active && (row.enabled || row.connected || !!binding))
+  const { reload: reloadList } = resource
+  React.useEffect(() => {
+    if (!watching) return
+    const refresh = () => { if (!document.hidden) void reloadList() }
+    const timer = window.setInterval(refresh, 10000)
+    document.addEventListener("visibilitychange", refresh)
+    return () => {
+      window.clearInterval(timer)
+      document.removeEventListener("visibilitychange", refresh)
+    }
+  }, [watching, reloadList])
   const setup = resource.data?.find(row => row.id === setupId && botPlatforms.includes(row.protocol) && manageable(row))
   function showSetup(row: ChannelConnection) {
     setAdding(false)
@@ -198,6 +211,15 @@ function Connections({ token, session, adapters, selected, rotationUnknown, mark
   async function action(row: ChannelConnection, kind: ChannelAction) {
     if (busy || !row.package_revision) return
     const adapter = adapters.get(row.protocol)
+    if (kind === "toggle") {
+      if (!manageable(row)) return
+      if (!row.enabled && (!row.runtime_config_json?.model_profile_id ||
+        (!row.allowed_private_ids.length && !row.allowed_group_ids.length) ||
+        (!isSocket(row) && !row.owner_external_id) || (isWebhook(row) && !row.webhook_verified_at))) {
+        showSetup(row)
+        return
+      }
+    }
     if (kind === "bind" && (!manageable(row) || !canBindOwner(row))) return
     if (kind === "rotate" && (!manageable(row) || !isSocket(row))) return
     const request = ++generation.current
@@ -205,7 +227,24 @@ function Connections({ token, session, adapters, selected, rotationUnknown, mark
     setBusy(true)
     setError(null)
     try {
-      if (kind === "delete" || kind === "unbind" || kind === "rotate") {
+      if (kind === "toggle") {
+        if (row.enabled) {
+          const accepted = await confirm({ title: t("bots.disableTitle", { name: row.display_name }),
+            description: t("bots.disableHint"), confirmLabel: t("bots.disable") })
+          if (!owns() || !accepted) return
+        }
+        const next = await updateConnection(token, session, row, {
+          account_id: row.account_id, display_name: row.display_name, enabled: !row.enabled,
+          allowed_private_ids: row.allowed_private_ids, allowed_group_ids: row.allowed_group_ids,
+          notification_sources: [], runtime_config: runtimeDraft(row.runtime_config_json),
+        })
+        if (!owns()) return
+        if (next.id === row.id && next.protocol === row.protocol && matchesAdapter(next, adapter)) {
+          resource.setData(current => (current ?? []).map(item =>
+            item.id === row.id && item.credential_version < next.credential_version ? next : item))
+        }
+        void resource.reload()
+      } else if (kind === "delete" || kind === "unbind" || kind === "rotate") {
         const key = kind === "unbind" ? "packages.unbind" : `channels.${kind}`
         const label = t(key)
         const accepted = await confirm({ title: label, description: t(key + "Hint"),
@@ -234,7 +273,7 @@ function Connections({ token, session, adapters, selected, rotationUnknown, mark
       const failure = normalizeChannelError(e)
       if (kind === "rotate" && channelSaveOutcomeUncertain(failure.status)) markRotation(row.id, true)
       else setError(failure)
-      if (failure.status === 409) void resource.reload()
+      if (failure.status === 409 || kind === "toggle") void resource.reload()
     } finally { if (owns()) setBusy(false) }
   }
   async function openConversation(id: string) {

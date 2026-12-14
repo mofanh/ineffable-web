@@ -2,6 +2,11 @@ export const resources = {
   "zh-CN": {
     translation: {
       bots: {
+        toggle: "启停 {{name}}",
+        replyModel: "回复模型 {{model}}",
+        disableTitle: "停用「{{name}}」？",
+        disableHint: "停用后将停止接收消息，取消待发送的回复并清除该机器人的通知订阅。保留会话和本人绑定。",
+        disable: "停用机器人",
         private: "仅你可以管理这些机器人。聊天授权和运行配置按机器人分别设置。",
         streamSummary: "长连接 {{total}} 个 · {{connected}} 个在线",
         add: "添加机器人",
@@ -2810,6 +2815,11 @@ export const resources = {
   "en-US": {
     translation: {
       bots: {
+        toggle: "Toggle {{name}}",
+        replyModel: "Reply model {{model}}",
+        disableTitle: "Disable {{name}}?",
+        disableHint: "This stops incoming messages, cancels pending deliveries and clears notification subscriptions. Chats and the owner binding are kept.",
+        disable: "Disable bot",
         private: "Only you can manage these bots. Each bot has its own chat permissions and runtime settings.",
         streamSummary: "Persistent connections · {{connected}} online out of {{total}}",
         add: "Add bot",
