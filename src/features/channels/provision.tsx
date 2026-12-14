@@ -26,7 +26,7 @@ type Attempt = {
   timer?: number
   cancel?: () => void
 }
-type Scan = { waiting: true; notice?: ProvisionNotice } | { waiting: false; error: string }
+type Scan = { waiting: true; notice?: ProvisionNotice; retrying?: boolean } | { waiting: false; error: string }
 
 // A provision can create a bot, so it starts only from a click. A late start
 // still needs its original session to discard the platform ticket.
@@ -84,12 +84,21 @@ export function useProvision(session: ChannelSession, onCreated: (row: ChannelCo
       setState({ waiting: true, notice: { ...notice, url } })
       async function poll() {
         if (signal.aborted) return
-        if (Date.now() >= expires) { attempt.cancel = undefined; failed(t("bots.expired")); return }
+        if (Date.now() >= expires) {
+          attempt.cancel = undefined
+          if (retries || expires > deadline) {
+            stop()
+            setState(undefined)
+            onUncertain()
+          } else failed(t("bots.expired"))
+          return
+        }
         try {
           const result = await pollProvision(session, notice.id, AbortSignal.any([signal, AbortSignal.timeout(30000)]))
           if (signal.aborted) return
-          retries = 0
           if (result.status === "pending") {
+            if (retries) setState({ waiting: true, notice: { ...notice, url } })
+            retries = 0
             if (result.redeeming) expires = deadline + 90_000
             schedule(Number.isFinite(result.interval_seconds) ? result.interval_seconds : notice.interval_seconds)
             return
@@ -107,14 +116,13 @@ export function useProvision(session: ChannelSession, onCreated: (row: ChannelCo
           if (signal.aborted) return
           const failure = normalizeChannelError(error)
           // Poll the same ticket after an ambiguous response. Never start a second registration.
-          if ((channelSaveOutcomeUncertain(failure.status) || failure.status === 429) &&
-            ++retries <= 2 && Date.now() + 3000 < deadline + 90_000) {
+          if (channelSaveOutcomeUncertain(failure.status) || failure.status === 429) {
             expires = deadline + 90_000
-            schedule(3)
+            setState({ waiting: true, notice: { ...notice, url }, retrying: true })
+            schedule(Math.max(notice.interval_seconds, 2 ** Math.min(retries++, 4)))
             return
           }
           failed(failure.message)
-          if (channelSaveOutcomeUncertain(failure.status)) onUncertain()
         }
       }
       schedule()
@@ -162,7 +170,7 @@ export function ScanView({ platform, state }: { platform: string; state: Scan })
     </>}
     <p role="status" className="flex items-center gap-2 text-muted-foreground">
       <LoaderCircle className="size-4 motion-safe:animate-spin" aria-hidden />
-      {t(notice ? "bots.waiting" : "bots.requesting")}
+      {t(state.retrying ? "bots.retrying" : notice ? "bots.waiting" : "bots.requesting")}
     </p>
   </div>
 }

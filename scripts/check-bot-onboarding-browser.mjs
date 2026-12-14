@@ -95,8 +95,8 @@ try {
       if (id === tickets[1]) return json({ status: "expired" })
       if (id === tickets[2]) return json({ status: "denied" })
       const attempt = polls.filter(value => value === id).length
-      if (attempt === 1) return route.fulfill({ status: 503, json: { message: "temporarily unavailable" } })
-      if (attempt === 2) return json({ status: "pending", interval_seconds: 1 })
+      if (attempt <= 3) return route.fulfill({ status: attempt === 2 ? 429 : 503, json: { message: "temporarily unavailable" } })
+      if (attempt === 4) return json({ status: "pending", interval_seconds: 1 })
       rows.push(connection(qq, "Private QQ", "my-id"))
       return json({ status: "created", connection: rows.at(-1) })
     }
@@ -154,10 +154,11 @@ try {
   await button("Retry").click()
   await dialog.getByText(/Authorization was denied/).waitFor()
   await button("Retry").click()
+  await dialog.getByText(/Checking authorization again/).waitFor()
   await dialog.getByText("im:message", { exact: true }).waitFor()
   assert.equal(await dialog.getByRole("link").count(), 0)
   assert.deepEqual(cancelled, [tickets[0]])
-  assert.equal(polls.filter(id => id === tickets[3]).length, 3)
+  assert.equal(polls.filter(id => id === tickets[3]).length, 5)
   assert.equal(rows.length, 1)
   assert.ok(!rows[0].enabled)
   await dialog.getByText("Bound to my-id").waitFor()
