@@ -8,9 +8,8 @@ export type LongTaskPolicy = {
   todo_reminder_interval_steps: number
 }
 
-export function LongTaskSettings({ policy }: { policy?: LongTaskPolicy | null }) {
+export function LongTaskSettings({ policy }: { policy: LongTaskPolicy }) {
   const { t } = useTranslation()
-  if (!policy) return <p role="status" className="text-sm text-muted-foreground">{t("pluginHub.unavailable")}</p>
   return (
     <div className="space-y-8">
       <FormSection title={t("builtin.longTaskUsage")} description={t("builtin.longTaskStart")}>

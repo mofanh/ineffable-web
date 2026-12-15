@@ -98,6 +98,7 @@ async function setup(page, role = "user") {
   let installPolls = 0
   let installError
   let unavailable = false
+  let taskPolicy = longTask
   let targetName = "Home machine"
   let preference = { revision: 3, max_concurrency: null }
   let web = {
@@ -144,7 +145,7 @@ async function setup(page, role = "user") {
   })
   await page.route(`**${settingsPath}`, (route) => route.fulfill(unavailable
     ? { status: 503, json: { error: "Deployment settings are temporarily unavailable" } }
-    : { json: { deployment, subagent: preference, long_task: longTask } }))
+    : { json: { deployment, subagent: preference, long_task: taskPolicy } }))
   await page.route(`**${settingsPath}/subagents`, (route) => {
     const request = route.request()
     assert.equal(request.method(), "PUT")
@@ -256,6 +257,7 @@ async function setup(page, role = "user") {
     changePreference: (next) => { preference = next },
     setInstallError: (error) => { installError = error },
     setUnavailable: (next) => { unavailable = next },
+    setTaskPolicy: (next) => { taskPolicy = next },
     markPluginMissing: () => { installation = { ...installation, installed_on_sandbox: false } },
     renameTarget: (name) => { targetName = name },
   }
@@ -311,11 +313,16 @@ try {
     await task.waitFor()
     assert.equal(await settings.locator('[data-host-package="ineffable.builtin.long-task"]').count(), 1)
   }
+  fixture.setTaskPolicy(null)
   await task.click()
   await page.waitForURL(base + "/plugins?plugin=long-task")
   await detail.getByRole("heading", { name: "Long tasks", exact: true }).waitFor()
-  await detail.getByText("Every 7 steps", { exact: true }).waitFor()
-  assert.deepEqual(await detail.locator("dd").allTextContents().then(values => values.slice(-3)), ["19", "Disabled", "Every 7 steps"])
+  await detail.getByText(/Long task settings are temporarily unavailable/).waitFor()
+  assert.equal(await detail.locator("dd").count(), 0)
+  fixture.setTaskPolicy(longTask)
+  await detail.getByRole("button", { name: "Retry", exact: true }).click()
+  await detail.getByText("After 7 steps without an update", { exact: true }).waitFor()
+  assert.deepEqual(await detail.locator("dd").allTextContents().then(values => values.slice(-3)), ["19", "Disabled", "After 7 steps without an update"])
   assert.deepEqual(await detail.locator("code").allTextContents(), ["/goal", "/plan"])
   assert.equal(await detail.locator("input, [role=switch]").count(), 0)
   assert.equal(await detail.getByRole("button", { name: /uninstall|remove|disable/i }).count(), 0)
@@ -739,7 +746,7 @@ try {
     await compact.waitForURL(base + "/chat/new")
     await compact.goto(base + "/plugins?plugin=long-task")
     const taskPage = compact.getByRole("main").filter({ has: compact.locator('[data-plugin-detail="long-task"]') })
-    await taskPage.getByText(language === "zh-CN" ? "每 7 步" : "Every 7 steps", { exact: true }).waitFor()
+    await taskPage.getByText(language === "zh-CN" ? "连续 7 步未更新时" : "After 7 steps without an update", { exact: true }).waitFor()
     assert.ok(await taskPage.evaluate(main => main.scrollWidth <= main.clientWidth), "long tasks fit compact viewports")
     await compact.goto(base + "/plugins?plugin=sandbox")
     const title = language === "zh-CN" ? "Sandbox 与终端" : "Sandbox and terminal"
@@ -933,6 +940,22 @@ try {
   assert.deepEqual(historyFixture.errors, [])
   assert.deepEqual(historyFixture.unexpected, [])
   await history.close()
+
+  const revoked = await browser.newPage()
+  const revocation = await setup(revoked)
+  await revoked.route("**" + packagePath, route => route.fulfill({ json: {
+    admin: false, available: [], installed: builtinPackages().filter(row => row.builtin !== "long-task"),
+  } }))
+  await revoked.goto(base + "/plugins?plugin=long-task")
+  await revoked.getByText(/This plugin is unavailable/).waitFor()
+  assert.equal(countPath(revocation.requests, settingsPath), 0, "a deep link cannot load withdrawn settings")
+  await revoked.getByRole("button", { name: "Back to plugins", exact: true }).click()
+  await revoked.getByRole("link", { name: /^Subagents/ }).waitFor()
+  assert.equal(await revoked.getByRole("link", { name: "Long tasks", exact: true }).count(), 0)
+  await revoked.unroute("**" + packagePath)
+  await revoked.reload()
+  await revoked.getByRole("link", { name: "Long tasks", exact: true }).waitFor()
+  await revoked.close()
 
   const slow = await browser.newPage({ viewport: { width: 390, height: 760 }, isMobile: true, hasTouch: true })
   await setup(slow)

@@ -319,7 +319,7 @@ function PluginSettings({ id, data, token, session, onSaved, reload }: {
         </div>
       )
     case "long-task":
-      return <LongTaskSettings policy={data.long_task} />
+      return data.long_task ? <LongTaskSettings policy={data.long_task} /> : null
     case "loop":
       return <DeploymentSettings values={[
         [t("builtin.parallel"), d.tool_parallel],
@@ -412,6 +412,7 @@ function PluginManager({ accessToken, currentSessionId }: { accessToken: string;
   })
   const builtins = settings.map((entry): PluginEntry => {
     const { id, title, summary, icon: Icon, tone } = entry
+    const missingPolicy = id === "long-task" && !resource.data?.long_task
     return {
       keywords: "keywords" in entry ? [...entry.keywords] : undefined,
       id, kind: "builtin", attributes: { "data-host-package": packages.builtin.get(id)!.manifest.id }, title: t(title), description: t(summary), icon: <Icon className={tone} />,
@@ -420,7 +421,9 @@ function PluginManager({ accessToken, currentSessionId }: { accessToken: string;
           <p className="text-sm text-muted-foreground">{t(currentUser?.role === "admin" ? "pluginHub.platformAdmin" : "pluginHub.platform")}</p>
           <WebPluginSettings token={accessToken} session={currentSessionId} admin={currentUser?.role === "admin"} />
         </> : <DataState state={resource.state} error={resource.error} onRetry={resource.reload}>
-          {resource.data && <ErrorState error={resource.error} onRetry={resource.reload} />}
+          {resource.data && <ErrorState
+            error={resource.error ?? (missingPolicy ? t("builtin.longTaskUnavailable") : null)}
+            onRetry={resource.reload} retryDisabled={resource.state === "refreshing"} />}
           {resource.data && <PluginSettings id={id} token={accessToken} session={currentSessionId} data={resource.data}
             reload={resource.reload} onSaved={subagent => resource.setData(current => {
               const previous = current ?? resource.data!
