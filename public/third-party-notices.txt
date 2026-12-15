@@ -18,7 +18,8 @@ are Copyright (c) 2021-present Shigma and licensed under the MIT terms below.
 
 Implemented adaptation inventory:
 - Feishu connector artwork (DeepSeek Harness 357d679fca, MIT terms below):
-  packages/connector/feishu/icon.svg -> src/features/channels/logos/feishu.svg.
+  packages/connector/feishu/icon.svg -> src/features/channels/logos/feishu.svg
+  with a tighter viewBox for the shared 22px icon frame.
   OneBot mark adapted for small sizes from https://onebot.dev/logo.png
   (https://github.com/botuniverse/homepage). Platform marks identify their
   respective services and do not imply endorsement.

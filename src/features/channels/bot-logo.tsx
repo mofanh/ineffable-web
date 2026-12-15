@@ -20,8 +20,6 @@ export function BotLogo({ id, fallback = null }: { id: string; fallback?: ReactN
   const src = logos.get(id)
   if (!src) return fallback
   if (src === failed) return fallback ?? <Bot aria-hidden="true" className="size-[22px] shrink-0" />
-  // The original Feishu canvas includes extra whitespace around the bird.
   return <img data-bot-logo={id} src={src} alt="" aria-hidden="true" draggable={false}
-    onError={() => setFailed(src)}
-    className={id === feishuPackage ? "size-[22px] shrink-0 scale-[1.36]" : "size-[22px] shrink-0"} />
+    onError={() => setFailed(src)} className="size-[22px] shrink-0" />
 }

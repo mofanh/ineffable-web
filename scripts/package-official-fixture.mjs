@@ -14,6 +14,14 @@ const qq = {
   digest: "b".repeat(64),
 }
 const updated = { manifest: { ...qq.manifest, version: "1.2.0" }, digest: "c".repeat(64) }
+const feishu = {
+  manifest: { ...qq.manifest, id: "ineffable.feishu", name: "Feishu", description: "Feishu bot", channel: { transport: "lark" } },
+  digest: "e".repeat(64),
+}
+const onebot = {
+  manifest: { ...qq.manifest, id: "ineffable.onebot", name: "OneBot", description: "OneBot adapter", channel: { transport: "onebot_v11" } },
+  digest: "f".repeat(64),
+}
 const install = row => ({ ...row, approved: true, enabled: true, active: true, revision: randomUUID(),
   config: {}, previous_digest: null, issue: null })
 
@@ -32,7 +40,7 @@ export async function verifyOfficialPackages(context, base) {
   const fixture = await installShellFixture(page, false, { role: "admin", leftOpen: false })
   const changes = [], receipts = []
   let installed = [], admin = true, reads = 0, downloads = 0
-  let store = { tag: "pack-1", registry_digest: "1".repeat(64), max_install: 8, packages: [im, qq],
+  let store = { tag: "pack-1", registry_digest: "1".repeat(64), max_install: 8, packages: [im, qq, feishu, onebot],
     runtime_supported: false, source: "bundled", warning: "official_download_failed" }
   await page.route("**/gateway/v1/plugins/delegation*", route => route.fulfill({ json: { targets: [], plugins: [] } }))
   await page.route("**" + root, route => route.fulfill({ json: {
@@ -94,10 +102,17 @@ export async function verifyOfficialPackages(context, base) {
   await page.locator('[data-official-source="bundled"]').waitFor()
   const botGroup = page.locator("[data-official-bots]")
   await botGroup.getByRole("heading", { name: "Messaging bots (IM)" }).waitFor()
-  assert.equal(await botGroup.locator("[data-official-id]").count(), 2)
+  assert.equal(await botGroup.locator("[data-official-id]").count(), 4)
   const qqLogo = await botLogo(qqRow, qq.manifest.id)
   const imLogo = await botLogo(imRow, im.manifest.id)
-  assert.ok(qqLogo !== imLogo)
+  const feishuLogo = await botLogo(botGroup.locator('[data-official-id="ineffable.feishu"]'), feishu.manifest.id)
+  const onebotLogo = await botLogo(botGroup.locator('[data-official-id="ineffable.onebot"]'), onebot.manifest.id)
+  assert.equal(new Set([qqLogo, imLogo, feishuLogo, onebotLogo]).size, 4)
+  const sizes = await botGroup.locator("img[data-bot-logo]").evaluateAll(images => images.map(image => {
+    const { width, height } = image.getBoundingClientRect()
+    return [width, height]
+  }))
+  assert.deepEqual(sizes, Array(4).fill([22, 22]), "all four catalog logos use the same visible frame")
   await imRow.locator("img[data-bot-logo]").evaluate(image => { image.src = "data:image/svg+xml,invalid" })
   await imRow.locator('[data-plugin-link] [aria-hidden="true"] > svg').waitFor()
   assert.ok(await imRow.getByRole("link", { name: "Messaging", exact: true }).isVisible())
