@@ -593,13 +593,16 @@ try {
       await page.getByText(/This goal requires the selected machine/).waitFor()
       assert.equal(goalUpdates.length, 0)
       await send("Edit $<remote-sandbox::builtin:sandbox-office>")
-      await page.getByText(/Reconnect the original machine/).waitFor()
+      const reconnectNotice = page.locator("[data-slot=toast]").filter({ hasText: /Reconnect the original machine/ })
+      await reconnectNotice.waitFor()
       assert.equal(sends.length, 1, "built-in Office also requires a connected machine")
+      await reconnectNotice.locator("[data-slot=toast-close]").click()
+      await reconnectNotice.waitFor({ state: "detached" })
       const message = `Inspect [report.txt](dsh-resource://sandbox-file/${id}/report.txt)`
       await page.locator("textarea").fill(message)
       const input = page.getByRole("textbox", { name: "Conversation message" })
       await input.press("Enter")
-      await page.getByText(/Reconnect the original machine/).last().waitFor()
+      await reconnectNotice.waitFor()
       assert.equal(sends.length, 1)
       sandbox.providers[0].status = "busy"
       sandbox.execution_availability[id] = "ready"
