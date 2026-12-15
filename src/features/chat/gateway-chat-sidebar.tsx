@@ -4861,8 +4861,8 @@ export function GatewayChatSidebar({
   }
 
   const trialBinding = agentEvolution?.trial_binding
-  const agentSelection = agentEvolution?.conversation_id === currentConversationId
-    ? agentEvolution.effective_selection : undefined
+  const currentEvolution = agentEvolution?.conversation_id === currentConversationId ? agentEvolution : null
+  const agentSelection = currentEvolution?.effective_selection
   const selectedDefinition = agentSelection?.fingerprint
     ? agentEvolution?.definitions?.find(definition => definition.fingerprint === agentSelection.fingerprint)
     : undefined
@@ -5122,9 +5122,9 @@ export function GatewayChatSidebar({
                 }
                 draftReadOnly={!currentConversationId && draftReadOnly}
                 agentIterationRequested={iterationRequest(currentConversationId) ?? false}
-                agentIterationMode={agentEvolution?.effective_mode ?? "disabled"}
+                agentIterationMode={currentEvolution?.effective_mode}
                 isAgentIterationLoading={isAgentIterationLoading}
-                agentIterationUnavailableReason={agentEvolution?.unavailable_reason}
+                agentIterationUnavailableReason={currentEvolution?.unavailable_reason}
                 onComposerKeyDown={handleComposerKeyDown}
                 onModelProfileChange={handleModelProfileChange}
                 selectedReasoningEffort={selectedReasoningEffort}

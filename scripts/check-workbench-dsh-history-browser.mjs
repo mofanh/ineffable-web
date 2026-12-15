@@ -249,6 +249,9 @@ try {
   await settings.click()
   await iteration.click()
   assert.equal(await iteration.isChecked(), true)
+  assert.equal(await page.getByRole("dialog", { name: "Run settings" }).getByText("Unavailable", { exact: true }).count(), 0,
+    "a new draft has no effective iteration mode until the Gateway confirms it")
+  await permissions.getByText("Future runs", { exact: true }).waitFor()
   await page.getByRole("link", { name: "Manage plugins" }).waitFor()
   await permissions.click()
   await page.getByRole("option", { name: "Read-only", exact: true }).click()

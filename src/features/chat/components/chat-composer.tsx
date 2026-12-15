@@ -45,6 +45,7 @@ import {
 } from "@/components/ui/input-group"
 import { SidebarFooter } from "@/components/ui/sidebar"
 import type {
+  AgentIterationMode,
   CapabilityExposurePolicy,
   CapabilityExposureSelection,
   CapabilityCatalogEntry, CapabilityCatalogSkill, ConversationWorkingDirectory,
@@ -172,7 +173,7 @@ type ChatComposerProps = {
   conversationPermissions?: React.ReactNode
   draftReadOnly?: boolean
   agentIterationRequested: boolean
-  agentIterationMode: "disabled" | "declarative_only" | "artifact_allowed" | "runtime_lab_allowed"
+  agentIterationMode?: AgentIterationMode
   isAgentIterationLoading: boolean
   agentIterationUnavailableReason?: string | null
   onComposerChange: (value: string) => void

@@ -1686,7 +1686,7 @@ export const resources = {
           capabilityUpdateFailed: "无法更新本会话的能力模式。",
           capabilityUpdateFailedTitle: "能力模式更新失败",
           tools: "工具",
-          permissions: "权限",
+          permissions: "后续运行权限",
           iterationUnavailable: "当前套餐或会话未启用 Node 迭代。",
           nodeIteration: "Node 迭代",
           nodeIterationHint:
@@ -4569,7 +4569,7 @@ export const resources = {
             "Unable to update this conversation's capability mode.",
           capabilityUpdateFailedTitle: "Capability mode update failed",
           tools: "Tools",
-          permissions: "Permissions",
+          permissions: "Future runs",
           iterationUnavailable: "Node iteration is unavailable for this plan or conversation.",
           nodeIteration: "Node iteration",
           nodeIterationHint:

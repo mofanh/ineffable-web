@@ -10,7 +10,13 @@ const executablePath = [process.env.CHROME_PATH, "/Applications/Google Chrome.ap
 assert.ok(executablePath, "Chrome/Chromium is required");
 // Optional negative control: load the old implementation without mutating the worktree.
 const baselineRef = process.env.INEFFABLE_CHAT_BASELINE_REF;
-const baselinePaths = ["src/features/chat/gateway-chat-sidebar.tsx", "src/features/chat/components/chat-message-list.tsx", "src/features/chat/components/agent-pane.tsx"];
+const baselinePaths = [
+  "src/features/chat/gateway-chat-sidebar.tsx",
+  "src/features/chat/model/use-composer-draft.ts",
+  "src/features/chat/components/chat-composer.tsx",
+  "src/features/chat/components/chat-message-list.tsx",
+  "src/features/chat/components/agent-pane.tsx",
+];
 const baselineSources = new Map(baselineRef ? baselinePaths.map(path => [root + "/" + path, execFileSync("git", ["show", `${baselineRef}:${path}`], {cwd: root, encoding: "utf8", maxBuffer: 8 * 1024 * 1024})]) : []);
 const wanted = process.argv.slice(2);
 const scenarios = wanted.length ? wanted : ["simple:1000", "simple:10000", "mixed:1000", "mixed:10000"];

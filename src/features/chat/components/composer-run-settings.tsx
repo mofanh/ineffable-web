@@ -3,6 +3,7 @@ import { Link } from "react-router-dom"
 import { useTranslation } from "react-i18next"
 import { ChevronDownIcon, WorkflowIcon, SlidersHorizontalIcon } from "lucide-react"
 
+import type { AgentIterationMode } from "@/lib/api/api-client"
 import { Switch } from "@/components/ui/switch"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
@@ -16,7 +17,7 @@ type ComposerRunSettingsProps = React.ComponentProps<typeof CapabilityExposurePi
   pluginHint?: "readOnlyDraft" | "needMachine"
   delegationScope?: DelegationScope
   agentIterationRequested: boolean
-  agentIterationMode: "disabled" | "declarative_only" | "artifact_allowed" | "runtime_lab_allowed"
+  agentIterationMode?: AgentIterationMode
   isAgentIterationLoading: boolean
   agentIterationUnavailableReason?: string | null
   onAgentIterationChange: (requested: boolean) => void
@@ -74,12 +75,12 @@ export function ComposerRunSettings({
         <label className="chat-run-option" title={t("chat.composer.nodeIterationHint")}>
           <WorkflowIcon aria-hidden="true" />
           <span>{t("chat.composer.nodeIteration")}</span>
-          {agentIterationRequested && !isAgentIterationLoading &&
+          {agentIterationRequested && !isAgentIterationLoading && agentIterationMode &&
             <span className="ms-auto truncate text-xs text-muted-foreground">{t(`chat.composer.iterationMode.${agentIterationMode}`)}</span>}
           <Switch className="ms-auto" size="sm" checked={agentIterationRequested} disabled={isAgentIterationLoading}
             aria-description={t("chat.composer.nodeIterationHint")} onCheckedChange={onAgentIterationChange} />
         </label>
-        {agentIterationRequested && !isAgentIterationLoading && agentIterationUnavailableReason &&
+        {agentIterationRequested && !isAgentIterationLoading && agentIterationMode === "disabled" && agentIterationUnavailableReason &&
           <p role="status" className="px-2.5 pb-1 text-xs text-muted-foreground">{t("chat.composer.iterationUnavailable")}</p>}
         {open && pluginHint && <p className="border-t px-2.5 py-1.5 text-xs leading-5 text-muted-foreground">
           {t(pluginHint === "readOnlyDraft" ? "pluginHub.readOnlyDraft" : "pluginHub.needMachine")} <Link to="/plugins" className="text-primary hover:underline">
