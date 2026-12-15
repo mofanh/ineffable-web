@@ -134,7 +134,7 @@ type ChatMessageListProps = {
   activeHumanRunId: string | null
   activeHumanNeedId?: string | null
   activeHumanNeedKind?: string | null
-  onSubmitUserInput: (response: AgentUserInputResponse) => Promise<void>
+  onSubmitUserInput?: (response: AgentUserInputResponse) => Promise<void>
   trialVerdict?: {
     entryId: string
     busyAction: "accept" | "rollback" | null

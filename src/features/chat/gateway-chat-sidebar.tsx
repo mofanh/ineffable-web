@@ -582,6 +582,9 @@ export function GatewayChatSidebar({
   const openTrajectory = React.useCallback((id: string, focus?: TrajectoryFocus) => {
     selectView(id, "trajectory", focus)
   }, [selectView])
+  const inspectRun = React.useCallback((_runId: string, row: string, call: string) => {
+    if (currentConversationId) openTrajectory(currentConversationId, { row, call })
+  }, [currentConversationId, openTrajectory])
   const openDialogue = React.useCallback(() => {
     if (currentConversationId) selectView(currentConversationId, "chat")
   }, [currentConversationId, selectView])
@@ -5172,9 +5175,7 @@ export function GatewayChatSidebar({
             compactingRunId={compactingRunId}
             accessToken={accessToken}
             onImageReference={imageDraft.addReference}
-            onInspectRun={currentConversationId ? (_runId, row, call) => {
-              openTrajectory(currentConversationId, { row, call })
-            } : undefined}
+            onInspectRun={currentConversationId ? inspectRun : undefined}
             onForkReply={accessToken && currentConversationId && displayedConversationId === currentConversationId ? handleForkReply : undefined}
             onReplyFeedback={accessToken && currentConversationId && displayedConversationId === currentConversationId ? openFeedback : undefined}
             forkingReplySeq={forkingReply && forkingReply.sessionId === currentSessionId &&
@@ -5203,7 +5204,7 @@ export function GatewayChatSidebar({
             activeHumanRunId={selectedPendingUserInput?.runId ?? selectedPendingApproval?.runId ?? null}
             activeHumanNeedId={selectedPendingUserInput?.needId ?? selectedPendingApproval?.needId ?? null}
             activeHumanNeedKind={selectedPendingApproval ? "approval" : selectedPendingUserInput ? "user_input" : null}
-            onSubmitUserInput={handleSubmitUserInput}
+            onSubmitUserInput={selectedPendingUserInput ? handleSubmitUserInput : undefined}
             trialVerdict={
               trialAnswer
                 ? {

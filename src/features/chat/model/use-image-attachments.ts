@@ -31,10 +31,13 @@ export function useImageAttachments(scope: string, accessToken: string | null, w
   if (!draft) { draft = { items: [] }; drafts.current.set(scope, draft) }
   const capturedDraft = draft
   const items = capturedDraft.items
-  function update(action: (items: ImageDraft[]) => ImageDraft[]) {
+  const update = React.useCallback((action: (items: ImageDraft[]) => ImageDraft[]) => {
     capturedDraft.items = action(capturedDraft.items)
     rerender()
-  }
+  }, [capturedDraft])
+  const addReference = React.useCallback((image: ImageReference) => {
+    update(items => items.length >= 4 ? items : [...items, { id: createAttachmentId(), image, status: "ready" }])
+  }, [update])
   async function upload(item: ImageDraft) {
     if (!accessToken || !workspaceId || !item.file) return
     if (!["image/png", "image/jpeg", "image/webp"].includes(item.file.type) || item.file.size === 0 || item.file.size > 10 * 1024 * 1024) return
@@ -87,6 +90,6 @@ export function useImageAttachments(scope: string, accessToken: string | null, w
       rerender()
     },
     clear: (ids: string[]) => update((items) => items.filter((item) => !ids.includes(item.id))),
-    addReference: (image: ImageReference) => update((items) => items.length >= 4 ? items : [...items, { id: createAttachmentId(), image, status: "ready" }]),
+    addReference,
   }
 }

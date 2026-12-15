@@ -203,6 +203,18 @@ function chooseWorkspaceId(
   )
 }
 
+// Polling returns fresh JSON objects. Compare complete rows in display order,
+// including nested run and admission state that can change without a new timestamp.
+function sameRow(previous: Conversation | ConversationWorkingDirectory | null, next: typeof previous) {
+  return previous === next || (previous?.id === next?.id && JSON.stringify(previous) === JSON.stringify(next))
+}
+
+function reuseUnchangedRows<T extends Conversation | ConversationWorkingDirectory>(previous: T[], next: T[]): T[] {
+  return previous.length === next.length && next.every((row, index) =>
+    sameRow(previous[index], row)
+  ) ? previous : next
+}
+
 export function AppSessionProvider({
   children, onConversationNavigation,
 }: {
@@ -432,7 +444,7 @@ export function AppSessionProvider({
       recentConversationIds.current = new Set(response.conversations.map(row => row.id))
       if (response.observed_conversations) observationOffset.current = start + observedIds.length
       setConversations(previous => {
-        if (!keepEarlier) return items
+        if (!keepEarlier) return reuseUnchangedRows(previous, items)
         const headIds = new Set(items.map(row => row.id))
         const watched = new Set(response.observed_conversations ? observedIds : [])
         const observed = new Map(response.observed_conversations?.map(row => [row.id, row]))
@@ -442,10 +454,10 @@ export function AppSessionProvider({
           const latest = watched.has(row.id) ? observed.get(row.id) : row
           if (latest) next.push(latest)
         }
-        return next
+        return reuseUnchangedRows(previous, next)
       })
-      setWorkingDirectories(response.working_directories ?? [])
-      setSelectedSubagent(child)
+      setWorkingDirectories(previous => reuseUnchangedRows(previous, response.working_directories ?? []))
+      setSelectedSubagent(previous => sameRow(previous, child) ? previous : child)
       if (!keepEarlier && !loadMoreRequest.current) {
         nextActiveConversationPageRef.current = nextActivePage
         setHasMoreActiveConversations(nextActivePage !== null)

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useRef, useState } from "react"
+import { lazy, memo, Suspense, useCallback, useLayoutEffect, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 import { useTranslation } from "react-i18next"
 import { IconCopyOutlineRegular, IconEditOutlineRegular, IconEllipsisOutlineRegular } from "@deepseek-ai/dsh-client-ui-primitives/src/icons/index.tsx"
@@ -7,11 +7,20 @@ import { Menu } from "@deepseek-ai/dsh-client-ui-primitives/src/Menu.tsx"
 import { ConversationTitleEditor } from "@/features/chat/components/conversation-title-editor"
 import { copyTextToClipboard } from "@/lib/app/clipboard"
 
-const DshSessionList = lazy(() => import("./session-list").then(module => ({ default: module.DshSessionList })))
+const DshSessionList = memo(lazy(() => import("./session-list").then(module => ({ default: module.DshSessionList }))))
 
 export function ConversationNavigation({ selectedConversationId, conversations, onSelectConversation, onStartDirectory }) {
+  // The portal shares a parent with the composer. Keep its list independent
+  // of plugin refreshes, but dispatch clicks to the last committed chat view.
+  const actions = useRef(null)
+  useLayoutEffect(() => {
+    actions.current = { onSelectConversation, onStartDirectory }
+    return () => { actions.current = null }
+  }, [onSelectConversation, onStartDirectory])
+  const select = useCallback(id => actions.current?.onSelectConversation(id), [])
+  const start = useCallback(directory => actions.current?.onStartDirectory?.(directory), [])
   return <Suspense fallback={null}><DshSessionList selected={selectedConversationId} items={conversations}
-    onSelect={onSelectConversation} onStartDirectory={onStartDirectory} /></Suspense>
+    onSelect={select} onStartDirectory={onStartDirectory ? start : undefined} /></Suspense>
 }
 
 export function ConversationHeading({ target, conversationId, title, parentConversation, agentLabel, activity, rename, exportConversation, exporting }) {
