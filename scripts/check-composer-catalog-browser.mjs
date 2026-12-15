@@ -270,6 +270,8 @@ try {
       await modelRow.click()
     }
     const sandboxPicker = page.getByRole("button", { name: /Choose a Sandbox environment:/ })
+    const notifications = page.locator("[data-slot=toast]")
+    const reconnectNotice = notifications.filter({ hasText: /Reconnect the original machine/ })
     const verifyQuietOfflineSelection = async () => {
       await sandboxPicker.click()
       const machine = page.getByRole("option", { name: /Device.*Offline/ })
@@ -534,7 +536,7 @@ try {
       assert.equal(sends[1].content, "[sandbox-office]($<remote-sandbox::builtin:sandbox-office>) Edit the report")
       assert.deepEqual(sends[1].sandbox, { environment_id: "environment", required: true })
       await send("Inspect $<remote-sandbox::sandbox:other:filesystem:fixture>")
-      await page.getByText(/Reconnect the original machine/).waitFor()
+      await reconnectNotice.waitFor()
       assert.equal(sends.length, 2, "a discovered skill cannot switch to another machine")
     } else if (scenario === "service-ownership") {
       await openModelList()
@@ -575,7 +577,7 @@ try {
     } else if (scenario === "sandbox-rejected") {
       await sandboxPicker.filter({ hasText: "Device" }).waitFor()
       await send("Inspect a file")
-      await page.getByText(/Reconnect the original machine/).waitFor()
+      await reconnectNotice.waitFor()
       await verifyQuietOfflineSelection()
       assert.equal(await page.locator("textarea").inputValue(), "Inspect a file")
       await send("Explain what a file is")
@@ -590,10 +592,9 @@ try {
       await wait(() => sends.length === 1, "ordinary input is accepted with an authorized offline selection")
       assert.deepEqual(sends[0].sandbox, { environment_id: id, required: false })
       await send("/goal Check a report")
-      await page.getByText(/This goal requires the selected machine/).waitFor()
+      await notifications.filter({ hasText: /This goal requires the selected machine/ }).waitFor()
       assert.equal(goalUpdates.length, 0)
       await send("Edit $<remote-sandbox::builtin:sandbox-office>")
-      const reconnectNotice = page.locator("[data-slot=toast]").filter({ hasText: /Reconnect the original machine/ })
       await reconnectNotice.waitFor()
       assert.equal(sends.length, 1, "built-in Office also requires a connected machine")
       await reconnectNotice.locator("[data-slot=toast-close]").click()
