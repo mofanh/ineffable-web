@@ -483,9 +483,10 @@ function discoveryPreview(key: string, result: JsonObject | null): ToolDetail | 
 }
 
 function skillCatalog(result: unknown): ToolSkillEntry[] | null {
-  if (!Array.isArray(result)) return null
+  const rows = Array.isArray(result) ? result : objectValue(result)?.matches
+  if (!Array.isArray(rows)) return null
   const skills: ToolSkillEntry[] = []
-  for (const item of result) {
+  for (const item of rows) {
     const skill = objectValue(item)
     const name = stringValue(skill?.name).trim()
     if (!name || typeof skill?.description !== "string") return null

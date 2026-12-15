@@ -97,7 +97,7 @@ try {
   assert.match(await row("unconfirmed").innerText(), /命令状态待确认.*同一句柄/s)
   assert.doesNotMatch(await row("unconfirmed").innerText(), /成功/)
   assert.match(await row("list-unconfirmed").innerText(), /命令状态待确认/)
-  assert.equal(await page.locator("[data-tool-call-id]").count(), 34)
+  assert.equal(await page.locator("[data-tool-call-id]").count(), 36)
   assert.match(await row("skill-list").innerText(), /查看技能.*本页 3 项/s)
   await row("skill-list").click()
   const skills = shell("skill-list").locator("[data-tool-skill-catalog]")
@@ -108,6 +108,15 @@ try {
   await shell("skill-list").getByText("查看原始结果", { exact: true }).click()
   await shell("skill-list").locator("pre").filter({ hasText: "fixture-hash" }).waitFor()
   await row("skill-list").click()
+  for (const id of ["skill-page", "skill-page-via-tools"]) {
+    assert.match(await row(id).innerText(), /查看技能.*本页 1 项/s)
+    await row(id).click()
+    const list = shell(id).locator("[data-tool-skill-catalog]")
+    assert.equal(await list.locator("li").count(), 1)
+    assert.match(await list.innerText(), /release-notes.*本地/s)
+    assert.doesNotMatch(await shell(id).innerText(), /opaque-cursor|fixture-hash/)
+    await row(id).click()
+  }
   await row("long-output").click()
   const longOutput = shell("long-output").getByLabel("输出", { exact: true })
   assert.deepEqual(await longOutput.evaluate(node => ({

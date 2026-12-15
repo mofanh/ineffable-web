@@ -45,6 +45,12 @@ const samples = [
     { name: "release-notes", description: "Write release notes.", content_hash: "fixture-remote-release-hash", provider_id: "remote-sandbox", source: "remote" },
     { name: "directory-overview", description: "Summarize the directory.", content_hash: "fixture-remote-hash", provider_id: "remote-sandbox" },
   ] },
+  { id: "skill-page", name: "skills", args: { command: "list" }, result: {
+    matches: [{ name: "release-notes", description: "Write release notes.", content_hash: "fixture-hash", provider_id: "local-skills", source: "local" }],
+    total: 2, limit: 1, next_cursor: "opaque-cursor",
+  } },
+  { id: "skill-page-via-tools", name: "tools", args: { command: "call", name: "__capability_discovery::skills.list", arguments: {} },
+    result: { name: "skills.list", result: { matches: [{ name: "release-notes", description: "Write release notes.", content_hash: "fixture-hash", provider_id: "local-skills", source: "local" }], total: 1, next_cursor: null } } },
   { id: "long-output", name: "plugin.report", args: {}, result: "long diagnostic line\n".repeat(160) + "END_OF_RECORDED_OUTPUT" },
   { id: "skill-via-tools", name: "tools", args: { command: "call", name: "__capability_discovery::skills.read", arguments: { provider_id: "local-skills", skill_id: "verify-release" } }, result: { name: "skills.read", result: { name: "verify-release", skill_id: "verify-release", content: "Verify the release artifacts." } } },
   { id: "delegation", name: "spawn_agent", args: { message: "Review the project\nReport the three main modules." }, result: { agent_id: "review-agent", nickname: "Lane", status: "accepted" } },
