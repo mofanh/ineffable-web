@@ -648,6 +648,14 @@ try {
       await page.getByRole("option", { name: /Named machine/ }).waitFor()
       assert.equal(await oldMachines.count(), 1)
       await page.keyboard.press("Escape")
+      // Trust the server's heartbeat projection even when the provider still says online.
+      sandbox.execution_availability = { environment: "ready", "old-0": "offline", "old-1": "offline" }
+      await openMachines()
+      await oldMachines.first().waitFor({ state: "hidden" })
+      await search.fill("local-daemon")
+      await oldMachines.first().waitFor()
+      assert.equal(await oldMachines.count(), 1)
+      await page.keyboard.press("Escape")
       sandbox.providers[1].status = "offline"
       sandbox.environments[1].status = "offline"
       sandbox.providers[1].last_seen_at = new Date().toISOString()
