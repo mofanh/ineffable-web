@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { existsSync } from "node:fs"
 import { createServer } from "vite"
 import { chromium } from "playwright-core"
+import { checkGoalPlan, goalWithPlan } from "./goal-plan-browser.mjs"
 const executablePath = [process.env.CHROME_PATH, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/google-chrome", "/usr/bin/chromium"].find(path => path && existsSync(path))
 assert.ok(executablePath)
 const server = await createServer({ root: process.cwd(), logLevel: "error", server: { host: "127.0.0.1", port: 0, watch: null, hmr: false } })
@@ -11,13 +12,14 @@ try {
   browser = await chromium.launch({ executablePath, headless: true })
   for (const scenario of ["reasoning-desktop", "reasoning-mobile", "service-ownership", "model-failure",
     "sandbox-refresh", "sandbox-inactive", "sandbox-offline", "sandbox-rejected", "selection-during-load", "session-during-load", "model-malformed", "sandbox-malformed",
-    "skill-reference", "goal-command", "goal-limit-edit", "goal-start-recovery", "goal-start-fast-completion", "goal-start-retry",
+    "skill-reference", "goal-command", "goal-plan", "goal-limit-edit", "goal-start-recovery", "goal-start-fast-completion", "goal-start-retry",
     "goal-start-existing", "goal-start-existing-retry", "goal-edit-image-retry"]) {
     if (process.env.GOAL_TEST_SCENARIO && scenario !== process.env.GOAL_TEST_SCENARIO) continue
     const reasoning = scenario.startsWith("reasoning-")
     const skillReference = scenario === "skill-reference"
     const offline = scenario === "sandbox-offline"
     const goalCommand = scenario === "goal-command"
+    const goalPlan = scenario === "goal-plan"
     const goalImageRetry = scenario === "goal-edit-image-retry"
     const goalLimitEdit = scenario === "goal-limit-edit"
     const goalStartRecovery = scenario.startsWith("goal-start-")
@@ -99,7 +101,7 @@ try {
       state: goalLimitEdit ? "blocked" : goalImageRetry ? "active" : "completed", armed: false, rounds_started: goalLimitEdit ? 8 : 3, round_limit: 8,
       active_run_id: null, reason: null, reason_code: goalLimitEdit ? "round_limit" : null,
     } : null
-    let createdTitle, goal = previousGoal
+    let createdTitle, goal = goalPlan ? goalWithPlan : previousGoal
     const goalUpdates = []
     const goalReceipts = new Map()
     const goalHistory = []
@@ -148,7 +150,7 @@ try {
         }
         body = goalReceipts.has(path.split("/").at(-1)) ? { goal } : null
       }
-      else if (path.endsWith("/goal") && (goalCommand || goalLimitEdit || goalStartRecovery || goalImageRetry || offline)) {
+      else if (path.endsWith("/goal") && (goalCommand || goalPlan || goalLimitEdit || goalStartRecovery || goalImageRetry || offline)) {
         if (!path.endsWith("/first/goal")) return route.fulfill({ json: null })
         if (route.request().method() === "PUT") {
           const request = route.request().postDataJSON()
@@ -402,6 +404,9 @@ try {
       await page.getByRole("button", { name: "Select first", exact: true }).click()
       await goalRows.filter({ hasText: "Verify the report" }).getByText("In progress · 0 / 256 rounds").waitFor()
       await goalRows.filter({ hasText: "This conversation has no goal yet." }).waitFor()
+      assert.equal(sends.length, 0)
+    } else if (goalPlan) {
+      await checkGoalPlan(page, snapshot => { goal = snapshot }, goalUpdates)
       assert.equal(sends.length, 0)
     } else if (goalImageRetry) {
       await modelPicker.filter({ hasText: "Model One" }).waitFor()

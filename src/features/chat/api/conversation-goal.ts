@@ -3,6 +3,10 @@ import { requestApiJson } from "@/lib/api/base-client"
 import type { CapabilityExposureSelection } from "@/lib/api/api-client"
 
 export type GoalReference = { id: string; revision: number }
+export type GoalPlan = {
+  version: number
+  steps: Array<{ title: string; status: "pending" | "in_progress" | "completed"; evidence?: string | null }>
+}
 export type ConversationGoal = GoalReference & {
   conversation_id: string
   objective: string
@@ -12,6 +16,8 @@ export type ConversationGoal = GoalReference & {
   round_limit: number
   agent_round_limit?: number | null
   continuation?: { next_action: string; focus?: string | null; evidence?: string | null } | null
+  plan?: GoalPlan | null
+  updated_at?: string
   active_run_id: string | null
   reason_code: string | null
   reason: string | null
