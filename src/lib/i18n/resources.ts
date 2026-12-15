@@ -962,7 +962,7 @@ export const resources = {
         "exposure": {
           "title": "本轮工具定义",
           "hint": "按准备请求时的工具定义计字节。执行时会再次检查权限。",
-          "comparison": "与本页同一执行批次的上一份工具清单比较。",
+          "comparison": "与本页同一智能体在本次执行中上一轮的工具清单比较。",
           "noComparison": "本页缺少可比较的完整清单。",
           "added": "新增",
           "changed": "定义变化",
@@ -3869,7 +3869,7 @@ export const resources = {
         "exposure": {
           "title": "Prepared tool definitions",
           "hint": "Bytes measure the definitions prepared for this request. Permissions are checked again at execution.",
-          "comparison": "Compared with the preceding tool list on this page in the same execution epoch.",
+          "comparison": "Compared with the same agent’s previous turn on this page in the same execution epoch.",
           "noComparison": "No complete pair of tool lists to compare on this page.",
           "added": "Added",
           "changed": "Definition changed",

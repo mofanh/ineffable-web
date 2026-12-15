@@ -5,16 +5,26 @@ import type { RunObservation } from "@/features/chat/api/chat-api"
 
 type Tool = NonNullable<RunObservation["data"]["tool_exposure"]>[number]
 
-// One page already belongs to one run. Never skip a record with missing metadata
-// to manufacture a comparison against an older set, or infer from wire names.
+// A page belongs to one run. Different model request scopes can interleave,
+// including nested scopes that themselves contain the ":model:" separator.
 export function previousPreparedRecords(records: RunObservation[]) {
   const result = new Map<number, RunObservation>()
-  let previous: RunObservation | undefined
+  const latest = new Map<string, RunObservation>()
   for (const record of records.filter(row => row.stage === "prepared").sort((a, b) => a.seq - b.seq)) {
-    if (previous && previous.execution_epoch === record.execution_epoch && previous.seq < record.seq) {
+    const boundary = record.request_id.lastIndexOf(":model:")
+    if (boundary <= 0 || !Number.isSafeInteger(record.execution_epoch)) continue
+    const subject = `${record.execution_epoch}:${record.request_id.slice(0, boundary)}`
+    const turn = record.data.turn
+    if (turn == null || !Number.isSafeInteger(turn) || turn < 0 ||
+        !record.request_id.endsWith(`:model:${turn}`) || !comparableTools(record)) {
+      latest.delete(subject)
+      continue
+    }
+    const previous = latest.get(subject)
+    if (previous && previous.seq < record.seq && previous.data.turn === turn - 1) {
       result.set(record.seq, previous)
     }
-    previous = record
+    latest.set(subject, record)
   }
   return result
 }
@@ -22,7 +32,8 @@ export function previousPreparedRecords(records: RunObservation[]) {
 function comparableTools(record?: RunObservation) {
   const tools = record?.data.tool_exposure
   if (!tools || tools.length !== record?.data.total_tools ||
-      tools.some(tool => !tool.name || !tool.content_hash)) return null
+      tools.some(tool => !tool.name || !tool.source || !tool.content_hash ||
+        !Number.isSafeInteger(tool.bytes) || tool.bytes < 0)) return null
   const byName = new Map(tools.map(tool => [tool.name, tool]))
   return byName.size === tools.length ? byName : null
 }
