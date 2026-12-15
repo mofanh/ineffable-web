@@ -145,6 +145,14 @@ try {
   await page.goto(origin + "/channels")
   await page.locator("[data-add-bot]").click()
   assert.equal(await dialog.locator("[data-bot-platform]").count(), 3)
+  const platformLogos = new Set()
+  for (const id of ["ineffable.qq", "ineffable.feishu", "ineffable.onebot"]) {
+    const logo = dialog.locator(`[data-bot-platform="${id}"] img[data-bot-logo="${id}"]`)
+    await logo.evaluate(image => image.decode())
+    assert.ok(await logo.isVisible())
+    platformLogos.add(await logo.getAttribute("src"))
+  }
+  assert.equal(platformLogos.size, 3)
   await dialog.getByRole("link", { name: "Review and install" }).click()
   await page.locator('[data-official-install="ineffable.qq"]').click()
   await dialog.locator('[data-official-dependency="ineffable.im"]').waitFor()
@@ -216,6 +224,7 @@ try {
   await button("Close").click()
   const card = page.locator("[data-channel]")
   await card.getByText(/Reply model authentication failed/).waitFor()
+  assert.ok(await card.locator('img[data-bot-logo="ineffable.qq"]').isVisible())
   await card.getByText("Only me", { exact: true }).waitFor()
   await card.getByRole("button", { name: "Change model" }).waitFor()
   lastFailure = { ...rows[0].last_chat, error_message: "fixture-secret" }

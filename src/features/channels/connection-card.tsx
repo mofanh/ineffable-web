@@ -4,6 +4,7 @@ import { Notice, StatusBadge } from "@/components/app"
 import { Switch } from "@/components/ui/switch"
 import { Button } from "@/components/ui/button"
 import { OwnerChatStatus } from "./owner-chat-status"
+import { BotLogo } from "./bot-logo"
 import { BotMachineStatus, machineNeedsAttention } from "./bot-machine-status"
 import { NotificationSummary } from "./notification-settings"
 import { botPlatforms, canBindOwner, isSocket, isStream, isWebhook, matchesAdapter, onebotPackage, qqPackage, type ChannelAdapter } from "./adapters"
@@ -36,9 +37,12 @@ export function ConnectionCard({ row, model, adapter, busy, rotationUnknown, onE
     : webhook ? "channels.enabled" : row.connected ? "channels.connected" : "channels.offline"
   return <div data-channel={row.id} className="space-y-3 rounded-xl border p-4">
     <div className="flex flex-wrap items-start justify-between gap-2">
-      <div className="min-w-0">
-        <p className="text-sm leading-5 font-medium wrap-anywhere">{row.display_name}</p>
-        <p className="text-[13px] leading-[18px] wrap-anywhere text-muted-foreground">{name}{!bot && ` · ${row.account_id}`}</p>
+      <div className="flex min-w-0 items-center gap-2.5">
+        {bot && <BotLogo id={id} />}
+        <div className="min-w-0">
+          <p className="text-sm leading-5 font-medium wrap-anywhere">{row.display_name}</p>
+          <p className="text-[13px] leading-[18px] wrap-anywhere text-muted-foreground">{name}{!bot && ` · ${row.account_id}`}</p>
+        </div>
       </div>
       <div className="flex items-center gap-3">
       <span className="text-xs text-muted-foreground">{t("bots.transport")}</span>

@@ -17,6 +17,15 @@ const updated = { manifest: { ...qq.manifest, version: "1.2.0" }, digest: "c".re
 const install = row => ({ ...row, approved: true, enabled: true, active: true, revision: randomUUID(),
   config: {}, previous_digest: null, issue: null })
 
+async function botLogo(container, id) {
+  return container.locator(`img[data-bot-logo="${id}"]`).evaluate(async image => {
+    await image.decode()
+    if (!image.src.startsWith("data:image/svg+xml") || !image.naturalWidth || image.alt !== "" ||
+        !image.getBoundingClientRect().width) throw new Error("Expected a visible, bundled, decorative bot logo")
+    return image.src
+  })
+}
+
 export async function verifyOfficialPackages(context, base) {
   const page = await context.newPage()
   page.setDefaultTimeout(10000)
@@ -86,6 +95,13 @@ export async function verifyOfficialPackages(context, base) {
   const botGroup = page.locator("[data-official-bots]")
   await botGroup.getByRole("heading", { name: "Messaging bots (IM)" }).waitFor()
   assert.equal(await botGroup.locator("[data-official-id]").count(), 2)
+  const qqLogo = await botLogo(qqRow, qq.manifest.id)
+  const imLogo = await botLogo(imRow, im.manifest.id)
+  assert.ok(qqLogo !== imLogo)
+  await imRow.locator("img[data-bot-logo]").evaluate(image => { image.src = "data:image/svg+xml,invalid" })
+  await imRow.locator('[data-plugin-link] [aria-hidden="true"] > svg').waitFor()
+  assert.ok(await imRow.getByRole("link", { name: "Messaging", exact: true }).isVisible())
+  assert.ok(await botLogo(qqRow, qq.manifest.id) === qqLogo)
   assert.equal(await botGroup.getByRole("link", { name: "Manage bots" }).getAttribute("href"), "/channels")
   const filter = page.getByRole("combobox", { name: "Filter plugins" })
   assert.equal(await filter.locator('option[value="available"]').textContent(), "Not installed")
@@ -122,9 +138,12 @@ export async function verifyOfficialPackages(context, base) {
   assert.equal(await page.locator("[data-official-id]").count(), 1)
   await page.locator('[data-plugin-link="official:ineffable.qq"]').click()
   await page.locator('[data-plugin-detail="official:ineffable.qq"]').waitFor()
+  assert.ok(await botLogo(page.locator("[data-plugin-detail]"), qq.manifest.id) === qqLogo)
   await page.getByText(/channels\.adapter/).waitFor()
   await start.click()
   await dialog.locator('[data-official-dependency="ineffable.im"]').getByText(/channels\.manage/).waitFor()
+  assert.ok(await botLogo(dialog.locator("[data-package-preview]"), qq.manifest.id) === qqLogo)
+  assert.ok(await botLogo(dialog.locator("[data-official-dependency]"), im.manifest.id) === imLogo)
   const submit = dialog.locator('[data-package-submit="install"]')
   installed = [{ ...install(im), active: false, enabled: false }]
   await page.evaluate(() => window.dispatchEvent(new Event("focus")))
@@ -145,6 +164,7 @@ export async function verifyOfficialPackages(context, base) {
   assert.equal(changes.length, 0)
   await submit.click()
   await page.locator('[data-plugin-detail="package:ineffable.qq"]').waitFor()
+  assert.ok(await botLogo(page.locator("[data-plugin-detail]"), qq.manifest.id) === qqLogo)
   await page.locator('a[href="/channels?adapter=ineffable.qq"]').waitFor()
   assert.equal(changes.length, 1)
   await page.getByRole("button", { name: "Back to plugins", exact: true }).click()
@@ -155,6 +175,7 @@ export async function verifyOfficialPackages(context, base) {
   const refresh = page.getByRole("button", { name: "Refresh", exact: true })
   await refresh.click()
   await page.locator('[data-official-source="github"]').waitFor()
+  assert.ok(await botLogo(qqRow, qq.manifest.id) === qqLogo)
   await page.getByText(missingIsolator).waitFor()
   assert.ok(await start.isDisabled())
   assert.equal(await qqRow.getByRole("status").innerText(), "Version 1.1.0 installed.")

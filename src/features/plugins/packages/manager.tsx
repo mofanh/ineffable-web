@@ -3,6 +3,7 @@ import { useLayoutEffect, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { Link } from "react-router-dom"
 import { Package } from "lucide-react"
+import { BotLogo } from "@/features/channels/bot-logo"
 import { ErrorState, FormField, FormSection } from "@/components/app"
 import { FormControl } from "@/components/app/form"
 import { Button } from "@/components/ui/button"
@@ -156,7 +157,8 @@ export function usePackageManager(session: Session, selected: string | null, dis
     entries.push({
       id: entryId, kind: current ? "installed" : "available", title: manifest.name,
       version: manifest.version, description: manifest.description, keywords: [manifest.publisher, ...manifest.actions],
-      attributes: { "data-package-id": id, "data-package-version": manifest.version, "data-package-ready": String(!!module) }, icon: <Package className="text-primary" />, status,
+      attributes: { "data-package-id": id, "data-package-version": manifest.version, "data-package-ready": String(!!module) },
+      icon: <BotLogo id={id} fallback={<Package className="text-primary" />} />, status,
       action: current ? <Switch aria-label={manifest.name} disabled={busy || !approved} checked={current.enabled}
         onCheckedChange={enabled => void toggle(enabled, current)} />
         : approved && <Button size="sm" variant="outline" disabled={busy} data-package-install={id}

@@ -5,6 +5,7 @@ import { AppDialog, AppDialogFooter, ErrorState, FormField, Notice } from "@/com
 import { FormControl } from "@/components/app/form"
 import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
+import { BotLogo } from "@/features/channels/bot-logo"
 import { requestApiJson } from "@/lib/api/base-client"
 import { normalizeAppError } from "@/lib/app/api-errors"
 import { useActionScope } from "@/lib/app/use-action-scope"
@@ -192,7 +193,10 @@ export function InstallDialog({ session, catalog, target, officialError, operati
     <div className="space-y-4">
       {preview ? <>
         <div data-package-preview={preview.manifest.id}>
-          <h3 className="text-sm font-medium wrap-anywhere">{preview.manifest.name} · {current && current.manifest.version + " → "}{preview.manifest.version}</h3>
+          <h3 className="flex items-center gap-2 text-sm font-medium wrap-anywhere">
+            <BotLogo id={preview.manifest.id} />
+            <span>{preview.manifest.name} · {current && current.manifest.version + " → "}{preview.manifest.version}</span>
+          </h3>
           <p className="text-sm wrap-anywhere text-muted-foreground">{preview.manifest.description}</p>
           <p className="mt-2 text-xs wrap-anywhere text-muted-foreground">{t("pluginHub.origin")} · {official
             ? t(official.store.source === "github" ? "official.github" : "official.bundled", { tag: official.store.tag })
@@ -201,7 +205,10 @@ export function InstallDialog({ session, catalog, target, officialError, operati
         {official && official.plan.dependencies.length > 0 && <section className="space-y-2 rounded-lg border p-3">
           <h4 className="text-sm font-medium">{t(stale ? "packages.dependencies" : "official.together")}</h4>
           {official.plan.dependencies.map(row => <div key={row.manifest.id} data-official-dependency={row.manifest.id}>
-            <p className="text-sm font-medium wrap-anywhere">{row.manifest.name} · {row.manifest.version}</p>
+            <p className="flex items-center gap-2 text-sm font-medium wrap-anywhere">
+              <BotLogo id={row.manifest.id} />
+              <span>{row.manifest.name} · {row.manifest.version}</span>
+            </p>
             <ReleaseFacts release={row} catalog={catalog} official={official.store} />
           </div>)}
         </section>}

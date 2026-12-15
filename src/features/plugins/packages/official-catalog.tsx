@@ -2,6 +2,7 @@ import { useCallback } from "react"
 import { useTranslation } from "react-i18next"
 import { Link } from "react-router-dom"
 import { BadgeCheck } from "lucide-react"
+import { BotLogo } from "@/features/channels/bot-logo"
 import { ErrorState, Notice } from "@/components/app"
 import { Button } from "@/components/ui/button"
 import { useApiResource } from "@/lib/app/use-api-resource"
@@ -52,7 +53,7 @@ export function useOfficialCatalog({ session, catalog, enabled, selected, blocke
       : t("pluginHub.available")
     entries.push({
       id: entryId, kind: current ? "installed" : "available", version, title: name, description,
-      icon: <BadgeCheck className="text-teal-700 dark:text-teal-400" />, status,
+      icon: <BotLogo id={id} fallback={<BadgeCheck className="text-teal-700 dark:text-teal-400" />} />, status,
       keywords: [publisher, ...manifest.actions, ...manifest.permissions, ...manifest.dependencies],
       attributes: { "data-official-id": id },
       action: !issue ? <Button size="sm" variant="outline" className="max-md:min-h-11"

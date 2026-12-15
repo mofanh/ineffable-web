@@ -1,6 +1,7 @@
 import { useTranslation } from "react-i18next"
 import { Link } from "react-router-dom"
-import { Check, Cable, MessageCircle, Send } from "lucide-react"
+import { Check } from "lucide-react"
+import { BotLogo } from "./bot-logo"
 import { Notice } from "@/components/app"
 import { Button } from "@/components/ui/button"
 import { usePackageHost } from "@/features/plugins/packages/host"
@@ -15,11 +16,10 @@ export function PlatformChoice({ platform, adapters, choose }: {
   const { t } = useTranslation()
   return <div className="space-y-3">
     {botPlatforms.map(id => {
-      const Icon = id === qqPackage ? MessageCircle : id === feishuPackage ? Send : Cable
       const name = id === qqPackage ? t("channels.qq") : id === feishuPackage ? t("bots.feishu") : t("channels.onebot")
       return <button key={id} type="button" data-bot-platform={id} aria-pressed={id === platform} onClick={() => choose(id)}
         className="flex w-full items-center gap-3 rounded-xl border px-4 py-3 text-start text-sm hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring aria-pressed:border-primary aria-pressed:bg-muted/50">
-        <Icon className="size-5 shrink-0" aria-hidden />
+        <BotLogo id={id} />
         <span className="grid min-w-0 flex-1 gap-0.5">
           <span className="font-medium">{name}</span>
           <span className="text-[13px] text-muted-foreground">{t(!adapters.has(id) ? "bots.pluginRequired"
