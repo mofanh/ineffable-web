@@ -16,9 +16,8 @@ export const resources = {
         checkAccess: "请检查机器的访问权限，或重新选择执行环境。",
         edit: "修改执行设置",
         refresh: "刷新机器状态",
-        offlineChat: "所选机器离线，仍可聊天。机器上的文件和命令暂不可用，不会自动换机。",
-        needsMachine: "请选择并连接原机器，再刷新状态，或移除对应的机器引用。",
-        goalNeedsMachine: "此目标要求所选机器在线。请恢复连接并刷新状态。",
+        needsMachine: "请连接并选择原机器，或移除机器引用后重试。",
+        goalNeedsMachine: "此目标需要使用所选机器。请恢复连接后重试。",
       },
       bots: {
         transport: "消息连接",
@@ -2875,9 +2874,8 @@ export const resources = {
         checkAccess: "Check your access to this machine or choose another environment.",
         edit: "Edit execution settings",
         refresh: "Refresh machine status",
-        offlineChat: "The selected machine is offline. You can still chat. Its files and commands are unavailable, and no other machine will be used.",
-        needsMachine: "Reconnect the original machine, select it and refresh its status, or remove the machine reference.",
-        goalNeedsMachine: "This goal requires the selected machine. Reconnect it and refresh its status.",
+        needsMachine: "Reconnect the original machine and select it, or remove the machine reference.",
+        goalNeedsMachine: "This goal requires the selected machine. Reconnect it and try again.",
       },
       bots: {
         transport: "Messaging",

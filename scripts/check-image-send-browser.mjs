@@ -200,9 +200,9 @@ try {
       assert.equal(listedPath, undefined)
       await page.keyboard.press("Escape")
       machineStatus = "online"
-      const reconnect = page.getByRole("button", { name: "Refresh machine status" })
-      await reconnect.click()
-      await reconnect.waitFor({ state: "hidden" })
+      await page.getByRole("button", {name:/Choose a Sandbox environment: Sandbox B/}).click()
+      await page.getByRole("option", {name:/Sandbox B.*Ready/}).waitFor()
+      await page.keyboard.press("Escape")
       const openAttachments=async () => {
         await showAttachments()
         await dialog.getByRole("option", {name:"reports",exact:true}).click()

@@ -270,6 +270,16 @@ try {
       await modelRow.click()
     }
     const sandboxPicker = page.getByRole("button", { name: /Choose a Sandbox environment:/ })
+    const verifyQuietOfflineSelection = async () => {
+      await sandboxPicker.click()
+      const machine = page.getByRole("option", { name: /Device.*Offline/ })
+      await machine.waitFor()
+      assert.equal(await machine.getAttribute("aria-selected"), "true")
+      await page.keyboard.press("Escape")
+      await machine.waitFor({ state: "hidden" })
+      assert.equal(await page.getByText(/The selected machine is offline/).count(), 0)
+      assert.equal(await page.getByRole("button", { name: "Refresh machine status" }).count(), 0)
+    }
     if (reasoning) {
       const effortRow = page.getByRole("button", { name: /^Reasoning effort/ })
       const current = modelPicker.filter({ hasText: "Model One" })
@@ -566,7 +576,7 @@ try {
       await sandboxPicker.filter({ hasText: "Device" }).waitFor()
       await send("Inspect a file")
       await page.getByText(/Reconnect the original machine/).waitFor()
-      await page.getByText(/The selected machine is offline/).waitFor()
+      await verifyQuietOfflineSelection()
       assert.equal(await page.locator("textarea").inputValue(), "Inspect a file")
       await send("Explain what a file is")
       await wait(() => sends.length === 2, "an explicit pre-admission rejection permits editing the draft")
@@ -574,9 +584,8 @@ try {
       assert.equal(sends[1].content, "Explain what a file is")
     } else if (offline) {
       const id = sandbox.environments[0].environment_id
-      const warning = page.getByText(/The selected machine is offline/)
       await sandboxPicker.filter({ hasText: "Device" }).waitFor()
-      await warning.waitFor()
+      await verifyQuietOfflineSelection()
       await send("What is a CPU?")
       await wait(() => sends.length === 1, "ordinary input is accepted with an authorized offline selection")
       assert.deepEqual(sends[0].sandbox, { environment_id: id, required: false })
@@ -594,8 +603,10 @@ try {
       assert.equal(sends.length, 1)
       sandbox.providers[0].status = "busy"
       sandbox.execution_availability[id] = "ready"
-      await page.getByRole("button", { name: "Refresh machine status" }).click()
-      await warning.waitFor({ state: "hidden" })
+      await sandboxPicker.click()
+      await page.getByRole("option", { name: /Device.*Ready/ }).waitFor()
+      await page.keyboard.press("Escape")
+      assert.match(await input.innerText(), /report[.]txt/, "the machine reference stays visible")
       await input.press("Enter")
       await wait(() => sends.length === 2, "the reference is still in the draft after reconnecting")
       assert.deepEqual(sends[1].sandbox, { environment_id: id, required: true })

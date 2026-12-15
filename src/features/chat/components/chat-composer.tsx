@@ -811,11 +811,6 @@ export function ChatComposer({
         {imageCount > 0 && selectedModel && !selectedModel.supports_vision && auxiliaryVisionAvailable ? <Notice>{t("images.auxiliaryHint")}</Notice> : null}
         {imageCount > 0 && !supportsImageInput ? <Notice tone="warning">{t("images.visionRequired")}</Notice> : null}
         {inputDisabledReason && <Notice>{inputDisabledReason}</Notice>}
-        {machineOffline && <div role="status" className="flex flex-wrap items-center gap-x-2 px-2 text-xs leading-5 text-amber-700 dark:text-amber-400">
-          <span className="min-w-0 flex-1 basis-56">{t("sandboxMachine.offlineChat")}</span>
-          <Button type="button" variant="ghost" size="sm" disabled={isRefreshingSandboxOptions}
-            onClick={onSandboxOptionsRefresh}>{t("sandboxMachine.refresh")}</Button>
-        </div>}
 
         {showFileMenu && referenceSourcesLoading && <p role="status" className="px-2 text-sm text-muted-foreground">{t("common.loading")}</p>}
         {showFileMenu && referenceCatalog.state === "error" && <div className="flex items-center gap-2 px-2 text-sm text-muted-foreground">
