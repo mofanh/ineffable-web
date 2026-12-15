@@ -318,8 +318,8 @@ export function ChatComposer({
   }, [draftScope, hasInputHighlights])
   const visibleFileReferences = draft.fileReferences.filter(ref => !attachedImages.some(image => referenceMatchesImage(ref, image)))
   const [preferredReferenceSource, setReferenceSource] = React.useState<"files" | "conversations" | "machine">("files")
-  const trigger = fileMentionAt(draft.text, cursor)
-  const showFileMenu = menuScope === draftScope && Boolean(trigger) && Boolean(accessToken)
+  const trigger = menuScope === draftScope ? fileMentionAt(draft.text, cursor) : undefined
+  const showFileMenu = Boolean(trigger) && Boolean(accessToken)
   const presentation = React.useContext(OverlayPresentationContext)
   const commandScope = `${draftScope}:${referenceCatalogSessionId}:${presentation}:${selectedSandboxEnvironmentId}:${selectedModelProfileId}`
   const attachmentOwner = JSON.stringify([referenceCatalogSessionId, fileReferenceScope, inputIdentity, currentWorkspaceId, presentation, selectedSandboxEnvironmentId])
@@ -367,7 +367,7 @@ export function ChatComposer({
     return () => { if (catalogWanted) onCatalogOpenChange?.(false) }
   }, [catalogWanted, onCatalogOpenChange])
 
-  const commands: ComposerCommand[] = [
+  const commands: ComposerCommand[] = !showCommands && slash === undefined ? [] : [
     { id: "files", group: "add", icon: FileTextIcon, label: t("chat.composer.insertReference"), run: canInsertReference ? fromSlash => {
       if (fromSlash) openReferenceMenu("", 0, 0)
       else openReferenceMenu()
@@ -448,7 +448,85 @@ export function ChatComposer({
     [sandboxOptions, selectedSandboxEnvironmentId, isSandboxCatalogLoaded, t]
   )
 
-  const queuedItems = preInputQueue.filter(item => !item.inTimeline)
+  // These menus depend on the session and its catalogs, never on the typed text or caret.
+  const sandboxPicker = React.useMemo(() => (
+    <div className="min-w-14 max-w-48 flex-initial">
+      <ComposerSingleSelect
+        key={scope}
+        value={selectedSandboxEnvironmentId || "__disabled__"}
+        options={sandboxPickerOptions}
+        icon={<BoxIcon className="size-3.5 shrink-0 text-muted-foreground" />}
+        label={t("chat.composer.sandboxPickerLabel")}
+        placeholder={t("chat.composer.sandbox")}
+        emptyLabel={t("chat.composer.noMatchingSandboxes")}
+        searchPlaceholder={t("chat.composer.sandboxSearch")}
+        loading={isRefreshingSandboxOptions}
+        loadingLabel={t("chat.composer.sandboxSyncing")}
+        error={sandboxCatalogError}
+        onRetry={onSandboxOptionsRefresh}
+        retryLabel={t("common.retry")}
+        onOpenChange={open => { if (open) onSandboxOptionsRefresh() }}
+        onValueChange={value => onSandboxEnvironmentChange(value === "__disabled__" ? "" : value)}
+        className="px-1 @[480px]/chat-composer:px-2"
+      />
+    </div>
+  ), [
+    scope, selectedSandboxEnvironmentId, sandboxPickerOptions, t, isRefreshingSandboxOptions,
+    sandboxCatalogError, onSandboxOptionsRefresh, onSandboxEnvironmentChange,
+  ])
+  const runSettings = React.useMemo(() => (
+    <ComposerRunSettings
+      key={`run-settings:${scope}`}
+      ref={runSettingsRef}
+      pluginHint={draftReadOnly ? "readOnlyDraft"
+        : accessToken && referenceCatalogSessionId && !selectedSandboxEnvironmentId ? "needMachine" : undefined}
+      delegationScope={accessToken && referenceCatalogSessionId && providerId
+        ? { token: accessToken, session: referenceCatalogSessionId, providerId } : undefined}
+      capabilityExposureSelection={capabilityExposureSelection}
+      capabilityExposurePolicy={capabilityExposurePolicy}
+      capabilityExposureDraftStatus={capabilityExposureDraftStatus}
+      capabilityCatalog={capabilityCatalog} capabilitySkills={capabilitySkills} onCatalogOpenChange={open => setRunCatalogScope(open ? commandScope : null)}
+      capabilityCatalogStatus={capabilityCatalogStatus}
+      onCapabilityCatalogRefresh={onCapabilityCatalogRefresh}
+      conversationPermissions={conversationPermissions}
+      onCapabilityExposureChange={onCapabilityExposureChange}
+      onCapabilityExposureDraftRefresh={onCapabilityExposureDraftRefresh}
+      agentIterationRequested={agentIterationRequested}
+      agentIterationMode={agentIterationMode}
+      isAgentIterationLoading={isAgentIterationLoading}
+      agentIterationUnavailableReason={agentIterationUnavailableReason}
+      onAgentIterationChange={onAgentIterationChange}
+    />
+  ), [
+    scope, draftReadOnly, accessToken, referenceCatalogSessionId, selectedSandboxEnvironmentId, providerId,
+    capabilityExposureSelection, capabilityExposurePolicy, capabilityExposureDraftStatus, capabilityCatalog,
+    capabilitySkills, commandScope, capabilityCatalogStatus, onCapabilityCatalogRefresh, conversationPermissions,
+    onCapabilityExposureChange, onCapabilityExposureDraftRefresh, agentIterationRequested, agentIterationMode,
+    isAgentIterationLoading, agentIterationUnavailableReason, onAgentIterationChange,
+  ])
+  const modelPicker = React.useMemo(() => (
+    <div className="ms-auto min-w-14 max-w-64 flex-initial">
+      <ModelProfileSelect
+        ref={modelPickerRef}
+        value={selectedModelProfileId}
+        profiles={modelProfiles}
+        loaded={isModelCatalogLoaded}
+        loading={isModelCatalogLoading}
+        error={modelCatalogError}
+        onRefresh={onModelCatalogRefresh}
+        onValueChange={onModelProfileChange}
+        reasoningEffort={selectedReasoningEffort}
+        onReasoningEffortChange={effort => onModelProfileChange(selectedModelProfileId, effort)}
+        className="px-1 @[480px]/chat-composer:px-2"
+      />
+    </div>
+  ), [
+    selectedModelProfileId, modelProfiles, isModelCatalogLoaded, isModelCatalogLoading, modelCatalogError,
+    onModelCatalogRefresh, onModelProfileChange, selectedReasoningEffort,
+  ])
+
+  const queuedItems = React.useMemo(() => preInputQueue.filter(item => !item.inTimeline)
+    .map(item => ({ ...item, preview: chatInputPreview(item.content, unnamedSkill) })), [preInputQueue, unnamedSkill])
   const isActionPending = (status?: PreInputQueueItem["status"]) =>
     status === "promoting" || status === "deleting"
   function updateText(value: string, position: number, skills?: SkillReferenceRange[]) {
@@ -744,7 +822,7 @@ export function ChatComposer({
           </div>
           <div className="max-h-[140px] space-y-1 overflow-y-auto rounded-xl border border-sidebar-border bg-sidebar-accent/30 p-1.5">
             {queuedItems.map((item) => {
-              const preview = chatInputPreview(item.content, unnamedSkill)
+              const preview = item.preview
               return <div
                 key={item.id}
                 className="flex items-start gap-1.5 rounded-lg bg-background px-2.5 py-2 text-[13px] leading-snug shadow-sm"
@@ -951,63 +1029,9 @@ export function ChatComposer({
                   <PlusIcon className="size-3.5" aria-hidden />
                 </Button>
               </PopoverTrigger>
-              <div className="min-w-14 max-w-48 flex-initial">
-                <ComposerSingleSelect
-                  key={scope}
-                  value={selectedSandboxEnvironmentId || "__disabled__"}
-                  options={sandboxPickerOptions}
-                  icon={<BoxIcon className="size-3.5 shrink-0 text-muted-foreground" />}
-                  label={t("chat.composer.sandboxPickerLabel")}
-                  placeholder={t("chat.composer.sandbox")}
-                  emptyLabel={t("chat.composer.noMatchingSandboxes")}
-                  searchPlaceholder={t("chat.composer.sandboxSearch")}
-                  loading={isRefreshingSandboxOptions}
-                  loadingLabel={t("chat.composer.sandboxSyncing")}
-                  error={sandboxCatalogError}
-                  onRetry={onSandboxOptionsRefresh}
-                  retryLabel={t("common.retry")}
-                  onOpenChange={open => { if (open) onSandboxOptionsRefresh() }}
-                  onValueChange={value => onSandboxEnvironmentChange(value === "__disabled__" ? "" : value)}
-                  className="px-1 @[480px]/chat-composer:px-2"
-                />
-              </div>
-              <ComposerRunSettings
-                key={`run-settings:${scope}`}
-                ref={runSettingsRef}
-                pluginHint={draftReadOnly ? "readOnlyDraft"
-                  : accessToken && referenceCatalogSessionId && !selectedSandboxEnvironmentId ? "needMachine" : undefined}
-                delegationScope={accessToken && referenceCatalogSessionId && providerId
-                  ? { token: accessToken, session: referenceCatalogSessionId, providerId } : undefined}
-                capabilityExposureSelection={capabilityExposureSelection}
-                capabilityExposurePolicy={capabilityExposurePolicy}
-                capabilityExposureDraftStatus={capabilityExposureDraftStatus}
-                capabilityCatalog={capabilityCatalog} capabilitySkills={capabilitySkills} onCatalogOpenChange={open => setRunCatalogScope(open ? commandScope : null)}
-                capabilityCatalogStatus={capabilityCatalogStatus}
-                onCapabilityCatalogRefresh={onCapabilityCatalogRefresh}
-                conversationPermissions={conversationPermissions}
-                onCapabilityExposureChange={onCapabilityExposureChange}
-                onCapabilityExposureDraftRefresh={onCapabilityExposureDraftRefresh}
-                agentIterationRequested={agentIterationRequested}
-                agentIterationMode={agentIterationMode}
-                isAgentIterationLoading={isAgentIterationLoading}
-                agentIterationUnavailableReason={agentIterationUnavailableReason}
-                onAgentIterationChange={onAgentIterationChange}
-              />
-              <div className="ms-auto min-w-14 max-w-64 flex-initial">
-                <ModelProfileSelect
-                  ref={modelPickerRef}
-                  value={selectedModelProfileId}
-                  profiles={modelProfiles}
-                  loaded={isModelCatalogLoaded}
-                  loading={isModelCatalogLoading}
-                  error={modelCatalogError}
-                  onRefresh={onModelCatalogRefresh}
-                  onValueChange={onModelProfileChange}
-                  reasoningEffort={selectedReasoningEffort}
-                  onReasoningEffortChange={effort => onModelProfileChange(selectedModelProfileId, effort)}
-                  className="px-1 @[480px]/chat-composer:px-2"
-                />
-              </div>
+              {sandboxPicker}
+              {runSettings}
+              {modelPicker}
               <div className="flex shrink-0 items-center gap-1">
                 {canStop ? (
                   <Button

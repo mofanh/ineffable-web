@@ -328,6 +328,14 @@ function mergeAssistantVisualUpdate(
   }
 }
 
+// Keep keystrokes out of the timeline while sharing the same draft with uploads and admission.
+function DraftChatComposer({ draft, ...props }: Omit<React.ComponentProps<typeof ChatComposer>, "composer" | "onComposerChange"> & {
+  draft: ReturnType<typeof useComposerDraft>["identity"]
+}) {
+  const text = React.useSyncExternalStore(draft.subscribe, draft.getText)
+  return <ChatComposer {...props} composer={text} onComposerChange={draft.setText} />
+}
+
 export function GatewayChatSidebar({
   visible = true,
   presetDraft,
@@ -448,7 +456,9 @@ export function GatewayChatSidebar({
   }, [currentSessionId, getConversationSelectionIdentity, imageReferenceSelectionVersion, imageDraft, setOpen, onReveal])
   const composerDraft = useComposerDraft(currentSessionId, currentConversationId ?? newDraftIdentity,
     !currentConversationId && presetDraft && !directoryDraft ? i18n.t(pluginDraft ? "pluginHub.prompt" : "automation.fromConversationPrompt") : "")
-  const { text: composer, setText: setComposer } = composerDraft
+  const { identity: draftIdentity, setText: setComposer } = composerDraft
+  const hasNewDraftText = React.useSyncExternalStore(draftIdentity.subscribe,
+    () => !currentConversationId && Boolean(draftIdentity.getText()))
   function acceptAttachment(file: WorkspaceFileReference) {
     const draft = splitChatInput(composerDraft.identity.getText(), i18n.t("chat.composer.skillReference"))
     const references = mergeReferences(draft.fileReferences, [file])
@@ -514,7 +524,7 @@ export function GatewayChatSidebar({
   const capabilityExposureDraftDirtyRef = React.useRef(false)
   const conversationReturn = React.useContext(ConversationReturnContext)
   const reportConversationDraft = conversationReturn?.setHasDraft
-  const hasDraftContent = Boolean(composer || imageDraft.items.length || fileUploads.items.length || activeDraft)
+  const hasDraftContent = Boolean(hasNewDraftText || imageDraft.items.length || fileUploads.items.length || activeDraft)
   React.useLayoutEffect(() => {
     reportConversationDraft?.(!currentConversationId && (hasDraftContent || capabilityExposureDraftDirtyRef.current))
   }, [reportConversationDraft, currentConversationId, hasDraftContent, capabilityExposureSelection])
@@ -3843,6 +3853,8 @@ export function GatewayChatSidebar({
     images: ImageReference[] = [],
     retry?: PendingDraftAdmission,
   ) {
+    // Creation and cursor priming may finish after the user has edited the draft.
+    const revision = draftIdentity.revision
     if (!accessToken || (!content.trim() && images.length === 0)) {
       return
     }
@@ -4087,7 +4099,7 @@ export function GatewayChatSidebar({
       runtime_overrides: submissionRuntimeOverrides,
       capability_exposure: submissionCapabilityExposure,
     }
-    const submitted = retry ?? { payload, revision: composerDraft.revision, imageItemIds }
+    const submitted = retry ?? { payload, revision, imageItemIds }
     const inputRequestId = payload.input_request_id
     let accepted = false
     const handoffCreatedConversation = () => {
@@ -4435,7 +4447,8 @@ export function GatewayChatSidebar({
       return
     }
     if (!fileUploads.empty()) return
-    const content = quotePrompt(composer)
+    const content = quotePrompt(draftIdentity.getText())
+    const revision = draftIdentity.revision
     if (/^\/plan(?:\s|$)/.test(content)) {
       const draft = splitChatInput(content, i18n.t("chat.composer.skillReference"))
       const command = draft.text.trim()
@@ -4446,7 +4459,6 @@ export function GatewayChatSidebar({
         return
       }
       if (off || (command === "/plan" && !hasAttachments)) {
-        const revision = composerDraft.revision
         if (await changePlanMode(!off)) composerDraft.clearSubmitted(revision)
         return
       }
@@ -4464,7 +4476,6 @@ export function GatewayChatSidebar({
           return
         }
         const submittedCommand = carriesObjective ? readGoalCommand(joinChatInput(draft)) ?? goalCommand : goalCommand
-        const revision = composerDraft.revision
         void goalControls.current?.command(submittedCommand, {
           draft: composerDraft.identity,
           revision,
@@ -5029,7 +5040,7 @@ export function GatewayChatSidebar({
                       dismiss: () => onDismissPlan(planUnderReview.id),
                     }} />
                 </div>
-              ) : <ChatComposer
+              ) : <DraftChatComposer
                 quoteTarget={quoteTarget}
                 childConversation={!!currentSubagent}
                 historicalInput={historicalInput}
@@ -5057,11 +5068,11 @@ export function GatewayChatSidebar({
                 fileAttachments={fileUploads.items.length || fileUploads.rejected > 0 ? <FileAttachmentUploads uploads={fileUploads} /> : undefined}
                 imageAttachments={<ImageAttachments items={imageDraft.items} accessToken={accessToken} onRemove={id => {
                   const image = imageDraft.items.find(item => item.id === id)?.image
-                  if (image) setComposer(removeImageFileReference(composer, image))
+                  if (image) setComposer(removeImageFileReference(draftIdentity.getText(), image))
                   imageDraft.remove(id)
                 }} onRetry={(item) => { void imageDraft.retry(item) }} />}
                 isFullScreen={isFullScreen}
-                composer={composer}
+                draft={draftIdentity}
                 isSending={isSending}
                 canStop={canStop}
                 isSubmittingInput={isSubmittingInput}
@@ -5114,7 +5125,6 @@ export function GatewayChatSidebar({
                 agentIterationMode={agentEvolution?.effective_mode ?? "disabled"}
                 isAgentIterationLoading={isAgentIterationLoading}
                 agentIterationUnavailableReason={agentEvolution?.unavailable_reason}
-                onComposerChange={setComposer}
                 onComposerKeyDown={handleComposerKeyDown}
                 onModelProfileChange={handleModelProfileChange}
                 selectedReasoningEffort={selectedReasoningEffort}

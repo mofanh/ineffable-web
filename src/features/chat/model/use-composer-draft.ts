@@ -203,7 +203,6 @@ export function useComposerDraft(sessionId: string | null, key: string, initialT
   // A background admission can move a draft while its old key is on screen again.
   const draft = store.get(key, initialText)
   const submitting = useSyncExternalStore(draft.subscribe, draft.isSubmitting)
-  const text = useSyncExternalStore(draft.subscribe, draft.getText)
   const pending = useSyncExternalStore(draft.subscribe, draft.getPendingAdmission)
   useLayoutEffect(() => {
     store.open()
@@ -236,5 +235,5 @@ export function useComposerDraft(sessionId: string | null, key: string, initialT
       window.removeEventListener("ineffable:session-ended", ended)
     }
   }, [store])
-  return { text, pending, submitting, identity: draft, setText: draft.setText, moveTo: draft.moveTo, clearSubmitted: draft.clearSubmitted, revision: draft.revision }
+  return { pending, submitting, identity: draft, setText: draft.setText, moveTo: draft.moveTo, clearSubmitted: draft.clearSubmitted }
 }
