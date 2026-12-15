@@ -149,6 +149,11 @@ try {
     assert.ok(settingsGeometry.left >= -1 && settingsGeometry.right <= width + 1 && settingsGeometry.overflow <= 1 && settingsGeometry.fields.every(overflow => overflow <= 1), `settings fit viewport: ${JSON.stringify(settingsGeometry)}`)
     const capability = page.getByRole("button", { name: new RegExp(`^${t.chat.composer.capabilityModeLabel}:`) })
     await capability.click()
+    for (const mode of ["smart", "clean", "full", "custom"]) {
+      const item = page.getByRole("menuitemradio", { name: t.chat.composer.capabilityMode[mode], exact: true })
+      await item.getByText(t.chat.composer.capabilityModeDescription[mode], { exact: true }).waitFor()
+      assert.equal(await item.evaluate(el => el.scrollWidth <= el.clientWidth + 1), true, "mode descriptions wrap")
+    }
     await page.getByRole("menuitemradio", { name: t.chat.composer.capabilityMode.full, exact: true }).click()
     await capability.filter({ hasText: t.chat.composer.capabilityMode.full }).waitFor()
     assert.equal(await settings.getAttribute("aria-description"), t.chat.composer.capabilityMode.full)

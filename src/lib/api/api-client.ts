@@ -2913,6 +2913,7 @@ export type RunObservation = {
     tools?: string[]
     total_tools?: number
     tool_schema_hashes?: string[]
+    tool_exposure?: { name: string; source: string; bytes: number; content_hash: string }[]
     diff?: { available: boolean; added?: number; removed?: number; changed?: number; unchanged?: number }
     record?: {
       status: string

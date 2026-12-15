@@ -969,7 +969,12 @@ export const ToolCallCard = React.memo(function ToolCallCard({
       /> : presentation.webResult ? <>
         <ToolDetailSections details={presentation.details} />
         <WebToolResultDetails result={presentation.webResult} />
-      </> : presentation.skillCatalog ? (
+      </> : presentation.discoveryPreview ? (
+        <>
+          <ToolDetailSections details={[presentation.discoveryPreview]} />
+          <RawToolDetails details={rawDetails} />
+        </>
+      ) : presentation.skillCatalog ? (
         <ToolSkillCatalog skills={presentation.skillCatalog} rawDetails={rawDetails} nodeId={nodeId} />
       ) : presentation.terminalList ? (
         <>

@@ -107,10 +107,12 @@ export function ToolCallShell({
   const quietSuccess = tool.status === "succeeded" && statusLabel == null && !summaryTone && !attention
   const progressLabel = activityEnded && preparing ? i18n.t("chat.agent.incompleteArguments")
     : tool.status === "succeeded" && successLabel ? successLabel : toolStatusLabel(tool.status)
+  const distinctFailure = tool.settlementStatus === "denied" || tool.settlementStatus === "timed_out"
   const settlementLabel = outcomeUnknown ? i18n.t("trajectory.statuses.outcome_unknown")
-    : savePending ? i18n.t("chat.agent.storagePending") : progressLabel
+    : savePending ? i18n.t("chat.agent.storagePending")
+    : distinctFailure ? i18n.t(`trajectory.statuses.${tool.settlementStatus}`) : progressLabel
   const visibleStatus = notStarted ? i18n.t("trajectory.statuses.not_started") : statusLabel ?? settlementLabel
-  const describedFailure = showError && Boolean(summary) && tool.output.trim().length > 0 && statusLabel == null && !attention
+  const describedFailure = showError && !distinctFailure && Boolean(summary) && tool.output.trim().length > 0 && statusLabel == null && !attention
   const showStatus = !quietSuccess && !describedFailure
   const StatusIcon = showError ? CircleXIcon
     : notStarted || tool.status === "cancelled" ? CircleMinusIcon

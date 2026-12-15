@@ -416,12 +416,33 @@ try {
   const frozenCall = { ...draftCall, full_arguments: JSON.stringify({ description: "Inspect build output", prompt: "Read the README" }) }
   frame("tool.call.completed", "", frozenCall)
   await page.locator('[data-tool-call-id$=":tool:restored"][data-tool-status="pending"]').waitFor()
+  const quickCall = { ...draftCall, tool_call_id: "quick", tool_name: "tools" }
+  frame("tool.call.completed", "", { ...quickCall, full_arguments: JSON.stringify({command:"search",query:"docs"}) })
   frame("tool.call.dispatched", "", draftCall)
+  frame("tool.call.dispatched", "", quickCall)
   await restoredTool.getByText("Dispatched", { exact: true }).waitFor()
+  // A faster peer settles first. It must update its own row before the whole batch returns.
+  const quick = page.locator('[data-tool-call-id$=":tool:quick"]')
+  await quick.getByText("Dispatched", { exact: true }).waitFor()
+  const quickNode = await quick.elementHandle()
+  frame("tool.result", JSON.stringify({
+    matches:[{ name:"workspace.search", provider_id:"gateway-workspace", description:"Search workspace documents." }],
+    next_cursor:"opaque-next-cursor",
+  }), { ...quickCall, settlement_status: "succeeded" })
+  await page.locator('[data-tool-call-id$=":tool:quick"][data-tool-status="succeeded"]').waitFor()
+  assert.equal(await restoredTool.getAttribute("data-tool-status"), "running")
+  await quick.click()
+  const quickShell = quick.locator("..")
+  await quickShell.getByText(/Search workspace documents/).waitFor()
+  assert.doesNotMatch(await quickShell.innerText(), /opaque-next-cursor/)
+  await quick.click()
   frame("tool.result", "Ready", { ...draftCall, settlement_status: "succeeded" })
   await page.locator('[data-tool-call-id$=":tool:restored"][data-tool-status="succeeded"]').waitFor()
   assert.ok(await restoredNode.evaluate(node => node.isConnected), "all restored updates use one tool row")
   assert.equal(await restoredTool.count(), 1)
+  assert.equal(await quick.count(), 1)
+  assert.ok(await quickNode.evaluate(node => node.isConnected), "later peer must not recreate the quick result")
+  assert.ok(await restoredTool.evaluate((node, peer) => Boolean(node.compareDocumentPosition(peer) & Node.DOCUMENT_POSITION_FOLLOWING), quickNode), "tool rows retain call order")
 
   // Finalizer commits partial prose in the same segment as unfinished arguments.
   // First exercise the live handoff while terminal history is unavailable.

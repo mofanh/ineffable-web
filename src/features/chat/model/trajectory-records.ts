@@ -80,14 +80,17 @@ export function trajectoryTurns(entries: ChatEntry[], stepLabel: (step: number) 
     }
   }
   const toolCell = (row: string, callId: string, nodeId: string, tool: ToolCallView): TraceRecord => {
-    const settled = !!tool.settlementStatus || ["succeeded", "failed", "cancelled"].includes(tool.status)
+    const settled = ["succeeded", "failed", "cancelled"].includes(tool.status)
     const result = tool.settlementStatus ?? tool.status
     const notStarted = result === "not_started"
+    const activeState: RecordState = tool.status === "running" ? "running" : "waiting"
+    const status = notStarted ? { state: "not_started" as const, label: statusLabel(result) }
+      : !settled ? { state: activeState, label: statusLabel(tool.status) } : undefined
     return { index: ++index, recordId: callId, row, kind: "tool", toolName: tool.name, text: tool.name,
       callId, protocolId: tool.protocolId || tool.id, nodeId, inputDetail: tool.input, result, resultPreviewMarkdown: tool.output || undefined,
       outputDetail: settled ? tool.output : undefined, outputBlocks: [{ type: "text", content: tool.output }, ...images(tool.images)],
-      status: notStarted ? { state: "not_started", label: statusLabel(result) } : undefined,
-      isError: settled && !notStarted && result !== "succeeded",
+      status,
+      isError: settled && !notStarted && tool.status !== "succeeded",
       timeSeconds: !notStarted && tool.durationMs != null ? tool.durationMs / 1000 : null }
   }
   const appendUnrepresented = (target: TraceTurn, row: string) => {

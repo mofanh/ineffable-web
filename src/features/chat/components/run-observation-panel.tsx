@@ -1,4 +1,5 @@
 import { OpenResource } from "@/app/dsh/resource-actions"
+import { ToolExposureDetails, previousPreparedRecords } from "./tool-exposure-details"
 import { RunObservationDetail } from "./run-observation-detail"
 import * as React from "react"
 import { useTranslation } from "react-i18next"
@@ -14,7 +15,7 @@ import { useApiResource } from "@/lib/app/use-api-resource"
 
 type Props = { accessToken: string; conversationId: string; runId: string; onClose: () => void }
 
-function RecordDetails({ record, accessToken, conversationId, runId, onAccessDenied }: { record: RunObservation; accessToken: string; conversationId: string; runId: string; onAccessDenied: (error: AppError) => void }) {
+function RecordDetails({ record, previous, accessToken, conversationId, runId, onAccessDenied }: { record: RunObservation; previous?: RunObservation; accessToken: string; conversationId: string; runId: string; onAccessDenied: (error: AppError) => void }) {
   const [showContent,setShowContent] = React.useState(false)
   const { t } = useTranslation()
   const data = record.data
@@ -46,6 +47,7 @@ function RecordDetails({ record, accessToken, conversationId, runId, onAccessDen
           {result.error_code && <><dt className="text-muted-foreground">{t("trajectory.status")}</dt><dd className="break-all">{result.error_code}</dd></>}
         </>}
       </dl>
+      {record.stage === "prepared" && <ToolExposureDetails current={record} previous={previous} />}
       {record.stage === "dispatch" && <>
         <p className="text-muted-foreground">{t("trajectory.dispatchHint")}</p>
         <div className="space-y-2"><h3 className="font-medium">{t("trajectory.wire")}</h3>
@@ -88,6 +90,7 @@ export function RunObservationContent({ accessToken, conversationId, runId }: Om
   const resource = useApiResource({ load, enabled: !accessError, errorMessage: t("trajectory.unavailable") })
   const [newRecords, setNewRecords] = React.useState(false)
   const page = resource.data
+  const predecessors = React.useMemo(() => previousPreparedRecords(page?.records ?? []), [page?.records])
   React.useEffect(() => {
     if (accessError) return
     let cancelled = false
@@ -139,7 +142,7 @@ export function RunObservationContent({ accessToken, conversationId, runId }: Om
           <dt className="text-muted-foreground">{t("trajectory.fingerprint")}</dt><dd className="break-all font-mono text-xs">{page.definition_fingerprint ?? t("trajectory.unknown")}</dd>
         </dl></details>
         <Notice title={t(`trajectory.${page.coverage}`)}>{t("trajectory.partialHint")}</Notice>
-        <div className="space-y-3">{page.records.map(record => <RecordDetails key={record.seq} record={record} accessToken={accessToken} conversationId={conversationId} runId={runId} onAccessDenied={setAccessError} />)}</div>
+        <div className="space-y-3">{page.records.map(record => <RecordDetails key={record.seq} record={record} previous={predecessors.get(record.seq)} accessToken={accessToken} conversationId={conversationId} runId={runId} onAccessDenied={setAccessError} />)}</div>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <Button variant="outline" size="sm" disabled={busy || cursors.length === 1} onClick={() => setCursors(current => current.slice(0, -1))}>{t("trajectory.previous")}</Button>
           <span className="text-xs text-muted-foreground">{t("trajectory.page", { page: cursors.length })}</span>

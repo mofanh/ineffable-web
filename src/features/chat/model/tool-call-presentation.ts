@@ -459,6 +459,29 @@ function fileToolDetails(key: string, input: JsonObject | null, result: JsonObje
   }
 }
 
+function discoveryPreview(key: string, result: JsonObject | null): ToolDetail | null {
+  if (key === "tools.help") {
+    const description = stringValue(result?.description).trim()
+    return description ? { label: i18n.t("chat.agent.toolTitles.toolHelp"), content: description } : null
+  }
+  if (!["tools.search", "tools.list", "tools.providers"].includes(key) ||
+      !Array.isArray(result?.matches) || result.matches.length > 32) return null
+  const rows: string[] = []
+  for (const match of result.matches) {
+    const item = objectValue(match)
+    const name = stringValue(item?.name).trim()
+    if (!name) return null
+    const provider = stringValue(item?.provider_id).trim()
+    const description = stringValue(item?.description).trim()
+    const title = provider && provider !== name ? `${name} · ${provider}` : name
+    rows.push(description ? `${title}\n${description}` : title)
+  }
+  return {
+    label: i18n.t("chat.agent.toolResults.matches"),
+    content: rows.join("\n\n") || i18n.t("chat.agent.toolResults.noMatches"),
+  }
+}
+
 function skillCatalog(result: unknown): ToolSkillEntry[] | null {
   if (!Array.isArray(result)) return null
   const skills: ToolSkillEntry[] = []
@@ -566,6 +589,7 @@ export function getToolCallPresentation(tool: ToolCallView) {
     } satisfies ToolCallAction : null,
     summary,
     details,
+    discoveryPreview: confirmed ? discoveryPreview(key, result) : null,
     skillCatalog: key === "skills.list" && confirmed ? skillCatalog(rawResult) : null,
     workspaceFile,
     publishedFile: confirmed && key === "publish_sandbox_file" ? workspaceResultReference(tool) : null,

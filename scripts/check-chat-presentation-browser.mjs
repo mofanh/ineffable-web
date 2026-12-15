@@ -123,7 +123,7 @@ try {
   // Same legacy approval renderer; presentation must not change its need/run/kind fence.
   for (const language of ["en-US", "zh-CN"]) for (const dark of [false, true]) {
     await page.setViewportSize({width:320,height:900})
-    for (const [status, scope] of [["pending", "active"], ["error", "active"], ["approving", "active"], ["rejecting", "active"], ["approved", "active"], ["rejected", "active"], ["pending", "run"], ["pending", "need"], ["pending", "kind"]]) {
+    for (const [status, scope] of [["pending", "active"], ["error", "active"], ["approving", "active"], ["rejecting", "active"], ["approved", "active"], ["rejected", "active"], ["dismissed", "active"], ["pending", "run"], ["pending", "need"], ["pending", "kind"]]) {
       await page.goto(fixtureUrl + `?approval=${status}&scope=${scope}`)
       const card = page.locator('[data-chat-entry-role="approval"]')
       await card.waitFor()
@@ -143,7 +143,7 @@ try {
           assert.deepEqual((await page.evaluate(()=>window.approvalActions)).at(-1), {action,id:'approval-entry'})
         }
       }
-      if (['approved','rejected'].includes(status)) assert.ok(!(await card.locator('p').first().innerText()).includes(labels.approvalWaiting), 'resolved approval never says it is waiting')
+      if (['approved','rejected','dismissed'].includes(status)) assert.ok(!(await card.locator('p').first().innerText()).includes(labels.approvalWaiting), 'resolved approval never says it is waiting')
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth + 1), `${status}/${scope}: narrow card must wrap action/session`)
       if(status==='error') assert.ok(await card.getByText('Explicit approval failure',{exact:true}).isVisible())
     }

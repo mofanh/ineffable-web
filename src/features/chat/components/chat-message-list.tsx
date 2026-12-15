@@ -560,8 +560,10 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
               </div>
             }
             const approvalTitle = entry.status === "approved"
-              ? "chat.messages.approvedContinuing"
-              : entry.status === "rejected" ? "chat.messages.rejected" : "chat.messages.approvalWaiting"
+              ? "chat.messages.approvalAccepted"
+              : entry.status === "rejected" ? "chat.messages.rejected"
+              : entry.status === "dismissed" ? "chat.messages.approvalDismissed"
+              : "chat.messages.approvalWaiting"
 
             return (
               <div
