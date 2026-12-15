@@ -10,7 +10,7 @@ try {
   await server.listen()
   browser = await chromium.launch({ executablePath, headless: true })
   for (const scenario of ["reasoning-desktop", "reasoning-mobile", "service-ownership", "model-failure",
-    "sandbox-refresh", "sandbox-offline", "sandbox-rejected", "selection-during-load", "session-during-load", "model-malformed", "sandbox-malformed",
+    "sandbox-refresh", "sandbox-inactive", "sandbox-offline", "sandbox-rejected", "selection-during-load", "session-during-load", "model-malformed", "sandbox-malformed",
     "skill-reference", "goal-command", "goal-limit-edit", "goal-start-recovery", "goal-start-fast-completion", "goal-start-retry",
     "goal-start-existing", "goal-start-existing-retry", "goal-edit-image-retry"]) {
     if (process.env.GOAL_TEST_SCENARIO && scenario !== process.env.GOAL_TEST_SCENARIO) continue
@@ -78,6 +78,14 @@ try {
         } : {}),
       }],
       environments: [{ environment_id: "environment", provider_id: "provider", status: "ready" }],
+    }
+    if (scenario === "sandbox-inactive") {
+      for (const [index, days] of [60, 90].entries()) {
+        const id = `old-${index}`
+        sandbox.providers.push({ provider_id: id, provider_type: "local_daemon", display_name: "local-daemon",
+          status: "offline", last_seen_at: new Date(Date.now() - days * 86400000).toISOString() })
+        sandbox.environments.push({ environment_id: id, provider_id: id, status: "offline" })
+      }
     }
     if (offline) {
       sandbox.environments[0].environment_id = "00000000-0000-0000-0000-000000000020"
@@ -603,6 +611,51 @@ try {
         assert.equal(sends.length, 2, "a visible team machine without execution access cannot be used offline")
         assert.equal(await page.locator("textarea").inputValue(), "Preserve this draft")
       }
+    } else if (scenario === "sandbox-inactive") {
+      const openMachines = async () => {
+        await Promise.all([page.waitForResponse(response => response.url().endsWith("/sandbox/environments")), sandboxPicker.click()])
+        await page.getByRole("option", { name: /Device/ }).waitFor()
+      }
+      const oldMachines = page.getByRole("option", { name: /local-daemon/ })
+      const search = page.getByRole("searchbox", { name: "Search Sandbox environments" })
+      await sandboxPicker.filter({ hasText: "Device" }).waitFor()
+      await openMachines()
+      assert.equal(await oldMachines.count(), 0)
+      await search.fill("local-daemon")
+      await oldMachines.nth(1).waitFor()
+      assert.notEqual(await oldMachines.first().innerText(), await oldMachines.last().innerText(), "search results include last contact")
+      await search.fill("  ")
+      assert.equal(await oldMachines.count(), 0)
+      await search.fill("local-daemon")
+      await oldMachines.last().click()
+      await openMachines()
+      await oldMachines.first().waitFor()
+      assert.equal(await oldMachines.count(), 1)
+      assert.equal(await oldMachines.first().getAttribute("aria-selected"), "true")
+      await page.keyboard.press("Escape")
+      await send("Keep the archived device preference")
+      await wait(() => sends.length === 1, "the selected offline environment keeps its identity")
+      assert.equal(sends[0].sandbox.environment_id, "old-1")
+      await openMachines()
+      await page.getByRole("option", { name: /Device/ }).click()
+      await openMachines()
+      assert.equal(await oldMachines.count(), 0)
+      await page.keyboard.press("Escape")
+      sandbox.providers[1].status = "online"
+      sandbox.environments[1].status = "ready"
+      sandbox.providers[2].display_name = "Named machine"
+      await openMachines()
+      await page.getByRole("option", { name: /Named machine/ }).waitFor()
+      assert.equal(await oldMachines.count(), 1)
+      await page.keyboard.press("Escape")
+      sandbox.providers[1].status = "offline"
+      sandbox.environments[1].status = "offline"
+      sandbox.providers[1].last_seen_at = new Date().toISOString()
+      sandbox.providers[2].display_name = "local-daemon"
+      sandbox.providers[2].last_seen_at = "unknown"
+      await openMachines()
+      await oldMachines.nth(1).waitFor()
+      await page.keyboard.press("Escape")
     } else if (scenario === "sandbox-refresh") {
       await sandboxPicker.filter({ hasText: "Device" }).waitFor()
       const deliveryWarning = /Delivering Sandbox results|Sandbox result delivery|Result pending confirmation/i

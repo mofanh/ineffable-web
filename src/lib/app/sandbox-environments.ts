@@ -17,6 +17,17 @@ function availability(
   return provider.status === "offline" || environment.status === "offline" ? "offline" : "ready"
 }
 
+const INACTIVE_LOCAL_MACHINE_MS = 30 * 24 * 60 * 60 * 1000
+
+// Only a display hint. Keep the full catalog for bindings, history and refresh.
+function inactiveLocalMachine(provider: SandboxProviderStatusView | undefined, state: SandboxAvailability) {
+  if (state !== "offline" || provider?.provider_type !== "local_daemon" ||
+    provider.display_name !== "local-daemon" || typeof provider.last_seen_at !== "string") return
+  const lastSeen = Date.parse(provider.last_seen_at)
+  if (!Number.isFinite(lastSeen) || Date.now() - lastSeen < INACTIVE_LOCAL_MACHINE_MS) return
+  return new Date(lastSeen).toLocaleString(i18n.language, { dateStyle: "short", timeStyle: "short" })
+}
+
 export function sandboxEnvironmentChoices(catalog: SandboxWorkspaceEnvironmentListResponse | null) {
   if (!catalog) return []
   const providers = new Map(catalog.providers.map(provider => [provider.provider_id, provider]))
@@ -29,6 +40,7 @@ export function sandboxEnvironmentChoices(catalog: SandboxWorkspaceEnvironmentLi
       providerId: environment.provider_id,
       label: provider?.display_name || environment.environment_type || i18n.t("sandboxMachine.title"),
       availability: state,
+      inactiveLastSeen: inactiveLocalMachine(provider, state),
       status: state === "ready" && ["bound", "busy"].includes(environment.status) ? environment.status : state,
     }
   })

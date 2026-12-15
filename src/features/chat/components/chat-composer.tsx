@@ -158,7 +158,7 @@ type ChatComposerProps = {
   sandboxCatalogError: string | null
   selectedModelProfileId: string
   selectedReasoningEffort?: string
-  sandboxOptions: { environmentId: string; providerId?: string; label: string; status: string }[]
+  sandboxOptions: { environmentId: string; providerId?: string; label: string; status: string; inactiveLastSeen?: string }[]
   isRefreshingSandboxOptions: boolean
   selectedSandboxEnvironmentId: string
   capabilityExposureSelection: CapabilityExposureSelection | null
@@ -429,15 +429,19 @@ export function ChatComposer({
       ...sandboxOptions.map((option) => ({
         value: option.environmentId,
         label: option.label,
+        searchOnly: Boolean(option.inactiveLastSeen),
         searchText: option.status,
         supportingContent: (
-          <StatusBadge
-            status={option.status}
-            label={t(`chat.composer.sandboxStatus.${option.status}`, {
-              defaultValue: option.status,
-            })}
-            className="px-1.5 py-0 text-[10px]"
-          />
+          <>
+            <StatusBadge
+              status={option.status}
+              label={t(`chat.composer.sandboxStatus.${option.status}`, {
+                defaultValue: option.status,
+              })}
+              className="px-1.5 py-0 text-[10px]"
+            />
+            {option.inactiveLastSeen}
+          </>
         ),
       })),
     ],

@@ -26,6 +26,7 @@ export type ComposerSingleSelectOption = {
   group?: { id: string; label: string }
   disabled?: boolean
   searchText?: string
+  searchOnly?: boolean
   supportingContent?: React.ReactNode
 }
 
@@ -127,12 +128,16 @@ export function ComposerSingleSelect({
   const selectedDetail = selectedOption?.detailLabel ?? selectedLabel
   const secondaryLabel = secondaryChoice?.options.find(option => option.value === secondaryChoice.value)?.label
   const triggerDetail = secondaryLabel ? `${selectedDetail} · ${secondaryChoice?.label} ${secondaryLabel}` : selectedDetail
-  const showSearch = Boolean(searchPlaceholder && options.filter(option => !option.disabled).length > 4)
+  const showSearch = Boolean(searchPlaceholder && (
+    options.some(option => option.searchOnly && option.value !== selectedValue) ||
+    options.filter(option => !option.disabled).length > 4
+  ))
   const normalizedQuery = showSearch ? query.trim().toLocaleLowerCase() : ""
   const compactSearch = compact && showSearch
   const groups = React.useMemo(() => {
     const byGroup = new Map<string | undefined, { label?: string; items: Array<{ option: ComposerSingleSelectOption; rank: number }> }>()
     for (const option of options) {
+      if (showSearch && !normalizedQuery && option.searchOnly && option.value !== selectedValue) continue
       const key = option.group?.id
       let group = byGroup.get(key)
       if (!group) {
@@ -147,7 +152,7 @@ export function ComposerSingleSelect({
       label: group.label,
       options: group.items.sort((first, second) => first.rank - second.rank).map(item => item.option),
     })).filter(group => group.options.length)
-  }, [options, normalizedQuery, compact])
+  }, [options, normalizedQuery, compact, showSearch, selectedValue])
   const enabledOptions = React.useMemo(() => groups.flatMap(group => group.options.filter(option => !option.disabled)), [groups])
   const activeOption = enabledOptions.find(option => option.value === highlightedValue) ??
     ((!compactSearch || !normalizedQuery) ? enabledOptions.find(option => option.value === selectedValue) : undefined) ??

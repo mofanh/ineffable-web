@@ -55,7 +55,8 @@ export function RuntimeConfigurationFields({ accessToken, conversationId, value,
     value: env.environmentId,
     label: env.label,
     disabled: env.availability === "unavailable",
-    supportingContent: <StatusBadge status={env.availability} label={t(`sandboxMachine.${env.availability}`)} />,
+    searchOnly: Boolean(env.inactiveLastSeen),
+    supportingContent: <><StatusBadge status={env.availability} label={t(`sandboxMachine.${env.availability}`)} />{env.inactiveLastSeen}</>,
   }))]
   if (sandbox && !selected) {
     sandboxOptions.push({ value: sandbox.environment_id, disabled: true, label: t(environments.data ? "sandboxMachine.unavailable" : "chat.composer.sandboxUnconfirmed") })
