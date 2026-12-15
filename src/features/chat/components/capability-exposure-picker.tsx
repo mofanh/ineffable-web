@@ -1,7 +1,7 @@
 import { FormControl } from "@/components/app/form"
 import * as React from "react"
 import { useTranslation } from "react-i18next"
-import { LoaderCircleIcon, SearchIcon, SparklesIcon } from "lucide-react"
+import { ChevronDownIcon, LoaderCircleIcon, SearchIcon, SparklesIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
@@ -11,6 +11,7 @@ import { cn } from "@/lib/utils"
 
 type Props = {
   className?: string
+  menuLabel?: string
   capabilityExposureSelection: CapabilityExposureSelection | null
   capabilityExposurePolicy: CapabilityExposurePolicy | null
   capabilityExposureDraftStatus: "idle" | "loading" | "ready" | "error"
@@ -23,7 +24,7 @@ type Props = {
   onCapabilityExposureDraftRefresh: () => void
 }
 
-export function CapabilityExposurePicker({className, capabilityExposureSelection, capabilityExposurePolicy, capabilityExposureDraftStatus, capabilityCatalog, capabilitySkills = [], onCatalogOpenChange, capabilityCatalogStatus, onCapabilityCatalogRefresh, onCapabilityExposureChange, onCapabilityExposureDraftRefresh}: Props) {
+export function CapabilityExposurePicker({className, menuLabel, capabilityExposureSelection, capabilityExposurePolicy, capabilityExposureDraftStatus, capabilityCatalog, capabilitySkills = [], onCatalogOpenChange, capabilityCatalogStatus, onCapabilityCatalogRefresh, onCapabilityExposureChange, onCapabilityExposureDraftRefresh}: Props) {
   const { t } = useTranslation()
   const [capabilitySearch, setCapabilitySearch] = React.useState("")
   const allowedCapabilityModes = capabilityExposurePolicy?.allowed_modes ?? []
@@ -128,9 +129,9 @@ export function CapabilityExposurePicker({className, capabilityExposureSelection
                     }}
                   >
                     <SparklesIcon className="size-3.5 shrink-0" />
-                    <span className="truncate">
-                      {selectionLabel}
-                    </span>
+                    {menuLabel && <span>{menuLabel}</span>}
+                    <span className={cn("truncate", menuLabel && "ms-auto text-muted-foreground")}>{selectionLabel}</span>
+                    {menuLabel && <ChevronDownIcon className="size-3.5 text-muted-foreground" />}
                   </Button>
                 </FormControl></DropdownMenuTrigger>
                 <DropdownMenuContent align="start" side="top" sideOffset={8} className={capabilityExposureSelection?.mode === "custom" ? "w-72 max-w-[calc(100vw-2rem)] rounded-xl p-1" : "w-60 max-w-[calc(100vw-2rem)] rounded-xl p-1"}>

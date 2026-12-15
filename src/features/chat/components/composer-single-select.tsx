@@ -27,6 +27,8 @@ export type ComposerSingleSelectOption = {
   disabled?: boolean
   searchText?: string
   searchOnly?: boolean
+  description?: string
+  trailingContent?: React.ReactNode
   supportingContent?: React.ReactNode
 }
 
@@ -295,10 +297,10 @@ export function ComposerSingleSelect({
             {selectedLabel}
           </span>
           {secondaryLabel && <span className="max-w-[45%] shrink-0 truncate text-muted-foreground @max-[360px]/chat-composer:sr-only">{secondaryLabel}</span>}
-          {loading ? (
+          {loading && (open || !selectedOption) ? (
             <LoaderCircleIcon className="size-3 shrink-0 animate-spin" />
           ) : (
-            <ChevronDownIcon className={cn("size-3 shrink-0 opacity-65", compact && "motion-safe:transition-transform", compact && open && "rotate-180")} />
+            <ChevronDownIcon className={cn("size-3 shrink-0 opacity-65 motion-safe:transition-transform", open && "rotate-180")} />
           )}
         </Button>
       </FormControl></PopoverTrigger>
@@ -311,7 +313,8 @@ export function ComposerSingleSelect({
         aria-label={label}
         className={cn("flex flex-col overflow-hidden rounded-xl p-1",
           compact ? "max-h-[min(22rem,var(--radix-popover-content-available-height))] w-64 max-w-[calc(100vw-1.5rem)]" :
-            "max-h-(--radix-popover-content-available-height) w-60 max-w-[calc(100vw-2rem)]")}
+            "max-h-(--radix-popover-content-available-height) w-60 max-w-[calc(100vw-2rem)]",
+          options.some(option => option.trailingContent) && "w-72")}
         onOpenAutoFocus={(event) => {
           event.preventDefault()
           focusOnPaneChange.current = false
@@ -359,7 +362,7 @@ export function ComposerSingleSelect({
             {label}
           </Button>
         )}
-        {!compact && <div className="px-2.5 py-1 text-[11px] font-normal text-muted-foreground">
+        {!compact && !showSearch && <div className="px-2.5 py-1 text-[11px] font-normal text-muted-foreground">
           {label}
         </div>}
         {showSearch ? (
@@ -436,14 +439,15 @@ export function ComposerSingleSelect({
                   role="option"
                   id={optionId(option.value)}
                   aria-label={option.detailLabel}
+                  aria-description={option.description}
                   aria-selected={option.value === selectedValue}
                   disabled={disabled || option.disabled}
                   tabIndex={option.value === activeValue ? 0 : -1}
-                  title={compact ? option.detailLabel ?? option.label : undefined}
+                  title={compact ? option.detailLabel ?? option.label : option.description}
                   data-highlighted={compactSearch && option.value === activeValue ? "" : undefined}
                   className={cn("focus:bg-accent focus:text-accent-foreground relative flex w-full cursor-default gap-1.5 rounded-lg px-2.5 pr-7 text-left outline-none select-none disabled:text-muted-foreground",
                     compact ? "min-h-8 items-center py-1 enabled:hover:bg-accent data-highlighted:bg-accent [@media(pointer:coarse)]:min-h-10" :
-                      "min-h-9 items-start py-1.5")}
+                      "min-h-9 items-center py-1.5 enabled:hover:bg-accent [@media(pointer:coarse)]:min-h-10")}
                   onKeyDown={event => handleOptionKeyDown(event, option)}
                   onFocus={compactSearch ? () => setHighlightedValue(option.value) : undefined}
                   onClick={() => choose(option)}
@@ -458,8 +462,9 @@ export function ComposerSingleSelect({
                       </span>
                     ) : null}
                   </span>
+                  {option.trailingContent}
                   {option.value === selectedValue && (
-                    <CheckIcon aria-hidden="true" className={cn("absolute right-2 size-3.5", compact ? "top-1/2 -translate-y-1/2 text-primary" : "top-2.5")} />
+                    <CheckIcon aria-hidden="true" className="absolute right-2 top-1/2 size-3.5 -translate-y-1/2 text-primary" />
                   )}
                 </button>
               ))}

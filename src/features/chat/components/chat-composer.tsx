@@ -424,25 +424,17 @@ export function ChatComposer({
         value: "__disabled__",
         label: t("chat.composer.noSandbox"),
         searchText: t("chat.composer.noSandboxDescription"),
-        supportingContent: t("chat.composer.noSandboxDescription"),
+        description: t("chat.composer.noSandboxDescription"),
       },
       ...sandboxOptions.map((option) => ({
         value: option.environmentId,
         label: option.label,
         searchOnly: Boolean(option.inactiveLastSeen),
         searchText: option.status,
-        supportingContent: (
-          <>
-            <StatusBadge
-              status={option.status}
-              label={t(`chat.composer.sandboxStatus.${option.status}`, {
-                defaultValue: option.status,
-              })}
-              className="px-1.5 py-0 text-[10px]"
-            />
-            {option.inactiveLastSeen}
-          </>
-        ),
+        trailingContent: <StatusBadge status={option.status}
+          label={t(`chat.composer.sandboxStatus.${option.status}`, { defaultValue: option.status })}
+          className="h-auto gap-1 border-0 bg-transparent p-0 text-[11px] font-normal [&>span]:mr-0" />,
+        supportingContent: option.inactiveLastSeen,
       })),
     ],
     [sandboxOptions, selectedSandboxEnvironmentId, isSandboxCatalogLoaded, t]
@@ -455,7 +447,7 @@ export function ChatComposer({
         key={scope}
         value={selectedSandboxEnvironmentId || "__disabled__"}
         options={sandboxPickerOptions}
-        icon={<BoxIcon className="size-3.5 shrink-0 text-muted-foreground" />}
+        icon={<BoxIcon className="size-4 shrink-0" />}
         label={t("chat.composer.sandboxPickerLabel")}
         placeholder={t("chat.composer.sandbox")}
         emptyLabel={t("chat.composer.noMatchingSandboxes")}
@@ -467,7 +459,7 @@ export function ChatComposer({
         retryLabel={t("common.retry")}
         onOpenChange={open => { if (open) onSandboxOptionsRefresh() }}
         onValueChange={value => onSandboxEnvironmentChange(value === "__disabled__" ? "" : value)}
-        className="px-1 @[480px]/chat-composer:px-2"
+        className="chat-composer-choice px-1 @[480px]/chat-composer:px-2"
       />
     </div>
   ), [
@@ -517,7 +509,7 @@ export function ChatComposer({
         onValueChange={onModelProfileChange}
         reasoningEffort={selectedReasoningEffort}
         onReasoningEffortChange={effort => onModelProfileChange(selectedModelProfileId, effort)}
-        className="px-1 @[480px]/chat-composer:px-2"
+        className="chat-composer-choice px-1 @[480px]/chat-composer:px-2"
       />
     </div>
   ), [

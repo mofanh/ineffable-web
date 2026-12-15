@@ -1668,10 +1668,10 @@ export const resources = {
           capabilityModeLabel: "能力暴露模式",
           capabilityModeHint: "控制本轮模型可见的已授权工具；不会扩大权限",
           capabilityMode: {
-            smart: "智能能力",
-            clean: "纯净能力",
-            full: "全量能力",
-            custom: "自定义能力",
+            smart: "智能工具",
+            clean: "精简工具",
+            full: "全部工具",
+            custom: "自选工具",
           },
           capabilityFamilies: "自定义工具族",
           capabilities: "精确能力",
@@ -1685,7 +1685,10 @@ export const resources = {
           capabilityBudget: "自动暴露预算：{{count}} 个工具",
           capabilityUpdateFailed: "无法更新本会话的能力模式。",
           capabilityUpdateFailedTitle: "能力模式更新失败",
-          nodeIteration: "Node 迭代模式",
+          tools: "工具",
+          permissions: "权限",
+          iterationUnavailable: "当前套餐或会话未启用 Node 迭代。",
+          nodeIteration: "Node 迭代",
           nodeIterationHint:
             "允许本会话在高信号场景中检查、定义并试跑新的 Node 版本",
           iterationMode: {
@@ -4565,6 +4568,9 @@ export const resources = {
           capabilityUpdateFailed:
             "Unable to update this conversation's capability mode.",
           capabilityUpdateFailedTitle: "Capability mode update failed",
+          tools: "Tools",
+          permissions: "Permissions",
+          iterationUnavailable: "Node iteration is unavailable for this plan or conversation.",
           nodeIteration: "Node iteration",
           nodeIterationHint:
             "Allow this conversation to inspect, define, and canary new Node versions when strong signals appear",

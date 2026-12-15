@@ -611,6 +611,51 @@ button.chat-turn-summary:not(:disabled) { cursor: pointer; }
   color: var(--dsw-alias-label-tertiary, var(--muted-foreground));
   cursor: default;
 }
+.chat-composer-choice {
+  height: 28px;
+  border-radius: var(--dsw-radius-sm, 6px);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 20px;
+  color: var(--dsw-alias-label-secondary, var(--muted-foreground));
+}
+.chat-composer-choice[data-state="open"] {
+  background: var(--dsw-alias-interactive-bg-hover, var(--accent));
+}
+@container chat-composer (width < 480px) {
+  .chat-composer-choice { gap: 2px; font-size: 12px; }
+  .chat-composer-choice .lucide-bot { display: none; }
+}
+.chat-run-option {
+  display: flex;
+  width: 100%;
+  max-width: none;
+  min-height: 36px;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--foreground);
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 20px;
+  cursor: pointer;
+}
+.chat-run-option > svg:first-child { width: 15px; height: 15px; color: var(--muted-foreground); }
+.chat-run-option > svg:last-child { width: 14px; height: 14px; }
+@media (hover: hover) {
+  .chat-composer-choice:hover:not(:disabled),
+  .chat-run-option:hover:not(:disabled) {
+    background: var(--dsw-alias-interactive-bg-hover, var(--accent));
+  }
+}
+@media (pointer: coarse) {
+  .chat-composer-choice { min-height: 32px; }
+  .chat-run-option { min-height: 40px; }
+}
 .chat-command-trigger {
   border: 0;
   border-radius: 999px;

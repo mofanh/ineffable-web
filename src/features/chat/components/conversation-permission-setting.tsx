@@ -1,6 +1,6 @@
 import { useCallback, useState } from "react"
 import { useTranslation } from "react-i18next"
-import { FormField, FormControl } from "@/components/app/form"
+import { ShieldCheckIcon } from "lucide-react"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Button } from "@/components/ui/button"
 import { useAuthSession, useConversationSession } from "@/features/auth/app-session"
@@ -62,13 +62,18 @@ export function DraftPermissionSetting({ readOnly, disabled, onChange }: { readO
 
 function PermissionPicker({ value, disabled, onChange }: { value: string; disabled: boolean; onChange(value: string): void }) {
   const { t } = useTranslation()
-  return <FormField label={t("toolPermissions.label")} description={t("toolPermissions.hint")}>
+  return (
     <Select value={value} onValueChange={onChange} disabled={disabled}>
-      <FormControl><SelectTrigger className="w-full"><SelectValue placeholder={t("common.loading")} /></SelectTrigger></FormControl>
+      <SelectTrigger className="chat-run-option" aria-label={t("toolPermissions.label")}
+        aria-description={t("toolPermissions.hint")} title={t("toolPermissions.hint")}>
+        <ShieldCheckIcon aria-hidden="true" />
+        <span>{t("chat.composer.permissions")}</span>
+        <span className="ms-auto truncate text-muted-foreground"><SelectValue placeholder={t("common.loading")} /></span>
+      </SelectTrigger>
       <SelectContent>
         <SelectItem value="standard">{t("toolPermissions.standard")}</SelectItem>
         <SelectItem value="read_only">{t("toolPermissions.readOnly")}</SelectItem>
       </SelectContent>
     </Select>
-  </FormField>
+  )
 }
