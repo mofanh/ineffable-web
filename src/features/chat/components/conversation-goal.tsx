@@ -56,9 +56,10 @@ function displayGoalState(goal: ConversationGoal) {
 }
 
 function isOlderGoal(previous: ConversationGoal, next: ConversationGoal) {
-  if (previous.id !== next.id) return false
-  // Agent plan writes advance their own version without invalidating the Goal editor.
+  // Replacing a goal advances the conversation's revision even though the ID changes.
   if (previous.revision !== next.revision) return next.revision < previous.revision
+  if (previous.id !== next.id) return true
+  // Agent plan writes advance their own version without invalidating the Goal editor.
   if (previous.plan?.version !== next.plan?.version) return (next.plan?.version ?? -1) < (previous.plan?.version ?? -1)
   if (!previous.updated_at || !next.updated_at) return false
   return Date.parse(next.updated_at) < Date.parse(previous.updated_at)

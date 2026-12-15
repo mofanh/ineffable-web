@@ -46,7 +46,7 @@ export async function checkGoalPlan(page, setGoal, updates) {
   assert.equal(await toggle("Plan 2/3").getAttribute("aria-expanded"), "true")
   await list.getByText("Totals match").waitFor()
   // A second poll starts only after the prior response has been consumed.
-  const poll = () => page.waitForResponse(response => response.url().endsWith("/first/goal"))
+  const poll = () => page.waitForResponse(response => response.url().endsWith("/first/goal") && response.request().method() === "GET")
   setGoal({ ...goalWithPlan, updated_at: current.updated_at })
   await poll()
   await poll()
@@ -84,4 +84,14 @@ export async function checkGoalPlan(page, setGoal, updates) {
   assert.equal(updates.length, 1)
   assert.deepEqual(updates[0].expected, { id: finished.id, revision: finished.revision })
   assert.equal(await card.getByRole("button", { name: /^Plan / }).count(), 0, "legacy reply has no plan")
+
+  const replacement = await (await poll()).json()
+  assert.notEqual(replacement.id, finished.id)
+  assert.equal(replacement.revision, finished.revision + 1)
+  setGoal(current)
+  assert.deepEqual(await (await poll()).json(), current, "a late poll returns the preceding goal")
+  await poll()
+  assert.equal(await card.getByText(replacement.objective, { exact: true }).count(), 1,
+    "a previous goal cannot replace the newer conversation revision")
+  assert.equal(await card.getByRole("button", { name: /^Plan / }).count(), 0)
 }

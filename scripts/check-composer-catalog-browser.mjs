@@ -174,8 +174,9 @@ try {
               objective: request.change.objective, round_limit: request.change.round_limit,
               agent_round_limit: request.change.agent_round_limit ?? null }
           } else {
+            const revision = (goal?.revision ?? 0) + 1
             goal = {
-              id: "goal", revision: 1, conversation_id: "first", objective: request.change.objective,
+              id: `goal-${revision}`, revision, conversation_id: "first", objective: request.change.objective,
               state: fastGoal ? "completed" : "active", armed: !fastGoal, rounds_started: fastGoal ? 1 : 0, round_limit: 256,
               active_run_id: null, reason: null, reason_code: null,
             }
