@@ -40,6 +40,19 @@ async function openRunner(page) {
   await page.locator("[data-runner-setup]").click()
 }
 
+async function checkPluginFilters(search, filter, height) {
+  const [field, picker] = await Promise.all([search.boundingBox(), filter.boundingBox()])
+  assert.equal(field.height, height, "plugin search hit area")
+  assert.equal(picker.height, height, "plugin filter hit area")
+  assert.equal(field.y, picker.y, "search and filter align")
+  assert.ok(field.x + field.width < picker.x)
+  assert.ok(await filter.evaluate(el => {
+    const rect = el.getBoundingClientRect()
+    return rect.right <= document.documentElement.clientWidth &&
+      document.elementFromPoint(rect.right - 16, rect.top + rect.height / 2) === el
+  }), "the arrow area opens the same picker")
+}
+
 const packagePath = "/gateway/v1/plugins/packages"
 const sampleManifest = { api_version: 1, id: "example.activity", version: "1.0.0", name: "Daily activity",
   publisher: "example", description: "Active tasks", permissions: ["workbench.views"], actions: ["describe_workbench"],
@@ -292,6 +305,9 @@ try {
   await settings.getByText("No matching plugins", { exact: true }).waitFor()
   await search.fill("")
   const filter = settings.getByRole("combobox", { name: "Filter plugins" })
+  await checkPluginFilters(search, filter, 32)
+  await search.press("Tab")
+  assert.ok(await filter.evaluate(el => el === document.activeElement))
   await filter.selectOption("installed")
   await subagents.waitFor({ state: "hidden" })
   await filter.selectOption("all")
@@ -655,6 +671,11 @@ try {
     await drawer.waitFor({ state: "hidden" })
     await opener.and(compact.locator(":focus")).waitFor()
     const pluginRows = compact.locator("[data-builtin-plugin]")
+    await pluginRows.last().waitFor()
+    const filter = compact.getByRole("combobox", { name: language === "zh-CN" ? "筛选插件" : "Filter plugins" })
+    await filter.selectOption("source")
+    await checkPluginFilters(compact.getByRole("searchbox"), filter, 44)
+    await filter.selectOption("all")
     await pluginRows.last().waitFor()
     const addTitle = language === "zh-CN" ? "配置执行器" : "Set up runner"
     await compact.getByRole("button", { name: language === "zh-CN" ? "插件安装选项" : "Plugin installation options" }).tap()

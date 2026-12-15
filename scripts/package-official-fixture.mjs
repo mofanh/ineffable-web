@@ -120,6 +120,12 @@ export async function verifyOfficialPackages(context, base) {
   assert.equal(await botGroup.getByRole("link", { name: "Manage bots" }).getAttribute("href"), "/channels")
   const filter = page.getByRole("combobox", { name: "Filter plugins" })
   assert.equal(await filter.locator('option[value="available"]').textContent(), "Not installed")
+  await filter.selectOption("installed")
+  await page.getByText("No matching plugins", { exact: true }).waitFor()
+  await filter.selectOption("available")
+  await qqRow.waitFor()
+  assert.equal(await page.locator("[data-official-id]").count(), store.packages.length)
+  await filter.selectOption("all")
   const fallback = /Gateway cannot run plugins.*Node\.js 24.*macOS or Linux/
   const missingNode = /Node\.js 24.*INEFFABLE_PLUGIN_NODE.*absolute path/
   const missingIsolator = /sandbox-exec on macOS.*bubblewrap and prlimit on Linux/

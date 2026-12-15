@@ -275,6 +275,7 @@ export const resources = {
       },
       pluginHub: {
         search: "搜索插件、工具或机器",
+        searchPlaceholder: "搜索插件",
         filter: "筛选插件",
         all: "全部",
         builtin: "内置",
@@ -3136,6 +3137,7 @@ export const resources = {
       },
       pluginHub: {
         search: "Search plugins, tools or machines",
+        searchPlaceholder: "Search plugins",
         filter: "Filter plugins",
         all: "All",
         builtin: "Built-in",

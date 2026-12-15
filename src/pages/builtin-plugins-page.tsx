@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { useTranslation } from "react-i18next"
 import { Link, useNavigate, useSearchParams } from "react-router-dom"
-import { Boxes, ChevronDown, Globe2, Plus, RotateCw, Terminal, Workflow } from "lucide-react"
+import { Boxes, ChevronDown, Globe2, Plus, RotateCw, Search, Terminal, Workflow } from "lucide-react"
 import { draftPath } from "@/routes/conversation-path"
 import { botPath, botPlatforms, isBotPackage, imPackage } from "@/features/channels/adapters"
 import { PluginDetailPage, usePluginNavigation } from "@/features/plugins/plugin-detail-page"
@@ -9,7 +9,7 @@ import { usePluginChatSelection } from "@/features/plugins/plugin-details"
 import { Contribution } from "@/app/dsh/frame-seats"
 import { AppPage, DataState, ErrorState, FormField, FormSection, StatusBadge } from "@/components/app"
 import { FormControl } from "@/components/app/form"
-import { Button } from "@/components/ui/button"
+import { Button, buttonVariants } from "@/components/ui/button"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
@@ -566,14 +566,22 @@ function PluginManager({ accessToken, currentSessionId }: { accessToken: string;
           <Link to={officialPath} data-official-catalog aria-current={discover ? "page" : undefined}>{t("official.title")}</Link>
         </Button>
       </nav>}
-      <div className="flex min-w-0 items-center gap-2">
-        <Input ref={search} type="search" aria-label={t("pluginHub.search")} placeholder={t("pluginHub.search")}
-          value={query} className="min-w-0 flex-1" onChange={event => setQuery(event.target.value)} />
-        <select className="h-9 max-w-[46%] rounded-lg border border-input bg-background px-2 text-sm max-md:h-11"
-          value={filter} aria-label={t("pluginHub.filter")} onChange={event => setFilter(event.target.value)}>
-          {filters.map(kind =>
-            <option key={kind} value={kind}>{t(discover && kind === "available" ? "packages.notInstalled" : `pluginHub.${kind}`)}</option>)}
-        </select>
+      <div className="flex h-8 min-w-0 gap-2 max-md:h-11 @max-[40rem]/app-page:h-11">
+        <div className="relative flex min-w-0 flex-1 items-center">
+          <Search aria-hidden="true" className="pointer-events-none absolute start-2.5 size-3.5 text-muted-foreground @max-[26rem]/app-page:hidden" />
+          <Input ref={search} type="search" aria-label={t("pluginHub.search")} placeholder={t("pluginHub.searchPlaceholder")}
+            value={query} className="h-full max-md:placeholder:text-sm md:text-[13px] @min-[26rem]/app-page:ps-8"
+            onChange={event => setQuery(event.target.value)} />
+        </div>
+        <div className="relative flex max-w-1/2 items-center">
+          <select className={cn(buttonVariants({ variant: filter === "all" ? "ghost" : "secondary", size: "toolbar" }),
+            "block h-full max-w-full cursor-pointer appearance-none field-sizing-content truncate pe-7 transition-colors max-md:pe-8 max-md:text-base dark:scheme-dark forced-colors:appearance-auto")}
+            value={filter} aria-label={t("pluginHub.filter")} onChange={event => setFilter(event.target.value)}>
+            {filters.map(kind =>
+              <option key={kind} value={kind}>{t(discover && kind === "available" ? "packages.notInstalled" : `pluginHub.${kind}`)}</option>)}
+          </select>
+          <ChevronDown aria-hidden="true" className="pointer-events-none absolute end-2.5 size-[13px] max-md:size-4 forced-colors:hidden" />
+        </div>
       </div>
       {builtinRows.length > 0 && <section className="space-y-3">
         <h2 className="text-sm font-medium">{t("builtin.builtins")}</h2>
