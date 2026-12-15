@@ -38,7 +38,8 @@ export function ConversationTrajectory({ entries, hasOlder, loadOlder, loading, 
   const { t, i18n } = useTranslation()
   const [selection, setSelection] = useState<TraceRecord | null>(null)
   const [nodeRun, setNodeRun] = useState<string | null>(null)
-  const turns = useMemo(() => trajectoryTurns(entries, n => t("workbench.trajectoryStep", { n }), status => t(`trajectory.statuses.${status}`, { defaultValue: status }), attempts, unrepresented,
+  const turns = useMemo(() => trajectoryTurns(entries, n => t("workbench.trajectoryStep", { n }), status =>
+    status === "incomplete_arguments" ? t("chat.agent.incompleteArguments") : t(`trajectory.statuses.${status}`, { defaultValue: status }), attempts, unrepresented,
     record => t(record.kind === "injection" ? "chat.contextRecords.injected" : record.data.changed === false ? "chat.contextRecords.noChange" : "chat.contextRecords.compacted"),
     interactingRows), [entries, t, attempts, unrepresented, interactingRows])
   const rows = useMemo(() => {

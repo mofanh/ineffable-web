@@ -79,17 +79,22 @@ export function trajectoryTurns(entries: ChatEntry[], stepLabel: (step: number) 
       target.groups.push({ title: record.data.turn == null ? "" : stepLabel(record.data.turn), cells: [cell] })
     }
   }
-  const toolCell = (row: string, callId: string, nodeId: string, tool: ToolCallView): TraceRecord => {
+  const toolCell = (row: string, callId: string, nodeId: string, tool: ToolCallView, activityEnded: boolean): TraceRecord => {
     const settled = ["succeeded", "failed", "cancelled"].includes(tool.status)
-    const result = tool.settlementStatus ?? tool.status
+    // A stopped run changes the activity label, never the tool's settlement.
+    const result = tool.settlementStatus ?? (settled ? tool.status : undefined)
     const notStarted = result === "not_started"
-    const activeState: RecordState = tool.status === "running" ? "running" : "waiting"
-    const status = notStarted ? { state: "not_started" as const, label: statusLabel(result) }
-      : !settled ? { state: activeState, label: statusLabel(tool.status) } : undefined
+    const incomplete = activityEnded && tool.status === "preparing"
+    const unconfirmed = activityEnded && (tool.status === "pending" || tool.status === "running")
+    const status: TraceRecord["status"] = notStarted ? { state: "not_started", label: statusLabel(result) }
+      : incomplete ? { state: "waiting", label: statusLabel("incomplete_arguments") }
+      : unconfirmed ? { state: "waiting", label: statusLabel("outcome_unknown") }
+      : !settled ? { state: tool.status === "running" ? "running" : "waiting", label: statusLabel(tool.status) } : undefined
     return { index: ++index, recordId: callId, row, kind: "tool", toolName: tool.name, text: tool.name,
       callId, protocolId: tool.protocolId || tool.id, nodeId, inputDetail: tool.input, result, resultPreviewMarkdown: tool.output || undefined,
-      outputDetail: settled ? tool.output : undefined, outputBlocks: [{ type: "text", content: tool.output }, ...images(tool.images)],
-      status,
+      outputDetail: settled ? tool.output : undefined,
+      outputBlocks: settled || tool.output || tool.images?.length ? [{ type: "text", content: tool.output }, ...images(tool.images)] : undefined,
+      status, previewMarkdown: !settled && !tool.output ? status?.label : undefined,
       isError: settled && !notStarted && tool.status !== "succeeded",
       timeSeconds: !notStarted && tool.durationMs != null ? tool.durationMs / 1000 : null }
   }
@@ -128,6 +133,7 @@ export function trajectoryTurns(entries: ChatEntry[], stepLabel: (step: number) 
       appendUnrepresented(exchange, row)
       continue
     }
+    const activityEnded = entry.status === "error" || ["completed", "failed", "cancelled", "suspended"].includes(entry.runStatus ?? "")
     const sections = entry.reportTurn ?? [entry]
     let lastAssistant = sections.length - 1
     while (lastAssistant >= 0 && sections[lastAssistant].role !== "assistant") lastAssistant--
@@ -179,7 +185,7 @@ export function trajectoryTurns(entries: ChatEntry[], stepLabel: (step: number) 
             completedTime: end ?? null, usageProvided: output !== null, outputTokens: output,
           } } : {}) }]
         for (const [callId, { tool, nodeId }] of calls) {
-          cells.push(toolCell(row, callId, nodeId, tool))
+          cells.push(toolCell(row, callId, nodeId, tool, activityEnded))
         }
         exchange.groups.push({ title: segment.segmentIdentity ? stepLabel(segment.segmentIdentity.turn) : "", cells })
       }
@@ -194,7 +200,7 @@ export function trajectoryTurns(entries: ChatEntry[], stepLabel: (step: number) 
           const tool = subagent.tools[block.toolId]
           if (!tool) continue
           const nodeId = subagentToolNodeId(parentId, block.id)
-          cells.push(toolCell(row, JSON.stringify([sourceRow, "subagent-tool", nodeId]), nodeId, tool))
+          cells.push(toolCell(row, JSON.stringify([sourceRow, "subagent-tool", nodeId]), nodeId, tool, activityEnded))
         }
         if (cells.length) exchange.groups.push({ title: subagent.name, cells })
       }

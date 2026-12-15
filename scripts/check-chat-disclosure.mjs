@@ -3,6 +3,7 @@ import { projectConversationOutputEvent } from "../src/features/chat/runtime/con
 import { mapConversationMessagesToEntries } from "../src/features/chat/model/chat-history.ts"
 import { projectAssistantProcessLayout, finalAssistantBlockIds } from "../src/features/chat/model/assistant-process.ts"
 import { WebNodeProjectionCache } from "../src/features/chat/runtime/web-node-projection.ts"
+import { trajectoryTurns } from "../src/features/chat/model/trajectory-records.ts"
 import { getToolCallTitle } from "../src/features/chat/model/tool-call-presentation.ts"
 
 const segment = turn => ({id:`run:1:${turn}`,turn,execution_epoch:1})
@@ -15,19 +16,40 @@ const emit = (turn,kind,content,extra) => live=projectConversationOutputEvent(li
 emit(1,"model.reasoning.delta","thinking one")
 const metadata = {tool_call_id:"read",tool_name:"subagent_codex"}
 const tool = () => Object.values(live.pane.tools)[0]
+function traceTool(entry) {
+  return trajectoryTurns([entry], String, String)[0].groups.flatMap(group => group.cells).find(cell => cell.kind === "tool")
+}
+function assertInterrupted(label) {
+  const current = traceTool(live)
+  assert.equal(current.status.label, tool().status)
+  for (const terminal of [{ runStatus: "cancelled" }, { runStatus: "failed" }, { status: "error" }]) {
+    const traced = traceTool({ ...live, ...terminal })
+    assert.equal(traced.recordId, current.recordId)
+    assert.deepEqual(traced.status, { state: "waiting", label })
+    assert.equal(traced.result, undefined, "an interrupted call has no settlement")
+    assert.equal(traced.previewMarkdown, label)
+    assert.equal(traced.outputDetail, undefined)
+    assert.equal(traced.outputBlocks, undefined)
+    assert.equal(traced.isError, false)
+  }
+}
 emit(1,"tool.call.started","",metadata)
 const initialToolId = tool().id
 assert.equal(tool().status,"preparing")
 emit(1,"tool.call.delta",'{"description":"Inspect the project","prompt":"Read',metadata)
 assert.equal(tool().status,"preparing")
 assert.match(getToolCallTitle(tool()),/Inspect the project/)
+assertInterrupted("incomplete_arguments")
 emit(1,"tool.call.completed","",{...metadata,full_arguments:'{"description":"Inspect the project","prompt":"Read the README"}'})
 assert.equal(tool().status,"pending")
+assertInterrupted("outcome_unknown")
 emit(1,"tool.call.dispatched","",metadata)
 assert.equal(tool().status,"running")
+assertInterrupted("outcome_unknown")
 emit(1,"tool.result","read done",{...metadata,settlement_status:"succeeded"})
 emit(1,"tool.call.dispatched","",metadata)
 assert.equal(tool().status,"succeeded","a repeated dispatch cannot reopen a settled call")
+assert.equal(traceTool({ ...live, runStatus: "cancelled" }).result, "succeeded", "a late run cancellation preserves a settled peer")
 assert.deepEqual(Object.values(live.pane.tools).map(tool=>tool.id),[initialToolId])
 emit(2,"model.text.delta","   ",{assistant_phase:"commentary"})
 emit(2,"model.text.delta","Stage one",{assistant_phase:"commentary"})
