@@ -113,7 +113,7 @@ try {
     await row(id).click()
     const list = shell(id).locator("[data-tool-skill-catalog]")
     assert.equal(await list.locator("li").count(), 1)
-    assert.match(await list.innerText(), /release-notes.*本地/s)
+    assert.match(await list.innerText(), /release-notes.*Write release notes/s)
     assert.doesNotMatch(await shell(id).innerText(), /opaque-cursor|fixture-hash/)
     await row(id).click()
   }
