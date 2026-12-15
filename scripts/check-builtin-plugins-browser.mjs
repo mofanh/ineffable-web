@@ -48,9 +48,12 @@ async function checkPluginFilters(search, filter, height) {
   assert.ok(field.x + field.width < picker.x)
   assert.ok(await filter.evaluate(el => {
     const rect = el.getBoundingClientRect()
-    return rect.right <= document.documentElement.clientWidth &&
-      document.elementFromPoint(rect.right - 16, rect.top + rect.height / 2) === el
-  }), "the arrow area opens the same picker")
+    const arrow = el.parentElement.querySelector("svg")
+    if (!arrow?.checkVisibility({ visibilityProperty: true, opacityProperty: true })) return false
+    const icon = arrow.getBoundingClientRect()
+    return rect.right <= document.documentElement.clientWidth && rect.right - icon.right >= 8 &&
+      document.elementFromPoint(icon.x + icon.width / 2, icon.y + icon.height / 2) === el
+  }), "the inset arrow is visible and its center targets the native picker")
 }
 
 const packagePath = "/gateway/v1/plugins/packages"
