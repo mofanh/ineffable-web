@@ -126,7 +126,7 @@ export async function measureToggle(page) {
 }
 
 export function builtinPackages() {
-  return ["subagents", "web", "loop", "sandbox", "machine", "space"].map(builtin => ({
+  return ["subagents", "web", "long-task", "loop", "sandbox", "machine", "space"].map(builtin => ({
     builtin, enabled: true, active: true, approved: true, config: {}, revision: "host-" + builtin,
     manifest: { api_version: 1, id: "ineffable.builtin." + builtin, publisher: "ineffable",
       name: builtin, version: "1.0.0", description: builtin, slots: ["detail"], actions: ["settings"],

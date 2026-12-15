@@ -20,6 +20,7 @@ const deployment = {
   sandbox_enabled: true, command_timeout_seconds: 30, terminal_yield_ms: 1000, terminal_output_bytes: 16000,
 }
 const settingsPath = "/gateway/v1/plugins/builtins"
+const longTask = { default_round_limit: 19, todo_allow_parallel: false, todo_reminder_interval_steps: 7 }
 const webPath = `${settingsPath}/web`
 const environmentPath = "/gateway/v1/sandbox/environments"
 const catalogPath = "/gateway/v1/conversations/capability-catalog"
@@ -143,7 +144,7 @@ async function setup(page, role = "user") {
   })
   await page.route(`**${settingsPath}`, (route) => route.fulfill(unavailable
     ? { status: 503, json: { error: "Deployment settings are temporarily unavailable" } }
-    : { json: { deployment, subagent: preference } }))
+    : { json: { deployment, subagent: preference, long_task: longTask } }))
   await page.route(`**${settingsPath}/subagents`, (route) => {
     const request = route.request()
     assert.equal(request.method(), "PUT")
@@ -304,6 +305,23 @@ try {
   assert.ok(countPath(fixture.requests, environmentPath) <= 1, "plugin index does not add to the shell's environment warmup")
   assert.equal(countPath(fixture.requests, catalogPath), 0, "plugin index does not query capabilities")
   const search = settings.getByRole("searchbox")
+  const task = settings.getByRole("link", { name: "Long tasks", exact: true })
+  for (const term of ["Goal", "/plan", "长任务"]) {
+    await search.fill(term)
+    await task.waitFor()
+    assert.equal(await settings.locator('[data-host-package="ineffable.builtin.long-task"]').count(), 1)
+  }
+  await task.click()
+  await page.waitForURL(base + "/plugins?plugin=long-task")
+  await detail.getByRole("heading", { name: "Long tasks", exact: true }).waitFor()
+  await detail.getByText("Every 7 steps", { exact: true }).waitFor()
+  assert.deepEqual(await detail.locator("dd").allTextContents().then(values => values.slice(-3)), ["19", "Disabled", "Every 7 steps"])
+  assert.deepEqual(await detail.locator("code").allTextContents(), ["/goal", "/plan"])
+  assert.equal(await detail.locator("input, [role=switch]").count(), 0)
+  assert.equal(await detail.getByRole("button", { name: /uninstall|remove|disable/i }).count(), 0)
+  await backToList.click()
+  await task.and(page.locator(":focus")).waitFor()
+  assert.equal(await search.inputValue(), "长任务")
   await search.fill("not-found-plugin")
   await settings.getByText("No matching plugins", { exact: true }).waitFor()
   await search.fill("")
@@ -719,6 +737,10 @@ try {
     await row.and(compact.locator(":focus")).waitFor()
     await compact.goBack()
     await compact.waitForURL(base + "/chat/new")
+    await compact.goto(base + "/plugins?plugin=long-task")
+    const taskPage = compact.getByRole("main").filter({ has: compact.locator('[data-plugin-detail="long-task"]') })
+    await taskPage.getByText(language === "zh-CN" ? "每 7 步" : "Every 7 steps", { exact: true }).waitFor()
+    assert.ok(await taskPage.evaluate(main => main.scrollWidth <= main.clientWidth), "long tasks fit compact viewports")
     await compact.goto(base + "/plugins?plugin=sandbox")
     const title = language === "zh-CN" ? "Sandbox 与终端" : "Sandbox and terminal"
     const pageMain = compact.getByRole("main").filter({ has: compact.getByRole("heading", { name: title, exact: true }) })

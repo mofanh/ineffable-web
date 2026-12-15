@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { Link, useNavigate, useSearchParams } from "react-router-dom"
-import { Boxes, ChevronDown, Globe2, Plus, RotateCw, Search, Terminal, Workflow } from "lucide-react"
+import { Boxes, ChevronDown, Globe2, Plus, RotateCw, Search, Target, Terminal, Workflow } from "lucide-react"
 import { draftPath } from "@/routes/conversation-path"
 import { botPath, botPlatforms, isBotPackage, imPackage } from "@/features/channels/adapters"
 import { PluginDetailPage, usePluginNavigation } from "@/features/plugins/plugin-detail-page"
@@ -17,6 +17,8 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { useAuthSession, useWorkspaceSession } from "@/features/auth/app-session"
 import { useDelegationPlugins } from "@/features/plugins/delegation-plugin-manager"
 import { readDelegationPlugins } from "@/features/plugins/delegation-plugin-api"
+import { DeploymentSettings } from "@/features/plugins/deployment-settings"
+import { LongTaskSettings, type LongTaskPolicy } from "@/features/plugins/long-task-settings"
 import { WebPluginSettings } from "@/features/plugins/web-plugin-settings"
 import { getConversationPreferences, listConversationCapabilityCatalog, listSandboxWorkspaceEnvironments } from "@/lib/api/api-client"
 import { captureAuthSession } from "@/lib/api/auth-session-runtime"
@@ -49,33 +51,18 @@ type Policy = {
   terminal_output_bytes: number
 }
 type Preference = { revision: number; max_concurrency: number | null }
-type Builtins = { deployment: Policy; subagent: Preference }
+type Builtins = { deployment: Policy; subagent: Preference; long_task?: LongTaskPolicy | null }
 
 const plugins = [
   { id: "subagents", title: "builtin.subagents", summary: "builtin.subagentsSummary", icon: Boxes, tone: "text-indigo-600 dark:text-indigo-400" },
   { id: "web", title: "builtin.web", summary: "builtin.webSummary", icon: Globe2, tone: "text-teal-700 dark:text-teal-400" },
+  { id: "long-task", title: "builtin.longTask", summary: "builtin.longTaskSummary", icon: Target,
+    tone: "text-rose-600 dark:text-rose-400", keywords: ["/goal", "/plan", "todo", "目标", "计划", "里程碑", "长任务"] },
   { id: "loop", title: "builtin.loop", summary: "builtin.loopSummary", icon: Workflow, tone: "text-violet-600 dark:text-violet-400" },
   { id: "sandbox", title: "builtin.sandbox", summary: "builtin.sandboxSummary", icon: Terminal, tone: "text-sky-700 dark:text-sky-400" },
 ] as const
 
 type BuiltinId = (typeof plugins)[number]["id"]
-
-function DeploymentSettings({ values }: { values: [string, ReactNode][] }) {
-  const { t } = useTranslation()
-  return (
-    <FormSection title={t("builtin.deployment")}>
-      <p className="text-sm text-muted-foreground">{t("pluginHub.deploy")}</p>
-      <dl className="grid gap-x-8 gap-y-4 @min-[20rem]/app-page:grid-cols-2">
-        {values.map(([label, value]) => (
-          <div key={label} className="min-w-0 space-y-1 wrap-anywhere">
-            <dt className="text-[13px] leading-5 text-muted-foreground">{label}</dt>
-            <dd className="text-sm leading-5 tabular-nums">{value}</dd>
-          </div>
-        ))}
-      </dl>
-    </FormSection>
-  )
-}
 
 function LimitEditor({ token, session, data, onSaved, reload }: {
   token: string
@@ -331,6 +318,8 @@ function PluginSettings({ id, data, token, session, onSaved, reload }: {
           ]} />
         </div>
       )
+    case "long-task":
+      return <LongTaskSettings policy={data.long_task} />
     case "loop":
       return <DeploymentSettings values={[
         [t("builtin.parallel"), d.tool_parallel],
@@ -421,22 +410,26 @@ function PluginManager({ accessToken, currentSessionId }: { accessToken: string;
       void managed.reload()
     },
   })
-  const builtins = settings.map(({ id, title, summary, icon: Icon, tone }): PluginEntry => ({
-    id, kind: "builtin", attributes: { "data-host-package": packages.builtin.get(id)!.manifest.id }, title: t(title), description: t(summary), icon: <Icon className={tone} />,
-    detail: {
-      content: id === "web" ? <>
-        <p className="text-sm text-muted-foreground">{t(currentUser?.role === "admin" ? "pluginHub.platformAdmin" : "pluginHub.platform")}</p>
-        <WebPluginSettings token={accessToken} session={currentSessionId} admin={currentUser?.role === "admin"} />
-      </> : <DataState state={resource.state} error={resource.error} onRetry={resource.reload}>
-        {resource.data && <ErrorState error={resource.error} onRetry={resource.reload} />}
-        {resource.data && <PluginSettings id={id} token={accessToken} session={currentSessionId} data={resource.data}
-          reload={resource.reload} onSaved={subagent => resource.setData(current => {
-            const previous = current ?? resource.data!
-            return previous.subagent.revision > subagent.revision ? previous : { ...previous, subagent }
-          })} />}
-      </DataState>,
-    },
-  }))
+  const builtins = settings.map((entry): PluginEntry => {
+    const { id, title, summary, icon: Icon, tone } = entry
+    return {
+      keywords: "keywords" in entry ? [...entry.keywords] : undefined,
+      id, kind: "builtin", attributes: { "data-host-package": packages.builtin.get(id)!.manifest.id }, title: t(title), description: t(summary), icon: <Icon className={tone} />,
+      detail: {
+        content: id === "web" ? <>
+          <p className="text-sm text-muted-foreground">{t(currentUser?.role === "admin" ? "pluginHub.platformAdmin" : "pluginHub.platform")}</p>
+          <WebPluginSettings token={accessToken} session={currentSessionId} admin={currentUser?.role === "admin"} />
+        </> : <DataState state={resource.state} error={resource.error} onRetry={resource.reload}>
+          {resource.data && <ErrorState error={resource.error} onRetry={resource.reload} />}
+          {resource.data && <PluginSettings id={id} token={accessToken} session={currentSessionId} data={resource.data}
+            reload={resource.reload} onSaved={subagent => resource.setData(current => {
+              const previous = current ?? resource.data!
+              return previous.subagent.revision > subagent.revision ? previous : { ...previous, subagent }
+            })} />}
+        </DataState>,
+      },
+    }
+  })
   if (page !== null) return <PackagePage id={page} session={session} operations={packages.operations} />
   const extensions = [...machines.catalog(packages.entries)]
   for (const entry of workbench.entries) {
