@@ -1,4 +1,4 @@
-import { createSandboxFileExecutionRequest, getSandboxExecutionSession } from "@/lib/api/api-client"
+import { createSandboxFileExecutionRequest, getSandboxExecutionSession, type SandboxExecutionSession } from "@/lib/api/api-client"
 import { createApiError, createIdempotencyKey } from "@/lib/api/base-client"
 import { normalizeAppError } from "@/lib/app/api-errors"
 import { i18n } from "@/lib/i18n/i18n"
@@ -78,7 +78,7 @@ async function executeFileOperation(token: string, environment: string, operatio
   }
   for (let poll = 0; poll < 18; poll++) {
     signal.throwIfAborted()
-    const session = await getSandboxExecutionSession(token, null, handle, signal).catch(error => {
+    const session: SandboxExecutionSession | null = await getSandboxExecutionSession(token, null, handle, signal).catch(error => {
       if (!signal.aborted && operation.operation === "create_dir" && normalizeAppError(error).recoverable) return null
       throw error
     })

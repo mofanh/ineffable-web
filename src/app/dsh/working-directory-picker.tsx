@@ -88,6 +88,8 @@ export function WorkingDirectoryPicker({ token, preferredEnvironment, onClose, o
     setError("")
     setAddress(next === "." ? "" : next)
     if (environment === env && path === next) {
+      setListing(null)
+      setHandle(null)
       void read(env, next)
       return
     }
@@ -154,7 +156,7 @@ export function WorkingDirectoryPicker({ token, preferredEnvironment, onClose, o
       <Button type="button" disabled={!canPick} onClick={() => void pick()}>{t("sidebarDirectory.addCurrent")}</Button>
     </AppDialogFooter>}>
     <div className="space-y-3">
-      {environments.error && <p role="alert" className="text-sm text-destructive">{normalizeAppError(environments.error).message}</p>}
+      {environments.error && <p role="alert" className="text-sm text-destructive">{environments.error.message}</p>}
       {options.length ? <FormField label={t("sidebarDirectory.machine")} htmlFor={environmentLabel}>
         <FormControl><select id={environmentLabel} className="h-9 w-full rounded-md border bg-background px-2 text-sm"
           value={environment ?? ""} disabled={locked} onChange={event => navigate(event.target.value, ".")}>
@@ -162,7 +164,10 @@ export function WorkingDirectoryPicker({ token, preferredEnvironment, onClose, o
           {options.map(item => <option key={item.environmentId} value={item.environmentId}>{item.label}</option>)}
         </select></FormControl>
       </FormField> : <p role="status" className="text-sm text-muted-foreground">
-        {environments.isLoading ? t("common.loading") : t("sidebarDirectory.noEnvironments")}
+        {environments.isLoading ? t("common.loading") : <>
+          {!environments.error && t("sidebarDirectory.noEnvironments")}
+          <Button type="button" variant="ghost" size="sm" onClick={() => void environments.reload()}>{t("common.retry")}</Button>
+        </>}
       </p>}
       {environment && <>
         <div className="flex items-center gap-1.5">
