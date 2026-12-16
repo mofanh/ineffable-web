@@ -20,6 +20,13 @@
 
 机器人列表和配置检查分别展示消息连接、机器可用性和最近私聊结果。按服务端 `sandbox_availability` 和 `last_chat` 投影，投递记录不能替代试聊结果。选定机器后可显式要求在线，自动任务和 Goal 保持严格。Sandbox 插件详情按环境展示当前能力目录与技能，改变环境或可用性后刷新，保留原选择。运行 `check:channels`、`check:composer-catalog`、`check:images`、`check:automation-runtime` 与 `check:builtin-plugins` 回归。
 
+Sandbox 插件只为当前账号在 `/sandbox/tool-permissions` 返回的环境设置 Web 主会话默认审批权限。
+输入框下方直接展示后续运行的只读、标准权限或完全权限，`/permission` 打开同一选择器。
+只读属于整个会话，标准与完全权限的显式覆盖只匹配指定环境，未覆盖时跟随该环境的插件默认值。
+子会话和无可配置环境的会话不可启用完全权限。切换到完全权限需确认，不扩大实际资源授权。
+新草稿显式选择在建会话时提交，运行请求不得自报免审批。已有会话按 revision 保存和校验回执。
+运行 `check:composer-settings`、`check:builtin-plugins`、`check:native-workbench` 覆盖上述入口和隔离。
+
 认证入口可在服务端身份确认后预载 App 代码，与首次会话列表读取并行；App 与聊天的代码加载通过 `createDeferredModule` 共享 Promise 和成功/失败快照，以普通订阅更新挂载，避免历史启动等待 Suspense retry。仍由原路由错误页处理失败。代码预载不提前挂载业务组件，根入口和直达页面都等待当前 session 的初始 bootstrap 选择对账；同 session 后台刷新不卸载 Shell。 bootstrap 忙碌状态由同一 hydration 入口管理，覆盖登录、注册、storage 同步和刷新；按 session generation 结算并发读取，旧账号或较早返回的请求不能提前结束当前对账。中央会话代码延迟加载，首次挂载后资源面板开合或专注不卸载聊天实例；只共享代码，不能缓存身份或历史。`check:auth-isolation` 覆盖慢列表、选择/账号切换与模块失败。
 
 工具和生成图片的 Workspace 变更事实在实时事件、正式历史页与 resume 投影中共用同一通知入口，按可信片段/调用或不可变版本身份有界去重。通知只使树与已打开资源重新验证当前状态，不重放历史删除；文件读取返回后重新检查路由、读取身份、基准版本和未保存草稿，后台刷新不得替换草稿或重挂载编辑器；成功、失败与 finally 共用同一读取所有权，迟到错误不能覆盖较新的保存结果。

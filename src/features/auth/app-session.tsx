@@ -1,7 +1,7 @@
 import * as React from "react"
 import { archiveDirectoryConversations, forkConversationHistory, saveSidebarAction, type SidebarAction } from "@/features/chat/api/conversation-sidebar"
 import { renameConversation as persistConversationTitle } from "@/lib/api/api-client"
-import type { ConversationWorkingDirectory } from "@/lib/api/api-client"
+import type { ConversationWorkingDirectory, SandboxPermissionOverride } from "@/lib/api/api-client"
 import { Navigate, useLocation } from "react-router-dom"
 
 import { FullPageLoading } from "@/components/app/route-loading"
@@ -88,6 +88,13 @@ type WorkspaceSessionContextValue = {
   selectWorkspace: (workspaceId: string) => Promise<void>
 }
 
+type CreateConversationOptions = {
+  select?: boolean
+  workingDirectoryId?: string
+  readOnly?: boolean
+  sandboxPermission?: SandboxPermissionOverride
+}
+
 type ConversationSessionContextValue = {
   conversations: Conversation[]
   currentSubagent: Conversation | null
@@ -101,7 +108,7 @@ type ConversationSessionContextValue = {
   updateSidebar: (conversationId: string, action: SidebarAction) => Promise<void>
   archiveDirectory: (directory: string | null) => Promise<number>
   renameConversation: (conversationId: string, title: string) => Promise<void>
-  createConversation: (title: string, options?: { select?: boolean; workingDirectoryId?: string; readOnly?: boolean }) => Promise<Conversation>
+  createConversation: (title: string, options?: CreateConversationOptions) => Promise<Conversation>
   forkConversation: (conversationId: string, messageSeq?: number) => Promise<Conversation>
   getConversationSelectionIdentity: () => { sessionId: string | null; version: number }
   selectConversation: (conversationId: string | null, replaceDraft?: boolean) => void
@@ -724,7 +731,7 @@ export function AppSessionProvider({
   }, [updateConversationSelection])
 
   const createConversationForWorkspace = React.useCallback(
-    async (title: string, options?: { select?: boolean; workingDirectoryId?: string; readOnly?: boolean }) => {
+    async (title: string, options?: CreateConversationOptions) => {
       if (!accessToken) {
         throw new Error(i18n.t("common.sessionExpired.signedOut"))
       }
@@ -732,7 +739,11 @@ export function AppSessionProvider({
       const generation = sessionGenerationRef.current
       const sessionIdentity = sessionIdentityRef.current
       const selectionVersion = conversationSelectionRef.current.version
-      const conversation = await createConversation(accessToken, { title, working_directory_id: options?.workingDirectoryId, read_only: options?.readOnly || undefined })
+      const conversation = await createConversation(accessToken, {
+        title,
+        working_directory_id: options?.workingDirectoryId,
+        ...(options?.readOnly ? { read_only: true } : options?.sandboxPermission),
+      })
 
       if (generation !== sessionGenerationRef.current || sessionIdentity !== sessionIdentityRef.current) {
         throw new Error(i18n.t("common.sessionExpired.signedOut"))

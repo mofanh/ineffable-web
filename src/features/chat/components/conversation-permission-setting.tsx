@@ -1,79 +1,152 @@
-import { useCallback, useState } from "react"
+import { type Ref, useCallback, useImperativeHandle, useState } from "react"
 import { useTranslation } from "react-i18next"
-import { ShieldCheckIcon } from "lucide-react"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { ShieldCheckIcon, ShieldAlertIcon } from "lucide-react"
+import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Button } from "@/components/ui/button"
 import { useAuthSession, useConversationSession } from "@/features/auth/app-session"
+import type { SandboxPermissionOverride } from "@/lib/api/api-client"
+import { captureAuthSession } from "@/lib/api/auth-session-runtime"
 import { requestApiJson } from "@/lib/api/base-client"
 import { normalizeAppError } from "@/lib/app/api-errors"
-import { useApiResource } from "@/lib/app/use-api-resource"
+import { notify } from "@/lib/app/notifications"
+import { confirmFullAccess, useSandboxPermissions } from "@/lib/app/sandbox-tool-permissions"
+import { useActionScope } from "@/lib/app/use-action-scope"
+import { invalidateApiResourceCache, useApiResource } from "@/lib/app/use-api-resource"
+import { i18n } from "@/lib/i18n/i18n"
 
-type Permissions = { revision: number; read_only: boolean }
+type Permissions = {
+  revision: number
+  read_only: boolean
+  sandbox_environment_id: string | null
+  full_access: boolean | null
+}
 
-export function ConversationPermissionSetting({ conversation, onChange }: { conversation: string; onChange(): void }) {
+function checked(value: Permissions) {
+  const followsDefault = value?.sandbox_environment_id === null && value.full_access === null
+  const specific = typeof value?.sandbox_environment_id === "string" && !!value.sandbox_environment_id &&
+    typeof value.full_access === "boolean" && !value.read_only
+  if ((!followsDefault && !specific) || typeof value.read_only !== "boolean" ||
+      !Number.isSafeInteger(value.revision) || value.revision < 0) {
+    throw new Error(i18n.t("toolPermissions.unconfirmed"))
+  }
+  return value
+}
+
+export function ConversationPermissionSetting({
+  ref, conversation, environment, machine, draftReadOnly, draftPermission, disabled, onChange, onSaving,
+}: {
+  ref: Ref<{ open(): boolean }>
+  conversation: string | null
+  environment: string
+  machine?: string
+  draftReadOnly: boolean
+  draftPermission?: SandboxPermissionOverride
+  disabled: boolean
+  onChange(readOnly: boolean, permission?: SandboxPermissionOverride): void
+  onSaving(saving: boolean): void
+}) {
   const { t } = useTranslation()
   const { accessToken, currentSessionId } = useAuthSession()
   const { getConversationSelectionIdentity } = useConversationSession()
-  const [saving, setSaving] = useState(false)
-  const [problem, setProblem] = useState("")
-  const path = `/gateway/v1/conversations/${encodeURIComponent(conversation)}/tool-permissions`
+  const [open, setOpen] = useState(false)
+  const capture = useActionScope(JSON.stringify([currentSessionId, conversation, environment, !!machine]))
+  const path = `/gateway/v1/conversations/${encodeURIComponent(conversation ?? "")}/tool-permissions`
+  const cacheKey = ["conversation-tool-permissions", currentSessionId, conversation]
   const permissions = useApiResource({
-    enabled: !!accessToken,
-    cacheKey: ["conversation-tool-permissions", currentSessionId, conversation],
+    enabled: !!accessToken && !!conversation,
+    cacheKey,
     staleTime: 0,
-    load: useCallback(() => requestApiJson<Permissions>(path, { accessToken, expectedSessionId: currentSessionId ?? undefined }),
-      [path, accessToken, currentSessionId]),
+    load: useCallback(async () => checked(await requestApiJson<Permissions>(path, {
+      accessToken, expectedSessionId: currentSessionId ?? undefined,
+    })), [path, accessToken, currentSessionId]),
   })
+  const defaults = useSandboxPermissions(accessToken ?? "", currentSessionId, !!machine)
+  const personal = defaults.data?.find(item => item.environment_id === environment)
+  const readOnly = conversation ? permissions.data?.read_only : draftReadOnly
+  const preference = conversation ? permissions.data : draftPermission
+  const override = personal && preference?.sandbox_environment_id === environment ? preference.full_access : null
+  const full = override ?? personal?.full_access ?? false
+  const error = permissions.error ?? defaults.error
+  const loading = readOnly === undefined || (!!machine && !defaults.data)
+  const value = error || loading ? "" : readOnly ? "read_only" : full ? "full" : "standard"
+  const locked = disabled || !value
+  useImperativeHandle(ref, () => ({
+    open() {
+      if (locked) return false
+      setOpen(true)
+      return true
+    },
+  }))
 
-  async function save(value: string) {
-    if (!permissions.data || !currentSessionId || saving) return
+  async function change(next: string) {
+    if (!currentSessionId || locked || (next === "full" && !personal)) return
     const owner = getConversationSelectionIdentity()
-    const ownsSelection = () => {
-      const current = getConversationSelectionIdentity()
-      return current.sessionId === owner.sessionId && current.version === owner.version
+    const ownsPage = capture()
+    const ownsSession = captureAuthSession(accessToken, currentSessionId)
+    const current = () => ownsSession() && ownsPage() && getConversationSelectionIdentity().version === owner.version
+    if (!current()) return
+    if (next === "full" || (next === "default" && personal?.full_access && value !== "full")) {
+      if (!machine || !await confirmFullAccess(machine, "conversation") || !current()) return
     }
-    setSaving(true)
-    setProblem("")
+
+    const onlyRead = next === "read_only"
+    const permission = personal && (next === "full" || next === "standard")
+      ? { sandbox_environment_id: environment, full_access: next === "full" } : undefined
+    if (!conversation) {
+      onChange(onlyRead, permission)
+      return
+    }
+    if (!permissions.data) return
+    const request = {
+      revision: permissions.data.revision, read_only: onlyRead,
+      sandbox_environment_id: permission?.sandbox_environment_id ?? null,
+      full_access: permission?.full_access ?? null,
+    }
+    onSaving(true)
     try {
-      const updated = await requestApiJson<Permissions>(path, {
-        method: "PUT", accessToken, expectedSessionId: currentSessionId,
-        body: { revision: permissions.data.revision, read_only: value === "read_only" },
-      })
-      if (ownsSelection()) { permissions.setData(updated); onChange() }
-    } catch (error) {
-      if (ownsSelection()) {
-        setProblem(normalizeAppError(error).message)
-        void permissions.reload()
+      const updated = checked(await requestApiJson<Permissions>(path, {
+        method: "PUT", accessToken, expectedSessionId: currentSessionId, body: request,
+      }))
+      if (updated.revision <= request.revision || updated.read_only !== request.read_only ||
+          updated.sandbox_environment_id !== request.sandbox_environment_id || updated.full_access !== request.full_access) {
+        throw new Error(t("toolPermissions.unconfirmed"))
       }
-    } finally { if (ownsSelection()) setSaving(false) }
+      if (current()) {
+        permissions.setData(updated)
+        onChange(onlyRead, permission)
+      } else if (ownsSession()) invalidateApiResourceCache(cacheKey, true)
+    } catch (caught) {
+      if (ownsSession()) invalidateApiResourceCache(cacheKey, true)
+      if (current()) notify.error({ title: t("common.operationFailed"), description: normalizeAppError(caught).message })
+    } finally {
+      onSaving(false)
+    }
   }
 
-  const value = permissions.data ? permissions.data.read_only ? "read_only" : "standard" : ""
-  return <div className="space-y-1">
-    <PermissionPicker value={value} disabled={saving || !permissions.data || permissions.state === "error"} onChange={next => void save(next)} />
-    {problem && <p role="alert" className="text-xs text-destructive">{problem}</p>}
-    {permissions.state === "error" && <Button size="sm" type="button" variant="ghost" onClick={() => void permissions.reload()}>{t("common.retry")}</Button>}
-  </div>
-}
-
-export function DraftPermissionSetting({ readOnly, disabled, onChange }: { readOnly: boolean; disabled: boolean; onChange(value: boolean): void }) {
-  return <PermissionPicker value={readOnly ? "read_only" : "standard"} disabled={disabled} onChange={value => onChange(value === "read_only")} />
-}
-
-function PermissionPicker({ value, disabled, onChange }: { value: string; disabled: boolean; onChange(value: string): void }) {
-  const { t } = useTranslation()
-  return (
-    <Select value={value} onValueChange={onChange} disabled={disabled}>
-      <SelectTrigger className="chat-run-option" aria-label={t("toolPermissions.label")}
-        aria-description={t("toolPermissions.hint")} title={t("toolPermissions.hint")}>
-        <ShieldCheckIcon aria-hidden="true" />
-        <span>{t("chat.composer.permissions")}</span>
-        <span className="ms-auto truncate text-muted-foreground"><SelectValue placeholder={t("common.loading")} /></span>
+  const hint = t(!personal ? "toolPermissions.restrictedHint" : "toolPermissions.hint")
+  const Icon = value === "full" ? ShieldAlertIcon : ShieldCheckIcon
+  return <div className="flex min-w-0 items-center gap-1">
+    <Select open={open && !locked} onOpenChange={setOpen} value={value} onValueChange={next => void change(next)} disabled={locked}>
+      <SelectTrigger className="chat-composer-choice gap-1 border-0 bg-transparent px-2 dark:bg-transparent"
+        size="sm" aria-label={t("toolPermissions.label")} aria-description={hint} title={hint}>
+        <Icon className={value === "full" ? "size-3.5 text-destructive" : "size-3.5"} aria-hidden="true" />
+        <SelectValue placeholder={t(error ? "toolPermissions.unavailable" : "common.loading")} />
       </SelectTrigger>
-      <SelectContent>
-        <SelectItem value="standard">{t("toolPermissions.standard")}</SelectItem>
+      <SelectContent position="popper" side="top" align="start" collisionPadding={10}>
         <SelectItem value="read_only">{t("toolPermissions.readOnly")}</SelectItem>
+        <SelectItem value="standard">{t("toolPermissions.standard")}</SelectItem>
+        <SelectItem value="full" disabled={!personal}>{t("toolPermissions.full")}</SelectItem>
+        {personal && (readOnly || override !== null) && <>
+          <SelectSeparator />
+          <SelectItem value="default">{t("toolPermissions.follow", {
+            mode: t(personal.full_access ? "toolPermissions.full" : "toolPermissions.standard"),
+          })}</SelectItem>
+        </>}
       </SelectContent>
     </Select>
-  )
+    {error && <Button size="sm" type="button" variant="ghost" title={error.message} onClick={() => {
+      if (permissions.error) void permissions.reload()
+      if (defaults.error) void defaults.reload()
+    }}>{t("common.retry")}</Button>}
+  </div>
 }

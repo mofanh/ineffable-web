@@ -21,7 +21,6 @@ type ComposerRunSettingsProps = React.ComponentProps<typeof CapabilityExposurePi
   isAgentIterationLoading: boolean
   agentIterationUnavailableReason?: string | null
   onAgentIterationChange: (requested: boolean) => void
-  conversationPermissions?: React.ReactNode
 }
 
 export function ComposerRunSettings({
@@ -34,7 +33,6 @@ export function ComposerRunSettings({
   isAgentIterationLoading,
   agentIterationUnavailableReason,
   onAgentIterationChange,
-  conversationPermissions,
   ...capabilityProps
 }: ComposerRunSettingsProps) {
   const { t } = useTranslation()
@@ -68,7 +66,6 @@ export function ComposerRunSettings({
         aria-label={label}
         className="max-h-(--radix-popover-content-available-height) w-64 max-w-[calc(100vw-1.5rem)] space-y-0.5 overflow-y-auto rounded-xl p-1.5"
       >
-        {open && conversationPermissions}
         <CapabilityExposurePicker {...capabilityProps} menuLabel={t("chat.composer.tools")}
           onCatalogOpenChange={delegationScope ? undefined : onCatalogOpenChange}
           className="chat-run-option" />

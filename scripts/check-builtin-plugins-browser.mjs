@@ -446,6 +446,16 @@ try {
   assert.deepEqual(fixture.writes.at(-1), { expected_revision: 4, max_concurrency: 1 })
 
   await page.getByRole("button", { name: "Back to plugins", exact: true }).click()
+  const permissionWrites = []
+  let homePermission = { environment_id: "home-env", full_access: false, revision: 5 }
+  await page.route("**/gateway/v1/sandbox/tool-permissions", route => {
+    if (route.request().method() === "GET") return route.fulfill({ json: { environments: [homePermission] } })
+    assert.equal(route.request().method(), "PUT")
+    const write = route.request().postDataJSON()
+    permissionWrites.push(write)
+    homePermission = { ...write, revision: write.revision + 1 }
+    return route.fulfill({ json: homePermission })
+  })
   await settings.getByRole("link", { name: /^Sandbox and terminal/ }).click()
   const environment = page.getByRole("combobox", { name: "Preview environment" })
   await environment.waitFor()
@@ -458,6 +468,9 @@ try {
   await page.getByRole("combobox", { name: "Environment source" }).selectOption(team)
   await environment.getByRole("option", { name: "Team server" }).waitFor({ state: "attached" })
   await environment.selectOption({ label: "Team server" })
+  const approvalMode = page.getByRole("combobox", { name: "Default approval mode" })
+  await page.getByText(/You can only set defaults/).waitFor()
+  assert.equal(await approvalMode.isDisabled(), true)
   await preview.click()
   await page.getByText("Shell command", { exact: true }).waitFor()
   await page.getByText("Report skill", { exact: true }).waitFor()
@@ -492,6 +505,19 @@ try {
   fixture.setMachineState("online")
   await page.getByRole("combobox", { name: "Environment source" }).selectOption("")
   await environment.selectOption({ label: "Home machine" })
+  await approvalMode.selectOption("full")
+  const confirmAccess = page.getByRole("alertdialog", { name: "Enable full access?" })
+  await confirmAccess.getByText(/Home machine/).waitFor()
+  await confirmAccess.getByRole("button", { name: "Cancel" }).click()
+  assert.deepEqual(permissionWrites, [])
+  assert.equal(await approvalMode.inputValue(), "standard")
+  await approvalMode.selectOption("full")
+  await confirmAccess.getByRole("button", { name: "Enable full access" }).click()
+  await page.waitForFunction(() => document.querySelector('main select:enabled option[value="full"]:checked'))
+  assert.deepEqual(permissionWrites, [{ environment_id: "home-env", full_access: true, revision: 5 }])
+  await approvalMode.selectOption("standard")
+  await page.waitForFunction(() => document.querySelector('main select:enabled option[value="standard"]:checked'))
+  assert.deepEqual(permissionWrites.at(-1), { environment_id: "home-env", full_access: false, revision: 6 })
   await page.getByText("No delegation plugins are available to this conversation in the selected environment", { exact: true }).waitFor()
   assert.equal(await page.getByText("Codex v1.0.1", { exact: true }).count(), 0)
 

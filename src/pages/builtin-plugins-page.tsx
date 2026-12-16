@@ -17,6 +17,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { useAuthSession, useWorkspaceSession } from "@/features/auth/app-session"
 import { useDelegationPlugins } from "@/features/plugins/delegation-plugin-manager"
 import { readDelegationPlugins } from "@/features/plugins/delegation-plugin-api"
+import { SandboxPermissionSetting } from "@/features/plugins/sandbox-permission-setting"
 import { DeploymentSettings } from "@/features/plugins/deployment-settings"
 import { LongTaskSettings, type LongTaskPolicy } from "@/features/plugins/long-task-settings"
 import { WebPluginSettings } from "@/features/plugins/web-plugin-settings"
@@ -236,6 +237,9 @@ function SandboxEnvironmentPreview({ token, session }: { token: string; session:
           </FormField>
         </DataState>
       </div>
+      <SandboxPermissionSetting key={JSON.stringify([session, space, environment, canPreview])}
+        token={token} session={session} environment={environment} machine={canPreview ? selected?.label : undefined}
+        className={environmentSelectClass} />
       {envs.data && <div className="space-y-2">
         <div className="flex flex-wrap items-center gap-2">
           {state && <StatusBadge status={state} tone={state === "ready" ? "success" : "warning"} label={t(`sandboxMachine.${state}`)} />}

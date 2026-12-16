@@ -170,7 +170,7 @@ type ChatComposerProps = {
   onCatalogOpenChange?: (open: boolean) => void
   capabilityCatalogStatus: "idle" | "loading" | "ready" | "error"
   onCapabilityCatalogRefresh: () => void
-  conversationPermissions?: React.ReactNode
+  conversationPermissions?: (ref: React.Ref<{ open(): boolean }>) => React.ReactNode
   draftReadOnly?: boolean
   agentIterationRequested: boolean
   agentIterationMode?: AgentIterationMode
@@ -279,6 +279,7 @@ export function ChatComposer({
   const imageInputRef = React.useRef<HTMLInputElement>(null)
   const menuRef = React.useRef<FileMenuHandle>(null)
   const modelPickerRef = React.useRef<ComposerSingleSelectHandle>(null)
+  const permissionRef = React.useRef<{ open(): boolean }>(null)
   const runSettingsRef = React.useRef<ComposerRunSettingsHandle>(null)
   const composing = React.useRef(false)
   const composition = React.useRef<ReturnType<typeof observeComposition> | null>(null)
@@ -393,7 +394,7 @@ export function ChatComposer({
     { id: "stop", group: "commands", icon: SquareIcon, label: t("chat.composer.command.stop"), run: canStop ? onStop : undefined },
     { id: "export", group: "commands", icon: FileTextIcon, label: t("conversationExport.markdown"), run: onExportConversation },
     { id: "feedback", group: "commands", icon: FileTextIcon, label: t("conversationFeedback.title"), run: onConversationFeedback },
-    { id: "permission", group: "commands", icon: SlidersHorizontalIcon, label: t("toolPermissions.label"), run: conversationPermissions ? () => runSettingsRef.current?.open() : undefined },
+    { id: "permission", group: "commands", icon: SlidersHorizontalIcon, label: t("toolPermissions.label"), run: conversationPermissions ? () => permissionRef.current?.open() : undefined },
     { id: "resume", group: "commands", icon: RotateCcwIcon, label: t("chat.composer.command.resume"),
       run: canResumePreInputQueue && pendingQueueAction === "idle" ? onResumePreInputQueue : undefined },
   ]
@@ -481,7 +482,6 @@ export function ChatComposer({
       capabilityCatalog={capabilityCatalog} capabilitySkills={capabilitySkills} onCatalogOpenChange={open => setRunCatalogScope(open ? commandScope : null)}
       capabilityCatalogStatus={capabilityCatalogStatus}
       onCapabilityCatalogRefresh={onCapabilityCatalogRefresh}
-      conversationPermissions={conversationPermissions}
       onCapabilityExposureChange={onCapabilityExposureChange}
       onCapabilityExposureDraftRefresh={onCapabilityExposureDraftRefresh}
       agentIterationRequested={agentIterationRequested}
@@ -493,7 +493,7 @@ export function ChatComposer({
   ), [
     scope, draftReadOnly, accessToken, referenceCatalogSessionId, selectedSandboxEnvironmentId, providerId,
     capabilityExposureSelection, capabilityExposurePolicy, capabilityExposureDraftStatus, capabilityCatalog,
-    capabilitySkills, commandScope, capabilityCatalogStatus, onCapabilityCatalogRefresh, conversationPermissions,
+    capabilitySkills, commandScope, capabilityCatalogStatus, onCapabilityCatalogRefresh,
     onCapabilityExposureChange, onCapabilityExposureDraftRefresh, agentIterationRequested, agentIterationMode,
     isAgentIterationLoading, agentIterationUnavailableReason, onAgentIterationChange,
   ])
@@ -1085,6 +1085,9 @@ export function ChatComposer({
             onSelect={runCommand}
           />
         </Popover>
+        {conversationPermissions && <React.Fragment key={JSON.stringify([editorIdentity, fileReferenceScope, presentation, selectedSandboxEnvironmentId])}>
+          {conversationPermissions(permissionRef)}
+        </React.Fragment>}
       </form>
     </SidebarFooter>
   )

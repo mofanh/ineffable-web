@@ -224,7 +224,21 @@ try {
       } })
     })
     const origin = `http://127.0.0.1:${server.httpServer.address().port}`
+    const permissionWrites = []
     if (variant === "session-actions") {
+      let permission = { revision: 2, read_only: false, full_access: null, sandbox_environment_id: null }
+      await page.route("**/gateway/v1/sandbox/tool-permissions", route => route.fulfill({ json: {
+        environments: [{ environment_id: "b", full_access: true, revision: 4 }],
+      } }))
+      await page.route("**/gateway/v1/conversations/header-fixture/tool-permissions", route => {
+        if (route.request().method() === "GET") return route.fulfill({ json: permission })
+        assert.equal(route.request().method(), "PUT")
+        const write = route.request().postDataJSON()
+        permissionWrites.push(write)
+        if (permissionWrites.length === 1) return route.fulfill({ json: { read_only: false, revision: 3 } })
+        permission = { ...write, revision: write.revision + 1 }
+        return route.fulfill({ json: permission })
+      })
       const session = { id: "header-fixture", title: "Review the workbench", status: "active", current_run: null,
         capability_exposure_policy: { policy }, capability_exposure_selection: { mode: "smart" } }
       await page.route("**/gateway/v1/conversations/list*", route => route.fulfill({ json: { conversations: [session] } }))
@@ -278,6 +292,38 @@ try {
     await page.getByRole("option", { name: /Fixture model/ }).tap()
     if (!switchDuringFocusRestore) await sandbox.tap()
     await page.getByRole("option", { name: /Remote B/ }).tap()
+    const permissions = page.getByRole("combobox", { name: "Permissions for future runs", exact: true })
+    await permissions.filter({ hasText: variant === "session-actions" ? "Full access" : "Standard" }).waitFor()
+    const position = await permissions.boundingBox()
+    const composer = await page.locator(".chat-composer-card").boundingBox()
+    assert.ok(position.x >= 0 && position.x + position.width <= width && position.y >= composer.y + composer.height - 1,
+      "effective permissions remain visible directly below the input on narrow and wide screens")
+    if (variant === "session-actions") {
+      const choose = async name => {
+        await permissions.tap()
+        await page.getByRole("option", { name, exact: true }).tap()
+      }
+      await choose("Standard")
+      await page.waitForFunction(() => window.__shellNotifications.some(item =>
+        item.tone === "error" && item.description.includes("Could not verify permissions")))
+      await permissions.filter({ hasText: "Full access" }).waitFor()
+      await choose("Standard")
+      await permissions.filter({ hasText: "Standard" }).waitFor()
+      assert.deepEqual(permissionWrites.at(-1), { revision: 2, full_access: false, sandbox_environment_id: "b", read_only: false })
+      await choose("Use Sandbox default (Full access)")
+      const dialog = page.getByRole("alertdialog", { name: "Enable full access?" })
+      await dialog.getByText(/Remote B/).waitFor()
+      await dialog.getByRole("button", { name: "Enable full access" }).tap()
+      await permissions.filter({ hasText: "Full access" }).waitFor()
+      assert.deepEqual(permissionWrites.at(-1), { revision: 3, full_access: null, sandbox_environment_id: null, read_only: false })
+      await choose("Read-only")
+      await permissions.filter({ hasText: "Read-only" }).waitFor()
+      assert.deepEqual(permissionWrites.at(-1), { revision: 4, full_access: null, sandbox_environment_id: null, read_only: true })
+      await choose("Full access")
+      await dialog.getByRole("button", { name: "Enable full access" }).tap()
+      await permissions.filter({ hasText: "Full access" }).waitFor()
+      assert.deepEqual(permissionWrites.at(-1), { revision: 5, full_access: true, sandbox_environment_id: "b", read_only: false })
+    }
     assert.equal(delegationReads, 0, "choosing a sandbox alone does not load managed plugins")
     const pluginList = page.waitForResponse(r => r.url().endsWith("/plugins/delegation") && r.ok())
     await settings.tap()

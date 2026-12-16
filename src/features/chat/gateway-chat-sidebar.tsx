@@ -20,7 +20,7 @@ import type { ComposerQuoteTarget } from "./components/chat-composer"
 import { SelectedMessageQuote } from "@/features/chat/components/selected-message-quote"
 import { useConversationExport } from "@/features/chat/model/use-conversation-export"
 import { ConversationFeedbackDialog } from "@/features/chat/components/conversation-feedback-dialog"
-import { ConversationPermissionSetting, DraftPermissionSetting } from "@/features/chat/components/conversation-permission-setting"
+import { ConversationPermissionSetting } from "@/features/chat/components/conversation-permission-setting"
 import { ImageAttachments } from "@/features/chat/components/image-attachments"
 import type { ImageReference } from "@/lib/api/images"
 import { useRunObservationAccess } from "@/features/chat/use-run-observation-access"
@@ -494,6 +494,11 @@ export function GatewayChatSidebar({
   const selectedSandboxEnvironmentId = draftDirectory
     ? activeDraft?.sandboxOverride ?? draftDirectory.environment_id
     : configuredSandboxEnvironmentId
+  const draftPermission = !draftReadOnly && draftOptions.sandboxPermission?.sandbox_environment_id === selectedSandboxEnvironmentId
+    ? draftOptions.sandboxPermission : undefined
+  const [permissionWrites, setPermissionWrites] = React.useState<ReadonlySet<string>>(new Set())
+  const permissionOwner = JSON.stringify([currentSessionId, currentConversationId])
+  const savingPermissions = permissionWrites.has(permissionOwner)
   const awaitingRuntimeSelection = React.useMemo(() => {
     if (!currentConversationId || currentConversationId === hydratedConversationId) return false
     if (typeof window === "undefined") return true
@@ -3863,7 +3868,7 @@ export function GatewayChatSidebar({
     if (!accessToken || (!content.trim() && images.length === 0)) {
       return
     }
-    if (!retry && awaitingRuntimeSelection) return false
+    if (savingPermissions || (!retry && awaitingRuntimeSelection)) return false
     if (!retry && !requireRequestIdSupport("chat.gateway.sendFailedTitle")) return false
     if (!retry && selectedModelProfileId && !isModelCatalogLoaded) {
       notify.error({ title: i18n.t("chat.gateway.sendFailedTitle"), description: i18n.t(modelCatalog.error ? "chat.composer.modelCatalogFailed" : "chat.composer.catalogLoading") })
@@ -4048,7 +4053,7 @@ export function GatewayChatSidebar({
         })
         reservedDraft.current = {
           key,
-          conversation: createConversation(buildConversationTitle(content), { select: false, workingDirectoryId, readOnly: draftReadOnly }),
+          conversation: createConversation(buildConversationTitle(content), { select: false, workingDirectoryId, readOnly: draftReadOnly, sandboxPermission: draftPermission }),
         }
       }
       reservation = reservedDraft.current
@@ -4284,6 +4289,7 @@ export function GatewayChatSidebar({
   }
 
   function goalRuntime(): GoalRuntime {
+    if (savingPermissions) throw new Error(i18n.t("toolPermissions.saving"))
     if (awaitingRuntimeSelection) throw new Error(i18n.t("chat.composer.conversationRuntimeUnconfirmed"))
     const modelId = resolveConfirmedComposerModelProfileId(
       selectedModelProfileId, isModelCatalogLoaded, modelProfiles.map(profile => profile.id),
@@ -4320,7 +4326,7 @@ export function GatewayChatSidebar({
       })
       reservedDraft.current = {
         key,
-        conversation: createConversation(buildConversationTitle(objective), { select: false, workingDirectoryId, readOnly: draftReadOnly }),
+        conversation: createConversation(buildConversationTitle(objective), { select: false, workingDirectoryId, readOnly: draftReadOnly, sandboxPermission: draftPermission }),
       }
     }
     const reservation = reservedDraft.current
@@ -4496,7 +4502,7 @@ export function GatewayChatSidebar({
   }
 
   async function handleSend() {
-    if (isSubmittingInput) return
+    if (isSubmittingInput || savingPermissions) return
     const retry = composerDraft.identity.getPendingAdmission()
     if (retry) {
       await sendContentToApi(retry.payload.content, undefined, retry.imageItemIds, retry.payload.images ?? [], retry)
@@ -4561,6 +4567,7 @@ export function GatewayChatSidebar({
         pendingSubmissionRef.current?.generation === sendViewRef.current.generation || activeDraft?.locked) return
     if (directoryId && (directoryId === draftDirectory?.id ||
         !workingDirectories.some(directory => directory.id === directoryId))) return
+    if (draftPermission) runDraft.update({ sandboxPermission: undefined })
     setDraftWorkingDirectory(directoryId ? {
       sessionId: identity.sessionId,
       draftGeneration: newDraftIdentity,
@@ -4572,7 +4579,8 @@ export function GatewayChatSidebar({
   function handleSandboxEnvironmentChange(value: string) {
     runtimePreferenceRevisionRef.current += 1
     setConfiguredSandboxEnvironmentId(value)
-    if (!currentConversationId) runDraft.update({ sandbox: value })
+    if (!currentConversationId) runDraft.update({ sandbox: value,
+      sandboxPermission: value === selectedSandboxEnvironmentId ? draftPermission : undefined })
     if (activeDraft && draftDirectory) setDraftWorkingDirectory({ ...activeDraft, sandboxOverride: value })
     if (typeof window !== "undefined") {
       const selection = {
@@ -5133,7 +5141,8 @@ export function GatewayChatSidebar({
                 canStop={canStop}
                 isSubmittingInput={isSubmittingInput}
                 retrySend={Boolean(composerDraft.pending)}
-                sendDisabledReason={awaitingRuntimeSelection ? i18n.t("chat.composer.conversationRuntimeUnconfirmed")
+                sendDisabledReason={savingPermissions ? i18n.t("toolPermissions.saving")
+                  : awaitingRuntimeSelection ? i18n.t("chat.composer.conversationRuntimeUnconfirmed")
                   : fileUploads.items.length ? i18n.t("fileAttachments.wait") : undefined}
                 canPromoteToGuided={
                   selectedRuntime?.currentRun?.accepts_guided_input === true
@@ -5189,10 +5198,21 @@ export function GatewayChatSidebar({
                   void refreshSandboxOptions()
                 }}
                 onCapabilityExposureChange={handleCapabilityExposureChange}
-                conversationPermissions={currentConversationId && accessToken ? <ConversationPermissionSetting
-                  key={`${currentSessionId}/${currentConversationId}`} conversation={currentConversationId}
-                  onChange={() => setCapabilityCatalogRevision(revision => revision + 1)} /> : accessToken ? <DraftPermissionSetting readOnly={draftReadOnly}
-                    disabled={isSubmittingInput || Boolean(activeDraft?.locked)} onChange={readOnly => runDraft.update({ readOnly })} /> : undefined}
+                conversationPermissions={accessToken && currentSessionId ? ref => <ConversationPermissionSetting
+                  ref={ref} conversation={currentConversationId} environment={selectedSandboxEnvironmentId}
+                  machine={currentSubagent ? undefined : selectedMachine?.label}
+                  disabled={savingPermissions || isSubmittingInput || !!activeDraft?.locked}
+                  draftReadOnly={draftReadOnly} draftPermission={draftPermission}
+                  onSaving={saving => setPermissionWrites(writes => {
+                    const next = new Set(writes)
+                    if (saving) next.add(permissionOwner)
+                    else next.delete(permissionOwner)
+                    return next
+                  })}
+                  onChange={(readOnly, sandboxPermission) => {
+                    if (currentConversationId) setCapabilityCatalogRevision(revision => revision + 1)
+                    else runDraft.update({ readOnly, sandboxPermission })
+                  }} /> : undefined}
                 onCapabilityExposureDraftRefresh={refreshCapabilityExposureDraft}
                 onAgentIterationChange={(requested) => {
                   void handleAgentIterationChange(requested)

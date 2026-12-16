@@ -1,5 +1,5 @@
 import { useMemo, useSyncExternalStore } from "react"
-import type { CapabilityExposureSelection } from "@/lib/api/api-client"
+import type { CapabilityExposureSelection, SandboxPermissionOverride } from "@/lib/api/api-client"
 import type { ComposerModelSelection } from "./composer-runtime-selection"
 
 type DirectoryChoice = {
@@ -11,6 +11,7 @@ type DirectoryChoice = {
 }
 type Options = {
   readOnly?: boolean
+  sandboxPermission?: SandboxPermissionOverride
   iterationRequested?: boolean
   directory?: DirectoryChoice | null
   model?: ComposerModelSelection
@@ -36,8 +37,12 @@ function restore(key: string): Options {
     const value = JSON.parse(sessionStorage.getItem(key) ?? "{}") as Options
     const directory = value.directory
     const model = value.model
+    const permission = value.sandboxPermission
     return {
       readOnly: value.readOnly === true,
+      sandboxPermission: !value.readOnly && typeof permission?.sandbox_environment_id === "string" &&
+        permission.sandbox_environment_id && typeof permission.full_access === "boolean"
+        ? { sandbox_environment_id: permission.sandbox_environment_id, full_access: permission.full_access } : undefined,
       iterationRequested: typeof value.iterationRequested === "boolean" ? value.iterationRequested : undefined,
       directory: directory && typeof directory.directoryId === "string" &&
         (directory.sandboxOverride === null || typeof directory.sandboxOverride === "string")

@@ -1282,9 +1282,11 @@ export function tickDueAutomations(accessToken: string) {
   })
 }
 
+export type SandboxPermissionOverride = { sandbox_environment_id: string; full_access: boolean }
+
 export function createConversation(
   accessToken: string,
-  payload: { title: string; working_directory_id?: string; read_only?: boolean }
+  payload: { title: string; working_directory_id?: string; read_only?: boolean } & Partial<SandboxPermissionOverride>
 ) {
   return requestApiJson<Conversation>("/gateway/v1/conversations/create", {
     method: "POST",

@@ -45,6 +45,7 @@ export async function installShellFixture(page, open, { leftOpen = true, role = 
     } else if (p.endsWith("/workspace-invitations/incoming")) body = { invitations: [] }
     else if (p.endsWith("/models/profiles")) body = { profiles: [{ id: "model", display_name: "Fixture model", input_modalities: ["text", "image"] }] }
     else if (p.endsWith("/sandbox/environments")) body = { providers: [], environments: [] }
+    else if (p.endsWith("/sandbox/tool-permissions")) body = { environments: [] }
     else if (p.endsWith("/conversations/capability-catalog")) body = { items: [] }
     else if (p.endsWith("/plugins/packages")) body = { admin: false, available: [], installed: builtinPackages() }
     else if (p.endsWith("/plugins/workbench")) body = { available: [], installed: [] }
@@ -52,7 +53,7 @@ export async function installShellFixture(page, open, { leftOpen = true, role = 
     else if (p.endsWith("/capability-exposure/policy")) body = { selection: { mode: "smart" }, capability_exposure_policy: { policy: { allowed_modes: ["smart"], exposure_budget: { max_count: 24 } } } }
     else if (p.endsWith("/conversations/preferences")) body = { timezone: "UTC", version: 1, defaults_json: {} }
     else if (request.method() === "GET" && /^\/gateway\/v1\/conversations\/[^/]+\/goal$/.test(p)) body = null
-    else if (request.method() === "GET" && /^\/gateway\/v1\/conversations\/[^/]+\/tool-permissions$/.test(p)) body = { read_only: false, revision: 0 }
+    else if (request.method() === "GET" && /^\/gateway\/v1\/conversations\/[^/]+\/tool-permissions$/.test(p)) body = { read_only: false, revision: 0, sandbox_environment_id: null, full_access: null }
     else if (request.method() === "GET" && /^\/gateway\/v1\/conversations\/[^/]+\/planning$/.test(p)) {
       body = { mode: { revision: 0, active: false, pending: null, entered: false }, todo: null }
     } else if (p === "/gateway/v1/workspace-objects/" + imageId) body = { object, version: { id: version, object_id: imageId, version_no: 1, size_bytes: png.length, mime_type: "image/png" } }
