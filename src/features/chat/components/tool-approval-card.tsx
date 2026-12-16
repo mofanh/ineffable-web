@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next"
 import { Button } from "@/components/ui/button"
 import type { ToolCallView } from "../chat-pane-state"
 import type { ApprovalEntry } from "../gateway-chat-types"
+import { parseJsonObject } from "../model/chat-parsing"
 import { getToolCallPresentation } from "../model/tool-call-presentation"
 
 export function ToolApprovalCard({ entry, tools, canRespond, onApprove, onReject }: {
@@ -21,22 +22,28 @@ export function ToolApprovalCard({ entry, tools, canRespond, onApprove, onReject
   // Use the resolved operation and frozen arguments even before history arrives.
   // Older needs without structured operations keep their original tool details.
   const required = entry.operations
-  const ids = new Set(required?.map(op => op.callId))
-  const peers = required && tools?.filter(tool => tool.protocolId && !ids.has(tool.protocolId))
+  const operations = new Map(required?.map(op => [op.callId, op]))
+  const peers = required && tools?.filter(tool => tool.protocolId && !operations.has(tool.protocolId))
   const originals = new Map(tools?.map(tool => [tool.protocolId, tool]))
-  const requests = (required?.map(operation => ({
-    operation, tool: { id: operation.callId, name: operation.name, input: operation.input, output: "", status: "waiting" } satisfies ToolCallView,
-  })) ?? (tools ?? []).map(tool => ({ tool, operation: undefined }))).map(({ tool, operation }) => ({
-    tool, operation, original: operation && originals.get(operation.callId),
-    view: getToolCallPresentation({ ...tool, output: "" }),
-  }))
+  const resolved = required?.map(({ callId, name, input }): ToolCallView =>
+    ({ id: callId, name, input, output: "", status: "waiting" }))
+  const requests = (resolved ?? tools ?? []).map(tool => {
+    const operation = operations.get(tool.id)
+    const original = operation && originals.get(operation.callId)
+    // An older delegated operation only identifies its provider in the original
+    // request. A partial history page must not enable consent to an unknown target.
+    const needsOriginal = !!operation && !operation.providerId && operation.action !== operation.name
+    const missingTarget = needsOriginal && (!original || original.name !== operation.action || !parseJsonObject(original.input))
+    return { tool, operation, original, needsOriginal, missingTarget, view: getToolCallPresentation({ ...tool, output: "" }) }
+  })
+  const missingTarget = requests.some(request => request.missingTarget)
   const summary = requests.length === 1
     ? requests[0].view.terminalCommand?.command || requests[0].view.title
     : required ? required.map(tool => tool.name).join(" · ") : entry.action
   const details = (
     <div className="min-w-0 space-y-1.5 text-sm text-foreground">
       {!required && <p className="whitespace-pre-wrap wrap-anywhere leading-6">{entry.action}</p>}
-      {requests.map(({ tool, view, operation, original }) => (
+      {requests.map(({ tool, view, operation, original, needsOriginal }) => (
         <div key={tool.id} className="min-w-0 space-y-1">
           {required ? <p className="wrap-anywhere leading-6">{view.title}
             {tool.name !== view.title && <span className="ms-2 text-xs text-muted-foreground">{tool.name}</span>}
@@ -49,7 +56,7 @@ export function ToolApprovalCard({ entry, tools, canRespond, onApprove, onReject
           <pre className="max-h-56 overflow-auto rounded-md bg-muted px-2.5 py-2 text-xs whitespace-pre-wrap wrap-anywhere">
             {required ? tool.input : view.terminalCommand?.command || tool.input}
           </pre>
-          {original && (!operation?.providerId || original.name !== tool.name) && <details className="text-xs text-muted-foreground">
+          {original && (!operation?.providerId || original.name !== tool.name) && <details open={needsOriginal} className="text-xs text-muted-foreground">
             <summary className="cursor-pointer">{t("chat.messages.approvalOriginal")}</summary>
             <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap wrap-anywhere">{original.name} {original.input}</pre>
           </details>}
@@ -84,8 +91,9 @@ export function ToolApprovalCard({ entry, tools, canRespond, onApprove, onReject
           {t("chat.messages.approvalWaiting")}
         </p>
         {details}
+        {missingTarget && <p role="status" className="text-xs text-muted-foreground">{t("chat.messages.approvalMissingTarget")}</p>}
         <div className="flex flex-wrap items-center gap-2">
-          <Button type="button" size="sm" disabled={busy || !canRespond} onClick={() => onApprove(entry.id)}>
+          <Button type="button" size="sm" disabled={busy || !canRespond || missingTarget} onClick={() => onApprove(entry.id)}>
             {entry.status === "approving" ? <Loader2Icon className="size-3.5 animate-spin" /> : <CheckIcon className="size-3.5" />}
             {t("chat.messages.approve")}
           </Button>

@@ -47,7 +47,7 @@ export type ApprovalEntry = {
   role: "approval"
   needId: string
   action: string
-  operations?: { callId: string; name: string; input: string; providerId?: string; capabilityId?: string }[]
+  operations?: { callId: string; action: string; name: string; input: string; providerId?: string; capabilityId?: string }[]
   planReview?: import("./api/conversation-planning").PlanReview
   approvalId?: string | null
   executionSessionId?: string | null

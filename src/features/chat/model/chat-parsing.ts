@@ -48,7 +48,7 @@ function approvalOperations(raw: unknown): ApprovalEntry["operations"] {
     if (!callId || !name || !args || ids.has(callId)) return
     ids.add(callId)
     operations.push({
-      callId, name, input: JSON.stringify(args, null, 2),
+      callId, name, action: stringValue(record?.action), input: JSON.stringify(args, null, 2),
       providerId: stringValue(record?.provider_id) || undefined,
       capabilityId: stringValue(record?.capability_id) || undefined,
     })
