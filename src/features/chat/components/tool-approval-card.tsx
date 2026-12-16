@@ -33,7 +33,8 @@ export function ToolApprovalCard({ entry, tools, canRespond, onApprove, onReject
     // An older delegated operation only identifies its provider in the original
     // request. A partial history page must not enable consent to an unknown target.
     const needsOriginal = !!operation && !operation.providerId && operation.action !== operation.name
-    const missingTarget = needsOriginal && (!original || original.name !== operation.action || !parseJsonObject(original.input))
+    const missingTarget = needsOriginal && (!original || original.name !== operation.action ||
+      !Object.keys(parseJsonObject(original.input) ?? {}).length)
     return { tool, operation, original, needsOriginal, missingTarget, view: getToolCallPresentation({ ...tool, output: "" }) }
   })
   const missingTarget = requests.some(request => request.missingTarget)

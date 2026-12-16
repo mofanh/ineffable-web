@@ -140,6 +140,8 @@ try {
         createdTitle = route.request().postDataJSON().title
         body = conversation("first")
       } else if (path.endsWith("conversations/preferences")) body = { timezone: "Asia/Shanghai", version: 0, defaults_json: {} }
+      else if (path.endsWith("/sandbox/tool-permissions")) body = { environments: [] }
+      else if (/^\/gateway\/v1\/conversations\/[^/]+\/tool-permissions$/.test(path)) body = { read_only: false, revision: 0, sandbox_environment_id: null, full_access: null }
       else if (path.endsWith("conversations/get")) body = conversation(searchParams.get("conversation_id"))
       else if (path.endsWith("/images") && (goalCommand || goalImageRetry)) body = { image: ++uploads === 1 ? image : secondImage }
       else if (path.endsWith("/image-preview") && (goalCommand || goalImageRetry)) return route.fulfill({ contentType: "image/png", body: png })

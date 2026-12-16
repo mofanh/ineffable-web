@@ -10,7 +10,7 @@ const streams = new Set()
 let mode = "approval", version = 3, epoch = 1, seq = 30, status = "awaiting_human", approved = false
 let heldStop, heldOlder, stopStarted, olderStarted, receiptPage, releaseReceiptPage
 const seenReads = []
-let needId = "formal-need"
+let needId = "formal-need", missingArguments = false
 const calls = []
 const need = () => mode === "mixed-approval" ? {
   kind:"approval",need_id:needId,action:"tools",payload:{batch_size:2,operations:[
@@ -35,7 +35,7 @@ const message = id => ({id:"user",conversation_id:id,run_id:"refresh-run",role:"
 const mixedBatch = id => {
   const calls = [
     { id:"help", name:"tools", input:{command:"help",name:"workspace.write"} },
-    { id:"write", name:"tools", input:{command:"call",name:"workspace.write",arguments:{path:"note.md",content:"confirmed content"}} },
+    { id:"write", name:"tools", input:missingArguments ? {} : {command:"call",name:"workspace.write",arguments:{path:"note.md",content:"confirmed content"}} },
   ]
   const segment = {id:"refresh-run:3:1",turn:1,execution_epoch:3}
   const anchor = {...message(id),timeline_seq:4,timeline_unit_id:"run:refresh-run:anchor:4"}
@@ -221,6 +221,11 @@ try {
   // The first not-started tool only carries the need. Approval targets the
   // resolved write, even when its same-batch peer has the same model tool name.
   mode="mixed-approval";calls.length=0
+  missingArguments=true
+  await page.goto(url)
+  await card.locator("details pre").filter({hasText:"tools {}"}).waitFor()
+  assert.equal(await activeApproval.isDisabled(),true)
+  missingArguments=false
   await page.goto(url)
   await card.getByText("workspace.write",{exact:true}).waitFor()
   await card.locator("pre:visible").filter({hasText:"confirmed content"}).filter({hasNotText:"call"}).waitFor()
