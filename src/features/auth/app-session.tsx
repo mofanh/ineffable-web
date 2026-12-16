@@ -934,7 +934,10 @@ export function AppSessionProvider({
           const detail = await getConversation(accessToken, id, { cache: "no-store" })
           if (!isCurrentSession(generation, identity)) return
           const actual = detail.working_directory_id
-          if (detail.id !== id || (actual !== null && (typeof actual !== "string" || !actual))) {
+          // A read racing a disconnected PUT can still see the former path.
+          // Leave it blocked until a deliberate second check reconciles it.
+          if (detail.id !== id || (actual !== null && (typeof actual !== "string" || !actual)) ||
+              (action.action === "move" && actual !== target)) {
             throw new Error(i18n.t("sidebarDirectory.unconfirmed"))
           }
           applied = actual

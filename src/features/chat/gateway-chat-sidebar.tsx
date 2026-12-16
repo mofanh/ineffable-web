@@ -400,7 +400,6 @@ export function GatewayChatSidebar({
   const activeDraft = !currentConversationId && draftWorkingDirectory && draftWorkingDirectory.sessionId === currentSessionId &&
     draftWorkingDirectory.draftGeneration === newDraftIdentity ? draftWorkingDirectory : null
   const draftDirectory = workingDirectories.find(directory => directory.id === activeDraft?.directoryId)
-  const missingDraftDirectory = Boolean(activeDraft?.directoryId && !draftDirectory && !activeDraft.locked)
   const draftReadOnly = draftOptions.readOnly === true
   const [composerDomHandoff, setComposerDomHandoff] = React.useState<{ conversationId: string; identity: string } | null>(null)
   const reservedDraft = runDraft.reservation
@@ -1587,6 +1586,9 @@ export function GatewayChatSidebar({
   const selectedConversation = React.useMemo(() => {
     return projectedConversations.find(item => item.id === currentConversationId) ?? null
   }, [projectedConversations, currentConversationId])
+  const workingDirectoryId = currentConversationId ? selectedConversation?.working_directory_id : activeDraft?.directoryId
+  const workingDirectory = workingDirectories.find(directory => directory.id === workingDirectoryId)
+  const missingDirectory = Boolean(workingDirectoryId && !workingDirectory && !activeDraft?.locked && !currentSubagent)
   React.useEffect(() => {
     if (!accessToken || selectedConversation?.last_message_at) return
     let cancelled = false
@@ -3887,7 +3889,7 @@ export function GatewayChatSidebar({
       return
     }
     if (savingPermissions || directoryBlocked(currentConversationIdRef.current) ||
-        (!retry && (awaitingRuntimeSelection || missingDraftDirectory))) return false
+        (!retry && (awaitingRuntimeSelection || missingDirectory))) return false
     if (!retry && !requireRequestIdSupport("chat.gateway.sendFailedTitle")) return false
     if (!retry && selectedModelProfileId && !isModelCatalogLoaded) {
       notify.error({ title: i18n.t("chat.gateway.sendFailedTitle"), description: i18n.t(modelCatalog.error ? "chat.composer.modelCatalogFailed" : "chat.composer.catalogLoading") })
@@ -4309,7 +4311,7 @@ export function GatewayChatSidebar({
 
   function goalRuntime(): GoalRuntime {
     if (directoryBlocked(currentConversationIdRef.current)) throw new Error(i18n.t("sidebarDirectory.unconfirmed"))
-    if (missingDraftDirectory) throw new Error(i18n.t("sidebarDirectory.missing"))
+    if (missingDirectory) throw new Error(i18n.t("sidebarDirectory.missing"))
     if (savingPermissions) throw new Error(i18n.t("toolPermissions.saving"))
     if (awaitingRuntimeSelection) throw new Error(i18n.t("chat.composer.conversationRuntimeUnconfirmed"))
     const modelId = resolveConfirmedComposerModelProfileId(
@@ -4529,7 +4531,7 @@ export function GatewayChatSidebar({
       await sendContentToApi(retry.payload.content, undefined, retry.imageItemIds, retry.payload.images ?? [], retry)
       return
     }
-    if (missingDraftDirectory || !fileUploads.empty()) return
+    if (missingDirectory || !fileUploads.empty()) return
     const content = quotePrompt(draftIdentity.getText())
     const revision = draftIdentity.revision
     if (/^\/plan(?:\s|$)/.test(content)) {
@@ -4583,8 +4585,6 @@ export function GatewayChatSidebar({
 
   const directoryLocked = savingPermissions || isSubmittingInput || !!composerDraft.pending ||
     !!activeDraft?.locked || (!!currentConversationId && !conversationIdle)
-  const workingDirectoryId = currentConversationId ? selectedConversation?.working_directory_id : draftDirectory?.id
-  const workingDirectory = workingDirectories.find(directory => directory.id === workingDirectoryId)
 
   function handleDirectoryChoice(value: string) {
     if (directoryLocked) return
@@ -4619,8 +4619,8 @@ export function GatewayChatSidebar({
       }
       if (candidate && switchEnvironment && (currentConversationId || selectedSandboxEnvironmentId || draftPermission)) {
         const machine = sandboxOptions.find(option => option.environmentId === candidate.environment_id)?.label
-        if (!machine) throw new Error(i18n.t("sidebarDirectory.noMachine"))
-        const accepted = await confirm({
+        if (!machine && !verify) throw new Error(i18n.t("sidebarDirectory.noMachine"))
+        const accepted = !machine || await confirm({
           title: i18n.t("sidebarDirectory.switchMachine"),
           description: i18n.t("sidebarDirectory.switchHint", { directory: candidate.title, machine }),
           confirmLabel: i18n.t("sidebarDirectory.useMachine", { machine }),
@@ -4640,7 +4640,9 @@ export function GatewayChatSidebar({
           await updateSidebar(currentConversationId, { action: "move", working_directory_id: target?.id ?? null })
           if (!owns()) return
         }
-        if (target && switchEnvironment) handleSandboxEnvironmentChange(target.environment_id)
+        if (target && switchEnvironment && sandboxOptions.some(option => option.environmentId === target.environment_id)) {
+          handleSandboxEnvironmentChange(target.environment_id)
+        }
       } else {
         // Removing only the directory keeps the machine the user can see.
         const nextEnvironment = target?.environment_id ?? selectedSandboxEnvironmentId
@@ -5214,7 +5216,7 @@ export function GatewayChatSidebar({
                   options: workingDirectories,
                   locked: directoryLocked,
                   saving: savingDirectory,
-                  missing: missingDraftDirectory,
+                  missing: missingDirectory,
                   onVerify: directoryUnconfirmed ? () => void changeDirectory(
                     workingDirectories.find(item => item.id === directoryMove.target), false, true,
                   ) : undefined,
@@ -5246,7 +5248,7 @@ export function GatewayChatSidebar({
                 retrySend={Boolean(composerDraft.pending)}
                 sendDisabledReason={directoryUnconfirmed ? i18n.t("sidebarDirectory.unconfirmed")
                   : savingDirectory ? i18n.t("sidebarDirectory.switching")
-                  : missingDraftDirectory ? i18n.t("sidebarDirectory.missing")
+                  : missingDirectory ? i18n.t("sidebarDirectory.missing")
                   : savingPermissions ? i18n.t("toolPermissions.saving")
                   : awaitingRuntimeSelection ? i18n.t("chat.composer.conversationRuntimeUnconfirmed")
                   : fileUploads.items.length ? i18n.t("fileAttachments.wait") : undefined}

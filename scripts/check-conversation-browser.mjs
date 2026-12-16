@@ -49,6 +49,7 @@ try {
   const sidebarReceipt = Promise.withResolvers()
   let failRefresh = false
   let failDirectoryCheck = false
+  let staleDirectoryCheck = false
   let directoryChecks = 0
   const sends = []
   const runs = new Map()
@@ -103,8 +104,9 @@ try {
         }
         if (directoryMoves.length === 2) await sidebarReceipt.promise
         old.working_directory_id = payload.working_directory_id
-        if (directoryMoves.length === 2 || directoryMoves.length === 3) {
+        if (directoryMoves.length >= 2 && directoryMoves.length <= 4) {
           failDirectoryCheck = directoryMoves.length === 2
+          staleDirectoryCheck = directoryMoves.length === 4
           return route.abort("connectionreset")
         }
       }
@@ -127,6 +129,10 @@ try {
       if (id === old.id && !url.searchParams.has("include_statistics") && directoryMoves.length > 1) {
         directoryChecks++
         if (failDirectoryCheck) return route.fulfill({ status: 503, json: { error: "Directory verification unavailable" } })
+        if (staleDirectoryCheck) {
+          staleDirectoryCheck = false
+          return route.fulfill({ json: { ...old, working_directory_id: directory.id } })
+        }
       }
       body = project(createdConversations.get(id) ?? [old, task].find(conversation => conversation.id === id) ?? root)
     }
@@ -289,7 +295,11 @@ try {
   assert.deepEqual(directoryMoves, [directory.id, null, directory.id])
   await directoryPicker.click()
   await page.getByRole("option", { name: "Default directory", exact: true }).click()
+  await verify.waitFor()
+  assert.equal(await directoryPicker.isDisabled(), true, "a read that raced a lost write is inconclusive")
+  await verify.click()
   await directoryPicker.filter({ hasText: "Default directory" }).waitFor()
+  assert.deepEqual(directoryMoves, [directory.id, null, directory.id, null])
   await page.getByText("Changing working directory", { exact: true }).waitFor({ state: "hidden" })
   await composer.fill("Continue this old conversation")
   await composer.press("Enter")
