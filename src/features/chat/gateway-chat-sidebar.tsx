@@ -4231,6 +4231,11 @@ export function GatewayChatSidebar({
         if (!ownsRetry()) return false
         // Checking a receipt has no side effects. Replaying a missing one
         // requires a verified display of the current permission for this target.
+        if (selectedSandboxEnvironmentId && !selectedMachine) {
+          void refreshSandboxOptions()
+          notify.error({ title: i18n.t(isSandboxCatalogLoaded ? "interaction.unavailableEnvironment" : "chat.composer.sandboxUnconfirmed") })
+          return false
+        }
         const verified = await draftPermission.verifyRetry(targetConversationId)
         if (!ownsRetry()) return false
         if (!verified) {
@@ -5337,7 +5342,7 @@ export function GatewayChatSidebar({
                 onCapabilityExposureChange={handleCapabilityExposureChange}
                 conversationPermissions={accessToken && currentSessionId ? ref => <ConversationPermissionSetting
                   ref={ref} conversation={currentConversationId} environment={selectedSandboxEnvironmentId}
-                  machine={currentSubagent ? undefined : selectedMachine?.label}
+                  machine={selectedMachine?.label} personalScope={!currentSubagent}
                   disabled={savingPermissions || isSubmittingInput || !!activeDraft?.locked || !!reservedConversation}
                   draftReadOnly={draftReadOnly} draftPermission={draftPermission.preview}
                   draftLoading={draftPermission.loading} draftError={draftPermission.error}

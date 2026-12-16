@@ -17,13 +17,14 @@ import { useActionScope } from "@/lib/app/use-action-scope"
 import { invalidateApiResourceCache } from "@/lib/app/use-api-resource"
 
 export function ConversationPermissionSetting({
-  ref, conversation, environment, machine, draftReadOnly, draftPermission, disabled, onChange, onSaving,
+  ref, conversation, environment, machine, personalScope, draftReadOnly, draftPermission, disabled, onChange, onSaving,
   draftLoading, draftError, onRetryDefault,
 }: {
   ref: Ref<{ open(): boolean }>
   conversation: string | null
   environment: string
   machine?: string
+  personalScope: boolean
   draftReadOnly: boolean
   draftPermission?: SandboxPermissionOverride
   draftLoading?: boolean
@@ -37,16 +38,19 @@ export function ConversationPermissionSetting({
   const { accessToken, currentSessionId } = useAuthSession()
   const { getConversationSelectionIdentity } = useConversationSession()
   const [open, setOpen] = useState(false)
-  const capture = useActionScope(JSON.stringify([currentSessionId, conversation, environment, !!machine]))
+  const capture = useActionScope(JSON.stringify([currentSessionId, conversation, environment, personalScope, !!machine]))
   const { path, cacheKey, ...permissions } = useConversationToolPermissions(accessToken, currentSessionId, conversation)
-  const defaults = useSandboxPermissions(accessToken ?? "", currentSessionId, !!machine)
+  // The environment catalog supplies names. Load the permission using the
+  // selected id even while that catalog is refreshing or unavailable.
+  const checkDevice = personalScope && !!environment
+  const defaults = useSandboxPermissions(accessToken ?? "", currentSessionId, checkDevice)
   const personal = defaults.data?.find(item => item.environment_id === environment)
   const readOnly = conversation ? permissions.data?.read_only : draftReadOnly
   const preference = conversation ? permissions.data : draftPermission
   const override = personal && preference?.sandbox_environment_id === environment ? preference.full_access : null
   const full = override ?? personal?.full_access ?? false
   const error = draftError ?? permissions.error ?? defaults.error
-  const loading = draftLoading || readOnly === undefined || (!!machine && !defaults.data)
+  const loading = draftLoading || readOnly === undefined || (checkDevice && !defaults.data)
   const value = error || loading ? "" : readOnly ? "read_only" : full ? "full" : "standard"
   const locked = disabled || !value
   useImperativeHandle(ref, () => ({
@@ -117,7 +121,7 @@ export function ConversationPermissionSetting({
       <SelectContent position="popper" side="top" align="start" collisionPadding={10}>
         <SelectItem value="read_only">{t("toolPermissions.readOnly")}</SelectItem>
         <SelectItem value="standard">{t("toolPermissions.standard")}</SelectItem>
-        <SelectItem value="full" disabled={!personal}>{t("toolPermissions.full")}</SelectItem>
+        <SelectItem value="full" disabled={!personal || !machine}>{t("toolPermissions.full")}</SelectItem>
         {personal && (readOnly || override !== null) && <>
           <SelectSeparator />
           <SelectItem value="default">{t("toolPermissions.follow", {
