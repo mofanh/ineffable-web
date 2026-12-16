@@ -1,5 +1,6 @@
 import { createSandboxFileExecutionRequest, getSandboxExecutionSession } from "@/lib/api/api-client"
-import { createApiError } from "@/lib/api/base-client"
+import { createApiError, createIdempotencyKey } from "@/lib/api/base-client"
+import { normalizeAppError } from "@/lib/app/api-errors"
 import { i18n } from "@/lib/i18n/i18n"
 
 type DirectoryEntry = { name: string; path: string; is_dir: boolean; size_bytes: number }
@@ -51,22 +52,63 @@ export function waitForSandboxPoll(signal: AbortSignal, ms: number) {
   })
 }
 
-// A read has one Gateway execution identity. Resuming observation never submits it again.
-export async function readMachinePage(token: string, environment: string, operation: MachineFileOperation, signal: AbortSignal, handle?: string): Promise<MachineFilePage> {
+type Pending = { kind: "pending"; handle: string }
+type CreateDirectory = { operation: "create_dir"; path: string }
+
+// Both reads and creates have a single execution identity. A pending write
+// must be observed through the same handle, never re-issued on reconnect.
+async function executeFileOperation(token: string, environment: string, operation: MachineFileOperation | CreateDirectory,
+  signal: AbortSignal, handle?: string): Promise<Pending | { kind: "completed"; result: unknown }> {
   signal.throwIfAborted()
   if (!handle) {
-    const accepted = await createSandboxFileExecutionRequest(token, null, { environment_id: environment, operation }, signal)
+    const accepted = await createSandboxFileExecutionRequest(token, null, {
+      environment_id: environment, operation,
+      ...(operation.operation === "create_dir" && { idempotency_key: createIdempotencyKey("mkdir"), replay_semantics: "no_replay" as const }),
+    }, signal).catch(error => {
+      if (operation.operation === "create_dir") {
+        const { message, cause } = normalizeAppError(error)
+        const reason = record(cause) && typeof cause.reason === "string" ? cause.reason : message
+        if (reason === "invalid_directory_path") throw createApiError(i18n.t("sidebarDirectory.invalidPath"))
+        if (reason === "directory_creation_unavailable") throw createApiError(i18n.t("sidebarDirectory.creationUnavailable"))
+      }
+      throw error
+    })
     if (accepted.environment_id !== environment || !accepted.execution_session_id) throw invalid()
     handle = accepted.execution_session_id
   }
   for (let poll = 0; poll < 18; poll++) {
     signal.throwIfAborted()
-    const session = await getSandboxExecutionSession(token, null, handle, signal)
+    const session = await getSandboxExecutionSession(token, null, handle, signal).catch(error => {
+      if (!signal.aborted && operation.operation === "create_dir" && normalizeAppError(error).recoverable) return null
+      throw error
+    })
+    if (!session) return { kind: "pending", handle }
     if (session.execution_session_id !== handle || session.environment_id !== environment) throw invalid()
-    if (session.status === "completed") return decode(session.metadata_json?.result, operation)
-    if (session.status === "failed" || session.status === "interrupted") throw createApiError(session.failure_reason || i18n.t("common.loadFailed"))
+    if (session.status === "completed") return { kind: "completed", result: session.metadata_json?.result }
+    if (session.status === "failed" || session.status === "interrupted") {
+      if (operation.operation === "create_dir") {
+        switch (session.failure_reason) {
+          case "directory_already_exists": throw createApiError(i18n.t("sidebarDirectory.exists"))
+          case "directory_not_writable": throw createApiError(i18n.t("sidebarDirectory.notWritable"))
+          case "directory_parent_unavailable": throw createApiError(i18n.t("sidebarDirectory.parentUnavailable"))
+        }
+      }
+      throw createApiError(session.failure_reason || i18n.t("common.loadFailed"))
+    }
     if (session.status === "recoverable_disconnected") break
     await waitForSandboxPoll(signal, Math.min(1000, 100 * (poll + 1)))
   }
   return { kind: "pending", handle }
+}
+
+export async function readMachinePage(token: string, environment: string, operation: MachineFileOperation, signal: AbortSignal, handle?: string): Promise<MachineFilePage> {
+  const page = await executeFileOperation(token, environment, operation, signal, handle)
+  return page.kind === "pending" ? page : decode(page.result, operation)
+}
+
+export async function createMachineDirectory(token: string, environment: string, path: string, signal: AbortSignal, handle?: string) {
+  const page = await executeFileOperation(token, environment, { operation: "create_dir", path }, signal, handle)
+  if (page.kind === "pending") return page
+  if (!record(page.result) || page.result.kind !== "create_dir" || page.result.path !== path) throw invalid()
+  return { kind: "create_dir", path } as const
 }

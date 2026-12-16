@@ -41,6 +41,7 @@ try {
     [directory.environment_id, "Machine One"],
     ["machine-two", "Machine Two"],
   ]
+  const directoryMoves = []
   const sends = []
   const runs = new Map()
   const project = conversation => runs.has(conversation.id) ? {...conversation,current_run_id:runs.get(conversation.id).id,current_run:runs.get(conversation.id)} : conversation
@@ -62,6 +63,14 @@ try {
       if (renames.length === 2) return route.fulfill({ status: 500, json: { error: "Title save failed" } })
       if (renames.length === 3) await slowRename.promise
       old.title = payload.title
+      body = old
+    }
+    else if (path.endsWith("conversations/old/sidebar")) {
+      const payload = route.request().postDataJSON()
+      if (payload.action === "move") {
+        directoryMoves.push(payload.working_directory_id)
+        old.working_directory_id = payload.working_directory_id
+      }
       body = old
     }
     else if (path.endsWith("conversations/create")) {
@@ -169,7 +178,27 @@ try {
   await page.getByText("This run completed",{exact:true}).waitFor()
   const composer=page.locator("textarea").first()
   const directoryPicker = page.getByRole("button", { name: /^Working directory:/ })
-  assert.equal(await directoryPicker.count(), 0, "the picker belongs to the new draft")
+  const sandboxPicker = page.getByRole("button", { name: /^Choose a Sandbox environment:/ })
+  await sandboxPicker.click()
+  await page.getByRole("option", { name: /Machine Two/ }).click()
+  await directoryPicker.filter({ hasText: "Default directory" }).click()
+  const weekly = page.getByRole("option", { name: /Weekly reports.*projects\/weekly/ })
+  const confirmation = page.getByRole("alertdialog", { name: "Switch execution environments too?" })
+  await weekly.click()
+  await confirmation.getByRole("button", { name: "Cancel" }).click()
+  await sandboxPicker.filter({ hasText: "Machine Two" }).waitFor()
+  assert.deepEqual(directoryMoves, [], "cancel leaves the directory and environment unchanged")
+  await directoryPicker.click()
+  await weekly.click()
+  await confirmation.getByRole("button", { name: "Switch to Machine One" }).click()
+  await directoryPicker.filter({ hasText: "Weekly reports" }).waitFor()
+  await sandboxPicker.filter({ hasText: "Machine One" }).waitFor()
+  assert.deepEqual(directoryMoves, [directory.id])
+  await directoryPicker.click()
+  await page.getByRole("option", { name: "Default directory", exact: true }).click()
+  await directoryPicker.filter({ hasText: "Default directory" }).waitFor()
+  assert.deepEqual(directoryMoves, [directory.id, null])
+  await page.getByText("Changing working directory", { exact: true }).waitFor({ state: "hidden" })
   await composer.fill("Continue this old conversation")
   await composer.press("Enter")
   const failedInput = page.locator(`[data-chat-row-key="message:${failedInputId}"]`)
@@ -188,9 +217,11 @@ try {
   const reference = "[weekly.md](workspace://00000000-0000-0000-0000-000000000001/00000000-0000-0000-0000-000000000002/00000000-0000-0000-0000-000000000003)"
   await composer.fill("Draft report\n\n" + reference)
   await directoryPicker.click()
-  const weekly = page.getByRole("option", { name: /Weekly reports.*projects\/weekly/ })
+  await page.getByRole("option", { name: "Browse and add directory" }).click()
+  const browserDialog = page.getByRole("dialog", { name: "Add working directory" })
+  await browserDialog.getByRole("button", { name: "Cancel" }).click()
+  await directoryPicker.click()
   await weekly.click()
-  const sandboxPicker = page.getByRole("button", { name: /^Choose a Sandbox environment:/ })
   await sandboxPicker.filter({ hasText: "Machine One" }).waitFor()
   await directoryPicker.filter({ hasText: "Weekly reports" }).click()
   await page.getByRole("option", { name: "Default directory", exact: true }).click()
@@ -231,7 +262,7 @@ try {
   assert.equal(sends[1].conversation_id, "created-1")
   assert.equal(sends[1].content, "Draft report\n\n" + reference)
   assert.equal(sends[1].sandbox.environment_id, "machine-two", "the explicit Sandbox selection still applies")
-  assert.equal(await directoryPicker.count(), 0, "the picker disappears after first send")
+  await directoryPicker.filter({ hasText: "Weekly reports" }).waitFor()
 
   createGate = holdCreate()
   const newChat = page.getByRole("button", { name: "New conversation", exact: true })

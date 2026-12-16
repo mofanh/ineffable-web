@@ -597,6 +597,7 @@ export type SandboxFileOperation =
   | { operation:"terminal_stop"; session_id:string }
   | { operation:"terminal_control"; session_id:string; controller:string; action:TerminalControlAction }
   | { operation: "list_dir"; path: string; cursor?: string; limit?: number }
+  | { operation: "create_dir"; path: string }
   | { operation: "read_file"; path: string; offset?: number; line_byte_offset?: number; limit?: number }
   | { operation: "write_file"; path: string; content: string }
 
@@ -2061,6 +2062,8 @@ export function createSandboxFileExecutionRequest(
     environment_id?: string
     project_id?: string
     operation: SandboxFileOperation
+    idempotency_key?: string
+    replay_semantics?: "no_replay"
     metadata_json?: Record<string, unknown>
   },
   signal?: AbortSignal,

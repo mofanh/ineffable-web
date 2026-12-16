@@ -110,6 +110,7 @@ type ChatComposerProps = {
     value: string
     options: ConversationWorkingDirectory[]
     locked?: boolean
+    saving?: boolean
     onChange: (value: string) => void
   }
   getConversationSelectionIdentity?: ReturnType<typeof useConversationSession>["getConversationSelectionIdentity"]
@@ -419,6 +420,9 @@ export function ChatComposer({
   const selectedModel = modelProfiles.find(model => model.id === selectedModelProfileId)
   const supportsImageInput = Boolean(selectedModel && (selectedModel.supports_vision || auxiliaryVisionAvailable))
 
+  const directory = draftDirectory?.options.find(item => item.id === draftDirectory.value)
+  const inactiveDirectory = directory && directory.environment_id !== selectedSandboxEnvironmentId
+  const directoryMachine = inactiveDirectory ? sandboxOptions.find(option => option.environmentId === directory.environment_id) : null
   const sandboxPickerOptions = React.useMemo<ComposerSingleSelectOption[]>(
     () => [
       ...(selectedSandboxEnvironmentId && !sandboxOptions.some(option => option.environmentId === selectedSandboxEnvironmentId) ? [{ value: selectedSandboxEnvironmentId, disabled: true, label: t(isSandboxCatalogLoaded ? "interaction.unavailableEnvironment" : "chat.composer.sandboxUnconfirmed") }] : []),
@@ -449,6 +453,7 @@ export function ChatComposer({
         key={scope}
         value={selectedSandboxEnvironmentId || "__disabled__"}
         options={sandboxPickerOptions}
+        disabled={draftDirectory?.saving}
         icon={<BoxIcon className="size-4 shrink-0" />}
         label={t("chat.composer.sandboxPickerLabel")}
         placeholder={t("chat.composer.sandbox")}
@@ -465,7 +470,7 @@ export function ChatComposer({
       />
     </div>
   ), [
-    scope, selectedSandboxEnvironmentId, sandboxPickerOptions, t, isRefreshingSandboxOptions,
+    scope, selectedSandboxEnvironmentId, sandboxPickerOptions, t, isRefreshingSandboxOptions, draftDirectory?.saving,
     sandboxCatalogError, onSandboxOptionsRefresh, onSandboxEnvironmentChange,
   ])
   const runSettings = React.useMemo(() => (
@@ -907,7 +912,7 @@ export function ChatComposer({
             addFileReferences([], replaceChatInputRange(draft, trigger.start, trigger.end, link), trigger.start + link.length)
           }} />}
         {draftDirectory && (
-          <div className="w-fit max-w-full px-1.5" title={draftDirectory.locked ? t("chat.composer.directoryAlreadySet") : undefined}>
+          <div className="flex w-fit max-w-full flex-wrap items-center gap-1 px-1.5" title={directory?.path}>
             <ComposerSingleSelect
               label={t("chat.composer.workingDirectory")}
               value={draftDirectory.value}
@@ -916,6 +921,7 @@ export function ChatComposer({
               searchPlaceholder={t("chat.composer.searchWorkingDirectories")}
               options={[
                 { value: "", label: t("sidebarDirectory.default") },
+                { value: "__browse__", label: t("sidebarDirectory.browse") },
                 ...draftDirectory.options.map(directory => {
                   const environment = sandboxOptions.find(option => option.environmentId === directory.environment_id)
                   const path = directory.path === "." ? t("sidebarDirectory.root") : directory.path
@@ -933,6 +939,13 @@ export function ChatComposer({
               className="w-fit max-w-full gap-1.5 px-2.5 text-[13px]"
               onValueChange={draftDirectory.onChange}
             />
+            {draftDirectory.saving ? <span role="status" className="text-xs text-muted-foreground">{t("sidebarDirectory.switching")}</span>
+              : inactiveDirectory && (directoryMachine ? <Button type="button" size="sm" variant="ghost"
+                className="min-w-0 max-w-full text-xs text-muted-foreground" disabled={isSubmittingInput || draftDirectory.locked}
+                title={t("sidebarDirectory.differentMachine", { machine: directoryMachine.label })}
+                onClick={() => draftDirectory.onChange(directory.id)}>
+                <span className="truncate">{t("sidebarDirectory.useMachine", { machine: directoryMachine.label })}</span>
+              </Button> : isSandboxCatalogLoaded && <span className="text-xs text-muted-foreground">{t("sidebarDirectory.noMachine")}</span>)}
           </div>
         )}
         <ImageFileInput key={`image-input:${draftScope}`} ref={imageInputRef} onFiles={canAttachImage || canAttachFile ? addSelectedFiles : undefined} />

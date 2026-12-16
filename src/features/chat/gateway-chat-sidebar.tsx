@@ -218,6 +218,9 @@ import {
 import { hasUnsettledConversationInput } from "@/lib/api/chat/conversation-admission"
 import { normalizeAppError } from "@/lib/app/api-errors"
 import { confirm } from "@/lib/app/confirm"
+import { useActionScope } from "@/lib/app/use-action-scope"
+import { WorkingDirectoryPicker } from "@/app/dsh/working-directory-picker"
+import { addConversationDirectory } from "@/features/chat/api/conversation-sidebar"
 import { notify } from "@/lib/app/notifications"
 import {
   BACKGROUND_CONVERSATION_REFRESH_INTERVAL_MS,
@@ -498,7 +501,13 @@ export function GatewayChatSidebar({
     ? draftOptions.sandboxPermission : undefined
   const [permissionWrites, setPermissionWrites] = React.useState<ReadonlySet<string>>(new Set())
   const permissionOwner = JSON.stringify([currentSessionId, currentConversationId])
-  const savingPermissions = permissionWrites.has(permissionOwner)
+  const directoryOwner = JSON.stringify([currentSessionId, currentConversationId ?? newDraftIdentity])
+  const directoryScope = JSON.stringify([directoryOwner, imageReferenceSelectionVersion])
+  const captureDirectory = useActionScope(JSON.stringify([directoryScope, selectedSandboxEnvironmentId]))
+  const [directoryBrowser, setDirectoryBrowser] = React.useState<string | null>(null)
+  const [directoryWrites, setDirectoryWrites] = React.useState<ReadonlySet<string>>(new Set())
+  const savingDirectory = directoryWrites.has(directoryOwner)
+  const savingPermissions = permissionWrites.has(permissionOwner) || savingDirectory
   const awaitingRuntimeSelection = React.useMemo(() => {
     if (!currentConversationId || currentConversationId === hydratedConversationId) return false
     if (typeof window === "undefined") return true
@@ -4564,23 +4573,83 @@ export function GatewayChatSidebar({
     await sendContentToApi(content, undefined, submittedImageIds, submittedImages)
   }
 
-  function handleDraftWorkingDirectoryChange(directoryId: string) {
-    const identity = getConversationSelectionIdentity()
-    if (identity.sessionId !== currentSessionId || identity.version !== imageReferenceSelectionVersion ||
-        currentConversationIdRef.current !== null ||
-        pendingSubmissionRef.current?.generation === sendViewRef.current.generation || activeDraft?.locked) return
-    const nextDirectory = workingDirectories.find(directory => directory.id === directoryId)
-    if (directoryId && (directoryId === draftDirectory?.id || !nextDirectory)) return
-    const nextEnvironment = nextDirectory?.environment_id ?? configuredSandboxEnvironmentId
-    if (draftOptions.sandboxPermission && draftOptions.sandboxPermission.sandbox_environment_id !== nextEnvironment) {
-      runDraft.update({ sandboxPermission: undefined })
+  const directoryLocked = savingPermissions || isSubmittingInput || !!composerDraft.pending ||
+    !!activeDraft?.locked || (!!currentConversationId && !conversationIdle)
+  const workingDirectoryId = currentConversationId ? selectedConversation?.working_directory_id : draftDirectory?.id
+  const workingDirectory = workingDirectories.find(directory => directory.id === workingDirectoryId)
+
+  function handleDirectoryChoice(value: string) {
+    if (directoryLocked) return
+    if (value === "__browse__") {
+      setDirectoryBrowser(directoryScope)
+      return
     }
-    setDraftWorkingDirectory(directoryId ? {
-      sessionId: identity.sessionId,
-      draftGeneration: newDraftIdentity,
-      directoryId,
-      sandboxOverride: null,
-    } : null)
+    const directory = workingDirectories.find(item => item.id === value)
+    if (!value || directory) void changeDirectory(directory, false)
+  }
+
+  async function changeDirectory(candidate: Parameters<typeof addConversationDirectory>[1] | undefined, browsing: boolean) {
+    const active = captureDirectory()
+    const owns = () => {
+      const selection = getConversationSelectionIdentity()
+      return active() && selection.sessionId === currentSessionId && selection.version === imageReferenceSelectionVersion &&
+        currentConversationIdRef.current === currentConversationId &&
+        pendingSubmissionRef.current?.generation !== sendViewRef.current.generation
+    }
+    if (!accessToken || !currentSessionId || directoryLocked || !owns()) return
+    const switchEnvironment = candidate && candidate.environment_id !== selectedSandboxEnvironmentId
+    setDirectoryWrites(previous => new Set(previous).add(directoryOwner))
+    try {
+      if (candidate && switchEnvironment && (currentConversationId || draftPermission)) {
+        const machine = sandboxOptions.find(option => option.environmentId === candidate.environment_id)?.label
+        if (!machine) throw new Error(i18n.t("sidebarDirectory.noMachine"))
+        const accepted = await confirm({
+          title: i18n.t("sidebarDirectory.switchMachine"),
+          description: i18n.t("sidebarDirectory.switchHint", { directory: candidate.title, machine }),
+          confirmLabel: i18n.t("sidebarDirectory.useMachine", { machine }),
+        })
+        if (!accepted || !owns()) return
+      }
+      let target = candidate && workingDirectories.find(item =>
+        item.environment_id === candidate.environment_id && item.path === candidate.path)
+      if (candidate && !target) {
+        const saved = await addConversationDirectory(accessToken, candidate)
+        if (!owns()) return
+        if (!saved.id || saved.environment_id !== candidate.environment_id || saved.path !== candidate.path) {
+          throw new Error(i18n.t("workbench.invalidResult"))
+        }
+        await refreshConversations({ preserveSelection: true })
+        if (!owns()) return
+        target = saved
+      }
+      if (currentConversationId) {
+        if (workingDirectoryId !== target?.id) {
+          await updateSidebar(currentConversationId, { action: "move", working_directory_id: target?.id ?? null })
+          if (!owns()) return
+        }
+        if (target && switchEnvironment) handleSandboxEnvironmentChange(target.environment_id)
+      } else {
+        const nextEnvironment = target?.environment_id ?? configuredSandboxEnvironmentId
+        if (draftOptions.sandboxPermission && draftOptions.sandboxPermission.sandbox_environment_id !== nextEnvironment) {
+          runDraft.update({ sandboxPermission: undefined })
+        }
+        setDraftWorkingDirectory(target ? {
+          sessionId: currentSessionId, draftGeneration: newDraftIdentity,
+          directoryId: target.id, sandboxOverride: null,
+        } : null)
+      }
+      setDirectoryBrowser(null)
+    } catch (error) {
+      if (!owns()) return
+      if (browsing) throw error
+      notify.error({ title: i18n.t("sidebarDirectory.switchFailed"), description: normalizeAppError(error).message })
+    } finally {
+      setDirectoryWrites(previous => {
+        const next = new Set(previous)
+        next.delete(directoryOwner)
+        return next
+      })
+    }
   }
 
   function handleSandboxEnvironmentChange(value: string) {
@@ -5079,6 +5148,9 @@ export function GatewayChatSidebar({
           onStreamingContentProgress={handleStreamingContentProgress}
           composer={
             <>
+              {directoryBrowser === directoryScope && accessToken && <WorkingDirectoryPicker
+                key={directoryScope} token={accessToken} preferredEnvironment={selectedSandboxEnvironmentId}
+                onClose={() => setDirectoryBrowser(null)} onPick={candidate => changeDirectory(candidate, true)} />}
               {!planning.todo && <AgentPlanPanel tool={currentPlanTool} />}
               <ConversationGoalControls
                 key={JSON.stringify([currentSessionId, currentConversationId, imageReferenceSelectionVersion, newDraftIdentity])}
@@ -5118,11 +5190,12 @@ export function GatewayChatSidebar({
                 conversations={conversations}
                 planMode={planning.mode}
                 todo={planning.todo}
-                draftDirectory={!currentConversationId ? {
-                  value: draftDirectory?.id ?? "",
+                draftDirectory={!currentSubagent ? {
+                  value: workingDirectory?.id ?? "",
                   options: workingDirectories,
-                  locked: activeDraft?.locked,
-                  onChange: handleDraftWorkingDirectoryChange,
+                  locked: directoryLocked,
+                  saving: savingDirectory,
+                  onChange: handleDirectoryChoice,
                 } : undefined}
                 getConversationSelectionIdentity={getConversationSelectionIdentity}
                 attachedImages={imageDraft.images}
@@ -5148,7 +5221,8 @@ export function GatewayChatSidebar({
                 canStop={canStop}
                 isSubmittingInput={isSubmittingInput}
                 retrySend={Boolean(composerDraft.pending)}
-                sendDisabledReason={savingPermissions ? i18n.t("toolPermissions.saving")
+                sendDisabledReason={savingDirectory ? i18n.t("sidebarDirectory.switching")
+                  : savingPermissions ? i18n.t("toolPermissions.saving")
                   : awaitingRuntimeSelection ? i18n.t("chat.composer.conversationRuntimeUnconfirmed")
                   : fileUploads.items.length ? i18n.t("fileAttachments.wait") : undefined}
                 canPromoteToGuided={
@@ -5162,8 +5236,7 @@ export function GatewayChatSidebar({
                 accessToken={accessToken}
                 workspaces={workspaces}
                 referenceCatalogSessionId={visible ? currentSessionId : null}
-                machineReferencePath={workingDirectories.find(directory => directory.environment_id === selectedSandboxEnvironmentId
-                  && directory.id === (selectedConversation?.working_directory_id ?? draftDirectory?.id))?.path ?? "."}
+                machineReferencePath={workingDirectory?.environment_id === selectedSandboxEnvironmentId ? workingDirectory.path : "."}
                 currentWorkspaceId={attachmentWorkspace?.id}
                 fileReferenceScope={currentConversationId ?? "new"}
                 draftSessionId={currentSessionId}
