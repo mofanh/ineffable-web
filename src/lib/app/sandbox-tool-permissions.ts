@@ -1,6 +1,7 @@
 import { useCallback } from "react"
 import { requestApiJson } from "@/lib/api/base-client"
 import { confirm } from "@/lib/app/confirm"
+import { useActivePageRefresh } from "@/lib/app/page-activity"
 import { useApiResource } from "@/lib/app/use-api-resource"
 import { i18n } from "@/lib/i18n/i18n"
 
@@ -24,7 +25,7 @@ function valid(permission: SandboxPermission) {
 // Only these environments support a personal approval preference. A machine
 // visible in the execution catalog can belong to a different person.
 export function useSandboxPermissions(token: string, session: string | null, enabled: boolean) {
-  return useApiResource({
+  const permissions = useApiResource({
     enabled: enabled && !!session,
     cacheKey: sandboxPermissionKey(session),
     staleTime: 0,
@@ -38,6 +39,8 @@ export function useSandboxPermissions(token: string, session: string | null, ena
       return result.environments
     }, [token, session]),
   })
+  useActivePageRefresh(async () => { await permissions.reload() }, { enabled: enabled && !!session })
+  return permissions
 }
 
 export async function saveSandboxPermission(token: string, session: string, request: SandboxPermission) {

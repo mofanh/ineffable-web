@@ -4569,9 +4569,12 @@ export function GatewayChatSidebar({
     if (identity.sessionId !== currentSessionId || identity.version !== imageReferenceSelectionVersion ||
         currentConversationIdRef.current !== null ||
         pendingSubmissionRef.current?.generation === sendViewRef.current.generation || activeDraft?.locked) return
-    if (directoryId && (directoryId === draftDirectory?.id ||
-        !workingDirectories.some(directory => directory.id === directoryId))) return
-    if (draftPermission) runDraft.update({ sandboxPermission: undefined })
+    const nextDirectory = workingDirectories.find(directory => directory.id === directoryId)
+    if (directoryId && (directoryId === draftDirectory?.id || !nextDirectory)) return
+    const nextEnvironment = nextDirectory?.environment_id ?? configuredSandboxEnvironmentId
+    if (draftOptions.sandboxPermission && draftOptions.sandboxPermission.sandbox_environment_id !== nextEnvironment) {
+      runDraft.update({ sandboxPermission: undefined })
+    }
     setDraftWorkingDirectory(directoryId ? {
       sessionId: identity.sessionId,
       draftGeneration: newDraftIdentity,

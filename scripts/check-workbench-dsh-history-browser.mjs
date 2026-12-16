@@ -43,6 +43,7 @@ try {
   const directories = ["Research", "Plugin"].map((title, index) => ({
     id: "directory-" + index, environment_id: "environment-" + index, path: "/projects/" + title, title, created_at: time,
   }))
+  const reviewDirectory = { ...directories[1], id: "review", path: "/projects/Review", title: "Review" }
   let createTarget = acceptedConversation
   const retryConversation = "66666666-6666-4666-8666-666666666667"
   const pluginConversation = "66666666-6666-4666-8666-666666666668"
@@ -91,7 +92,7 @@ try {
       await receiptBar
       return route.abort().catch(() => {})
     }
-    if (path.endsWith("/conversations/list")) return route.fulfill({ json: { conversations: sessions, working_directories: directories } })
+    if (path.endsWith("/conversations/list")) return route.fulfill({ json: { conversations: sessions, working_directories: [...directories, reviewDirectory] } })
     if (path.endsWith("/conversations/get")) return route.fulfill({ json: sessions.find(row => row.id === source) ?? null })
     if (path.endsWith("/conversations/messages")) {
       const acceptedInput = admittedInputs.get(source)
@@ -280,7 +281,7 @@ try {
   assert.match(await input.inputValue(), /Ineffable workbench plugin.*schema_version.*task_mailboxes/)
   assert.equal(await tags.getByRole("button", { name: fileName, exact: true }).count(), 0)
   await directory.filter({ hasText: "Default directory" }).click()
-  await page.getByRole("option", { name: /Plugin.*projects/ }).click()
+  await page.getByRole("option", { name: /^Plugin.*projects/ }).click()
   await settings.click()
   assert.equal(await iteration.isChecked(), false)
   await iteration.click()
@@ -423,7 +424,7 @@ try {
   await page.getByRole("menuitem", { name: "Create a plugin with Agent" }).click()
   await page.waitForURL("**/chat/new")
   await directory.click()
-  await page.getByRole("option", { name: /Plugin.*projects/ }).click()
+  await page.getByRole("option", { name: /^Plugin.*projects/ }).click()
   const chooseFull = async () => {
     await permissions.filter({ hasText: "Standard" }).click()
     await page.getByRole("option", { name: "Full access", exact: true }).click()
@@ -434,12 +435,15 @@ try {
   }
   await chooseFull()
   await directory.click()
+  await page.getByRole("option", { name: /^Review.*projects/ }).click()
+  await permissions.filter({ hasText: "Full access" }).waitFor()
+  await directory.click()
   await page.getByRole("option", { name: /Research.*projects/ }).click()
   await permissions.filter({ hasText: "Standard" }).click()
   assert.equal(await page.getByRole("option", { name: "Full access", exact: true }).isDisabled(), true)
   await page.keyboard.press("Escape")
   await directory.click()
-  await page.getByRole("option", { name: /Plugin.*projects/ }).click()
+  await page.getByRole("option", { name: /^Plugin.*projects/ }).click()
   await chooseFull()
   await input.fill("Prepare the workbench manifest")
   await input.press("Enter")

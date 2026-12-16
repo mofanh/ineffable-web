@@ -8,6 +8,7 @@ import type { SandboxPermissionOverride } from "@/lib/api/api-client"
 import { captureAuthSession } from "@/lib/api/auth-session-runtime"
 import { requestApiJson } from "@/lib/api/base-client"
 import { normalizeAppError } from "@/lib/app/api-errors"
+import { useActivePageRefresh } from "@/lib/app/page-activity"
 import { notify } from "@/lib/app/notifications"
 import { confirmFullAccess, useSandboxPermissions } from "@/lib/app/sandbox-tool-permissions"
 import { useActionScope } from "@/lib/app/use-action-scope"
@@ -60,6 +61,7 @@ export function ConversationPermissionSetting({
       accessToken, expectedSessionId: currentSessionId ?? undefined,
     })), [path, accessToken, currentSessionId]),
   })
+  useActivePageRefresh(async () => { await permissions.reload() }, { enabled: !!accessToken && !!conversation })
   const defaults = useSandboxPermissions(accessToken ?? "", currentSessionId, !!machine)
   const personal = defaults.data?.find(item => item.environment_id === environment)
   const readOnly = conversation ? permissions.data?.read_only : draftReadOnly
@@ -112,7 +114,7 @@ export function ConversationPermissionSetting({
         throw new Error(t("toolPermissions.unconfirmed"))
       }
       if (current()) {
-        permissions.setData(updated)
+        permissions.setData(snapshot => snapshot && snapshot.revision > updated.revision ? snapshot : updated)
         onChange(onlyRead, permission)
       } else if (ownsSession()) invalidateApiResourceCache(cacheKey, true)
     } catch (caught) {
