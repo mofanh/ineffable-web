@@ -118,6 +118,7 @@ try {
   let bodyMode = "ready"
   let observationAllowed = true
   let denyManifest = false
+  let manifestGate
   let bodyHold
   function holdBody() {
     let release
@@ -205,6 +206,12 @@ try {
     assert.equal(query.conversation_id, conversation)
     assert.equal(query.run_id, run)
     if (!query.section) {
+      if (manifestGate) {
+        const gate = manifestGate
+        manifestGate = null
+        await gate
+        return route.fulfill({ status: 403, json: { error: "observation_forbidden" } })
+      }
       if (denyManifest) return route.fulfill({ status: 403, json: { error: "observation_forbidden" } })
       if (bodyMode === "catalog" && !query.cursor) return route.fulfill({ json: {
         conversation_id: conversation, run_id: run, next_cursor: "matching-request",
@@ -565,6 +572,33 @@ try {
   oldPreview.release()
   assert.equal(await trajectoryInjection.getByText(actualBody, { exact: true }).count(), 0)
   bodyMode = "ready"
+
+  // Reopening after revocation must not join a pending list from the previous access revision.
+  await trajectory.locator("#trajectory-detail-overview").click()
+  await trajectoryInjection.getByText(workdirText, { exact: true }).waitFor()
+  let releaseManifest
+  manifestGate = new Promise(resolve => { releaseManifest = resolve })
+  const pendingList = page.waitForRequest(request => {
+    const url = new URL(request.url())
+    return url.pathname.endsWith("/run-observations") && !url.searchParams.has("section")
+  })
+  await calls.click()
+  const oldList = await pendingList
+  bodyMode = "denied"
+  await trajectoryInjection.getByRole("button", { name: "View model input" }).click()
+  await trajectory.locator("[data-observation-revoked]").waitFor()
+  await calls.click()
+  bodyMode = "ready"
+  await reselectInjection()
+  await calls.click()
+  await prepared.waitFor()
+  const finishedList = page.waitForEvent("requestfinished", { predicate: request => request === oldList })
+  releaseManifest()
+  await finishedList
+  await prepared.locator("summary").first().click()
+  await prepared.locator("[data-tool-exposure] summary").click()
+  await prepared.locator("[data-tool-exposure] code").waitFor()
+  await calls.click()
   await trajectory.getByRole("button", { name: "Chat", exact: true }).click()
   await completedFold.waitFor()
   await page.getByRole("tab", { name: "Trajectory", exact: true }).click()
@@ -624,6 +658,20 @@ try {
   assert.equal(await summary.isVisible(), false, "the preview belongs to its source conversation")
   assert.equal(await compacted.isVisible(), false)
   assert.equal(await earlierRow.isVisible(), false)
+  // A malformed successful response is retryable and cannot disclose another conversation's snapshot.
+  const accessRoute = "**/gateway/v1/conversations/run-observations/access?*"
+  await page.route(accessRoute, route => route.fulfill({ json: { conversation_id: other, allowed: true } }))
+  bodyMode = "ready"
+  const readsBeforeRetry = bodyReads.length
+  await page.goto(origin + "/chat/" + conversation)
+  await completedFold.waitFor()
+  await page.getByRole("tab", { name: "Trajectory", exact: true }).click()
+  await trajectory.getByText("Context injected", { exact: true }).first().click()
+  await trajectoryInjection.getByRole("status").filter({ hasText: "Could not load the injection content." }).waitFor()
+  assert.equal(bodyReads.length, readsBeforeRetry)
+  await page.route(accessRoute, route => route.fulfill({ json: { conversation_id: conversation, allowed: true } }))
+  await trajectoryInjection.getByRole("button", { name: "Retry", exact: true }).click()
+  await trajectoryInjection.getByText(workdirText, { exact: true }).waitFor()
   assert.deepEqual(fixture.errors, [])
   console.log("injection snapshot disclosure, authorization, live handoff, exact rule version, paged recovery, trajectory, and compaction passed")
 } finally {

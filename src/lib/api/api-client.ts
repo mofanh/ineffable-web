@@ -3005,6 +3005,12 @@ export function getRunObservationAccess(accessToken: string, conversationId: str
   if (existing) return existing
   const query=new URLSearchParams({conversation_id:conversationId})
   const promise=requestApiJson<{conversation_id: string; allowed: boolean}>(`/gateway/v1/conversations/run-observations/access?${query}`,{accessToken,cache:"no-store"})
+    .then(access => {
+      if (access?.conversation_id !== conversationId || typeof access.allowed !== "boolean") {
+        throw new Error("observation_access_scope_mismatch")
+      }
+      return access
+    })
     .finally(()=>{if(observationAccessRequests.get(key)===promise) observationAccessRequests.delete(key)})
   observationAccessRequests.set(key,promise)
   return promise
