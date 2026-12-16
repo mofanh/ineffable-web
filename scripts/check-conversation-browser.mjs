@@ -325,10 +325,11 @@ try {
   await draftEnvironment.waitFor()
   if (!await draftEnvironment.inputValue()) await draftEnvironment.selectOption("machine-one")
   const address = browserDialog.getByRole("textbox", { name: "Directory path" })
+  await browserDialog.getByRole("button", { name: "Enter path", exact: true }).click()
   await address.fill("projects/team")
   await address.press("Enter")
-  await browserDialog.getByRole("button", { name: "team", exact: true }).waitFor()
-  await browserDialog.getByRole("button", { name: "Add current directory" }).click()
+  await browserDialog.getByRole("navigation", { name: "Directory path" }).getByRole("button", { name: "team", exact: true }).waitFor()
+  await browserDialog.getByRole("button", { name: "Open", exact: true }).click()
   await directoryPicker.filter({ hasText: "team" }).waitFor()
   const selectWeeklyForDraft = async () => {
     const changeMachine = (await sandboxPicker.innerText()).includes("Machine Two")
