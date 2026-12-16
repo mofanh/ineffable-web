@@ -35,6 +35,7 @@ function checked(value: Permissions) {
 
 export function ConversationPermissionSetting({
   ref, conversation, environment, machine, draftReadOnly, draftPermission, disabled, onChange, onSaving,
+  draftLoading, draftError, onRetryDefault,
 }: {
   ref: Ref<{ open(): boolean }>
   conversation: string | null
@@ -42,6 +43,9 @@ export function ConversationPermissionSetting({
   machine?: string
   draftReadOnly: boolean
   draftPermission?: SandboxPermissionOverride
+  draftLoading?: boolean
+  draftError?: { message: string } | null
+  onRetryDefault?(): void
   disabled: boolean
   onChange(readOnly: boolean, permission?: SandboxPermissionOverride): void
   onSaving(saving: boolean): void
@@ -68,8 +72,8 @@ export function ConversationPermissionSetting({
   const preference = conversation ? permissions.data : draftPermission
   const override = personal && preference?.sandbox_environment_id === environment ? preference.full_access : null
   const full = override ?? personal?.full_access ?? false
-  const error = permissions.error ?? defaults.error
-  const loading = readOnly === undefined || (!!machine && !defaults.data)
+  const error = draftError ?? permissions.error ?? defaults.error
+  const loading = draftLoading || readOnly === undefined || (!!machine && !defaults.data)
   const value = error || loading ? "" : readOnly ? "read_only" : full ? "full" : "standard"
   const locked = disabled || !value
   useImperativeHandle(ref, () => ({
@@ -151,6 +155,7 @@ export function ConversationPermissionSetting({
     </Select>
     {error && <Button size="sm" type="button" variant="ghost" className="chat-permission-retry text-destructive"
       aria-label={`${t("toolPermissions.unavailable")} · ${t("common.retry")}`} title={error.message} onClick={() => {
+      if (draftError) onRetryDefault?.()
       if (permissions.error) void permissions.reload()
       if (defaults.error) void defaults.reload()
     }}><RotateCcwIcon className="size-4" aria-hidden /><span>{t("common.retry")}</span></Button>}

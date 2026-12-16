@@ -1,7 +1,7 @@
 import * as React from "react"
 import { addConversationDirectory, archiveDirectoryConversations, forkConversationHistory, saveSidebarAction, type SidebarAction } from "@/features/chat/api/conversation-sidebar"
 import { renameConversation as persistConversationTitle } from "@/lib/api/api-client"
-import type { ConversationWorkingDirectory, SandboxPermissionOverride } from "@/lib/api/api-client"
+import type { ConversationWorkingDirectory, PermissionDefault, SandboxPermissionOverride } from "@/lib/api/api-client"
 import { Navigate, useLocation } from "react-router-dom"
 
 import { FullPageLoading } from "@/components/app/route-loading"
@@ -93,6 +93,7 @@ type CreateConversationOptions = {
   workingDirectoryId?: string
   readOnly?: boolean
   sandboxPermission?: SandboxPermissionOverride
+  permissionDefault?: PermissionDefault
 }
 
 type DirectoryMove = { target: string | null; phase: "moving" | "unconfirmed" }
@@ -760,7 +761,7 @@ export function AppSessionProvider({
       const conversation = await createConversation(accessToken, {
         title,
         working_directory_id: options?.workingDirectoryId,
-        ...(options?.readOnly ? { read_only: true } : options?.sandboxPermission),
+        ...(options?.permissionDefault ?? (options?.readOnly ? { read_only: true } : options?.sandboxPermission)),
       })
 
       if (generation !== sessionGenerationRef.current || sessionIdentity !== sessionIdentityRef.current) {

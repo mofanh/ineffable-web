@@ -1,4 +1,5 @@
 import { modelChoiceLabel } from "@/features/models/api/model-services"
+import { useNewChatPermission } from "./model/use-new-chat-permission"
 import { useDraftRunOptions } from "@/features/chat/model/use-draft-run-options"
 import { ConversationReturnContext, NewSessionAction } from "@/app/dsh/frame-seats"
 import { ConversationView } from "@/app/dsh/frame-seats"
@@ -400,7 +401,6 @@ export function GatewayChatSidebar({
   const activeDraft = !currentConversationId && draftWorkingDirectory && draftWorkingDirectory.sessionId === currentSessionId &&
     draftWorkingDirectory.draftGeneration === newDraftIdentity ? draftWorkingDirectory : null
   const draftDirectory = workingDirectories.find(directory => directory.id === activeDraft?.directoryId)
-  const draftReadOnly = draftOptions.readOnly === true
   const [composerDomHandoff, setComposerDomHandoff] = React.useState<{ conversationId: string; identity: string } | null>(null)
   const reservedDraft = runDraft.reservation
   const submissionLifecycleRef = React.useRef(0)
@@ -499,8 +499,10 @@ export function GatewayChatSidebar({
   const selectedSandboxEnvironmentId = draftDirectory
     ? activeDraft?.sandboxOverride ?? draftDirectory.environment_id
     : configuredSandboxEnvironmentId
-  const draftPermission = !draftReadOnly && draftOptions.sandboxPermission?.sandbox_environment_id === selectedSandboxEnvironmentId
-    ? draftOptions.sandboxPermission : undefined
+  const draftPermission = useNewChatPermission(accessToken ?? "", currentSessionId, !currentConversationId,
+    selectedSandboxEnvironmentId, draftOptions)
+  const reloadDraftPreferences = draftPermission.reload
+  const draftReadOnly = draftPermission.readOnly
   const [permissionWrites, setPermissionWrites] = React.useState<ReadonlySet<string>>(new Set())
   const permissionOwner = JSON.stringify([currentSessionId, currentConversationId])
   const directoryOwner = JSON.stringify([currentSessionId, currentConversationId ?? newDraftIdentity])
@@ -1594,7 +1596,10 @@ export function GatewayChatSidebar({
     let cancelled = false
     const revision = runtimePreferenceRevisionRef.current
     const conversationId = currentConversationId
-    void getConversationPreferences(accessToken).then(({ defaults_json: defaults }) => {
+    const defaultsRequest = conversationId ? getConversationPreferences(accessToken, currentSessionId ?? undefined) : reloadDraftPreferences()
+    void defaultsRequest.then(preferences => {
+      if (!preferences) return
+      const defaults = preferences.defaults_json
       if (cancelled || currentConversationIdRef.current !== conversationId || runtimePreferenceRevisionRef.current !== revision) return
       const saved = conversationId ? undefined : runDraft.snapshot()
       const defaultModel = defaults.model_profile_id
@@ -1609,7 +1614,7 @@ export function GatewayChatSidebar({
       if (defaults.capability_exposure && !capabilityExposureDraftDirtyRef.current) setCapabilityExposureSelection(defaults.capability_exposure)
     }).catch(() => { /* Existing catalog and explicit choices remain usable. */ })
     return () => { cancelled = true }
-  }, [accessToken, currentConversationId, selectedConversation?.last_message_at, runDraft])
+  }, [accessToken, currentSessionId, currentConversationId, selectedConversation?.last_message_at, runDraft, reloadDraftPreferences])
 
   const selectedLiveRun = React.useMemo(
     () => getLiveConversationRun(selectedConversation),
@@ -3889,7 +3894,7 @@ export function GatewayChatSidebar({
       return
     }
     if (savingPermissions || directoryBlocked(currentConversationIdRef.current) ||
-        (!retry && (awaitingRuntimeSelection || missingDirectory))) return false
+        (!retry && (awaitingRuntimeSelection || missingDirectory || draftPermission.blocked))) return false
     if (!retry && !requireRequestIdSupport("chat.gateway.sendFailedTitle")) return false
     if (!retry && selectedModelProfileId && !isModelCatalogLoaded) {
       notify.error({ title: i18n.t("chat.gateway.sendFailedTitle"), description: i18n.t(modelCatalog.error ? "chat.composer.modelCatalogFailed" : "chat.composer.catalogLoading") })
@@ -4074,7 +4079,7 @@ export function GatewayChatSidebar({
         })
         reservedDraft.current = {
           key,
-          conversation: createConversation(buildConversationTitle(content), { select: false, workingDirectoryId, readOnly: draftReadOnly, sandboxPermission: draftPermission }),
+          conversation: createConversation(buildConversationTitle(content), { select: false, workingDirectoryId, ...draftPermission.create }),
         }
       }
       reservation = reservedDraft.current
@@ -4083,6 +4088,8 @@ export function GatewayChatSidebar({
         if (!ownsSession()) { releaseSubmission(); return false }
         targetConversationId = created.id
       } catch (createError) {
+        const conflict = draftPermission.create.permissionDefault && normalizeAppError(createError).status === 409
+        if (conflict && isCurrentSubmission()) void reloadDraftPreferences()
         if (reservedDraft.current === reservation) {
           reservedDraft.current = null
           setDraftWorkingDirectory(current => current?.sessionId === submissionOwner.session &&
@@ -4091,7 +4098,7 @@ export function GatewayChatSidebar({
         releaseSubmission()
         if (!isCurrentSubmission()) return false
         reportChatError(
-          createError,
+          conflict ? new Error(i18n.t("chat.header.preferencesChanged")) : createError,
           i18n.t("chat.gateway.initFailed"),
           i18n.t("chat.gateway.initFailedTitle")
         )
@@ -4313,6 +4320,7 @@ export function GatewayChatSidebar({
     if (directoryBlocked(currentConversationIdRef.current)) throw new Error(i18n.t("sidebarDirectory.unconfirmed"))
     if (missingDirectory) throw new Error(i18n.t("sidebarDirectory.missing"))
     if (savingPermissions) throw new Error(i18n.t("toolPermissions.saving"))
+    if (draftPermission.blocked) throw new Error(i18n.t("toolPermissions.unconfirmed"))
     if (awaitingRuntimeSelection) throw new Error(i18n.t("chat.composer.conversationRuntimeUnconfirmed"))
     const modelId = resolveConfirmedComposerModelProfileId(
       selectedModelProfileId, isModelCatalogLoaded, modelProfiles.map(profile => profile.id),
@@ -4349,7 +4357,7 @@ export function GatewayChatSidebar({
       })
       reservedDraft.current = {
         key,
-        conversation: createConversation(buildConversationTitle(objective), { select: false, workingDirectoryId, readOnly: draftReadOnly, sandboxPermission: draftPermission }),
+        conversation: createConversation(buildConversationTitle(objective), { select: false, workingDirectoryId, ...draftPermission.create }),
       }
     }
     const reservation = reservedDraft.current
@@ -4361,6 +4369,10 @@ export function GatewayChatSidebar({
         reservedDraft.current = null
         setDraftWorkingDirectory(current => current?.sessionId === sessionId &&
           current.draftGeneration === newDraftIdentity ? { ...current, locked: false } : current)
+      }
+      if (draftPermission.create.permissionDefault && normalizeAppError(error).status === 409 && current()) {
+        void reloadDraftPreferences()
+        throw new Error(i18n.t("chat.header.preferencesChanged"))
       }
       throw error
     }
@@ -4617,7 +4629,7 @@ export function GatewayChatSidebar({
         await updateSidebar(currentConversationId, { action: "verify_move" })
         if (!owns()) return
       }
-      if (candidate && switchEnvironment && (currentConversationId || selectedSandboxEnvironmentId || draftPermission)) {
+      if (candidate && switchEnvironment && (currentConversationId || selectedSandboxEnvironmentId || draftPermission.preview)) {
         const machine = sandboxOptions.find(option => option.environmentId === candidate.environment_id)?.label
         if (!machine && !verify) throw new Error(i18n.t("sidebarDirectory.noMachine"))
         const accepted = !machine || await confirm({
@@ -4651,7 +4663,7 @@ export function GatewayChatSidebar({
           runDraft.update({ sandbox: selectedSandboxEnvironmentId })
         }
         if (draftOptions.sandboxPermission && draftOptions.sandboxPermission.sandbox_environment_id !== nextEnvironment) {
-          runDraft.update({ sandboxPermission: undefined })
+          runDraft.update({ sandboxPermission: undefined, followMachine: undefined })
         }
         setDraftWorkingDirectory(target ? {
           sessionId: currentSessionId, draftGeneration: newDraftIdentity,
@@ -4676,7 +4688,8 @@ export function GatewayChatSidebar({
     runtimePreferenceRevisionRef.current += 1
     setConfiguredSandboxEnvironmentId(value)
     if (!currentConversationId) runDraft.update({ sandbox: value,
-      sandboxPermission: value === selectedSandboxEnvironmentId ? draftPermission : undefined })
+      sandboxPermission: value === selectedSandboxEnvironmentId ? draftOptions.sandboxPermission : undefined,
+      followMachine: value === selectedSandboxEnvironmentId ? draftOptions.followMachine : undefined })
     if (activeDraft && draftDirectory) setDraftWorkingDirectory({ ...activeDraft, sandboxOverride: value })
     if (typeof window !== "undefined") {
       const selection = {
@@ -5250,6 +5263,8 @@ export function GatewayChatSidebar({
                   : savingDirectory ? i18n.t("sidebarDirectory.switching")
                   : missingDirectory ? i18n.t("sidebarDirectory.missing")
                   : savingPermissions ? i18n.t("toolPermissions.saving")
+                  : draftPermission.error ? i18n.t("toolPermissions.unconfirmed")
+                  : draftPermission.loading ? i18n.t("common.loading")
                   : awaitingRuntimeSelection ? i18n.t("chat.composer.conversationRuntimeUnconfirmed")
                   : fileUploads.items.length ? i18n.t("fileAttachments.wait") : undefined}
                 canPromoteToGuided={
@@ -5309,7 +5324,9 @@ export function GatewayChatSidebar({
                   ref={ref} conversation={currentConversationId} environment={selectedSandboxEnvironmentId}
                   machine={currentSubagent ? undefined : selectedMachine?.label}
                   disabled={savingPermissions || isSubmittingInput || !!activeDraft?.locked}
-                  draftReadOnly={draftReadOnly} draftPermission={draftPermission}
+                  draftReadOnly={draftReadOnly} draftPermission={draftPermission.preview}
+                  draftLoading={draftPermission.loading} draftError={draftPermission.error}
+                  onRetryDefault={draftPermission.reload}
                   onSaving={saving => setPermissionWrites(writes => {
                     const next = new Set(writes)
                     if (saving) next.add(permissionOwner)
@@ -5318,7 +5335,7 @@ export function GatewayChatSidebar({
                   })}
                   onChange={(readOnly, sandboxPermission) => {
                     if (currentConversationId) setCapabilityCatalogRevision(revision => revision + 1)
-                    else runDraft.update({ readOnly, sandboxPermission })
+                    else runDraft.update({ readOnly, sandboxPermission, followMachine: !readOnly && !sandboxPermission })
                   }} /> : undefined}
                 onCapabilityExposureDraftRefresh={refreshCapabilityExposureDraft}
                 onAgentIterationChange={(requested) => {

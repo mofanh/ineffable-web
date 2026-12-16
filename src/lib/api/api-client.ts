@@ -1283,11 +1283,12 @@ export function tickDueAutomations(accessToken: string) {
   })
 }
 
+export type PermissionDefault = { permission_default_version: number; sandbox_environment_id?: string }
 export type SandboxPermissionOverride = { sandbox_environment_id: string; full_access: boolean }
 
 export function createConversation(
   accessToken: string,
-  payload: { title: string; working_directory_id?: string; read_only?: boolean } & Partial<SandboxPermissionOverride>
+  payload: { title: string; working_directory_id?: string; read_only?: boolean } & Partial<SandboxPermissionOverride & PermissionDefault>
 ) {
   return requestApiJson<Conversation>("/gateway/v1/conversations/create", {
     method: "POST",
@@ -3028,14 +3029,14 @@ export type WorkspaceRuleSelection = { workspace_id: string; object_id: string }
 export type ConversationPreferences = {
   timezone: string
   version: number
-  defaults_json: Partial<AutomationRuntimeConfig> & { workspace_rule?: WorkspaceRuleSelection | null; workspace_notes_path?: string | null }
+  defaults_json: Partial<AutomationRuntimeConfig> & { new_conversation_permission?: "standard" | "read_only" | "full"; workspace_rule?: WorkspaceRuleSelection | null; workspace_notes_path?: string | null }
 }
 export function prepareDefaultWorkspaceRule(accessToken: string) {
   return requestApiJson<{ object: WorkspaceObject }>("/gateway/v1/conversations/preferences/default-rule", { accessToken, method: "POST" })
 }
-export function getConversationPreferences(accessToken: string) {
-  return requestApiJson<ConversationPreferences>("/gateway/v1/conversations/preferences", { accessToken })
+export function getConversationPreferences(accessToken: string, expectedSessionId?: string) {
+  return requestApiJson<ConversationPreferences>("/gateway/v1/conversations/preferences", { expectedSessionId, accessToken })
 }
-export function saveConversationPreferences(accessToken: string, body: ConversationPreferences) {
-  return requestApiJson<ConversationPreferences>("/gateway/v1/conversations/preferences", { accessToken, method: "PUT", body })
+export function saveConversationPreferences(accessToken: string, body: ConversationPreferences, expectedSessionId?: string) {
+  return requestApiJson<ConversationPreferences>("/gateway/v1/conversations/preferences", { expectedSessionId, accessToken, method: "PUT", body })
 }

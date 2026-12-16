@@ -41,6 +41,7 @@ try {
     [directory.environment_id, "Machine One"],
     ["machine-two", "Machine Two"],
   ]
+  let permissionPreset
   let offlineEnvironment = null
   const directoryReads = []
   const directoryMoves = []
@@ -59,7 +60,8 @@ try {
     const path = url.pathname
     let body = { items: [], profiles: [], environments: [], pending_inputs: [], events: [], next_seq: 0 }
     if (path.endsWith("auth/me")) body = { user: { id: "owner", status: "active", role: "user" }, workspaces: [{ id: workspace, name: "Workspace", workspace_type: "personal" }], current_workspace_id: workspace }
-    else if (path.endsWith("conversations/preferences")) body = { timezone: "Asia/Shanghai", version: 0, defaults_json: {} }
+    else if (path.endsWith("conversations/preferences")) body = { timezone: "Asia/Shanghai", version: permissionPreset ? 7 : 0, defaults_json: { new_conversation_permission: permissionPreset } }
+    else if (path.endsWith("sandbox/tool-permissions")) body = { environments: [{ environment_id: "machine-two", full_access: false, revision: 0 }] }
     else if (path.endsWith("conversations/list") && failRefresh) {
       failRefresh = false
       return route.fulfill({ status: 500, json: { error: "Refresh failed after move" } })
@@ -226,10 +228,23 @@ try {
   const composer=page.locator("textarea").first()
   const directoryPicker = page.getByRole("button", { name: /^Working directory:/ })
   const sandboxPicker = page.getByRole("button", { name: /^Choose a Sandbox environment:/ })
+  const currentDirectory = title => sandboxPicker.and(page.locator(`[aria-description="Working directory: ${title}"]`))
+  const openDirectory = async title => {
+    await (title ? currentDirectory(title) : sandboxPicker).click()
+    await directoryPicker.click()
+  }
+  const directoryLocked = async () => {
+    if (await sandboxPicker.isDisabled()) return true
+    await sandboxPicker.click()
+    await directoryPicker.waitFor()
+    const locked = await directoryPicker.isDisabled()
+    await page.keyboard.press("Escape")
+    return locked
+  }
   await sandboxPicker.click()
   await page.getByRole("option", { name: /Machine Two/ }).click()
   offlineEnvironment = "machine-two"
-  await directoryPicker.filter({ hasText: "Default directory" }).click()
+  await openDirectory("Default directory")
   await page.getByRole("option", { name: "Browse and add directory" }).click()
   const offlinePicker = page.getByRole("dialog", { name: "Add working directory" })
   const environment = offlinePicker.getByRole("combobox")
@@ -243,27 +258,27 @@ try {
   assert.deepEqual(directoryReads, ["machine-one"])
   offlineEnvironment = null
   await offlinePicker.getByRole("button", { name: "Cancel" }).click()
-  await directoryPicker.filter({ hasText: "Default directory" }).click()
+  await openDirectory("Default directory")
   const weekly = page.getByRole("option", { name: /Weekly reports.*projects\/weekly/ })
   const confirmation = page.getByRole("alertdialog", { name: "Switch execution environments too?" })
   await weekly.click()
   await confirmation.getByRole("button", { name: "Cancel" }).click()
   await sandboxPicker.filter({ hasText: "Machine Two" }).waitFor()
   assert.deepEqual(directoryMoves, [], "cancel leaves the directory and environment unchanged")
-  await directoryPicker.click()
+  await openDirectory()
   await weekly.click()
   await confirmation.getByRole("button", { name: "Switch to Machine One" }).click()
   await page.getByText("Changing working directory", { exact: true }).waitFor()
   await composer.fill("Hold this draft until the move completes")
   await composer.press("Enter")
-  assert.equal(await directoryPicker.isDisabled(), true)
+  assert.equal(await directoryLocked(), true)
   const modelPicker = page.getByRole("button", { name: /^Choose a model:/ })
   assert.equal(await modelPicker.isDisabled(), true, "runtime preferences lock during a machine change")
   assert.equal(sends.length, 0, "the draft must not be sent to the previous directory")
   const failedRefresh = page.waitForResponse(response => response.url().includes("conversations/list") && response.status() === 500)
   moveReceipt.resolve()
   await failedRefresh
-  await directoryPicker.filter({ hasText: "Weekly reports" }).waitFor()
+  await currentDirectory("Weekly reports").waitFor()
   await sandboxPicker.filter({ hasText: "Machine One" }).waitFor()
   assert.equal(await modelPicker.isEnabled(), true)
   assert.deepEqual(directoryMoves, [directory.id], "the confirmed move survives a failed list refresh")
@@ -272,7 +287,7 @@ try {
   await page.getByRole("menuitem", { name: "Default directory", exact: true }).click()
   await page.getByText("Changing working directory", { exact: true }).waitFor()
   await composer.press("Enter")
-  assert.equal(await directoryPicker.isDisabled(), true)
+  assert.equal(await directoryLocked(), true)
   assert.equal(sends.length, 0, "a move from the sidebar blocks the composer too")
   sidebarReceipt.resolve()
   const verify = page.getByRole("button", { name: "Check directory again" })
@@ -282,23 +297,23 @@ try {
   const beforeVerification = directoryChecks
   failDirectoryCheck = false
   await verify.click()
-  await directoryPicker.filter({ hasText: "Default directory" }).waitFor()
+  await currentDirectory("Default directory").waitFor()
   await verify.waitFor({ state: "hidden" })
   assert.ok(directoryChecks > beforeVerification)
   assert.deepEqual(directoryMoves, [directory.id, null], "verify reads the server without replaying the move")
-  await directoryPicker.click()
+  await openDirectory()
   const beforeLostReceipt = directoryChecks
   await weekly.click()
-  await directoryPicker.filter({ hasText: "Weekly reports" }).waitFor()
+  await currentDirectory("Weekly reports").waitFor()
   await page.getByText("Changing working directory", { exact: true }).waitFor({ state: "hidden" })
   assert.ok(directoryChecks > beforeLostReceipt, "a lost acknowledgement is reconciled immediately")
   assert.deepEqual(directoryMoves, [directory.id, null, directory.id])
-  await directoryPicker.click()
+  await openDirectory()
   await page.getByRole("option", { name: "Default directory", exact: true }).click()
   await verify.waitFor()
-  assert.equal(await directoryPicker.isDisabled(), true, "a read that raced a lost write is inconclusive")
+  assert.equal(await directoryLocked(), true, "a read that raced a lost write is inconclusive")
   await verify.click()
-  await directoryPicker.filter({ hasText: "Default directory" }).waitFor()
+  await currentDirectory("Default directory").waitFor()
   assert.deepEqual(directoryMoves, [directory.id, null, directory.id, null])
   await page.getByText("Changing working directory", { exact: true }).waitFor({ state: "hidden" })
   await composer.fill("Continue this old conversation")
@@ -312,13 +327,14 @@ try {
   assert.equal(await page.getByText(/ROOT_FAILURE_FIXTURE/).count(), 0, "the failure status belongs to the accepted input")
   assert.equal(await page.locator('[data-chat-entry-role="system"]').count(), 1, "the real task result is the only system row")
   assert.equal(sends[0].conversation_id,"old")
+  permissionPreset = "full"
   await page.getByRole("button",{name:"New conversation",exact:true}).click()
   await page.waitForFunction(() => document.querySelector("[data-selection]")?.textContent === "new")
   assert.equal(retiredCalls,0)
-  await directoryPicker.filter({ hasText: "Default directory" }).waitFor()
+  await currentDirectory("Default directory").waitFor()
   const reference = "[weekly.md](workspace://00000000-0000-0000-0000-000000000001/00000000-0000-0000-0000-000000000002/00000000-0000-0000-0000-000000000003)"
   await composer.fill("Draft report\n\n" + reference)
-  await directoryPicker.click()
+  await openDirectory()
   await page.getByRole("option", { name: "Browse and add directory" }).click()
   const browserDialog = page.getByRole("dialog", { name: "Add working directory" })
   const draftEnvironment = browserDialog.getByRole("combobox")
@@ -330,35 +346,41 @@ try {
   await address.press("Enter")
   await browserDialog.getByRole("navigation", { name: "Directory path" }).getByRole("button", { name: "team", exact: true }).waitFor()
   await browserDialog.getByRole("button", { name: "Open", exact: true }).click()
-  await directoryPicker.filter({ hasText: "team" }).waitFor()
+  await currentDirectory("team").waitFor()
   const selectWeeklyForDraft = async () => {
     const changeMachine = (await sandboxPicker.innerText()).includes("Machine Two")
     await weekly.click()
     if (changeMachine) await confirmation.getByRole("button", { name: "Switch to Machine One" }).click()
   }
-  await directoryPicker.click()
+  await openDirectory()
   await selectWeeklyForDraft()
   await sandboxPicker.filter({ hasText: "Machine One" }).waitFor()
-  await directoryPicker.filter({ hasText: "Weekly reports" }).click()
+  await page.locator('[data-permission="standard"]').waitFor()
+  await openDirectory("Weekly reports")
   await page.getByRole("option", { name: "Default directory", exact: true }).click()
-  await directoryPicker.filter({ hasText: "Default directory" }).click()
+  await openDirectory("Default directory")
   await selectWeeklyForDraft()
   await sandboxPicker.click()
   await page.getByRole("option", { name: /Machine Two/ }).click()
-  await directoryPicker.filter({ hasText: "Weekly reports" }).waitFor()
+  await currentDirectory("Weekly reports").waitFor()
   assert.equal(await composer.inputValue(), "Draft report")
   assert.equal(creates.length, 0, "opening the picker and changing settings stay on the draft")
+  await page.locator('[data-permission="full"]').waitFor()
   const creating = page.waitForRequest(request => request.url().endsWith("/conversations/create"))
   await composer.press("Enter")
   await page.waitForFunction(() => document.querySelector("textarea")?.getAttribute("aria-busy") === "true")
-  assert.equal(await directoryPicker.isDisabled(), true)
-  assert.equal((await creating).postDataJSON().working_directory_id, directory.id)
+  assert.equal(await directoryLocked(), true)
+  const acceptedPayload = (await creating).postDataJSON()
+  assert.equal(acceptedPayload.working_directory_id, directory.id)
+  assert.equal(acceptedPayload.permission_default_version, 7)
+  assert.equal(acceptedPayload.sandbox_environment_id, "machine-two")
+  assert.equal(acceptedPayload.full_access, undefined, "the Gateway resolves the versioned account default")
   releaseCreate()
   await page.getByText("Cursor temporarily unavailable", { exact: true }).waitFor()
   await page.waitForFunction(() => document.querySelector("textarea")?.getAttribute("aria-busy") === "false")
   assert.equal(creates.length, 1)
   assert.equal(sends.length, 1, "the cursor failure occurred before sending the draft")
-  assert.equal(await directoryPicker.isDisabled(), true, "an allocated conversation keeps its directory on retry")
+  assert.equal(await directoryLocked(), true, "an allocated conversation keeps its directory on retry")
   assert.equal(await composer.inputValue(), "Draft report")
   const sending = page.waitForRequest(request => request.url().endsWith("/conversations/send"))
   await composer.press("Enter")
@@ -367,7 +389,7 @@ try {
   await page.waitForFunction(() => document.querySelector("[data-selection]")?.textContent === "old")
   await page.getByRole("button", { name: "Return to existing draft", exact: true }).click()
   await page.waitForFunction(() => document.querySelector("[data-selection]")?.textContent === "new")
-  assert.equal(await directoryPicker.isDisabled(), true, "returning to the same draft keeps the submitted directory")
+  assert.equal(await directoryLocked(), true, "returning to the same draft keeps the submitted directory")
   assert.equal(await composer.inputValue(), "Draft report")
   await composer.press("Enter")
   await page.waitForFunction(() => document.querySelector("[data-selection]")?.textContent === "created-1")
@@ -378,21 +400,21 @@ try {
   assert.equal(sends[1].conversation_id, "created-1")
   assert.equal(sends[1].content, "Draft report\n\n" + reference)
   assert.equal(sends[1].sandbox.environment_id, "machine-two", "the explicit Sandbox selection still applies")
-  await directoryPicker.filter({ hasText: "Weekly reports" }).waitFor()
+  await currentDirectory("Weekly reports").waitFor()
 
   createGate = holdCreate()
   const newChat = page.getByRole("button", { name: "New conversation", exact: true })
   await newChat.click()
-  await directoryPicker.click()
+  await openDirectory()
   await selectWeeklyForDraft()
   await composer.fill("Another draft")
   const anotherCreate = page.waitForRequest(request => request.url().endsWith("/conversations/create"))
   await composer.press("Enter")
   await anotherCreate
   await newChat.click()
-  await directoryPicker.click()
+  await openDirectory()
   await page.getByRole("option", { name: "Default directory", exact: true }).click()
-  await directoryPicker.filter({ hasText: "Default directory" }).waitFor()
+  await currentDirectory("Default directory").waitFor()
   const backgroundSend = page.waitForResponse(response => response.url().endsWith("/conversations/send"))
   releaseCreate()
   await backgroundSend

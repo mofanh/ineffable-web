@@ -11,6 +11,7 @@ type DirectoryChoice = {
 }
 type Options = {
   readOnly?: boolean
+  followMachine?: boolean
   sandboxPermission?: SandboxPermissionOverride
   iterationRequested?: boolean
   directory?: DirectoryChoice | null
@@ -40,6 +41,7 @@ function restore(key: string): Options {
     const permission = value.sandboxPermission
     return {
       readOnly: value.readOnly === true,
+      followMachine: value.followMachine === true,
       sandboxPermission: !value.readOnly && typeof permission?.sandbox_environment_id === "string" &&
         permission.sandbox_environment_id && typeof permission.full_access === "boolean"
         ? { sandbox_environment_id: permission.sandbox_environment_id, full_access: permission.full_access } : undefined,

@@ -349,6 +349,9 @@ export const resources = {
       directoryArchive: { label: "归档目录中的会话", confirm: "归档「{{name}}」中的所有会话？", done: "已归档 {{count}} 个会话" },
       automationTarget: { label: "每次执行时", reuse: "复用绑定会话", fresh: "新建独立会话" },
       toolPermissions: {
+        newChats: "新会话默认权限", machineDefault: "跟随设备设置",
+        newChatsHint: "适用于本账号新建的网页会话。标准和完全权限仅作用于创建时选择的本人设备，已有会话保持原设置。",
+        confirmAccount: "在你拥有的设备上，新建网页会话时将默认允许已授权的工具直接修改或删除文件、运行命令，无需逐次审批。此设置跨设备生效，管理员要求的审批仍保留。已有会话不变。",
         label: "后续运行权限", standard: "标准权限", readOnly: "只读", full: "完全权限",
         hint: "仅影响后续运行。只读允许读取资料、讨论和提交计划。标准权限按需审批。",
         restrictedHint: "仅影响后续运行。完全权限仅适用于本人主会话中可配置的 Sandbox 环境。",
@@ -3299,6 +3302,9 @@ export const resources = {
       directoryArchive: { label: "Archive conversations in directory", confirm: "Archive all conversations in {{name}}?", done: "Archived {{count}} conversations" },
       automationTarget: { label: "When the automation runs", reuse: "Reuse the linked conversation", fresh: "Start a new conversation" },
       toolPermissions: {
+        newChats: "New chat permissions", machineDefault: "Use device settings",
+        newChatsHint: "Applies to new web chats on this account. Standard and full access apply to the personal device selected at creation. Existing chats stay unchanged.",
+        confirmAccount: "New web chats on devices you own will allow authorized tools to change or delete files and run commands without asking each time. This applies across devices. Required approvals and existing chats stay unchanged.",
         label: "Permissions for future runs", standard: "Standard", readOnly: "Read-only", full: "Full access",
         hint: "Applies to future runs. Read-only allows reading, discussion and plan submission. Standard requests approval when needed.",
         restrictedHint: "Applies to future runs. Full access requires your own main conversation and an eligible Sandbox environment.",

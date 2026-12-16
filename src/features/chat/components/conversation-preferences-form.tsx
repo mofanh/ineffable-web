@@ -6,10 +6,10 @@ import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/com
 import { Button } from "@/components/ui/button"
 import { Notice } from "@/components/app/notice"
 import { Input } from "@/components/ui/input"
-import { useApiResource } from "@/lib/app/use-api-resource"
+import { useConversationPreferences } from "@/lib/app/conversation-preferences"
 import { notify } from "@/lib/app/notifications"
 import { normalizeAppError } from "@/lib/app/api-errors"
-import { getConversationPreferences, saveConversationPreferences, type ConversationPreferences } from "@/lib/api/api-client"
+import { saveConversationPreferences, type ConversationPreferences } from "@/lib/api/api-client"
 import { useAuthSession, useConversationSession, useWorkspaceSession } from "@/features/auth/app-session"
 import { RuntimeConfigurationFields as AutomationRuntimeFields } from "./runtime-configuration-fields"
 import { WorkspaceRuleField } from "./workspace-rule-field"
@@ -18,7 +18,7 @@ export function ConversationPreferencesForm({ accessToken }: { accessToken: stri
   const { t } = useTranslation()
   const { currentSessionId } = useAuthSession()
   const identity = currentSessionId ?? accessToken
-  const resource = useApiResource({ cacheKey: ["conversation-preferences", identity], load: React.useCallback(() => getConversationPreferences(accessToken), [accessToken]), errorMessage: t("chat.header.settingsFailed") })
+  const resource = useConversationPreferences(accessToken, currentSessionId)
   return <Card className="gap-0 py-0">
     <CardHeader className="border-b p-5"><CardTitle className="text-base">{t("chat.header.preferences")}</CardTitle><CardDescription>{t("chat.header.preferencesDescription")}</CardDescription></CardHeader>
     <CardContent className="p-5">
@@ -64,7 +64,7 @@ function PreferencesEditor({ accessToken, initial, onSaved, onConflict }: { acce
     <FormField label={t("chat.rule.notesPath")} description={t("chat.rule.notesPathHint")}>
       <FormControl><Input aria-label={t("chat.rule.notesPath")} placeholder="system/memory" value={value.defaults_json.workspace_notes_path ?? ""} disabled={value.defaults_json.workspace_rule === null} onChange={event => { const path = event.target.value; setValue(current => ({ ...current, defaults_json: { ...current.defaults_json, workspace_notes_path: path || undefined } })) }} /></FormControl>
     </FormField>
-    <AutomationRuntimeFields allowWorkspaceBinding={false} accessToken={accessToken} conversationId={currentConversationId ?? ""} value={defaults} onChange={(defaults_json) => setValue(current => ({ ...current, defaults_json: { ...defaults_json, workspace_rule: current.defaults_json.workspace_rule, workspace_notes_path: current.defaults_json.workspace_notes_path } }))} title={t("chat.header.defaults")} description={t("chat.header.defaultsDescription")} />
+    <AutomationRuntimeFields allowWorkspaceBinding={false} accessToken={accessToken} conversationId={currentConversationId ?? ""} value={defaults} onChange={(defaults_json) => setValue(current => ({ ...current, defaults_json: { ...defaults_json, new_conversation_permission: current.defaults_json.new_conversation_permission, workspace_rule: current.defaults_json.workspace_rule, workspace_notes_path: current.defaults_json.workspace_notes_path } }))} title={t("chat.header.defaults")} description={t("chat.header.defaultsDescription")} />
     {conflict && <Notice tone="warning">
       <p>{t("chat.header.preferencesChanged")}</p>
       <Button type="button" size="sm" variant="outline" className="mt-2" onClick={() => setDraft(null)}>{t("chat.header.reloadPreferences")}</Button>
