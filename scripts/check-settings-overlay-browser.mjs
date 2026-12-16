@@ -105,6 +105,10 @@ try {
       await choose("Use device settings")
       await permission.filter({ hasText: "Use device settings" }).waitFor()
       assert.deepEqual(prefs.defaults_json, { workspace_notes_path: "notes" })
+      // An active Radix toast consumes Escape before the settings dialog.
+      const notifications = page.locator('[data-slot="toast"]')
+      await notifications.filter({ hasText: "Default approval mode saved" }).first().waitFor()
+      await notifications.first().waitFor({ state: "detached" })
     }
     const appearance = overlay.getByRole("combobox", { name: labels.appearance, exact: true })
     await appearance.click()

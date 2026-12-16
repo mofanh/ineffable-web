@@ -44,6 +44,7 @@ try {
       let body={items:[],profiles:[],environments:[],pending_inputs:[],events:[],next_seq:0}
       if(path.endsWith("auth/me")) { if(holdRefresh) await new Promise(resolve=>{releaseRefresh=resolve});body={user:{id:"user",role:"user",status:"active"},workspaces:[{id:"00000000-0000-0000-0000-000000000001",name:"Workspace",workspace_type:"personal"},...(scenario === "workspace-draft" ? [{id:"00000000-0000-0000-0000-000000000002",name:"Workspace B",workspace_type:"team"}] : [])],current_workspace_id:"00000000-0000-0000-0000-000000000001"}}
       else if(path.endsWith("conversations/list"))body={conversations:[...(created?[conversation("created")]:[]),...(["workspace-draft","human-none"].includes(scenario) ? [conversation("first")] : []),conversation("other")]}
+      else if(path.endsWith("conversations/preferences")) body={timezone:"UTC",version:0,defaults_json:{}}
       else if(path.endsWith("conversations/create")) {await new Promise(resolve=>{releaseCreate=resolve});created=true;body=conversation("created")}
       else if(path.endsWith("conversations/get"))body=conversation(url.searchParams.get("conversation_id"))
       else if(path.endsWith("/directory"))body={objects:scenario==="normal"?[

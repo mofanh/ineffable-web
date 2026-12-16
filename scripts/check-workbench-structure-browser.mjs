@@ -197,6 +197,8 @@ try {
   await automation.click()
   await page.waitForURL(url + "/automation")
   await panel.getByRole("heading", { name: "Automation", exact: true }).waitFor()
+  // The lazy page's placeholder also has the heading and a return action.
+  await panel.locator('[data-slot="automation-toolbar"]').waitFor()
   assert.equal(await pageReturn.count(), 0, "the existing sidebar row replaces the duplicate page action")
   const directory = sessionNavigation.locator('[data-row-key="workspace:default"]')
   await directory.click()

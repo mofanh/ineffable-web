@@ -29,6 +29,7 @@ try {
  let body={items:[],profiles:[],environments:[],pending_inputs:[],events:[],next_seq:0}
  if(path.endsWith("auth/me"))body={user:{id:"user",role:"user",status:"active"},workspaces:[{id:workspace,name:"Workspace",workspace_type:"personal"}],current_workspace_id:workspace}
  else if(path.endsWith("conversations/list"))body={conversations:[root]}
+ else if(path.endsWith("conversations/preferences"))body={timezone:"UTC",version:0,defaults_json:{}}
  else if(path.endsWith("conversations/create")||path.endsWith("conversations/get"))body=root
  else if(path.endsWith("/messages"))body={messages:[{id:"old",conversation_id:"today",role:"user",content:"OLD_HISTORY",message_seq:1,created_at:"2026-09-17T00:00:00Z"}],next_seq:0,run_activities:[{run_id:"previous",execution_epoch:0,seq:0,activity_seq:0,compacting:false}],page:{has_older:false,before:null}}
  else if(path.endsWith("models/profiles"))body={profiles:[{id:"vision",display_name:"Vision",supports_vision:true,is_default:true,enabled:true}]}
