@@ -4448,7 +4448,7 @@ export function GatewayChatSidebar({
     const receipt = input.inputProgress
     const conversationId = currentConversationId
     if (!conversationId || !accessToken || receipt?.conversation_id !== conversationId ||
-        receipt.run_state !== "failed" || !receipt.is_run_trigger) return
+        receipt.run_state !== "failed" || !receipt.is_run_trigger || !receipt.can_retry_input) return
     const view = { ...sendViewRef.current }
     const selection = getConversationSelectionIdentity()
     const preference = runtimePreferenceRevisionRef.current
@@ -4485,7 +4485,7 @@ export function GatewayChatSidebar({
     const original = entriesRef.current.find((row): row is UserEntry => row.role === "user" &&
       row.inputProgress?.message_id === receipt.message_id && row.inputProgress.run_id === receipt.run_id &&
       row.inputProgress.execution_epoch === receipt.execution_epoch && row.inputProgress.is_run_trigger === true &&
-      row.inputProgress.run_state === "failed" && row.inputProgress.phase === "accepted" && row.content === input.content)
+      row.inputProgress.can_retry_input === true && row.inputProgress.run_state === "failed" && row.inputProgress.phase === "accepted" && row.content === input.content)
     if (!original) return
     if (original.images?.length && !modelProfiles.find(model => model.id === selectedModelProfileId)?.supports_vision && !auxiliaryVisionAvailable) {
       notify.error({ title: i18n.t("chat.gateway.sendFailedTitle"), description: i18n.t("images.visionRequired") })

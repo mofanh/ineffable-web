@@ -123,7 +123,7 @@ assert.equal(inputProgressLabel(reduceConversationTimeline([],{type:"hydrate",en
 
 
 const failedInput = { ...user, inputProgress: parseInputProgress({ ...accepted, kind: "ordinary", run_state: "failed",
-  is_run_trigger: true, run_error_code: "model_protocol" }) }
+  is_run_trigger: true, can_retry_input: true, run_error_code: "model_protocol" }) }
 const partial = { id: "a", role: "assistant", runStatus: "failed", runId: "r" }
 const lastPartial = { ...partial, id: "b" }
 const failure = { code: "model_protocol", input: failedInput }
@@ -132,7 +132,7 @@ assert.deepEqual([...failedTurnRows([failedInput, partial, lastPartial])], [["b"
 assert.equal(failedTurnRows([failedInput, partial], undefined, { id: "r", status: "completed", execution_epoch: 3 }).size, 0)
 assert.deepEqual([...failedTurnRows([failedInput, partial], undefined, { id: "r", status: "failed", execution_epoch: 3 })],
   [["a", { code: null, input: undefined }]])
-for (const extra of [{ kind: "guided" }, { is_run_trigger: false }, { automation_source: {} }, { agent_report: {} }]) {
+for (const extra of [{ can_retry_input: false }, { can_retry_input: undefined }, { kind: "guided" }, { is_run_trigger: false }, { automation_source: {} }, { agent_report: {} }]) {
   const input = { ...failedInput, inputProgress: { ...failedInput.inputProgress, ...extra } }
   assert.equal(failedTurnRows([input, partial]).get("a").input, undefined)
 }

@@ -17,6 +17,7 @@ export type InputProgress = {
   kind: string
   run_id: string | null
   run_state: string | null
+  can_retry_input?: boolean
   is_run_trigger?: boolean
   run_error_code?: string | null
   execution_epoch: number | null
@@ -56,6 +57,7 @@ export function parseInputProgress(value: unknown): InputProgress | undefined {
     message_id: item.message_id, conversation_id: item.conversation_id,
     phase: item.phase as InputProgress["phase"], kind: typeof item.kind === "string" ? item.kind : "ordinary",
     run_id: typeof item.run_id === "string" ? item.run_id : null,
+    can_retry_input: item.can_retry_input === true,
     is_run_trigger: item.is_run_trigger === true,
     run_error_code: typeof item.run_error_code === "string" ? item.run_error_code : null,
     run_state: typeof item.run_state === "string" ? item.run_state : null,

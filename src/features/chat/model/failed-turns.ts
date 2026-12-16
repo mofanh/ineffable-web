@@ -9,7 +9,7 @@ export type FailedTurn = {
 
 function retryableInput(input: UserEntry) {
   const receipt = input.inputProgress
-  return receipt?.phase === "accepted" && receipt.is_run_trigger === true &&
+  return receipt?.phase === "accepted" && receipt.is_run_trigger === true && receipt.can_retry_input === true &&
     !receipt.task_source && !receipt.automation_source && !receipt.goal_source && !receipt.agent_report &&
     !input.humanInputResponse && ["ordinary", "pre_input"].includes(receipt.kind) &&
     (input.content.trim() || input.images?.length)

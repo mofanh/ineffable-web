@@ -430,13 +430,16 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
           if (isAgentReportInput(entry)) {
             return <div data-chat-row-key={entryKey(entry)} data-chat-entry-role="agent-report">
               <AgentReportStep report={entry.inputProgress.agent_report} />
+              <FailedTurnNotice failure={failure} />
             </div>
           }
           if (entry.role === "user" && entry.inputProgress?.goal_source) {
-            return <div data-chat-row-key={entryKey(entry)} data-chat-entry-role="goal"
-              className="flex items-center gap-1.5 text-sm text-muted-foreground">
-              <TargetIcon aria-hidden="true" className="size-4 shrink-0" />
-              {t("goal.roundMarker", { round: entry.inputProgress.goal_source.round })}
+            return <div data-chat-row-key={entryKey(entry)} data-chat-entry-role="goal">
+              <div className="flex items-center gap-1.5 text-sm text-muted-foreground">
+                <TargetIcon aria-hidden="true" className="size-4 shrink-0" />
+                {t("goal.roundMarker", { round: entry.inputProgress.goal_source.round })}
+              </div>
+              <FailedTurnNotice failure={failure} />
             </div>
           }
           if (entry.role === "user") {

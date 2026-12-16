@@ -181,7 +181,7 @@ try {
     content: "Inspect the directory", metadata_json: { input_progress: {
       conversation_id: "first", message_id: "original", message_seq: 1, kind: "ordinary", phase: "accepted",
       run_id: run.id, run_state: run.status, execution_epoch: 1, run_version: 2,
-      is_run_trigger: true, run_error_code: "model_protocol", input_request_id: "original-request",
+      is_run_trigger: true, can_retry_input: true, run_error_code: "model_protocol", input_request_id: "original-request",
     } } }
   messages = [failedInput, { ...messages[0], run_id: run.id, run_status: "failed", message_seq: 2,
     timeline_unit_id: "run:failed-run:anchor:1", timeline_seq: 2, content: "PARTIAL_REPLY" }]
@@ -192,6 +192,22 @@ try {
   await failure.getByText(/model returned an invalid response/).waitFor()
   assert.equal(await failure.count(), 1)
   const retry = failure.getByRole("button", { name: "Try again" })
+  const partialHistory = messages
+  for (const source of [{ goal_source: { id: "g", round: 1, round_limit: 3, revision: 1 } },
+    { agent_report: { task_id: "child", name: "Child", content: "Completed" } }, {}]) {
+    messages = [{ ...failedInput, metadata_json: { input_progress: {
+      ...failedInput.metadata_json.input_progress, can_retry_input: false, ...source,
+    } } }]
+    await page.reload()
+    await page.getByRole("button", { name: "Select first", exact: true }).click()
+    await failure.getByText(/model returned an invalid response/).waitFor()
+    assert.equal(await failure.count(), 1)
+    assert.equal(await retry.count(), 0, "non-Web triggers cannot be replayed from the conversation")
+  }
+  messages = partialHistory
+  await page.reload()
+  await page.getByRole("button", { name: "Select first", exact: true }).click()
+  await retry.waitFor()
   await composer.fill("unsent draft")
   await retry.click()
   assert.equal(await composer.inputValue(), "unsent draft")
