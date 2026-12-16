@@ -4611,6 +4611,12 @@ export function GatewayChatSidebar({
     const switchEnvironment = candidate && candidate.environment_id !== selectedSandboxEnvironmentId
     setDirectoryWrites(previous => new Set(previous).add(directoryOwner))
     try {
+      // Read back an uncertain write even if its machine disappeared. Reviewing a
+      // directory move must not be conditional on accepting a machine change.
+      if (verify && currentConversationId) {
+        await updateSidebar(currentConversationId, { action: "verify_move" })
+        if (!owns()) return
+      }
       if (candidate && switchEnvironment && (currentConversationId || selectedSandboxEnvironmentId || draftPermission)) {
         const machine = sandboxOptions.find(option => option.environmentId === candidate.environment_id)?.label
         if (!machine) throw new Error(i18n.t("sidebarDirectory.noMachine"))
@@ -4628,11 +4634,10 @@ export function GatewayChatSidebar({
         if (!owns()) return
       }
       if (currentConversationId) {
-        if (verify || (workingDirectoryId ?? null) !== (target?.id ?? null)) {
+        if (!verify && (workingDirectoryId ?? null) !== (target?.id ?? null)) {
           committing = true
           if (browsing) setDirectoryBrowser(null)
-          await updateSidebar(currentConversationId, verify ? { action: "verify_move" }
-            : { action: "move", working_directory_id: target?.id ?? null })
+          await updateSidebar(currentConversationId, { action: "move", working_directory_id: target?.id ?? null })
           if (!owns()) return
         }
         if (target && switchEnvironment) handleSandboxEnvironmentChange(target.environment_id)
@@ -4689,6 +4694,7 @@ export function GatewayChatSidebar({
   }
 
   function handleModelProfileChange(value: string, reasoningEffort?: string) {
+    if (savingDirectory || directoryBlocked(currentConversationIdRef.current)) return
     if (value === selectedModelProfileId && reasoningEffort === selectedReasoningEffort) return
     const next = { modelProfileId: value, reasoningEffort }
     runtimePreferenceRevisionRef.current += 1

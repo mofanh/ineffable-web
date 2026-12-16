@@ -509,6 +509,7 @@ export function ChatComposer({
     <div className="ms-auto min-w-14 max-w-64 flex-initial">
       <ModelProfileSelect
         ref={modelPickerRef}
+        disabled={lockMachine}
         value={selectedModelProfileId}
         profiles={modelProfiles}
         loaded={isModelCatalogLoaded}
@@ -522,7 +523,7 @@ export function ChatComposer({
       />
     </div>
   ), [
-    selectedModelProfileId, modelProfiles, isModelCatalogLoaded, isModelCatalogLoading, modelCatalogError,
+    selectedModelProfileId, modelProfiles, isModelCatalogLoaded, isModelCatalogLoading, modelCatalogError, lockMachine,
     onModelCatalogRefresh, onModelProfileChange, selectedReasoningEffort,
   ])
 
