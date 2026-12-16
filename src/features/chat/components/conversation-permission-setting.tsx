@@ -1,6 +1,6 @@
 import { type Ref, useCallback, useImperativeHandle, useState } from "react"
 import { useTranslation } from "react-i18next"
-import { ShieldCheckIcon, ShieldAlertIcon } from "lucide-react"
+import { CircleAlertIcon, LoaderCircleIcon, LockKeyholeIcon, RotateCcwIcon, ShieldAlertIcon, ShieldCheckIcon } from "lucide-react"
 import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Button } from "@/components/ui/button"
 import { useAuthSession, useConversationSession } from "@/features/auth/app-session"
@@ -126,13 +126,16 @@ export function ConversationPermissionSetting({
   }
 
   const hint = t(!personal ? "toolPermissions.restrictedHint" : "toolPermissions.hint")
-  const Icon = value === "full" ? ShieldAlertIcon : ShieldCheckIcon
+  const status = value === "full" ? t("toolPermissions.full") : value === "read_only" ? t("toolPermissions.readOnly")
+    : value === "standard" ? t("toolPermissions.standard") : t(error ? "toolPermissions.unavailable" : "common.loading")
+  const Icon = error ? CircleAlertIcon : loading ? LoaderCircleIcon : value === "full" ? ShieldAlertIcon
+    : value === "read_only" ? LockKeyholeIcon : ShieldCheckIcon
   return <div className="flex min-w-0 items-center gap-1">
     <Select open={open && !locked} onOpenChange={setOpen} value={value} onValueChange={next => void change(next)} disabled={locked}>
       <SelectTrigger className="chat-composer-choice gap-1 border-0 bg-transparent px-2 dark:bg-transparent"
-        size="sm" aria-label={t("toolPermissions.label")} aria-description={hint} title={hint}>
-        <Icon className={value === "full" ? "size-3.5 text-destructive" : "size-3.5"} aria-hidden="true" />
-        <SelectValue placeholder={t(error ? "toolPermissions.unavailable" : "common.loading")} />
+        size="sm" data-permission={value} aria-label={t("toolPermissions.label")} aria-description={`${status} · ${hint}`} title={`${status} · ${hint}`}>
+        <Icon className="size-4" aria-hidden="true" />
+        <SelectValue placeholder={status} />
       </SelectTrigger>
       <SelectContent position="popper" side="top" align="start" collisionPadding={10}>
         <SelectItem value="read_only">{t("toolPermissions.readOnly")}</SelectItem>
@@ -146,9 +149,10 @@ export function ConversationPermissionSetting({
         </>}
       </SelectContent>
     </Select>
-    {error && <Button size="sm" type="button" variant="ghost" title={error.message} onClick={() => {
+    {error && <Button size="sm" type="button" variant="ghost" className="chat-permission-retry text-destructive"
+      aria-label={`${t("toolPermissions.unavailable")} · ${t("common.retry")}`} title={error.message} onClick={() => {
       if (permissions.error) void permissions.reload()
       if (defaults.error) void defaults.reload()
-    }}>{t("common.retry")}</Button>}
+    }}><RotateCcwIcon className="size-4" aria-hidden /><span>{t("common.retry")}</span></Button>}
   </div>
 }

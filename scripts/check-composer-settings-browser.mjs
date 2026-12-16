@@ -117,10 +117,28 @@ try {
     assert.ok(rowHeight <= 40, "a short machine name and its status share a row")
     await remoteB.getByText(t.chat.composer.sandboxStatus.ready).waitFor()
     await remoteB.click()
+    await remoteB.waitFor({ state: "hidden" })
     assert.equal(await dialog.isVisible(), false, "Sandbox selection requires no settings surface")
     await sandbox.filter({ hasText: "Remote B" }).waitFor()
+    const directory = page.getByRole("button", { name: new RegExp(`^${t.chat.composer.workingDirectory}:`) })
+    assert.equal(await directory.count(), 0, "the working directory has no permanent row above the composer")
     await sandbox.click()
     await page.getByRole("listbox").waitFor()
+    await directory.filter({ hasText: t.sidebarDirectory.default }).click()
+    const directoryList = page.getByRole("listbox", { name: t.chat.composer.workingDirectory, exact: true })
+    await directoryList.getByRole("option", { name: t.sidebarDirectory.default, exact: true, selected: true }).waitFor()
+    await page.keyboard.press("Escape")
+    await directory.waitFor()
+    assert.equal(await directory.evaluate(node => node === document.activeElement), true, "Escape goes back to the directory button")
+    await page.keyboard.press("Enter")
+    await page.getByRole("searchbox", { name: t.chat.composer.searchWorkingDirectories }).fill("projects/research")
+    assert.equal(await directoryList.getByRole("option").count(), 1)
+    await directoryList.getByRole("option", { name: /Research.*Remote B.*projects\/Research/ }).click()
+    await page.getByRole("listbox").waitFor({ state: "hidden" })
+    assert.equal(await sandbox.getAttribute("aria-description"), `${t.chat.composer.workingDirectory}: Research`)
+    assert.equal(await input.inputValue(), "KEEP_MY_DRAFT")
+    await sandbox.click()
+    await directory.filter({ hasText: "Research" }).waitFor()
     await page.keyboard.press("Escape")
     await page.getByRole("listbox").waitFor({ state: "hidden" })
     assert.equal(await sandbox.evaluate(node => node === document.activeElement), true, "Sandbox Escape restores focus to its direct trigger")
@@ -293,20 +311,31 @@ try {
     if (!switchDuringFocusRestore) await sandbox.tap()
     await page.getByRole("option", { name: /Remote B/ }).tap()
     const permissions = page.getByRole("combobox", { name: "Permissions for future runs", exact: true })
-    await permissions.filter({ hasText: variant === "session-actions" ? "Full access" : "Standard" }).waitFor()
-    const position = await permissions.boundingBox()
-    const composer = await page.locator(".chat-composer-card").boundingBox()
-    const picker = await sandbox.boundingBox()
-    const toolbarWidth = await page.locator("[data-composer-primary-actions]").evaluate(el =>
-      el.closest('[class*="@container/chat-composer"]').clientWidth)
-    assert.ok(position.x >= composer.x && position.x + position.width <= composer.x + composer.width &&
-      position.y >= composer.y && position.y + position.height <= composer.y + composer.height,
-    "permissions stay visible inside the composer")
-    if (toolbarWidth >= 660) {
-      assert.ok(position.x >= picker.x + picker.width && Math.abs(position.y + position.height / 2 - picker.y - picker.height / 2) < 2,
-        "permissions are directly beside run settings on desktop")
-    } else {
-      assert.ok(position.y >= picker.y + picker.height - 1, "narrow composers keep permissions below the first toolbar row")
+    const currentPermission = variant === "session-actions" ? "Full access" : "Standard"
+    await permissions.filter({ hasText: currentPermission }).waitFor()
+    assert.match(await permissions.getAttribute("aria-description"), new RegExp(`^${currentPermission}`))
+    const toolbar = page.locator("[data-composer-primary-actions]")
+    for (const viewport of width === 320 && variant === "session-actions" ? [300, 390, 320] : [width]) {
+      if (viewport !== page.viewportSize().width) await page.setViewportSize({ width: viewport, height: 900 })
+      const layout = await toolbar.evaluate(row => {
+        const card = row.closest(".chat-composer-card").getBoundingClientRect()
+        const buttons = [...row.querySelectorAll("button")].map(button => button.getBoundingClientRect())
+        return {
+          width: row.closest('[class*="@container/chat-composer"]').clientWidth,
+          overflow: row.scrollWidth - row.clientWidth,
+          inside: buttons.every((rect, i) => rect.width >= 24 && rect.left >= card.left && rect.right <= card.right &&
+            rect.top >= card.top && rect.bottom <= card.bottom && (!i || rect.left >= buttons[i - 1].right - 1) &&
+            Math.abs(rect.top + rect.height / 2 - buttons[0].top - buttons[0].height / 2) < 2),
+        }
+      })
+      assert.ok(layout.overflow <= 1 && layout.inside, `${viewport}px: all toolbar controls fit one row without overlap`)
+      const position = await permissions.boundingBox()
+      assert.equal(await permissions.locator('[data-slot="select-value"]').isVisible(), layout.width >= 660,
+        "permission names remain visible on desktop and accessible by description on phones")
+      if (viewport <= 390) {
+        assert.ok(position.width >= 36 && position.height >= 36 && position.width <= 40, "compact touch target")
+        assert.equal(await permissions.locator(variant === "session-actions" ? ".lucide-shield-alert" : ".lucide-shield-check").isVisible(), true)
+      }
     }
     if (variant === "session-actions") {
       const choose = async name => {
@@ -328,6 +357,8 @@ try {
       assert.deepEqual(permissionWrites.at(-1), { revision: 3, full_access: null, sandbox_environment_id: null, read_only: false })
       await choose("Read-only")
       await permissions.filter({ hasText: "Read-only" }).waitFor()
+      assert.equal(await permissions.locator(".lucide-lock-keyhole").isVisible(), true)
+      assert.match(await permissions.getAttribute("aria-description"), /^Read-only/)
       assert.deepEqual(permissionWrites.at(-1), { revision: 4, full_access: null, sandbox_environment_id: null, read_only: true })
       await choose("Full access")
       await dialog.getByRole("button", { name: "Enable full access" }).tap()

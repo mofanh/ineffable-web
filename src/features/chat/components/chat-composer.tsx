@@ -68,6 +68,7 @@ import {
   SquareIcon,
   TargetIcon,
   Trash2Icon,
+  WifiOffIcon,
   XIcon,
 } from "lucide-react"
 
@@ -425,6 +426,26 @@ export function ChatComposer({
   const directory = draftDirectory?.options.find(item => item.id === draftDirectory.value)
   const inactiveDirectory = directory && directory.environment_id !== selectedSandboxEnvironmentId
   const directoryMachine = inactiveDirectory ? sandboxOptions.find(option => option.environmentId === directory.environment_id) : null
+  const directories = draftDirectory?.options
+  const directoryOptions = React.useMemo<ComposerSingleSelectOption[]>(() => {
+    if (!directories) return []
+    const machines = new Map(sandboxOptions.map(option => [option.environmentId, option.label]))
+    return [
+      { value: "", label: t("sidebarDirectory.default") },
+      { value: "__browse__", label: t("sidebarDirectory.browse") },
+      ...directories.map(item => {
+        const machine = machines.get(item.environment_id)
+        const path = item.path === "." ? t("sidebarDirectory.root") : item.path
+        const details = machine ? `${machine} · ${path}` : path
+        return {
+          value: item.id,
+          label: item.title,
+          searchText: details,
+          supportingContent: <span className="truncate" title={details}>{details}</span>,
+        }
+      }),
+    ]
+  }, [directories, sandboxOptions, t])
   const sandboxPickerOptions = React.useMemo<ComposerSingleSelectOption[]>(
     () => [
       ...(selectedSandboxEnvironmentId && !sandboxOptions.some(option => option.environmentId === selectedSandboxEnvironmentId) ? [{ value: selectedSandboxEnvironmentId, disabled: true, label: t(isSandboxCatalogLoaded ? "interaction.unavailableEnvironment" : "chat.composer.sandboxUnconfirmed") }] : []),
@@ -437,6 +458,8 @@ export function ChatComposer({
       ...sandboxOptions.map((option) => ({
         value: option.environmentId,
         label: option.label,
+        detailLabel: option.status === "offline"
+          ? [option.label, t("chat.composer.sandboxStatus.offline"), option.inactiveLastSeen].filter(Boolean).join(" · ") : undefined,
         searchOnly: Boolean(option.inactiveLastSeen),
         searchText: option.status,
         trailingContent: <StatusBadge status={option.status}
@@ -450,14 +473,15 @@ export function ChatComposer({
 
   // These menus depend on the session and its catalogs, never on the typed text or caret.
   const lockMachine = !!(draftDirectory?.saving || draftDirectory?.onVerify)
+  const lockDirectory = isSubmittingInput || draftDirectory?.locked
   const sandboxPicker = React.useMemo(() => (
-    <div className="min-w-14 max-w-48 flex-initial">
+    <div className="chat-composer-sandbox min-w-14 max-w-48 flex-initial">
       <ComposerSingleSelect
-        key={scope}
+        key={draftScope}
         value={selectedSandboxEnvironmentId || "__disabled__"}
         options={sandboxPickerOptions}
         disabled={lockMachine}
-        icon={<BoxIcon className="size-4 shrink-0" />}
+        icon={machineOffline ? <WifiOffIcon className="size-4 shrink-0 text-amber-700 dark:text-amber-400" /> : <BoxIcon className="size-4 shrink-0" />}
         label={t("chat.composer.sandboxPickerLabel")}
         placeholder={t("chat.composer.sandbox")}
         emptyLabel={t("chat.composer.noMatchingSandboxes")}
@@ -469,11 +493,26 @@ export function ChatComposer({
         retryLabel={t("common.retry")}
         onOpenChange={open => { if (open) onSandboxOptionsRefresh() }}
         onValueChange={value => onSandboxEnvironmentChange(value === "__disabled__" ? "" : value)}
+        backLabel={t("chat.composer.sandboxPickerLabel")}
+        secondaryChoice={draftDirectory && {
+          label: t("chat.composer.workingDirectory"),
+          value: draftDirectory.missing ? "__missing__" : draftDirectory.value,
+          options: directoryOptions,
+          onValueChange: draftDirectory.onChange,
+          inline: {
+            icon: <FolderIcon className="size-3.5 shrink-0" aria-hidden />,
+            placeholder: t(draftDirectory.missing ? "sidebarDirectory.missing" : "sidebarDirectory.default"),
+            emptyLabel: t("chat.composer.noMatchingWorkingDirectories"),
+            searchPlaceholder: t("chat.composer.searchWorkingDirectories"),
+            disabled: lockDirectory,
+          },
+        }}
         className="chat-composer-choice px-1 @[480px]/chat-composer:px-2"
       />
     </div>
   ), [
-    scope, selectedSandboxEnvironmentId, sandboxPickerOptions, t, isRefreshingSandboxOptions, lockMachine,
+    draftScope, selectedSandboxEnvironmentId, sandboxPickerOptions, t, isRefreshingSandboxOptions, lockMachine,
+    draftDirectory, directoryOptions, lockDirectory, machineOffline,
     sandboxCatalogError, onSandboxOptionsRefresh, onSandboxEnvironmentChange,
   ])
   const runSettings = React.useMemo(() => (
@@ -506,7 +545,7 @@ export function ChatComposer({
     isAgentIterationLoading, agentIterationUnavailableReason, onAgentIterationChange,
   ])
   const modelPicker = React.useMemo(() => (
-    <div className="ms-auto min-w-14 max-w-64 flex-initial">
+    <div className="chat-composer-model ms-auto min-w-14 max-w-64 flex-initial">
       <ModelProfileSelect
         ref={modelPickerRef}
         disabled={lockMachine}
@@ -915,44 +954,21 @@ export function ChatComposer({
             const link = `[${label}](${address}) `
             addFileReferences([], replaceChatInputRange(draft, trigger.start, trigger.end, link), trigger.start + link.length)
           }} />}
-        {draftDirectory && (
-          <div className="flex w-fit max-w-full flex-wrap items-center gap-1 px-1.5" title={directory?.path}>
-            <ComposerSingleSelect
-              label={t("chat.composer.workingDirectory")}
-              value={draftDirectory.missing ? "__missing__" : draftDirectory.value}
-              placeholder={draftDirectory.missing ? t("sidebarDirectory.missing") : t("sidebarDirectory.default")}
-              emptyLabel={t("chat.composer.noMatchingWorkingDirectories")}
-              searchPlaceholder={t("chat.composer.searchWorkingDirectories")}
-              options={[
-                { value: "", label: t("sidebarDirectory.default") },
-                { value: "__browse__", label: t("sidebarDirectory.browse") },
-                ...draftDirectory.options.map(directory => {
-                  const environment = sandboxOptions.find(option => option.environmentId === directory.environment_id)
-                  const path = directory.path === "." ? t("sidebarDirectory.root") : directory.path
-                  const details = environment ? `${environment.label} · ${path}` : path
-                  return {
-                    value: directory.id,
-                    label: directory.title,
-                    searchText: details,
-                    supportingContent: <span className="truncate" title={details}>{details}</span>,
-                  }
-                }),
-              ]}
-              icon={<FolderIcon className="size-3.5 shrink-0" />}
-              disabled={isSubmittingInput || draftDirectory.locked}
-              className="w-fit max-w-full gap-1.5 px-2.5 text-[13px]"
-              onValueChange={draftDirectory.onChange}
-            />
-            {draftDirectory.saving ? <span role="status" className="text-xs text-muted-foreground">{t("sidebarDirectory.switching")}</span>
-              : draftDirectory.onVerify ? <div role="alert" className="flex flex-wrap items-center gap-1 text-sm">
+        {draftDirectory && (lockMachine || draftDirectory.missing || (inactiveDirectory && isSandboxCatalogLoaded)) && (
+          <div role={draftDirectory.onVerify ? "alert" : "status"} title={directory?.path}
+            className="flex max-w-full flex-wrap items-center gap-1 px-1.5 text-xs wrap-anywhere text-muted-foreground">
+            {draftDirectory.saving ? t("sidebarDirectory.switching")
+              : draftDirectory.onVerify ? <>
                 {t("sidebarDirectory.unconfirmed")}
                 <Button type="button" size="sm" variant="outline" onClick={draftDirectory.onVerify}>{t("sidebarDirectory.verify")}</Button>
-              </div> : inactiveDirectory && (directoryMachine ? <Button type="button" size="sm" variant="ghost"
-                className="min-w-0 max-w-full text-xs text-muted-foreground" disabled={isSubmittingInput || draftDirectory.locked}
-                title={t("sidebarDirectory.differentMachine", { machine: directoryMachine.label })}
-                onClick={() => draftDirectory.onChange(directory.id)}>
-                <span className="truncate">{t("sidebarDirectory.useMachine", { machine: directoryMachine.label })}</span>
-              </Button> : isSandboxCatalogLoaded && <span className="text-xs text-muted-foreground">{t("sidebarDirectory.noMachine")}</span>)}
+              </> : draftDirectory.missing ? t("sidebarDirectory.missing")
+              : directory && directoryMachine ? <>
+                {t("sidebarDirectory.differentMachine", { machine: directoryMachine.label })}
+                <Button type="button" size="sm" variant="outline" className="min-w-0 max-w-full text-xs"
+                  disabled={lockDirectory} onClick={() => draftDirectory.onChange(directory.id)}>
+                  <span className="truncate">{t("sidebarDirectory.useMachine", { machine: directoryMachine.label })}</span>
+                </Button>
+              </> : t("sidebarDirectory.noMachine")}
           </div>
         )}
         <ImageFileInput key={`image-input:${draftScope}`} ref={imageInputRef} onFiles={canAttachImage || canAttachFile ? addSelectedFiles : undefined} />

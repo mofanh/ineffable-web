@@ -26,12 +26,16 @@ if (params.get("catalog") === "long") {
   }
 }
 const noop = () => {}
+const directories = ["Research", "Finance", "Calendar"].map(title => ({
+  title, id: title, path: `projects/${title}`, environment_id: "b", created_at: "2026-12-01T00:00:00Z",
+}))
 
 function Fixture() {
   const [composer, setComposer] = React.useState("")
   const [scope, setScope] = React.useState("conversation-a")
   const [model, setModel] = React.useState("long")
   const [sandbox, setSandbox] = React.useState("a")
+  const [directory, setDirectory] = React.useState("")
   const [selection, setSelection] = React.useState<CapabilityExposureSelection>({ mode: "smart" })
   const [iteration, setIteration] = React.useState(false)
   const [live, setLive] = React.useState(false)
@@ -58,6 +62,7 @@ function Fixture() {
         modelProfiles={models}
         isModelCatalogLoaded isModelCatalogLoading={false} modelCatalogError={null} onModelCatalogRefresh={() => record("models-refresh")}
         selectedModelProfileId={model} isSandboxCatalogLoaded sandboxCatalogError={sandboxError}
+        draftDirectory={{ value: directory, options: directories, onChange: setDirectory }}
         sandboxOptions={[{ environmentId: "a", label: "Remote A", status: "ready" }, { environmentId: "b", label: "Remote B", status: "ready" }]}
         isRefreshingSandboxOptions={sandboxLoading} selectedSandboxEnvironmentId={sandbox}
         onSandboxOptionsRefresh={() => record("sandbox-refresh")}
