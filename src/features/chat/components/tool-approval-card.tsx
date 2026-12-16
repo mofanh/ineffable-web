@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next"
 import { Button } from "@/components/ui/button"
 import type { ToolCallView } from "../chat-pane-state"
 import type { ApprovalEntry } from "../gateway-chat-types"
-import { parseJsonObject } from "../model/chat-parsing"
+import { hasOriginalApprovalTarget } from "../model/chat-parsing"
 import { getToolCallPresentation } from "../model/tool-call-presentation"
 
 export function ToolApprovalCard({ entry, tools, canRespond, onApprove, onReject }: {
@@ -34,7 +34,7 @@ export function ToolApprovalCard({ entry, tools, canRespond, onApprove, onReject
     // request. A partial history page must not enable consent to an unknown target.
     const needsOriginal = !!operation && !operation.providerId && operation.action !== operation.name
     const missingTarget = needsOriginal && (!original || original.name !== operation.action ||
-      !Object.keys(parseJsonObject(original.input) ?? {}).length)
+      !hasOriginalApprovalTarget(operation.action, original.input, operation.input))
     return { tool, operation, original, needsOriginal, missingTarget, view: getToolCallPresentation({ ...tool, output: "" }) }
   })
   const missingTarget = requests.some(request => request.missingTarget)

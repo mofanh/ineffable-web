@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { projectChatApprovals } from "../src/features/chat/model/chat-approval-rows.ts"
-import { approvalNeedFromEvent } from "../src/features/chat/model/chat-parsing.ts"
+import { approvalNeedFromEvent, hasOriginalApprovalTarget } from "../src/features/chat/model/chat-parsing.ts"
 import { trajectoryTurns } from "../src/features/chat/model/trajectory-records.ts"
 import { projectConversationOutputEvent, projectConversationUserInputNeed } from "../src/features/chat/runtime/conversation-event-projector.ts"
 import { mapConversationMessagesToEntries, reconcilePendingUserInput } from "../src/features/chat/model/chat-history.ts"
@@ -157,6 +157,14 @@ const exampleNeed = JSON.stringify({pending_need:approvalResults[0].metadata_jso
 assert.deepEqual(mapConversationMessagesToEntries([record(191,"output",exampleNeed,48)]).map(entry=>entry.role),["assistant"])
 for (const type of ["tool.result","assistant.delta"]) assert.equal(approvalNeedFromEvent(event(191,type,exampleNeed)),null)
 assert.equal(approvalNeedFromEvent(event(191,"run.awaiting_human",exampleNeed))?.needId,"batch")
+assert.equal(hasOriginalApprovalTarget("mcp_demo_ping","{}","{}"),true,"a direct zero-argument call has no routing envelope")
+for (const action of ["tools","capability.call_mcp_tool"]) assert.equal(hasOriginalApprovalTarget(action,"{}","{}"),false)
+for (const provider_id of ["","sandbox-mcp"]) {
+  const args = { provider_id, server_id:"demo", tool_name:"ping", arguments:{} }
+  const bridge = "capability.call_mcp_tool"
+  assert.equal(hasOriginalApprovalTarget(bridge,JSON.stringify(args),"{}"),!!provider_id)
+  assert.equal(hasOriginalApprovalTarget("tools",JSON.stringify({command:"call",name:bridge,arguments:args}),"{}"),!!provider_id)
+}
 
 // Expanded production canonical calls repeat metadata, not the assistant body.
 const parallel = ["a","b"].map((id,index)=>({...record(200,"tool_call","",401,{

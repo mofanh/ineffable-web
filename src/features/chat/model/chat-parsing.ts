@@ -56,6 +56,19 @@ function approvalOperations(raw: unknown): ApprovalEntry["operations"] {
   return operations
 }
 
+// Older approvals omitted the resolved provider. Distinguish an empty
+// placeholder for a routing envelope from a direct call with no parameters.
+export function hasOriginalApprovalTarget(action: string, input: string, resolvedInput: string) {
+  const args = parseJsonObject(input)
+  if (!args) return false
+  if (action === "tools" && (args.command !== "call" || !stringValue(args.name).trim())) return false
+  if (action === "capability.call_mcp_tool" || (action === "tools" && args.name === "capability.call_mcp_tool")) {
+    const route = action === "tools" ? objectValue(args.arguments) : args
+    return !!stringValue(route?.provider_id).trim()
+  }
+  return Object.keys(args).length > 0 || resolvedInput === "{}"
+}
+
 export function approvalNeedFromRaw(
   raw: unknown,
   context?: {
