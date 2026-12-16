@@ -611,6 +611,17 @@ button.chat-turn-summary:not(:disabled) { cursor: pointer; }
   color: var(--dsw-alias-label-tertiary, var(--muted-foreground));
   cursor: default;
 }
+@container chat-composer (width < 660px) {
+  [data-composer-primary-actions]:has(> .chat-composer-permission) {
+    margin-block-end: 34px;
+  }
+  .chat-composer-permission {
+    position: absolute;
+    inset-inline-start: 0;
+    inset-block-start: calc(100% + 2px);
+    max-width: 100%;
+  }
+}
 .chat-composer-choice {
   height: 28px;
   border-radius: var(--dsw-radius-sm, 6px);

@@ -38,7 +38,7 @@ export function SandboxPermissionSetting({ token, session, environment, machine,
       }
       permissions.setData(rows => (rows ?? []).map(row => row.environment_id === environment &&
         row.revision < saved.revision ? saved : row))
-      notify.success({ title: t("builtin.saved") })
+      notify.success({ title: t("toolPermissions.defaultSaved") })
     } catch (error) {
       if (!ownsSession()) return
       invalidateApiResourceCache(sandboxPermissionKey(session), true)

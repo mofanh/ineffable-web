@@ -21,7 +21,7 @@
 机器人列表和配置检查分别展示消息连接、机器可用性和最近私聊结果。按服务端 `sandbox_availability` 和 `last_chat` 投影，投递记录不能替代试聊结果。选定机器后可显式要求在线，自动任务和 Goal 保持严格。Sandbox 插件详情按环境展示当前能力目录与技能，改变环境或可用性后刷新，保留原选择。运行 `check:channels`、`check:composer-catalog`、`check:images`、`check:automation-runtime` 与 `check:builtin-plugins` 回归。
 
 Sandbox 插件只为当前账号在 `/sandbox/tool-permissions` 返回的环境设置 Web 主会话默认审批权限。
-输入框下方直接展示后续运行的只读、标准权限或完全权限，`/permission` 打开同一选择器。
+输入框工具栏直接展示后续运行的只读、标准权限或完全权限，窄屏换行，`/permission` 打开同一选择器。
 只读属于整个会话，标准与完全权限的显式覆盖只匹配指定环境，未覆盖时跟随该环境的插件默认值。
 子会话和无可配置环境的会话不可启用完全权限。切换到完全权限需确认，不扩大实际资源授权。
 新草稿显式选择在建会话时提交，运行请求不得自报免审批。已有会话按 revision 保存和校验回执。

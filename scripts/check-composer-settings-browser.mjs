@@ -296,8 +296,18 @@ try {
     await permissions.filter({ hasText: variant === "session-actions" ? "Full access" : "Standard" }).waitFor()
     const position = await permissions.boundingBox()
     const composer = await page.locator(".chat-composer-card").boundingBox()
-    assert.ok(position.x >= 0 && position.x + position.width <= width && position.y >= composer.y + composer.height - 1,
-      "effective permissions remain visible directly below the input on narrow and wide screens")
+    const picker = await sandbox.boundingBox()
+    const toolbarWidth = await page.locator("[data-composer-primary-actions]").evaluate(el =>
+      el.closest('[class*="@container/chat-composer"]').clientWidth)
+    assert.ok(position.x >= composer.x && position.x + position.width <= composer.x + composer.width &&
+      position.y >= composer.y && position.y + position.height <= composer.y + composer.height,
+    "permissions stay visible inside the composer")
+    if (toolbarWidth >= 660) {
+      assert.ok(position.x >= picker.x + picker.width && Math.abs(position.y + position.height / 2 - picker.y - picker.height / 2) < 2,
+        "permissions are directly beside run settings on desktop")
+    } else {
+      assert.ok(position.y >= picker.y + picker.height - 1, "narrow composers keep permissions below the first toolbar row")
+    }
     if (variant === "session-actions") {
       const choose = async name => {
         await permissions.tap()

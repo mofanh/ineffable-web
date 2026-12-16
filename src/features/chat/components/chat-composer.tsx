@@ -1005,7 +1005,7 @@ export function ChatComposer({
             align="block-end"
             className="cursor-default px-2 py-2"
           >
-            <div className="flex w-full min-w-0 items-center gap-0.5 @[480px]/chat-composer:gap-1" data-composer-primary-actions>
+            <div className="relative flex w-full min-w-0 items-center gap-0.5 @[480px]/chat-composer:gap-1" data-composer-primary-actions>
               <PopoverTrigger asChild>
                 <Button
                   type="button"
@@ -1024,6 +1024,12 @@ export function ChatComposer({
               </PopoverTrigger>
               {sandboxPicker}
               {runSettings}
+              {conversationPermissions && <div
+                key={JSON.stringify([editorIdentity, fileReferenceScope, presentation, selectedSandboxEnvironmentId])}
+                className="chat-composer-permission flex shrink-0 items-center"
+              >
+                {conversationPermissions(permissionRef)}
+              </div>}
               {modelPicker}
               <div className="flex shrink-0 items-center gap-1">
                 {canStop ? (
@@ -1085,9 +1091,6 @@ export function ChatComposer({
             onSelect={runCommand}
           />
         </Popover>
-        {conversationPermissions && <React.Fragment key={JSON.stringify([editorIdentity, fileReferenceScope, presentation, selectedSandboxEnvironmentId])}>
-          {conversationPermissions(permissionRef)}
-        </React.Fragment>}
       </form>
     </SidebarFooter>
   )
