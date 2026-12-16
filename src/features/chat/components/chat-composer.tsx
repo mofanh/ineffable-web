@@ -472,7 +472,8 @@ export function ChatComposer({
   )
 
   // These menus depend on the session and its catalogs, never on the typed text or caret.
-  const lockMachine = !!(draftDirectory?.saving || draftDirectory?.onVerify)
+  const switchingDirectory = !!(draftDirectory?.saving || draftDirectory?.onVerify)
+  const lockMachine = switchingDirectory || retrySend
   const lockDirectory = isSubmittingInput || draftDirectory?.locked
   const sandboxPicker = React.useMemo(() => (
     <div className="chat-composer-sandbox min-w-14 max-w-48 flex-initial">
@@ -954,7 +955,7 @@ export function ChatComposer({
             const link = `[${label}](${address}) `
             addFileReferences([], replaceChatInputRange(draft, trigger.start, trigger.end, link), trigger.start + link.length)
           }} />}
-        {draftDirectory && (lockMachine || draftDirectory.missing || (inactiveDirectory && isSandboxCatalogLoaded)) && (
+        {draftDirectory && (switchingDirectory || draftDirectory.missing || (inactiveDirectory && isSandboxCatalogLoaded)) && (
           <div role={draftDirectory.onVerify ? "alert" : "status"} title={directory?.path}
             className="flex max-w-full flex-wrap items-center gap-1 px-1.5 text-xs wrap-anywhere text-muted-foreground">
             {draftDirectory.saving ? t("sidebarDirectory.switching")

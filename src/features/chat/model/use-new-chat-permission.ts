@@ -14,7 +14,7 @@ export function useNewChatPermission(token: string, session: string | null, draf
   useActivePageRefresh(async () => { await preferences.reload() }, { enabled: draft && !!session })
   const mode = follow ? preferences.data?.defaults_json.new_conversation_permission : undefined
   const needsOwner = !!environment && (mode === "full" || mode === "standard")
-  const machines = useSandboxPermissions(token, session, needsOwner)
+  const machines = useSandboxPermissions(token, session, needsOwner || (!!reserved && !!environment))
   const owner = needsOwner && machines.data?.some(row => row.environment_id === environment)
   const readOnly = draft && (options.readOnly === true || mode === "read_only")
   const preview = owner ? { sandbox_environment_id: environment, full_access: mode === "full" } : manual
@@ -37,6 +37,16 @@ export function useNewChatPermission(token: string, session: string | null, draf
     loading: reserved ? !stored : loading,
     blocked: reserved ? !stored || !!existing.error : loading || !!error,
     retry: reserved ? existing.reload : needsOwner && machines.error ? machines.reload : preferences.reload,
+    async verifyRetry(id: string) {
+      if (!reserved || id !== reserved) return false
+      const [latest, targets] = await Promise.all([existing.reload(), environment ? machines.reload() : []])
+      if (!latest || !targets || !stored || existing.error || (environment && machines.error)) return false
+      if (latest.revision !== stored.revision) return false
+      if (!environment || latest.read_only) return true
+      const before = machines.data?.find(row => row.environment_id === environment)
+      const after = targets.find(row => row.environment_id === environment)
+      return !!machines.data && before?.revision === after?.revision
+    },
     create: permissionDefault ? { permissionDefault } : { readOnly, sandboxPermission: manual },
     reload: preferences.reload,
   }

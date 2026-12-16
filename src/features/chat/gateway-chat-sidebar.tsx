@@ -496,10 +496,12 @@ export function GatewayChatSidebar({
   const [modelSelection, setModelSelection] = React.useState<ComposerModelSelection>({ modelProfileId: "" })
   const { modelProfileId: selectedModelProfileId, reasoningEffort: selectedReasoningEffort } = modelSelection
   const [configuredSandboxEnvironmentId, setConfiguredSandboxEnvironmentId] = React.useState("")
-  const selectedSandboxEnvironmentId = draftDirectory
-    ? activeDraft?.sandboxOverride ?? draftDirectory.environment_id
-    : configuredSandboxEnvironmentId
-  const reservedConversation = currentConversationId ? null : reservedId ?? composerDraft.pending?.payload.conversation_id ?? null
+  // An unconfirmed request replays the original payload, including the
+  // explicit absence of a machine. Its visible destination must match.
+  const pendingTarget = composerDraft.pending?.payload
+  const selectedSandboxEnvironmentId = pendingTarget ? pendingTarget.sandbox?.environment_id ?? ""
+    : draftDirectory ? activeDraft?.sandboxOverride ?? draftDirectory.environment_id : configuredSandboxEnvironmentId
+  const reservedConversation = pendingTarget?.conversation_id ?? (currentConversationId ? null : reservedId)
   const draftPermission = useNewChatPermission(accessToken ?? "", currentSessionId, !currentConversationId,
     selectedSandboxEnvironmentId, reservedConversation, draftOptions)
   const reloadDraftPreferences = draftPermission.reload
@@ -4227,6 +4229,14 @@ export function GatewayChatSidebar({
         if (!ownsRetry()) return false
         if (await recoverDraftAdmission(controller.signal, ownsRetry)) return true
         if (!ownsRetry()) return false
+        // Checking a receipt has no side effects. Replaying a missing one
+        // requires a verified display of the current permission for this target.
+        const verified = await draftPermission.verifyRetry(targetConversationId)
+        if (!ownsRetry()) return false
+        if (!verified) {
+          notify.error({ title: i18n.t("toolPermissions.unconfirmed") })
+          return false
+        }
       } else {
         composerDraft.identity.beginAdmission(submitted)
         // From here the draft owns a frozen request ID. After navigation it
@@ -4689,6 +4699,7 @@ export function GatewayChatSidebar({
   }
 
   function handleSandboxEnvironmentChange(value: string) {
+    if (composerDraft.identity.getPendingAdmission()) return
     runtimePreferenceRevisionRef.current += 1
     setConfiguredSandboxEnvironmentId(value)
     if (!currentConversationId) runDraft.update({ sandbox: value,

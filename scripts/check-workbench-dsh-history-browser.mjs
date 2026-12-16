@@ -38,6 +38,7 @@ try {
   let firstBatch = new Promise(resolve => { releaseFirstBatch = resolve })
   let failOnce = true, olderReads = 0, exactReads = 0
   const creations = []
+  const storedPermissions = new Map()
   const creating = Promise.withResolvers()
   const releaseCreate = Promise.withResolvers()
   const directories = ["Research", "Plugin"].map((title, index) => ({
@@ -59,7 +60,12 @@ try {
     const path = url.pathname
     const source = url.searchParams.get("conversation_id")
     if (path.endsWith("/conversations/create") && route.request().method() === "POST") {
-      creations.push(route.request().postDataJSON())
+      const payload = route.request().postDataJSON()
+      creations.push(payload)
+      storedPermissions.set(createTarget, {
+        read_only: !!payload.read_only, revision: 1, full_access: payload.full_access ?? null,
+        sandbox_environment_id: payload.full_access === undefined ? null : payload.sandbox_environment_id,
+      })
       creating.resolve()
       await releaseCreate.promise
       const created = { id: createTarget, title: "Accepted before refresh", status: "active", last_message_at: time }
@@ -113,6 +119,8 @@ try {
     if (path.endsWith("/events")) return route.fulfill({ json: { events: [], next_seq: 0 } })
     if (path.endsWith("/subscribe")) return route.fulfill({ contentType: "text/event-stream", body: ": ready\n\n" })
     if (path.endsWith("/automations")) return route.fulfill({ json: { automations: [], runs: [] } })
+    const target = path.match(/\/conversations\/([^/]+)\/tool-permissions$/)?.[1]
+    if (storedPermissions.has(target)) return route.fulfill({ json: storedPermissions.get(target) })
     if (path.endsWith("/sandbox/tool-permissions")) return route.fulfill({ json: {
       environments: [{ environment_id: "environment-1", revision: 1, full_access: false }],
     } })
