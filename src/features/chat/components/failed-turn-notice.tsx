@@ -17,7 +17,8 @@ export function FailedTurnNotice({ failure, onRetry }: {
     className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
     <span className="flex min-w-0 items-center gap-1.5 text-destructive">
       <CircleAlertIcon className="size-4 shrink-0" aria-hidden="true" />
-      {reason ? t(`chat.gateway.modelFailure.${reason}`) : t("chat.turnState.failed")}
+      {failure.code === "definition_fingerprint_mismatch" ? t("chat.turnState.agentChanged")
+        : reason ? t(`chat.gateway.modelFailure.${reason}`) : t("chat.turnState.failed")}
     </span>
     {input && onRetry && <Button type="button" variant="ghost" size="sm"
       onClick={() => onRetry(input)}>

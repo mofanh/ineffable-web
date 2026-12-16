@@ -1572,7 +1572,7 @@ export const resources = {
             failed: "失败",
           },
         },
-        turnState: { failed: "本轮运行失败，请查看轨迹。", retry: "重新尝试", retryTitle: "重新发送这条请求？",
+        turnState: { agentChanged: "智能体已更新，无法继续原任务。请核对已执行的操作后重新发起。", failed: "本轮运行失败，请查看轨迹。", retry: "重新尝试", retryTitle: "重新发送这条请求？",
           retryHint: "将使用当前模型和环境开始新一轮，保留原有内容。已执行的操作可能再次执行。",
           retryBlocked: "请先处理输入框中的草稿、附件或排队消息，再重新尝试。", cancelled: "已停止", awaiting_human: "等待你的回复", suspended: "已暂停" },
         modelAttempts: {
@@ -4512,7 +4512,7 @@ export const resources = {
             failed: "Failed",
           },
         },
-        turnState: { failed: "Run failed. Check the trace for details.", retry: "Try again", retryTitle: "Send this request again?",
+        turnState: { agentChanged: "The agent changed and this run can’t resume. Check completed actions before starting again.", failed: "Run failed. Check the trace for details.", retry: "Try again", retryTitle: "Send this request again?",
           retryHint: "Start a new turn with the current model and environment. Previous output stays in the conversation. Actions may run again.",
           retryBlocked: "Finish your draft, attachments or pending messages before trying again.", cancelled: "Stopped", awaiting_human: "Waiting for your response", suspended: "Paused" },
         modelAttempts: {

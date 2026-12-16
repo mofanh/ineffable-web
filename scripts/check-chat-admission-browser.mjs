@@ -193,6 +193,14 @@ try {
   assert.equal(await failure.count(), 1)
   const retry = failure.getByRole("button", { name: "Try again" })
   const partialHistory = messages
+  messages = [{ ...failedInput, metadata_json: { input_progress: {
+    ...failedInput.metadata_json.input_progress, run_error_code: "definition_fingerprint_mismatch",
+  } } }]
+  await page.reload()
+  await page.getByRole("button", { name: "Select first", exact: true }).click()
+  await failure.getByText(/The agent changed/).waitFor()
+  assert.equal(await failure.count(), 1)
+  assert.equal(await retry.count(), 1)
   for (const source of [{ goal_source: { id: "g", round: 1, round_limit: 3, revision: 1 } },
     { agent_report: { task_id: "child", name: "Child", content: "Completed" } }, {}]) {
     messages = [{ ...failedInput, metadata_json: { input_progress: {
