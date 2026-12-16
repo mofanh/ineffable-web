@@ -11,6 +11,7 @@ import { useApiResource } from "@/lib/app/use-api-resource"
 import { createEmptyAgentPane } from "../chat-pane-state"
 import { RunObservationContent } from "./run-observation-panel"
 import { ModelAttempts } from "./model-attempts"
+import { TrajectoryContextDetail } from "./trajectory-context-detail"
 import { ContextRecordRow } from "./context-record-row"
 import { RunNodeDetails } from "./run-node-details"
 import type { ModelAttemptsByAnchor, ModelAttemptsByStep } from "../model/conversation-model-measurements"
@@ -57,27 +58,36 @@ export function ConversationTrajectory({ entries, hasOlder, loadOlder, loading, 
   const assistant = selected?.role === "assistant" ? selected : null
   const context = selected?.role === "system" ? selected.contextRecord : undefined
   const run = assistant?.runId ?? context?.run_id
+  const observationRun = assistant?.runId ?? (context?.kind === "injection" && context.conversation_id === conversation ? context.run_id : null)
   const selectedAttempts = selection?.modelStep ? attempts.get(selection.modelStep) : undefined
   const earlier = async () => { if (!hasOlder || loading) return false; return loadOlder() }
   return <section data-slot="conversation-trajectory" className="flex min-h-0 flex-1 flex-col">
     <div className="min-h-0 flex-1"><TrajectoryLedger turns={turns} language={i18n.language} accessToken={accessToken} hasOlder={hasOlder}
-      loading={loading} initialLoading={initialLoading} loadOlder={earlier} focus={focus} onSelected={setSelection} /></div>
+      loading={loading} initialLoading={initialLoading} loadOlder={earlier} focus={focus} onSelected={setSelection}
+      renderContextDetail={(id, tab, preview) => {
+        const entry = rows.get(id)
+        const record = entry?.role === "system" ? entry.contextRecord : undefined
+        if (record?.kind !== "injection" || record.conversation_id !== conversation) return null
+        return <TrajectoryContextDetail key={record.id} record={record} tab={tab} preview={preview}
+          accessToken={accessToken} inspect={inspect} />
+      }} /></div>
     {selected && <div className="flex shrink-0 flex-wrap items-center gap-2 border-t px-3" data-trajectory-actions="">
       <Button size="sm" variant="ghost" onClick={() => returnTo(chatEntryIdentity(selected))}>{t("workbench.dialogue")}</Button>
       {selection?.protocolId && <code className="select-all text-xs">{t("workbench.callId")} · {selection.protocolId}</code>}
       {run && accessToken && conversation && <Button size="sm" variant="ghost" aria-expanded={nodeRun === run}
         onClick={() => setNodeRun(current => current === run ? null : run)}>{t("chat.contextRecords.nodes")}</Button>}
-      {assistant?.runId && accessToken && conversation && <>
-        <FrozenSettings key={assistant.runId} token={accessToken} conversation={conversation} run={assistant.runId} />
-        {inspect && <Button size="sm" variant="ghost" onClick={() => selectRun(selectedRun === assistant.runId ? undefined : assistant.runId!)}>{t("workbench.modelObservation")}</Button>}
-      </>}
+      {assistant?.runId && accessToken && conversation &&
+        <FrozenSettings key={assistant.runId} token={accessToken} conversation={conversation} run={assistant.runId} />}
+      {inspect && observationRun && accessToken && conversation &&
+        <Button size="sm" variant="ghost" aria-expanded={selectedRun === observationRun}
+          onClick={() => selectRun(selectedRun === observationRun ? undefined : observationRun)}>{t("workbench.modelObservation")}</Button>}
     </div>}
-    {context && <div className="max-h-[40%] shrink-0 overflow-y-auto border-t px-3"><ContextRecordRow record={context} accessToken={accessToken} /></div>}
+    {context?.kind === "compaction" && <div className="max-h-[40%] shrink-0 overflow-y-auto border-t px-3"><ContextRecordRow record={context} accessToken={accessToken} /></div>}
     {run && nodeRun === run && accessToken && conversation &&
       <RunNodeDetails key={run} accessToken={accessToken} conversation={conversation} run={run} />}
     {selectedAttempts && <div className="max-h-36 shrink-0 overflow-auto border-t px-3"><ModelAttempts key={selection?.modelStep} attempts={selectedAttempts} /></div>}
     {assistant && assistant.subagentOrder.length > 0 && <div className="max-h-40 overflow-auto"><WebNodeList pane={emptyPane} accessToken={accessToken} subagentOrder={assistant.subagentOrder} subagents={assistant.subagents} /></div>}
-    {inspect && selectedRun && selectedRun === assistant?.runId && accessToken && conversation && <section data-slot="trajectory-model" className="max-h-[45%] overflow-auto border-t">
+    {inspect && selectedRun && selectedRun === observationRun && accessToken && conversation && <section data-slot="trajectory-model" className="max-h-[45%] overflow-auto border-t">
       <RunObservationContent key={conversation + selectedRun} accessToken={accessToken} conversationId={conversation} runId={selectedRun} /></section>}
   </section>
 }

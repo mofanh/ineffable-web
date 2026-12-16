@@ -720,6 +720,8 @@ pending 接口中的 message_id/run_id 是清理旧 received/guided/无进度气
 
 面板按 conversation/run 和登录凭据隔离，切换会话关闭旧选择；HTTP 403/404 后不展示旧详情。观察页最多 40 条，request 内来源引用不当作 canonical message_seq。所有状态的可见面板每 10 秒只查 summary，有新记录提示刷新，不替换滚动位置；关闭或隐藏标签页暂停查询。正文从独立有界快照按需读取，清单展开不自动加载正文；input/wire/output/tools/compaction 共用同一授权 API，使用最小查看权益投影，不依赖迭代管理准入。创建者以外参与者的受限来源由服务端隐藏，403/404 清除正文和清单，切换分类/页码后旧响应不得覆盖新页。原文未记录、比较缺失、记录过期和未评价必须明确，不拿字节数假装 token、不把 dispatch 当作 provider 已接收。运行 npm run check:run-observations 验证中英文移动/桌面和迟到响应。
 
+点击轨迹的上下文注入行，来源、快照和当次请求预览在同一详情区呈现。以记录 ID 关联来源，按 conversation、run、epoch、request、来源 ID 与位置核对快照，运行时更新使用显式 offset。概述按需读取一个来源，原始内容复用当前选中项，预览读取该次请求。工具目录按需查询同次准备记录，翻页由用户触发。正文禁止进入轨迹索引或回填历史，保留脱敏、过期、未记录与访问受限状态。运行 `node scripts/check-context-workbench-browser.mjs` 验证。
+
 运行详情里的工具清单仅使用该次 prepared 记录的 tool_exposure。按服务端提供的名称、来源、定义字节和摘要展示，完整清单只与本页同一 run、执行批次和请求主体的上一轮完整清单比较。请求主体取 request_id 最后一个 `:model:` 前的完整前缀，轮次须连续。历史缺项、见不到上页或清单截断时不推算变化。工具目录查询结果按结构化匹配项展示，原始参数与回执可按需展开。参数生成结束、审批、实际派发与结果始终分别投影。同批先返回的调用按自身身份显示，不改变调用顺序。运行 npm run check:run-observations、npm run check:composer-settings、npm run check:chat-web-integration 及 node scripts/check-chat-process-lifecycle-browser.mjs 回归。
 
 人工问题归属通过工具结果的 blocking_need.need_id 绑定到具体 occurrence，不能按可复用 protocolId 查找首个工具；live/restored 更新必须同步所属 segment。会话加载失败只在拥有 conversation/request generation 的请求层投影，过期异常不能清空当前会话或写入错误。

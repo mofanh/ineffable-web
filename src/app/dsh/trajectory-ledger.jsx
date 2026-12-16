@@ -27,7 +27,7 @@ function useFolds(ids) {
   return { folds, all, toggle, toggleAll }
 }
 
-export function TrajectoryLedger({ turns, language, accessToken, hasOlder, loading, initialLoading, loadOlder, focus, onSelected }) {
+export function TrajectoryLedger({ turns, language, accessToken, hasOlder, loading, initialLoading, loadOlder, focus, onSelected, renderContextDetail }) {
   const t = useMemo(() => {
     const translate = viewLocale(language, zh, en)
     return (key, values) => hasOlder && key === "turn.label"
@@ -94,7 +94,7 @@ export function TrajectoryLedger({ turns, language, accessToken, hasOlder, loadi
     <TrajectoryTimeline t={t} turns={turns} mode={mode} range={range} onRangeChange={setRange}
       hasEarlierRecords={hasOlder} onLoadEarlier={loadOlder} selectedIndex={selectedIndex} searchMatchIndexes={hits}
       onRecordSelect={select} onRecordFocus={index => setHover({ index })} />
-    <div className={css.ledger}><TrajectoryTable t={t} turns={turns} renderSlot={renderSlot} historyLoading={initialLoading}
+    <div className={css.ledger}><TrajectoryTable t={t} turns={turns} renderContextDetail={renderContextDetail} renderSlot={renderSlot} historyLoading={initialLoading}
       olderHistoryLoading={loading} hasOlderRecords={hasOlder} onLoadOlder={loadOlder}
       historyStartSeq={records[0]?.sourceSeq} recordSelection={selection} recordFocus={hover} onSelectedIndexChange={captureSelection}
       timelineFocusIndexes={rangeHits} searchMatchIndexes={hits} onClearSelection={() => setRange(null)}

@@ -1,19 +1,26 @@
 --- packages/client/ui-trajectory/src/client/TrajectoryTable.tsx
 +++ packages/client/ui-trajectory/src/client/TrajectoryTable.tsx
-@@ -189,4 +189,4 @@
-   | 'usage'
+@@ -190,5 +190,5 @@
    | 'timing'
    | 'diff'
 -type RecordState = 'complete' | 'running' | 'error'
 +type RecordState = 'complete' | 'running' | 'error' | 'waiting' | 'cancelled' | 'not_started'
-@@ -746,4 +746,5 @@
+
+ interface DetailTabItem {
+@@ -407,4 +407,6 @@
+   /** Session-bound loader for durable message image attachments. */
+   loadImage: MessageImageLoader
++  /** Optional inspector for a host-owned context event, keyed by stable record identity. */
++  renderContextDetail?: (id: string, tab: DetailTab, preview: () => void) => ReactNode
+   /** Session-global request numbers for the request groups visible in this context. */
+   requestNumbers?: readonly TrajectoryRequestNumber[]
+@@ -745,4 +747,5 @@
+
  function stateOf(record: TableRecord): RecordState {
 +  if (record.cell.status) return record.cell.status.state
    if (record.cell.isError) return 'error'
    if (record.cell.kind === 'compacted' && record.cell.timeSeconds === null) return 'running'
-   if (record.cell.assistantMetrics?.completedTime === null) return 'running'
-@@ -1012,6 +1013,9 @@
-       ...(record.cell.messageSource === undefined
+@@ -1014,4 +1017,7 @@
          ? []
          : [{ id: 'source', labelKey: 'tab.source' } as const]),
 +      ...(record.cell.assistantMetrics === undefined
@@ -21,27 +28,49 @@
 +        : [{ id: 'timing', labelKey: 'tab.timing' } as const]),
      ]
    }
-   return [
-@@ -3339,7 +3343,7 @@
-                   <div>
+@@ -2098,4 +2104,5 @@
+   stringWrapping,
+   renderSlot,
++  renderContextDetail,
+   loadImage,
+   requestNumbers: sessionRequestNumbers,
+@@ -2389,4 +2396,8 @@
+     setActiveTab(tab)
+   }
++
++  const contextDetail = selected?.cell.kind === 'context' && selectedRequestInfo === undefined
++    ? renderContextDetail?.(trajectoryRecordId(selected.cell), activeTab, () => activateTab('rendered'))
++    : undefined
+
+   const clearInspectorSelection = () => {
+@@ -3156,5 +3167,5 @@
+           <div
+             id="trajectory-detail-panel"
+-            className={activeTab === 'overview'
++            className={activeTab === 'overview' && contextDetail == null
+               ? `${css.detailBody} ${css.detailBodySummary}`
+               : selectedProgram !== undefined && activeTab === 'input'
+@@ -3164,4 +3175,5 @@
+             aria-labelledby={`trajectory-detail-${activeTab}`}
+           >
++            {contextDetail ?? <>
+             {selectedRequestInfo !== undefined
+               && selectedRequestState !== undefined
+@@ -3340,5 +3352,5 @@
                      <dt>{t('details.status')}</dt>
                      <dd className={selectedState === 'error' ? css.error : undefined}>
 -                      {statusLabel(selectedState, t)}
 +                      {selected.cell.status?.label ?? statusLabel(selectedState, t)}
                      </dd>
                    </div>
-                   <div>
-@@ -3456,7 +3460,7 @@
-                   <div>
+@@ -3457,5 +3469,5 @@
                      <dt>{t('details.status')}</dt>
                      <dd className={selectedState === 'error' ? css.error : undefined}>
 -                      {statusLabel(selectedState, t)}
 +                      {selected.cell.status?.label ?? statusLabel(selectedState, t)}
                      </dd>
                    </div>
-                   {selected.cell.kind === 'message' && (
-@@ -3524,7 +3528,10 @@
-                       <RecordTiming record={selected} preview t={t} />
+@@ -3526,5 +3538,8 @@
                      </OverviewSection>
                    )}
 -                  {(selected.cell.kind === 'tool' || selected.cell.kind === 'subtool') && (
@@ -51,7 +80,12 @@
 +                  )) && (
                      <OverviewSection label={t('tab.timing')} onOpen={() => { activateTab('timing') }}>
                        <RecordTiming record={selected} preview t={t} />
-                     </OverviewSection>
+@@ -3600,4 +3615,5 @@
+               <RecordTiming record={selected} t={t} />
+             )}
++            </>}
+           </div>
+         </aside>
 --- packages/client/ui-trajectory/src/client/trajectory-record.ts
 +++ packages/client/ui-trajectory/src/client/trajectory-record.ts
 @@ -82,6 +82,8 @@

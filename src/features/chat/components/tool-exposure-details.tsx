@@ -46,12 +46,13 @@ function toolChange(tool: Tool, before: Map<string, Tool> | null) {
   return old.source !== tool.source ? "reasonChanged" : null
 }
 
-export function ToolExposureDetails({ current, previous }: {
+export function ToolExposureDetails({ current, previous, initiallyOpen = false }: {
   current: RunObservation
   previous?: RunObservation
+  initiallyOpen?: boolean
 }) {
   const { t } = useTranslation()
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useState(initiallyOpen)
   const tools = current.data.tool_exposure
   if (!tools) return null
   const bytes = tools.reduce((total, tool) => total + tool.bytes, 0)
@@ -60,7 +61,7 @@ export function ToolExposureDetails({ current, previous }: {
   const removed = before && present ? Array.from(before.keys()).filter(name => !present.has(name)) : []
   const complete = current.data.total_tools === tools.length
   return (
-    <details className="min-w-0 rounded-lg bg-muted/40 p-3" data-tool-exposure
+    <details open={open} className="min-w-0 rounded-lg bg-muted/40 p-3" data-tool-exposure
       onToggle={event => setOpen(event.currentTarget.open)}>
       <summary className="cursor-pointer text-sm font-medium [overflow-wrap:anywhere]">
         {t("trajectory.exposure.title")} · {current.data.total_tools ?? tools.length}

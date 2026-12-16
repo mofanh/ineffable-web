@@ -1568,6 +1568,7 @@ export const resources = {
         },
         turnRail: { label: "轮次导航", earlier: "加载更早的轮次", jump: "跳到已加载的第 {{number}} 轮" },
         contextRecords: {
+          sourceCount: "注入来源 · {{count}}", previewRequest: "查看本次模型输入",
           injected: "已注入上下文", injection: "上下文注入", omittedSources: "另有 {{count}} 项来源", openVersion: "查看使用的版本",
           sourceVersion: "版本 {{version}}",
           bodyNotRecorded: "暂无可用的注入正文。", bodyExpired: "注入正文已超过保留期限。",
@@ -4492,6 +4493,7 @@ export const resources = {
         },
         turnRail: { label: "Turn navigation", earlier: "Load earlier turns", jump: "Jump to loaded turn {{number}}" },
         contextRecords: {
+          sourceCount: "Context sources · {{count}}", previewRequest: "View model input",
           injected: "Context injected", injection: "Context injection", omittedSources: "More sources ({{count}})", openVersion: "Open exact version",
           sourceVersion: "Version {{version}}",
           bodyNotRecorded: "No injection content is available.", bodyExpired: "The injection content has expired.",

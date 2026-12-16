@@ -31,10 +31,10 @@ function RuntimeContextUpdate({ body, update }: {
   </div>
 }
 
-export function RunObservationBody({ item }: { item: RunObservationDetailItem }) {
+export function RunObservationBody({ item, raw = false }: { item: RunObservationDetailItem; raw?: boolean }) {
   const { t } = useTranslation()
   if (item.restricted) return <p className="text-xs text-muted-foreground">{t("trajectory.restrictedBody")}</p>
-  const contextUpdate = item.kind === "RuntimePromptUpdate" ? item.context_update : undefined
+  const contextUpdate = !raw && item.kind === "RuntimePromptUpdate" ? item.context_update : undefined
 
   return <div className="min-w-0 space-y-2">
     {(item.truncated || item.redacted) && <div className="flex flex-wrap gap-1">

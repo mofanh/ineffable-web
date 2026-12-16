@@ -203,6 +203,20 @@ try {
     assert.equal(route.request().headers().authorization, "Bearer fixture-token")
     assert.equal(query.conversation_id, conversation)
     assert.equal(query.run_id, run)
+    if (!query.section) {
+      if (bodyMode === "catalog" && !query.cursor) return route.fulfill({ json: {
+        conversation_id: conversation, run_id: run, next_cursor: "matching-request",
+        records: [{ seq: 1, execution_epoch: 0, request_id: requestId, stage: "prepared", attempt: 0,
+          data: { tool_exposure: [{ name: "wrong-epoch", bytes: 100, source: "core" }] } }],
+      } })
+      if (bodyMode === "catalog") assert.equal(query.cursor, "matching-request")
+      return route.fulfill({ json: {
+        run_id: run, conversation_id: conversation, execution_epoch: 1, status: "completed", coverage: "partial",
+        records: [[0, requestId, "wrong-epoch"], [1, "other-request", "wrong-request"], [1, requestId, "tools"]]
+          .map(([epoch, id, name], index) => ({ seq: index + 1, execution_epoch: epoch, request_id: id, stage: "prepared", attempt: 0,
+            data: { total_tools: 1, tool_exposure: [{ name, bytes: 512, source: "core", content_hash: "hash" }] } })),
+      } })
+    }
     assert.equal(query.request_id, requestId)
     assert.equal(query.execution_epoch, "1")
     assert.equal(query.section, "input")
@@ -217,8 +231,8 @@ try {
       await gate
     }
     const items = [
-      { id: systemItem, body: actualBody, redacted: true, truncated: true, comparable: true },
-      { id: "dynamic_tail:sha256:neighbor", body: adjacentBody, comparable: true },
+      { id: systemItem, kind: "SystemPolicy", body: actualBody, redacted: true, truncated: true, comparable: true },
+      { id: "dynamic_tail:sha256:neighbor", kind: "ToolCatalog", body: adjacentBody, comparable: true },
       { id: ruleItem, body: "Workspace rule snapshot", comparable: true },
       { id: sandboxRuleItem, body: sandboxRuleBody, comparable: true },
       { id: "prompt_history:0", body: "Old snapshot", kind: "RuntimePromptUpdate", comparable: false },
@@ -226,6 +240,7 @@ try {
       { id: runtimeItem, kind: "RuntimePromptUpdate", comparable: false, body: runtimeBody, truncated: true,
         context_update: { after_message_count: 0, sections: runtimeSections, removed_ids: [removedSection], truncated: false } },
     ]
+    if (mode === "catalog") items[1] = { id: toolItem, kind: "ToolCatalog", body: "Redacted", redacted: true, comparable: true }
     try {
       await route.fulfill({ json: { request_id: requestId, execution_epoch: 1, section: "input",
         coverage: mode === "expired" ? "expired" : "partial", items: items.slice(offset, offset + 2), next_item_offset: null } })
@@ -460,13 +475,61 @@ try {
   assert.equal(await compacted.count(), 1)
   await page.getByRole("tab", { name: "Trajectory", exact: true }).click()
   const trajectory = page.locator('[data-slot="conversation-trajectory"]')
+  const beforeSelection = bodyReads.length
   await trajectory.getByText("Context injected", { exact: true }).first().click()
-  const trajectoryInjection = trajectory.locator(injected)
-  await trajectoryInjection.locator("summary").click()
+  const panel = trajectory.locator("#trajectory-detail-panel")
+  const trajectoryInjection = panel.locator(injected)
+  await trajectoryInjection.getByText("Context sources · 5", { exact: true }).waitFor()
+  await trajectoryInjection.getByText(workdirText, { exact: true }).waitFor()
+  assert.deepEqual(bodyReads.slice(beforeSelection), [runtimeOffset], "one click reveals the current update without loading all sources")
   await trajectoryInjection.getByRole("button", { name: "Context injection · System instructions" }).click()
   await trajectoryInjection.getByText(actualBody, { exact: true }).waitFor()
+  assert.equal(await trajectory.locator(injected).count(), 1, "no duplicate disclosure below the ledger")
+  await trajectoryInjection.getByRole("button", { name: "Context injection · Tool catalog" }).click()
+  await trajectoryInjection.getByText("No injection content is available.", { exact: true }).waitFor()
+  assert.equal(await trajectoryInjection.getByText(adjacentBody, { exact: true }).count(), 0)
+  bodyMode = "catalog"
+  await trajectoryInjection.getByRole("button", { name: "Context injection · System instructions" }).click()
+  await trajectoryInjection.getByRole("button", { name: "Context injection · Tool catalog" }).click()
+  const exposure = trajectoryInjection.locator("[data-tool-exposure]")
+  await trajectoryInjection.getByRole("button", { name: /Next/ }).click()
+  await exposure.getByText("tools", { exact: true }).waitFor()
+  assert.equal(await exposure.getByText(/wrong-epoch|wrong-request/).count(), 0)
+  bodyMode = "ready"
   await trajectoryInjection.getByRole("button", { name: "Context injection · Runtime context", exact: true }).click()
   await trajectoryInjection.locator('[data-context-section="working-directory:current"]').getByText(workdirText, { exact: true }).waitFor()
+  assert.equal(bodyReads.at(-1), runtimeOffset)
+  await trajectory.locator("#trajectory-detail-raw").click()
+  await trajectoryInjection.getByText(runtimeBody, { exact: true }).waitFor()
+  await trajectoryInjection.getByRole("button", { name: "View model input" }).click()
+  await trajectoryInjection.locator('[data-observation-detail="input"]').getByText(actualBody, { exact: true }).waitFor()
+  assert.equal(bodyReads.at(-1), 0, "the preview starts with the pinned request, not the selected source offset")
+  await trajectory.locator("#trajectory-detail-overview").click()
+  await trajectoryInjection.locator("[data-runtime-context-update]").waitFor()
+  const calls = trajectory.getByRole("button", { name: "Model calls", exact: true })
+  await calls.click()
+  const model = trajectory.locator("[data-run-observation-panel]")
+  const prepared = model.locator('[data-observation-seq="3"]')
+  await prepared.locator("summary").first().click()
+  await prepared.locator("[data-tool-exposure] summary").click()
+  await prepared.locator("[data-tool-exposure] code").filter({ hasText: /^tools$/ }).waitFor()
+  await calls.click()
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 830 })
+    await trajectoryInjection.getByText(workdirText, { exact: true }).waitFor()
+    assert.ok(await panel.evaluate(el => el.clientWidth > 0 && el.scrollWidth <= el.clientWidth + 1),
+      "source list and recorded update fit the mobile inspector")
+  }
+  await page.setViewportSize({ width: 1500, height: 900 })
+  bodyMode = "expired"
+  await trajectoryInjection.getByRole("button", { name: "Context injection · System instructions" }).click()
+  await trajectoryInjection.getByText("The injection content has expired.", { exact: true }).waitFor()
+  bodyMode = "denied"
+  await trajectoryInjection.getByRole("button", { name: "View model input" }).click()
+  await trajectoryInjection.getByText("You don't have access to this injection content.", { exact: true }).waitFor()
+  await trajectory.locator("#trajectory-detail-overview").click()
+  assert.equal(await trajectoryInjection.locator("[data-context-injection-body]").count(), 0, "revocation clears all sources")
+  bodyMode = "ready"
   await trajectory.getByRole("button", { name: "Chat", exact: true }).click()
   await completedFold.waitFor()
   await page.getByRole("tab", { name: "Trajectory", exact: true }).click()
