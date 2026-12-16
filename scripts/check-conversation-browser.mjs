@@ -41,6 +41,8 @@ try {
     [directory.environment_id, "Machine One"],
     ["machine-two", "Machine Two"],
   ]
+  let offlineEnvironment = null
+  const directoryReads = []
   const directoryMoves = []
   const directories = [directory]
   const moveReceipt = Promise.withResolvers()
@@ -70,6 +72,7 @@ try {
     else if (path.endsWith("sandbox/execution-requests/file")) {
       const { environment_id, operation } = route.request().postDataJSON()
       assert.equal(operation.operation, "list_dir")
+      directoryReads.push(environment_id)
       body = { environment_id, execution_session_id: environment_id }
     }
     else if (path.includes("sandbox/execution-sessions/machine-")) {
@@ -132,7 +135,7 @@ try {
     else if (path.endsWith("models/profiles")) body = { profiles: [{ id: "model", display_name: "Model", supports_tool_calls: true, enabled: true }] }
     else if (path.endsWith("sandbox/environments")) body = {
       providers: machines.map(([id, name]) => ({ provider_id: id, display_name: name, status: "online" })),
-      environments: machines.map(([id]) => ({ environment_id: id, provider_id: id, status: "ready" })),
+      environments: machines.map(([id]) => ({ environment_id: id, provider_id: id, status: id === offlineEnvironment ? "offline" : "ready" })),
     }
     else if (path.endsWith("/send")) {
       sends.push(route.request().postDataJSON())
@@ -199,6 +202,21 @@ try {
   const sandboxPicker = page.getByRole("button", { name: /^Choose a Sandbox environment:/ })
   await sandboxPicker.click()
   await page.getByRole("option", { name: /Machine Two/ }).click()
+  offlineEnvironment = "machine-two"
+  await directoryPicker.filter({ hasText: "Default directory" }).click()
+  await page.getByRole("option", { name: "Browse and add directory" }).click()
+  const offlinePicker = page.getByRole("dialog", { name: "Add working directory" })
+  const environment = offlinePicker.getByRole("combobox")
+  await environment.waitFor()
+  assert.equal(await environment.inputValue(), "", "offline preferred environment must not fall back")
+  assert.deepEqual(directoryReads, [])
+  assert.equal(await offlinePicker.getByRole("button", { name: "New folder" }).count(), 0)
+  await environment.selectOption("machine-one")
+  await offlinePicker.getByRole("button", { name: "New folder" }).waitFor()
+  await offlinePicker.getByText("No subdirectories. Select this directory or create a folder.").waitFor()
+  assert.deepEqual(directoryReads, ["machine-one"])
+  offlineEnvironment = null
+  await offlinePicker.getByRole("button", { name: "Cancel" }).click()
   await directoryPicker.filter({ hasText: "Default directory" }).click()
   const weekly = page.getByRole("option", { name: /Weekly reports.*projects\/weekly/ })
   const confirmation = page.getByRole("alertdialog", { name: "Switch execution environments too?" })
@@ -243,6 +261,9 @@ try {
   await directoryPicker.click()
   await page.getByRole("option", { name: "Browse and add directory" }).click()
   const browserDialog = page.getByRole("dialog", { name: "Add working directory" })
+  const draftEnvironment = browserDialog.getByRole("combobox")
+  await draftEnvironment.waitFor()
+  if (!await draftEnvironment.inputValue()) await draftEnvironment.selectOption("machine-one")
   const address = browserDialog.getByRole("textbox", { name: "Directory path" })
   await address.fill("projects/team")
   await address.press("Enter")

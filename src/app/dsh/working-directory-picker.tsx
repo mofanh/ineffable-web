@@ -13,7 +13,7 @@ import { createMachineDirectory, readMachinePage, type MachineFilePage } from "@
 
 type Directory = { environment_id: string; path: string; title: string }
 type Listing = Extract<MachineFilePage, { kind: "list_dir" }>
-type Creation = { name: string; handle?: string }
+type Creation = { environment: string; parent: string; name: string; handle?: string }
 
 function isDirectoryName(name: string) {
   return name !== "" && name !== "." && name !== ".." && !/[/\\]/.test(name) &&
@@ -36,9 +36,15 @@ export function WorkingDirectoryPicker({ token, preferredEnvironment, onClose, o
     load: useCallback(() => listSandboxWorkspaceEnvironments(token, null), [token]),
   })
   const options = sandboxEnvironmentChoices(environments.data).filter(machine => machine.availability === "ready")
-  const [selection, setSelection] = useState({ environment: "", path: "." })
-  const machine = selection.environment ? options.find(item => item.environmentId === selection.environment)
-    : options.find(item => item.environmentId === preferredEnvironment) ?? options[0]
+  const [selection, setSelection] = useState({ environment: preferredEnvironment, path: "." })
+  // Only the sidebar has no preference. Pin its first choice once, never
+  // silently retarget an open browser or a pending write to another machine.
+  const firstReady = options[0]?.environmentId
+  useEffect(() => {
+    if (firstReady) setSelection(previous => previous.environment === undefined
+      ? { ...previous, environment: firstReady } : previous)
+  }, [firstReady])
+  const machine = options.find(item => item.environmentId === selection.environment)
   const environment = machine?.environmentId
   const { path } = selection
   const [address, setAddress] = useState("")
@@ -113,19 +119,20 @@ export function WorkingDirectoryPicker({ token, preferredEnvironment, onClose, o
   }
 
   async function create() {
-    if (!environment || saving || !creation || dirty || !listing) return
+    if (!environment || saving || !creation || dirty || !listing ||
+        environment !== creation.environment || path !== creation.parent) return
     if (!creation.name.trim() || !isDirectoryName(creation.name)) {
       setError(t("sidebarDirectory.invalidName"))
       return
     }
-    const target = childPath(path, creation.name)
+    const target = childPath(creation.parent, creation.name)
     pending.current?.abort()
     const controller = new AbortController()
     pending.current = controller
     setSaving(true)
     setError("")
     try {
-      const result = await createMachineDirectory(token, environment, target, controller.signal, creation.handle)
+      const result = await createMachineDirectory(token, creation.environment, target, controller.signal, creation.handle)
       if (controller.signal.aborted) return
       if (result.kind === "pending") setCreation({ ...creation, handle: result.handle })
       else navigate(environment, target)
@@ -163,9 +170,11 @@ export function WorkingDirectoryPicker({ token, preferredEnvironment, onClose, o
       {options.length ? <FormField label={t("sidebarDirectory.machine")} htmlFor={environmentLabel}>
         <FormControl><select id={environmentLabel} className="h-9 w-full rounded-md border bg-background px-2 text-sm"
           value={environment ?? ""} disabled={locked} onChange={event => navigate(event.target.value, ".")}>
-          {!environment && <option value="" disabled>{t("interaction.unavailableEnvironment")}</option>}
+          {!environment && <option value="" disabled>{t(selection.environment ? "interaction.unavailableEnvironment" : "sidebarDirectory.chooseMachine")}</option>}
           {options.map(item => <option key={item.environmentId} value={item.environmentId}>{item.label}</option>)}
         </select></FormControl>
+        {!environment && selection.environment && <Button type="button" size="sm" variant="ghost"
+          onClick={() => void environments.reload()}>{t("common.retry")}</Button>}
       </FormField> : <p role="status" className="text-sm text-muted-foreground">
         {environments.isLoading ? t("common.loading") : <>
           {!environments.error && t("sidebarDirectory.noEnvironments")}
@@ -197,10 +206,10 @@ export function WorkingDirectoryPicker({ token, preferredEnvironment, onClose, o
             {showHidden ? <EyeOffIcon /> : <EyeIcon />}
           </Button>
           <Button type="button" variant="ghost" size="sm" disabled={locked || !listing || loading || !!handle || dirty || !!creation}
-            onClick={() => { setError(""); setCreation({ name: "" }) }}><FolderPlusIcon />{t("sidebarDirectory.newFolder")}</Button>
+            onClick={() => { setError(""); setCreation({ environment, parent: path, name: "" }) }}><FolderPlusIcon />{t("sidebarDirectory.newFolder")}</Button>
         </div>
         {creation && <div className="flex items-center gap-1.5">
-          <Input autoFocus value={creation.name} onChange={event => setCreation({ name: event.target.value })}
+          <Input autoFocus value={creation.name} onChange={event => setCreation({ ...creation, name: event.target.value })}
             disabled={locked} aria-label={t("sidebarDirectory.folderName")} placeholder={t("sidebarDirectory.folderName")}
             onKeyDown={event => { if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); void create() } }} />
           <Button type="button" size="sm" disabled={saving || !creation.name.trim()} onClick={() => void create()}>
