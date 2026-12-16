@@ -73,9 +73,19 @@ function createOptions(session: string | null, identity: string) {
     }
     listeners.forEach(listener => listener())
   }
+  const reservation = { current: null as Reservation | null }
+  let created: { reservation: Reservation; id: string } | undefined
   return {
     update,
-    reservation: { current: null as Reservation | null },
+    reservation,
+    // Only the live reservation can bind this draft. Never restore a local
+    // conversation id as a permission grant after a reload.
+    bindReservation(target: Reservation, id: string) {
+      if (reservation.current !== target || created?.reservation === target) return
+      created = { reservation: target, id }
+      listeners.forEach(listener => listener())
+    },
+    reservedId: () => created && reservation.current === created.reservation ? created.id : null,
     snapshot: () => value,
     subscribe(listener: () => void) {
       listeners.add(listener)
@@ -104,9 +114,10 @@ export function useDraftRunOptions(session: string | null, identity: string) {
   const drafts = useMemo(() => new DraftRunOptions(session), [session])
   const entry = useMemo(() => drafts.get(identity), [drafts, identity])
   const options = useSyncExternalStore(entry.subscribe, entry.snapshot)
+  const reservedId = useSyncExternalStore(entry.subscribe, entry.reservedId)
   function setDirectory(change: DirectoryChoice | null | ((previous: DirectoryChoice | null) => DirectoryChoice | null)) {
     const directory = typeof change === "function" ? change(entry.snapshot().directory ?? null) : change
     drafts.get(directory?.draftGeneration ?? identity).update({ directory })
   }
-  return { entry, options, setDirectory }
+  return { entry, options, setDirectory, reservedId }
 }

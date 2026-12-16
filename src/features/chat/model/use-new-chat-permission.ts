@@ -1,14 +1,15 @@
 import type { PermissionDefault, SandboxPermissionOverride } from "@/lib/api/api-client"
 import { useConversationPreferences } from "@/lib/app/conversation-preferences"
+import { useConversationToolPermissions } from "@/lib/app/conversation-tool-permissions"
 import { useActivePageRefresh } from "@/lib/app/page-activity"
 import { useSandboxPermissions } from "@/lib/app/sandbox-tool-permissions"
 
 // An account default previews the choice for this draft. Only the Gateway can
 // resolve its version into the initial conversation permissions at creation.
 export function useNewChatPermission(token: string, session: string | null, draft: boolean, environment: string,
-  options: { readOnly?: boolean; sandboxPermission?: SandboxPermissionOverride; followMachine?: boolean }) {
+  reserved: string | null, options: { readOnly?: boolean; sandboxPermission?: SandboxPermissionOverride; followMachine?: boolean }) {
   const manual = options.sandboxPermission?.sandbox_environment_id === environment ? options.sandboxPermission : undefined
-  const follow = draft && !options.readOnly && !manual && !options.followMachine
+  const follow = draft && !reserved && !options.readOnly && !manual && !options.followMachine
   const preferences = useConversationPreferences(token, session, draft)
   useActivePageRefresh(async () => { await preferences.reload() }, { enabled: draft && !!session })
   const mode = follow ? preferences.data?.defaults_json.new_conversation_permission : undefined
@@ -20,11 +21,22 @@ export function useNewChatPermission(token: string, session: string | null, draf
   const error = follow ? preferences.error ?? (needsOwner ? machines.error : null) : null
   const loading = follow && (!preferences.data || (needsOwner && !machines.data))
   const version = preferences.data?.version
-  const permissionDefault: PermissionDefault | undefined = version && (mode === "read_only" || owner)
+  const permissionDefault: PermissionDefault | undefined = follow && version !== undefined
     ? { permission_default_version: version, ...(owner ? { sandbox_environment_id: environment } : {}) }
     : undefined
+  const existing = useConversationToolPermissions(token, session, reserved)
+  const stored = existing.data
+  // The conversation already exists even when its first message failed.
+  // Further edits to account defaults must not change this retry's preview.
+  const persisted = stored?.sandbox_environment_id === environment && stored.full_access !== null
+    ? { sandbox_environment_id: environment, full_access: stored.full_access } : undefined
   return {
-    readOnly, preview, error, loading, blocked: loading || !!error,
+    readOnly: reserved ? stored?.read_only === true : readOnly,
+    preview: reserved ? persisted : preview,
+    error: reserved ? existing.error : error,
+    loading: reserved ? !stored : loading,
+    blocked: reserved ? !stored || !!existing.error : loading || !!error,
+    retry: reserved ? existing.reload : needsOwner && machines.error ? machines.reload : preferences.reload,
     create: permissionDefault ? { permissionDefault } : { readOnly, sandboxPermission: manual },
     reload: preferences.reload,
   }

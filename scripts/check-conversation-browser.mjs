@@ -42,6 +42,7 @@ try {
     ["machine-two", "Machine Two"],
   ]
   let permissionPreset
+  let failPreferences = false
   let offlineEnvironment = null
   const directoryReads = []
   const directoryMoves = []
@@ -60,7 +61,15 @@ try {
     const path = url.pathname
     let body = { items: [], profiles: [], environments: [], pending_inputs: [], events: [], next_seq: 0 }
     if (path.endsWith("auth/me")) body = { user: { id: "owner", status: "active", role: "user" }, workspaces: [{ id: workspace, name: "Workspace", workspace_type: "personal" }], current_workspace_id: workspace }
-    else if (path.endsWith("conversations/preferences")) body = { timezone: "Asia/Shanghai", version: permissionPreset ? 7 : 0, defaults_json: { new_conversation_permission: permissionPreset } }
+    else if (path.endsWith("conversations/preferences")) {
+      if (failPreferences) return route.fulfill({ status: 503, json: { error: "Preferences unavailable" } })
+      body = { timezone: "Asia/Shanghai", version: permissionPreset === "read_only" ? 8 : permissionPreset ? 7 : 0,
+        defaults_json: { new_conversation_permission: permissionPreset } }
+    }
+    else if (path.endsWith("/created-1/tool-permissions")) body = { read_only: false, revision: 1, sandbox_environment_id: "machine-two", full_access: true }
+    else if (/conversations\/[^/]+\/tool-permissions$/.test(path)) body = {
+      read_only: path.includes("/created-"), revision: 1, sandbox_environment_id: null, full_access: null,
+    }
     else if (path.endsWith("sandbox/tool-permissions")) body = { environments: [{ environment_id: "machine-two", full_access: false, revision: 0 }] }
     else if (path.endsWith("conversations/list") && failRefresh) {
       failRefresh = false
@@ -328,9 +337,19 @@ try {
   assert.equal(await page.locator('[data-chat-entry-role="system"]').count(), 1, "the real task result is the only system row")
   assert.equal(sends[0].conversation_id,"old")
   permissionPreset = "full"
+  failPreferences = true
   await page.getByRole("button",{name:"New conversation",exact:true}).click()
   await page.waitForFunction(() => document.querySelector("[data-selection]")?.textContent === "new")
   assert.equal(retiredCalls,0)
+  const retryPermission = page.getByRole("button", { name: /Permissions unavailable.*Retry/ })
+  await retryPermission.waitFor()
+  await composer.fill("/plan ")
+  await composer.press("Enter")
+  await page.getByText("Could not verify permissions. Refresh and try again.", { exact: true }).first().waitFor()
+  assert.equal(creates.length, 0, "plan mode cannot create while account permissions are unavailable")
+  failPreferences = false
+  await retryPermission.click()
+  await retryPermission.waitFor({ state: "hidden" })
   await currentDirectory("Default directory").waitFor()
   const reference = "[weekly.md](workspace://00000000-0000-0000-0000-000000000001/00000000-0000-0000-0000-000000000002/00000000-0000-0000-0000-000000000003)"
   await composer.fill("Draft report\n\n" + reference)
@@ -375,6 +394,7 @@ try {
   assert.equal(acceptedPayload.permission_default_version, 7)
   assert.equal(acceptedPayload.sandbox_environment_id, "machine-two")
   assert.equal(acceptedPayload.full_access, undefined, "the Gateway resolves the versioned account default")
+  permissionPreset = "read_only"
   releaseCreate()
   await page.getByText("Cursor temporarily unavailable", { exact: true }).waitFor()
   await page.waitForFunction(() => document.querySelector("textarea")?.getAttribute("aria-busy") === "false")
@@ -390,6 +410,8 @@ try {
   await page.getByRole("button", { name: "Return to existing draft", exact: true }).click()
   await page.waitForFunction(() => document.querySelector("[data-selection]")?.textContent === "new")
   assert.equal(await directoryLocked(), true, "returning to the same draft keeps the submitted directory")
+  await page.locator('[data-permission="full"]').waitFor()
+  assert.equal(await page.locator("[data-permission]").isDisabled(), true, "retry shows the reserved chat's permissions")
   assert.equal(await composer.inputValue(), "Draft report")
   await composer.press("Enter")
   await page.waitForFunction(() => document.querySelector("[data-selection]")?.textContent === "created-1")
@@ -410,7 +432,7 @@ try {
   await composer.fill("Another draft")
   const anotherCreate = page.waitForRequest(request => request.url().endsWith("/conversations/create"))
   await composer.press("Enter")
-  await anotherCreate
+  assert.equal((await anotherCreate).postDataJSON().permission_default_version, 8, "only the next new chat uses the changed account default")
   await newChat.click()
   await openDirectory()
   await page.getByRole("option", { name: "Default directory", exact: true }).click()
@@ -468,6 +490,27 @@ try {
   await page.getByRole("heading", { name: "New editor draft", exact: true }).waitFor()
   assert.equal(renames.length, 4)
   assert.equal(old.title, "New editor draft", "the latest title wins in the stored conversation")
+  // Following the current device is an explicit choice for that device only.
+  await page.route("**/gateway/v1/conversations/preferences", route => route.fulfill({ json: {
+    timezone: "UTC", version: 9, defaults_json: { new_conversation_permission: "standard" },
+  } }))
+  await page.route("**/gateway/v1/sandbox/tool-permissions", route => route.fulfill({ json: {
+    environments: [{ environment_id: "machine-two", full_access: false, revision: 0 },
+      { environment_id: "machine-one", full_access: true, revision: 1 }],
+  } }))
+  await newChat.click()
+  await page.waitForFunction(() => document.querySelector("[data-selection]")?.textContent === "new")
+  await sandboxPicker.click()
+  await page.getByRole("option", { name: /Machine Two/ }).click()
+  const standard = page.locator('[data-permission="standard"]')
+  await standard.click()
+  await page.getByRole("option", { name: "Use Sandbox default (Standard)", exact: true }).click()
+  await openDirectory()
+  await selectWeeklyForDraft()
+  await currentDirectory("Weekly reports").waitFor()
+  await standard.click()
+  await page.getByRole("option", { name: "Use Sandbox default (Full access)", exact: true }).waitFor()
+  await page.keyboard.press("Escape")
   assert.deepEqual(errors, [])
   console.log("ordinary conversation browser checks passed")
 } finally {

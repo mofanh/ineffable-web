@@ -1,4 +1,4 @@
-import { type Ref, useCallback, useImperativeHandle, useState } from "react"
+import { type Ref, useImperativeHandle, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { CircleAlertIcon, LoaderCircleIcon, LockKeyholeIcon, RotateCcwIcon, ShieldAlertIcon, ShieldCheckIcon } from "lucide-react"
 import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from "@/components/ui/select"
@@ -8,30 +8,13 @@ import type { SandboxPermissionOverride } from "@/lib/api/api-client"
 import { captureAuthSession } from "@/lib/api/auth-session-runtime"
 import { requestApiJson } from "@/lib/api/base-client"
 import { normalizeAppError } from "@/lib/app/api-errors"
-import { useActivePageRefresh } from "@/lib/app/page-activity"
+import {
+  checkedConversationPermissions, useConversationToolPermissions, type ConversationPermissions,
+} from "@/lib/app/conversation-tool-permissions"
 import { notify } from "@/lib/app/notifications"
 import { confirmFullAccess, useSandboxPermissions } from "@/lib/app/sandbox-tool-permissions"
 import { useActionScope } from "@/lib/app/use-action-scope"
-import { invalidateApiResourceCache, useApiResource } from "@/lib/app/use-api-resource"
-import { i18n } from "@/lib/i18n/i18n"
-
-type Permissions = {
-  revision: number
-  read_only: boolean
-  sandbox_environment_id: string | null
-  full_access: boolean | null
-}
-
-function checked(value: Permissions) {
-  const followsDefault = value?.sandbox_environment_id === null && value.full_access === null
-  const specific = typeof value?.sandbox_environment_id === "string" && !!value.sandbox_environment_id &&
-    typeof value.full_access === "boolean" && !value.read_only
-  if ((!followsDefault && !specific) || typeof value.read_only !== "boolean" ||
-      !Number.isSafeInteger(value.revision) || value.revision < 0) {
-    throw new Error(i18n.t("toolPermissions.unconfirmed"))
-  }
-  return value
-}
+import { invalidateApiResourceCache } from "@/lib/app/use-api-resource"
 
 export function ConversationPermissionSetting({
   ref, conversation, environment, machine, draftReadOnly, draftPermission, disabled, onChange, onSaving,
@@ -55,17 +38,7 @@ export function ConversationPermissionSetting({
   const { getConversationSelectionIdentity } = useConversationSession()
   const [open, setOpen] = useState(false)
   const capture = useActionScope(JSON.stringify([currentSessionId, conversation, environment, !!machine]))
-  const path = `/gateway/v1/conversations/${encodeURIComponent(conversation ?? "")}/tool-permissions`
-  const cacheKey = ["conversation-tool-permissions", currentSessionId, conversation]
-  const permissions = useApiResource({
-    enabled: !!accessToken && !!conversation,
-    cacheKey,
-    staleTime: 0,
-    load: useCallback(async () => checked(await requestApiJson<Permissions>(path, {
-      accessToken, expectedSessionId: currentSessionId ?? undefined,
-    })), [path, accessToken, currentSessionId]),
-  })
-  useActivePageRefresh(async () => { await permissions.reload() }, { enabled: !!accessToken && !!conversation })
+  const { path, cacheKey, ...permissions } = useConversationToolPermissions(accessToken, currentSessionId, conversation)
   const defaults = useSandboxPermissions(accessToken ?? "", currentSessionId, !!machine)
   const personal = defaults.data?.find(item => item.environment_id === environment)
   const readOnly = conversation ? permissions.data?.read_only : draftReadOnly
@@ -110,7 +83,7 @@ export function ConversationPermissionSetting({
     }
     onSaving(true)
     try {
-      const updated = checked(await requestApiJson<Permissions>(path, {
+      const updated = checkedConversationPermissions(await requestApiJson<ConversationPermissions>(path, {
         method: "PUT", accessToken, expectedSessionId: currentSessionId, body: request,
       }))
       if (updated.revision <= request.revision || updated.read_only !== request.read_only ||

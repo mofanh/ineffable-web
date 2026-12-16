@@ -395,7 +395,7 @@ export function GatewayChatSidebar({
     window.addEventListener("ineffable:draft:reset", reset)
     return () => window.removeEventListener("ineffable:draft:reset", reset)
   }, [currentSessionId, advanceNewDraft])
-  const { entry: runDraft, options: draftOptions, setDirectory: setDraftWorkingDirectory } =
+  const { entry: runDraft, options: draftOptions, setDirectory: setDraftWorkingDirectory, reservedId } =
     useDraftRunOptions(currentSessionId, newDraftIdentity)
   const draftWorkingDirectory = draftOptions.directory
   const activeDraft = !currentConversationId && draftWorkingDirectory && draftWorkingDirectory.sessionId === currentSessionId &&
@@ -499,8 +499,9 @@ export function GatewayChatSidebar({
   const selectedSandboxEnvironmentId = draftDirectory
     ? activeDraft?.sandboxOverride ?? draftDirectory.environment_id
     : configuredSandboxEnvironmentId
+  const reservedConversation = currentConversationId ? null : reservedId ?? composerDraft.pending?.payload.conversation_id ?? null
   const draftPermission = useNewChatPermission(accessToken ?? "", currentSessionId, !currentConversationId,
-    selectedSandboxEnvironmentId, draftOptions)
+    selectedSandboxEnvironmentId, reservedConversation, draftOptions)
   const reloadDraftPreferences = draftPermission.reload
   const draftReadOnly = draftPermission.readOnly
   const [permissionWrites, setPermissionWrites] = React.useState<ReadonlySet<string>>(new Set())
@@ -4086,6 +4087,7 @@ export function GatewayChatSidebar({
       try {
         const created = await reservation.conversation
         if (!ownsSession()) { releaseSubmission(); return false }
+        runDraft.bindReservation(reservation, created.id)
         targetConversationId = created.id
       } catch (createError) {
         const conflict = draftPermission.create.permissionDefault && normalizeAppError(createError).status === 409
@@ -4341,6 +4343,7 @@ export function GatewayChatSidebar({
   }
 
   async function reserveGoalConversation(objective: string) {
+    if (draftPermission.blocked) throw new Error(i18n.t("toolPermissions.unconfirmed"))
     const current = captureGoalSelection()
     const sessionId = currentSessionId
     const resourceDraft: { draft?: string } = {}
@@ -4364,6 +4367,7 @@ export function GatewayChatSidebar({
     let id: string
     try {
       id = (await reservation.conversation).id
+      runDraft.bindReservation(reservation, id)
     } catch (error) {
       if (reservedDraft.current === reservation) {
         reservedDraft.current = null
@@ -4662,7 +4666,7 @@ export function GatewayChatSidebar({
           setConfiguredSandboxEnvironmentId(selectedSandboxEnvironmentId)
           runDraft.update({ sandbox: selectedSandboxEnvironmentId })
         }
-        if (draftOptions.sandboxPermission && draftOptions.sandboxPermission.sandbox_environment_id !== nextEnvironment) {
+        if (nextEnvironment !== selectedSandboxEnvironmentId) {
           runDraft.update({ sandboxPermission: undefined, followMachine: undefined })
         }
         setDraftWorkingDirectory(target ? {
@@ -5323,10 +5327,10 @@ export function GatewayChatSidebar({
                 conversationPermissions={accessToken && currentSessionId ? ref => <ConversationPermissionSetting
                   ref={ref} conversation={currentConversationId} environment={selectedSandboxEnvironmentId}
                   machine={currentSubagent ? undefined : selectedMachine?.label}
-                  disabled={savingPermissions || isSubmittingInput || !!activeDraft?.locked}
+                  disabled={savingPermissions || isSubmittingInput || !!activeDraft?.locked || !!reservedConversation}
                   draftReadOnly={draftReadOnly} draftPermission={draftPermission.preview}
                   draftLoading={draftPermission.loading} draftError={draftPermission.error}
-                  onRetryDefault={draftPermission.reload}
+                  onRetryDefault={draftPermission.retry}
                   onSaving={saving => setPermissionWrites(writes => {
                     const next = new Set(writes)
                     if (saving) next.add(permissionOwner)
