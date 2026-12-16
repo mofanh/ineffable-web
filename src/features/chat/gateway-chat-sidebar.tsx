@@ -220,7 +220,6 @@ import { normalizeAppError } from "@/lib/app/api-errors"
 import { confirm } from "@/lib/app/confirm"
 import { useActionScope } from "@/lib/app/use-action-scope"
 import { WorkingDirectoryPicker } from "@/app/dsh/working-directory-picker"
-import { addConversationDirectory } from "@/features/chat/api/conversation-sidebar"
 import { notify } from "@/lib/app/notifications"
 import {
   BACKGROUND_CONVERSATION_REFRESH_INTERVAL_MS,
@@ -364,6 +363,7 @@ export function GatewayChatSidebar({
     conversations,
     currentSubagent,
     workingDirectories,
+    registerDirectory,
     manuallyUnreadRun,
     currentConversationId,
     createConversation,
@@ -398,6 +398,7 @@ export function GatewayChatSidebar({
   const activeDraft = !currentConversationId && draftWorkingDirectory && draftWorkingDirectory.sessionId === currentSessionId &&
     draftWorkingDirectory.draftGeneration === newDraftIdentity ? draftWorkingDirectory : null
   const draftDirectory = workingDirectories.find(directory => directory.id === activeDraft?.directoryId)
+  const missingDraftDirectory = Boolean(activeDraft?.directoryId && !draftDirectory && !activeDraft.locked)
   const draftReadOnly = draftOptions.readOnly === true
   const [composerDomHandoff, setComposerDomHandoff] = React.useState<{ conversationId: string; identity: string } | null>(null)
   const reservedDraft = runDraft.reservation
@@ -3881,7 +3882,7 @@ export function GatewayChatSidebar({
     if (!accessToken || (!content.trim() && images.length === 0)) {
       return
     }
-    if (savingPermissions || (!retry && awaitingRuntimeSelection)) return false
+    if (savingPermissions || (!retry && (awaitingRuntimeSelection || missingDraftDirectory))) return false
     if (!retry && !requireRequestIdSupport("chat.gateway.sendFailedTitle")) return false
     if (!retry && selectedModelProfileId && !isModelCatalogLoaded) {
       notify.error({ title: i18n.t("chat.gateway.sendFailedTitle"), description: i18n.t(modelCatalog.error ? "chat.composer.modelCatalogFailed" : "chat.composer.catalogLoading") })
@@ -4302,6 +4303,7 @@ export function GatewayChatSidebar({
   }
 
   function goalRuntime(): GoalRuntime {
+    if (missingDraftDirectory) throw new Error(i18n.t("sidebarDirectory.missing"))
     if (savingPermissions) throw new Error(i18n.t("toolPermissions.saving"))
     if (awaitingRuntimeSelection) throw new Error(i18n.t("chat.composer.conversationRuntimeUnconfirmed"))
     const modelId = resolveConfirmedComposerModelProfileId(
@@ -4521,7 +4523,7 @@ export function GatewayChatSidebar({
       await sendContentToApi(retry.payload.content, undefined, retry.imageItemIds, retry.payload.images ?? [], retry)
       return
     }
-    if (!fileUploads.empty()) return
+    if (missingDraftDirectory || !fileUploads.empty()) return
     const content = quotePrompt(draftIdentity.getText())
     const revision = draftIdentity.revision
     if (/^\/plan(?:\s|$)/.test(content)) {
@@ -4588,11 +4590,13 @@ export function GatewayChatSidebar({
     if (!value || directory) void changeDirectory(directory, false)
   }
 
-  async function changeDirectory(candidate: Parameters<typeof addConversationDirectory>[1] | undefined, browsing: boolean) {
+  async function changeDirectory(candidate: Parameters<typeof registerDirectory>[0] | undefined, browsing: boolean) {
     const active = captureDirectory()
+    const navigation = captureConversationNavigation()
+    const revision = runtimePreferenceRevisionRef.current
     const owns = () => {
       const selection = getConversationSelectionIdentity()
-      return active() && selection.sessionId === currentSessionId && selection.version === imageReferenceSelectionVersion &&
+      return active() && navigation() && revision === runtimePreferenceRevisionRef.current && selection.sessionId === currentSessionId && selection.version === imageReferenceSelectionVersion &&
         currentConversationIdRef.current === currentConversationId &&
         pendingSubmissionRef.current?.generation !== sendViewRef.current.generation
     }
@@ -4600,7 +4604,7 @@ export function GatewayChatSidebar({
     const switchEnvironment = candidate && candidate.environment_id !== selectedSandboxEnvironmentId
     setDirectoryWrites(previous => new Set(previous).add(directoryOwner))
     try {
-      if (candidate && switchEnvironment && (currentConversationId || draftPermission)) {
+      if (candidate && switchEnvironment && (currentConversationId || selectedSandboxEnvironmentId || draftPermission)) {
         const machine = sandboxOptions.find(option => option.environmentId === candidate.environment_id)?.label
         if (!machine) throw new Error(i18n.t("sidebarDirectory.noMachine"))
         const accepted = await confirm({
@@ -4613,14 +4617,8 @@ export function GatewayChatSidebar({
       let target = candidate && workingDirectories.find(item =>
         item.environment_id === candidate.environment_id && item.path === candidate.path)
       if (candidate && !target) {
-        const saved = await addConversationDirectory(accessToken, candidate)
+        target = await registerDirectory(candidate)
         if (!owns()) return
-        if (!saved.id || saved.environment_id !== candidate.environment_id || saved.path !== candidate.path) {
-          throw new Error(i18n.t("workbench.invalidResult"))
-        }
-        await refreshConversations({ preserveSelection: true })
-        if (!owns()) return
-        target = saved
       }
       if (currentConversationId) {
         if (workingDirectoryId !== target?.id) {
@@ -4629,7 +4627,12 @@ export function GatewayChatSidebar({
         }
         if (target && switchEnvironment) handleSandboxEnvironmentChange(target.environment_id)
       } else {
-        const nextEnvironment = target?.environment_id ?? configuredSandboxEnvironmentId
+        // Removing only the directory keeps the machine the user can see.
+        const nextEnvironment = target?.environment_id ?? selectedSandboxEnvironmentId
+        if (!target && draftDirectory && selectedSandboxEnvironmentId !== configuredSandboxEnvironmentId) {
+          setConfiguredSandboxEnvironmentId(selectedSandboxEnvironmentId)
+          runDraft.update({ sandbox: selectedSandboxEnvironmentId })
+        }
         if (draftOptions.sandboxPermission && draftOptions.sandboxPermission.sandbox_environment_id !== nextEnvironment) {
           runDraft.update({ sandboxPermission: undefined })
         }
@@ -5195,6 +5198,7 @@ export function GatewayChatSidebar({
                   options: workingDirectories,
                   locked: directoryLocked,
                   saving: savingDirectory,
+                  missing: missingDraftDirectory,
                   onChange: handleDirectoryChoice,
                 } : undefined}
                 getConversationSelectionIdentity={getConversationSelectionIdentity}
@@ -5222,6 +5226,7 @@ export function GatewayChatSidebar({
                 isSubmittingInput={isSubmittingInput}
                 retrySend={Boolean(composerDraft.pending)}
                 sendDisabledReason={savingDirectory ? i18n.t("sidebarDirectory.switching")
+                  : missingDraftDirectory ? i18n.t("sidebarDirectory.missing")
                   : savingPermissions ? i18n.t("toolPermissions.saving")
                   : awaitingRuntimeSelection ? i18n.t("chat.composer.conversationRuntimeUnconfirmed")
                   : fileUploads.items.length ? i18n.t("fileAttachments.wait") : undefined}

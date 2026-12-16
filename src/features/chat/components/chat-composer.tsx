@@ -111,6 +111,7 @@ type ChatComposerProps = {
     options: ConversationWorkingDirectory[]
     locked?: boolean
     saving?: boolean
+    missing?: boolean
     onChange: (value: string) => void
   }
   getConversationSelectionIdentity?: ReturnType<typeof useConversationSession>["getConversationSelectionIdentity"]
@@ -915,8 +916,8 @@ export function ChatComposer({
           <div className="flex w-fit max-w-full flex-wrap items-center gap-1 px-1.5" title={directory?.path}>
             <ComposerSingleSelect
               label={t("chat.composer.workingDirectory")}
-              value={draftDirectory.value}
-              placeholder={t("sidebarDirectory.default")}
+              value={draftDirectory.missing ? "__missing__" : draftDirectory.value}
+              placeholder={draftDirectory.missing ? t("sidebarDirectory.missing") : t("sidebarDirectory.default")}
               emptyLabel={t("chat.composer.noMatchingWorkingDirectories")}
               searchPlaceholder={t("chat.composer.searchWorkingDirectories")}
               options={[

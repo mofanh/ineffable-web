@@ -16,7 +16,7 @@ import { useAuthSession, useConversationSession } from "@/features/auth/app-sess
 import { ConversationTitleEditor } from "@/features/chat/components/conversation-title-editor"
 import { useSidebarSearch } from "@/features/chat/model/use-sidebar-search"
 import { getConversation } from "@/lib/api/api-client"
-import { addConversationDirectory, removeConversationDirectory, renameConversationDirectory } from "@/features/chat/api/conversation-sidebar"
+import { removeConversationDirectory, renameConversationDirectory } from "@/features/chat/api/conversation-sidebar"
 import { getConversationRuntimeStatus } from "@/features/chat/model/conversation-runtime-status"
 import { captureAuthSession } from "@/lib/api/auth-session-runtime"
 import { copyTextToClipboard } from "@/lib/app/clipboard"
@@ -57,7 +57,7 @@ function SessionList({ items, selected, onSelect, onStartDirectory, token, sessi
   const { t, i18n } = useTranslation()
   const { key: locationKey, pathname } = useLocation()
   const labels = viewLocale(i18n.language, zh, en)
-  const { renameConversation, forkConversation, updateSidebar, archiveDirectory, workingDirectories, refreshConversations, hasMoreActiveConversations,
+  const { renameConversation, forkConversation, updateSidebar, archiveDirectory, workingDirectories, registerDirectory, refreshConversations, hasMoreActiveConversations,
     loadMoreActiveConversations, getConversationSelectionIdentity, currentConversationId, selectionVersion } = useConversationSession()
   const dock = useContext(DockActions)
   const dockDrag = useContext(ConversationDrag)
@@ -316,9 +316,7 @@ function SessionList({ items, selected, onSelect, onStartDirectory, token, sessi
     const owns = captureAuthSession(token, session)
     const ownsNavigation = captureConversationNavigation()
     const selection = getConversationSelectionIdentity()
-    const saved = await addConversationDirectory(token, candidate)
-    if (!owns()) return
-    await refreshConversations()
+    const saved = await registerDirectory(candidate)
     if (!owns()) return
     if (view === "flat") changeGrouping("directory")
     setPicker(false)

@@ -1,5 +1,5 @@
 import * as React from "react"
-import { archiveDirectoryConversations, forkConversationHistory, saveSidebarAction, type SidebarAction } from "@/features/chat/api/conversation-sidebar"
+import { addConversationDirectory, archiveDirectoryConversations, forkConversationHistory, saveSidebarAction, type SidebarAction } from "@/features/chat/api/conversation-sidebar"
 import { renameConversation as persistConversationTitle } from "@/lib/api/api-client"
 import type { ConversationWorkingDirectory, SandboxPermissionOverride } from "@/lib/api/api-client"
 import { Navigate, useLocation } from "react-router-dom"
@@ -99,6 +99,7 @@ type ConversationSessionContextValue = {
   conversations: Conversation[]
   currentSubagent: Conversation | null
   workingDirectories: ConversationWorkingDirectory[]
+  registerDirectory: (directory: Parameters<typeof addConversationDirectory>[1]) => Promise<ConversationWorkingDirectory>
   manuallyUnreadRun: string | null
   hasMoreActiveConversations: boolean
   loadMoreActiveConversations: () => Promise<boolean>
@@ -863,6 +864,24 @@ export function AppSessionProvider({
     [currentWorkspaceId, selectWorkspace, workspaces],
   )
 
+  const registerDirectory = React.useCallback(async (candidate: Parameters<typeof addConversationDirectory>[1]) => {
+    if (!accessToken) throw new Error(i18n.t("error.unauthorized"))
+    const generation = sessionGenerationRef.current
+    const identity = sessionIdentityRef.current
+    const saved = await addConversationDirectory(accessToken, candidate)
+    if (!isCurrentSession(generation, identity)) throw new Error(i18n.t("common.sessionExpired.signedOut"))
+    if (!saved.id || saved.environment_id !== candidate.environment_id || saved.path !== candidate.path) {
+      throw new Error(i18n.t("workbench.invalidResult"))
+    }
+    // Apply the acknowledged binding before the draft becomes sendable. An older
+    // in-flight list must not briefly drop it and route the first send to root.
+    conversationRefreshRequestRef.current += 1
+    setWorkingDirectories(rows => rows.some(row => row.id === saved.id)
+      ? rows.map(row => row.id === saved.id ? saved : row)
+      : [...rows, saved])
+    return saved
+  }, [accessToken, isCurrentSession])
+
   const updateSidebar = React.useCallback(async (id: string, action: SidebarAction) => {
     if (!accessToken) throw new Error(i18n.t("error.unauthorized"))
     const generation = sessionGenerationRef.current
@@ -958,6 +977,7 @@ export function AppSessionProvider({
       conversations,
       currentSubagent: selectedSubagent?.id === currentConversationId ? selectedSubagent : null,
       workingDirectories,
+      registerDirectory,
       manuallyUnreadRun: manualUnread?.selectionVersion === selectionVersion ? manualUnread.key : null,
       hasMoreActiveConversations,
       loadMoreActiveConversations,
@@ -977,6 +997,7 @@ export function AppSessionProvider({
       conversations,
       selectedSubagent,
       workingDirectories,
+      registerDirectory,
       manualUnread,
       hasMoreActiveConversations,
       loadMoreActiveConversations,

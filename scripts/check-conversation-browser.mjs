@@ -42,6 +42,8 @@ try {
     ["machine-two", "Machine Two"],
   ]
   const directoryMoves = []
+  const directories = [directory]
+  const moveReceipt = Promise.withResolvers()
   const sends = []
   const runs = new Map()
   const project = conversation => runs.has(conversation.id) ? {...conversation,current_run_id:runs.get(conversation.id).id,current_run:runs.get(conversation.id)} : conversation
@@ -53,7 +55,7 @@ try {
     else if (path.endsWith("conversations/preferences")) body = { timezone: "Asia/Shanghai", version: 0, defaults_json: {} }
     else if (path.endsWith("conversations/list")) body = {
       conversations: [root, old, task, ...createdConversations.values()].map(project),
-      working_directories: [directory],
+      working_directories: directories,
     }
     else if (path.endsWith("conversations/today")) { retiredCalls++; body = root }
     else if (path.endsWith("conversations/rename")) {
@@ -65,10 +67,26 @@ try {
       old.title = payload.title
       body = old
     }
+    else if (path.endsWith("sandbox/execution-requests/file")) {
+      const { environment_id, operation } = route.request().postDataJSON()
+      assert.equal(operation.operation, "list_dir")
+      body = { environment_id, execution_session_id: environment_id }
+    }
+    else if (path.includes("sandbox/execution-sessions/machine-")) {
+      const id = path.split("/").at(-1)
+      body = { environment_id: id, execution_session_id: id, status: "completed", metadata_json: { result: { kind: "list_dir", entries: [] } } }
+    }
+    else if (path.endsWith("conversations/working-directories")) {
+      const payload = route.request().postDataJSON()
+      assert.equal(payload.path, "projects/team")
+      body = { ...payload, id: "team" }
+      directories.push(body)
+    }
     else if (path.endsWith("conversations/old/sidebar")) {
       const payload = route.request().postDataJSON()
       if (payload.action === "move") {
         directoryMoves.push(payload.working_directory_id)
+        if (directoryMoves.length === 1) await moveReceipt.promise
         old.working_directory_id = payload.working_directory_id
       }
       body = old
@@ -191,6 +209,12 @@ try {
   await directoryPicker.click()
   await weekly.click()
   await confirmation.getByRole("button", { name: "Switch to Machine One" }).click()
+  await page.getByText("Changing working directory", { exact: true }).waitFor()
+  await composer.fill("Hold this draft until the move completes")
+  await composer.press("Enter")
+  assert.equal(await directoryPicker.isDisabled(), true)
+  assert.equal(sends.length, 0, "the draft must not be sent to the previous directory")
+  moveReceipt.resolve()
   await directoryPicker.filter({ hasText: "Weekly reports" }).waitFor()
   await sandboxPicker.filter({ hasText: "Machine One" }).waitFor()
   assert.deepEqual(directoryMoves, [directory.id])
@@ -219,14 +243,24 @@ try {
   await directoryPicker.click()
   await page.getByRole("option", { name: "Browse and add directory" }).click()
   const browserDialog = page.getByRole("dialog", { name: "Add working directory" })
-  await browserDialog.getByRole("button", { name: "Cancel" }).click()
+  const address = browserDialog.getByRole("textbox", { name: "Directory path" })
+  await address.fill("projects/team")
+  await address.press("Enter")
+  await browserDialog.getByRole("button", { name: "team", exact: true }).waitFor()
+  await browserDialog.getByRole("button", { name: "Add current directory" }).click()
+  await directoryPicker.filter({ hasText: "team" }).waitFor()
+  const selectWeeklyForDraft = async () => {
+    const changeMachine = (await sandboxPicker.innerText()).includes("Machine Two")
+    await weekly.click()
+    if (changeMachine) await confirmation.getByRole("button", { name: "Switch to Machine One" }).click()
+  }
   await directoryPicker.click()
-  await weekly.click()
+  await selectWeeklyForDraft()
   await sandboxPicker.filter({ hasText: "Machine One" }).waitFor()
   await directoryPicker.filter({ hasText: "Weekly reports" }).click()
   await page.getByRole("option", { name: "Default directory", exact: true }).click()
   await directoryPicker.filter({ hasText: "Default directory" }).click()
-  await weekly.click()
+  await selectWeeklyForDraft()
   await sandboxPicker.click()
   await page.getByRole("option", { name: /Machine Two/ }).click()
   await directoryPicker.filter({ hasText: "Weekly reports" }).waitFor()
@@ -268,7 +302,7 @@ try {
   const newChat = page.getByRole("button", { name: "New conversation", exact: true })
   await newChat.click()
   await directoryPicker.click()
-  await weekly.click()
+  await selectWeeklyForDraft()
   await composer.fill("Another draft")
   const anotherCreate = page.waitForRequest(request => request.url().endsWith("/conversations/create"))
   await composer.press("Enter")
