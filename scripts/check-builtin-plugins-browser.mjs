@@ -446,6 +446,16 @@ try {
   assert.deepEqual(fixture.writes.at(-1), { expected_revision: 4, max_concurrency: 1 })
 
   await page.getByRole("button", { name: "Back to plugins", exact: true }).click()
+  const shareWrites = []
+  const project = { name: "Project", enabled: false, read_only: true }
+  await page.route("**/gateway/v1/sandbox/environments/home-env/directory-shares", route => {
+    if (route.request().method() === "PUT") {
+      const write = route.request().postDataJSON()
+      shareWrites.push(write)
+      project.enabled = write.enabled
+    }
+    return route.fulfill({ json: { revision: (project.enabled ? "b" : "a").repeat(64), directories: [project] } })
+  })
   const permissionWrites = []
   let homePermission = { environment_id: "home-env", full_access: false, revision: 5 }
   await page.route("**/gateway/v1/sandbox/tool-permissions", route => {
@@ -519,6 +529,17 @@ try {
   await approvalMode.selectOption("standard")
   await page.waitForFunction(() => document.querySelector('main select:enabled option[value="standard"]:checked'))
   assert.deepEqual(permissionWrites.at(-1), { environment_id: "home-env", full_access: false, revision: 6 })
+  await page.getByRole("button", { name: "Shared host folders" }).click()
+  const connect = page.getByRole("button", { name: "Connect folder", exact: true })
+  const shareConfirm = page.getByRole("alertdialog", { name: "Connect folder · Project" })
+  await connect.click()
+  await shareConfirm.getByText(/Read only/).waitFor()
+  await shareConfirm.getByRole("button", { name: "Cancel" }).click()
+  assert.deepEqual(shareWrites, [])
+  await connect.click()
+  await shareConfirm.getByRole("button", { name: "Connect folder" }).click()
+  await page.getByRole("button", { name: "Disconnect folder", exact: true }).waitFor()
+  assert.deepEqual(shareWrites, [{ name: "Project", enabled: true, revision: "a".repeat(64) }])
   await page.getByText("No delegation plugins are available to this conversation in the selected environment", { exact: true }).waitFor()
   assert.equal(await page.getByText("Codex v1.0.1", { exact: true }).count(), 0)
 
