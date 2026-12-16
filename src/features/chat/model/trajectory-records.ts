@@ -13,6 +13,7 @@ export type TraceRecord = {
   index: number; recordId: string; row: string; callId?: string; protocolId?: string; nodeId?: string; toolName?: string
   kind: "user" | "context" | "message" | "tool" | "subtool"; text: string
   timeSeconds: number | null; sourceSeq?: number; startedAt?: number; opensTurn?: boolean; modelStep?: string
+  contextInjection?: boolean
   status?: { state: RecordState; label: string }
   previewMarkdown?: string; inputDetail?: string; outputDetail?: string; thinkingDetail?: string
   result?: string; resultPreviewMarkdown?: string; sourceBlocks?: SourceBlock[]; outputBlocks?: SourceBlock[]
@@ -75,6 +76,7 @@ export function trajectoryTurns(entries: ChatEntry[], stepLabel: (step: number) 
     for (const record of records ?? []) {
       const identity = contextRecordIdentity(record)
       const cell = textCell(identity, identity, "context", contextLabel?.(record) ?? "")
+      if (record.kind === "injection") cell.contextInjection = true
       cell.sourceSeq = record.anchor_message_seq
       target.groups.push({ title: record.data.turn == null ? "" : stepLabel(record.data.turn), cells: [cell] })
     }
@@ -127,6 +129,7 @@ export function trajectoryTurns(entries: ChatEntry[], stepLabel: (step: number) 
       const context = entry.role === "system" ? entry.contextRecord : undefined
       const body = context ? contextLabel?.(context) ?? "" : report?.content ?? (entry.role === "approval" ? entry.action : entry.content)
       const cell = textCell(row, row, entry.role === "user" && !report ? "user" : "context", body, entry.role === "user" ? entry.images : undefined)
+      if (context?.kind === "injection") cell.contextInjection = true
       cell.opensTurn = starts
       cell.sourceSeq = entry.timelineSeq ?? undefined
       exchange.groups.push({ title: context?.data.turn ? stepLabel(context.data.turn) : report?.name ?? "", cells: [cell] })

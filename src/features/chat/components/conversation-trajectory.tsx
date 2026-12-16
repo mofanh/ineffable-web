@@ -11,6 +11,7 @@ import { useApiResource } from "@/lib/app/use-api-resource"
 import { createEmptyAgentPane } from "../chat-pane-state"
 import { RunObservationContent } from "./run-observation-panel"
 import { ModelAttempts } from "./model-attempts"
+import type { useRunObservationAccess } from "../use-run-observation-access"
 import { TrajectoryContextDetail } from "./trajectory-context-detail"
 import { ContextRecordRow } from "./context-record-row"
 import { RunNodeDetails } from "./run-node-details"
@@ -28,14 +29,14 @@ function FrozenSettings({token, conversation, run}:{token:string; conversation:s
 
 type Props = {
   entries: ChatEntry[]; hasOlder: boolean; loadOlder(): boolean | Promise<boolean>; loading: boolean; initialLoading: boolean
-  accessToken: string | null; conversation: string | null; selectedRun?: string; inspect: boolean
+  accessToken: string | null; conversation: string | null; selectedRun?: string; inspection: ReturnType<typeof useRunObservationAccess>
   focus?: { row: string; call?: string }; selectRun(run?: string): void; returnTo(key: string): void
   attempts: ModelAttemptsByStep
   unrepresented: ModelAttemptsByAnchor
   interactingRows: ReadonlyMap<string, string>
 }
 
-export function ConversationTrajectory({ entries, hasOlder, loadOlder, loading, initialLoading, accessToken, conversation, selectedRun, focus, selectRun, inspect, returnTo, attempts, unrepresented, interactingRows }: Props) {
+export function ConversationTrajectory({ entries, hasOlder, loadOlder, loading, initialLoading, accessToken, conversation, selectedRun, focus, selectRun, inspection, returnTo, attempts, unrepresented, interactingRows }: Props) {
   const { t, i18n } = useTranslation()
   const [selection, setSelection] = useState<TraceRecord | null>(null)
   const [nodeRun, setNodeRun] = useState<string | null>(null)
@@ -69,7 +70,7 @@ export function ConversationTrajectory({ entries, hasOlder, loadOlder, loading, 
         const record = entry?.role === "system" ? entry.contextRecord : undefined
         if (record?.kind !== "injection" || record.conversation_id !== conversation) return null
         return <TrajectoryContextDetail key={record.id} record={record} tab={tab} preview={preview}
-          accessToken={accessToken} inspect={inspect} />
+          accessToken={accessToken} inspection={inspection} />
       }} /></div>
     {selected && <div className="flex shrink-0 flex-wrap items-center gap-2 border-t px-3" data-trajectory-actions="">
       <Button size="sm" variant="ghost" onClick={() => returnTo(chatEntryIdentity(selected))}>{t("workbench.dialogue")}</Button>
@@ -78,7 +79,7 @@ export function ConversationTrajectory({ entries, hasOlder, loadOlder, loading, 
         onClick={() => setNodeRun(current => current === run ? null : run)}>{t("chat.contextRecords.nodes")}</Button>}
       {assistant?.runId && accessToken && conversation &&
         <FrozenSettings key={assistant.runId} token={accessToken} conversation={conversation} run={assistant.runId} />}
-      {inspect && observationRun && accessToken && conversation &&
+      {inspection.status === "allowed" && observationRun && accessToken && conversation &&
         <Button size="sm" variant="ghost" aria-expanded={selectedRun === observationRun}
           onClick={() => selectRun(selectedRun === observationRun ? undefined : observationRun)}>{t("workbench.modelObservation")}</Button>}
     </div>}
@@ -87,7 +88,7 @@ export function ConversationTrajectory({ entries, hasOlder, loadOlder, loading, 
       <RunNodeDetails key={run} accessToken={accessToken} conversation={conversation} run={run} />}
     {selectedAttempts && <div className="max-h-36 shrink-0 overflow-auto border-t px-3"><ModelAttempts key={selection?.modelStep} attempts={selectedAttempts} /></div>}
     {assistant && assistant.subagentOrder.length > 0 && <div className="max-h-40 overflow-auto"><WebNodeList pane={emptyPane} accessToken={accessToken} subagentOrder={assistant.subagentOrder} subagents={assistant.subagents} /></div>}
-    {inspect && selectedRun && selectedRun === observationRun && accessToken && conversation && <section data-slot="trajectory-model" className="max-h-[45%] overflow-auto border-t">
+    {inspection.status === "allowed" && selectedRun && selectedRun === observationRun && accessToken && conversation && <section data-slot="trajectory-model" className="max-h-[45%] overflow-auto border-t">
       <RunObservationContent key={conversation + selectedRun} accessToken={accessToken} conversationId={conversation} runId={selectedRun} /></section>}
   </section>
 }

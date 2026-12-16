@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next"
 import { ChevronRightIcon } from "lucide-react"
 import { OpenResource } from "@/app/dsh/resource-actions"
 import { isWorkspaceResourceId } from "@/lib/workspace-file-reference"
+import type { useRunObservationAccess } from "../use-run-observation-access"
 import type { ContextRecord } from "../model/context-records"
 import { ContextInjectionAccess, isObservationAccessLost } from "./context-injection-access"
 import { InjectionBody, injectionLocation, injectionRequest, injectionSourceLabel } from "./context-injection-source-row"
@@ -14,13 +15,13 @@ import { RunObservationDetail } from "./run-observation-detail"
 type Props = {
   record: ContextRecord
   accessToken: string | null
-  inspect: boolean
+  inspection: ReturnType<typeof useRunObservationAccess>
   tab: string
   preview(): void
 }
 
 // Only the selected record gets a reader. Never put snapshot text in the ledger or search index.
-export function TrajectoryContextDetail({ record, accessToken, inspect, tab, preview }: Props) {
+export function TrajectoryContextDetail({ record, accessToken, inspection, tab, preview }: Props) {
   const { t } = useTranslation()
   const access = useContext(ContextInjectionAccess)
   const [revision] = useState(access?.revision)
@@ -38,7 +39,7 @@ export function TrajectoryContextDetail({ record, accessToken, inspect, tab, pre
   const current = sources[selected]
   const location = current && injectionLocation(record, current, selected)
   const file = current?.workspace_file
-  const allowed = inspect && access && revision === access.revision && revision.conversationId === record.conversation_id
+  const allowed = inspection.status === "allowed" && access && revision === access.revision && revision.conversationId === record.conversation_id
   const modelInput = tab === "rendered"
   const register = access?.registerBody
   const observe = Boolean(modelInput && request && allowed && accessToken)
@@ -56,8 +57,16 @@ export function TrajectoryContextDetail({ record, accessToken, inspect, tab, pre
   }, [selected, modelInput])
 
   let body
-  if (!request || (!modelInput && !location)) {
+  if (!request) {
+    body = <p role="status">{t("chat.contextRecords.unlinkedRequest")}</p>
+  } else if (!modelInput && !location) {
     body = <p role="status">{t("chat.contextRecords.bodyNotRecorded")}</p>
+  } else if (inspection.status === "loading") {
+    body = <p role="status">{t("common.loading")}</p>
+  } else if (inspection.status === "unavailable") {
+    body = <p role="status">{t("chat.contextRecords.bodyUnavailable")}
+      <button className="ms-2 underline" type="button" onClick={() => void inspection.retry()}>{t("common.retry")}</button>
+    </p>
   } else if (!allowed || !accessToken) {
     body = <p role="status">{t("chat.contextRecords.bodyForbidden")}</p>
   } else if (modelInput) {
@@ -74,7 +83,7 @@ export function TrajectoryContextDetail({ record, accessToken, inspect, tab, pre
   return <div data-context-record={record.id} className="min-w-0 space-y-3 px-3.5 py-3 text-xs text-muted-foreground">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h3 className="font-medium text-foreground">
-        {modelInput ? t("trajectory.sections.input") : t("chat.contextRecords.sourceCount", { count })}
+        {modelInput ? t("workbench.modelObservation") : t("chat.contextRecords.sourceCount", { count })}
       </h3>
       {!modelInput && request && allowed && <button type="button" onClick={preview}
         className="inline-flex items-center gap-0.5 rounded-sm text-primary hover:underline">
@@ -115,13 +124,13 @@ function ContextTools({ conversation, accessToken, runId, requestId, epoch }: {
   const access = useContext(ContextInjectionAccess)
   const [cursor, setCursor] = useState<string>()
   const load = useCallback(async () => {
-    const page = await getRunObservations(accessToken, conversation, runId, cursor)
+    const page = await getRunObservations(accessToken, conversation, runId, cursor, false, access?.revision)
     if (page.conversation_id !== conversation || page.run_id !== runId || (cursor && page.next_cursor === cursor)) throw new Error("observation_scope_mismatch")
     const record = page.records.find(row =>
       row.stage === "prepared" && row.execution_epoch === epoch && row.request_id === requestId)
     const previous = record && previousPreparedRecords(page.records).get(record.seq)
     return { record, previous, next: page.next_cursor }
-  }, [accessToken, conversation, runId, cursor, epoch, requestId])
+  }, [accessToken, conversation, runId, cursor, epoch, requestId, access?.revision])
   const { data, error, reload } = useApiResource({ load })
   const denied = error && isObservationAccessLost(error.status)
   useEffect(() => { if (denied) access?.revoke(access.revision) }, [access, denied])

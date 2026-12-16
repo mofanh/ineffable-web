@@ -44,7 +44,7 @@ function InjectionBodyContent({ accessToken, conversationId, runId, epoch, reque
         request_id: requestId, execution_epoch: epoch, section: "input", attempt: 0, item_offset: offset,
       }, controller.signal)
       const item = page.items?.[0]
-      const matchesSource = runtimeUpdate ? item?.kind === "RuntimePromptUpdate" : item?.comparable === true
+      const matchesSource = item?.restricted === true || (runtimeUpdate ? item?.kind === "RuntimePromptUpdate" : item?.comparable === true)
       return {
         ownsSession,
         expired: page.coverage === "expired",

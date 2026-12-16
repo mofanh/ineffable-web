@@ -14,15 +14,20 @@ type Props = {accessToken:string; conversationId:string; runId:string; requestId
 function DetailPage(props:Props & {section:string; offset:number; onOffset:(offset:number)=>void}) {
   const {t}=useTranslation()
   const {accessToken,conversationId,runId,requestId,epoch,attempt,section,offset,onAccessDenied}=props
+  const inFlight = React.useRef<AbortController | null>(null)
   const load=React.useCallback(async () => {
+    inFlight.current?.abort()
+    const controller = new AbortController()
+    inFlight.current = controller
     const expectedAttempt = section === "wire" ? attempt : 0
     const result = await getRunObservationDetail(accessToken, conversationId, runId, {
       request_id: requestId, execution_epoch: epoch, section, attempt: expectedAttempt, item_offset: offset,
-    })
+    }, controller.signal)
     if (result.request_id !== requestId || result.execution_epoch !== epoch || result.section !== section ||
       (result.attempt ?? 0) !== expectedAttempt) throw new Error("observation_detail_mismatch")
     return result
   }, [accessToken, conversationId, runId, requestId, epoch, section, attempt, offset])
+  React.useLayoutEffect(() => () => { inFlight.current?.abort() }, [load])
   const resource=useApiResource({load,errorMessage:t("trajectory.unavailable")})
   React.useEffect(()=>{if(resource.error && isObservationAccessLost(resource.error.status)) onAccessDenied(resource.error)},[resource.error,onAccessDenied])
   const page=resource.data

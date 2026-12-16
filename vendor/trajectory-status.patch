@@ -43,34 +43,43 @@
 +    : undefined
 
    const clearInspectorSelection = () => {
-@@ -3156,5 +3167,5 @@
+@@ -2407,4 +2418,8 @@
+     setSelectedRecordId(record === undefined ? null : trajectoryRecordId(record.cell))
+     if (record === undefined) return
++    if (record.cell.kind === 'context' && record.cell.contextInjection) {
++      setActiveTab('overview')
++      return
++    }
+     const tabs = detailTabs(record)
+     const available = new Set(tabs.map(tab => tab.id))
+@@ -3156,5 +3171,5 @@
            <div
              id="trajectory-detail-panel"
 -            className={activeTab === 'overview'
 +            className={activeTab === 'overview' && contextDetail == null
                ? `${css.detailBody} ${css.detailBodySummary}`
                : selectedProgram !== undefined && activeTab === 'input'
-@@ -3164,4 +3175,5 @@
+@@ -3164,4 +3179,5 @@
              aria-labelledby={`trajectory-detail-${activeTab}`}
            >
 +            {contextDetail ?? <>
              {selectedRequestInfo !== undefined
                && selectedRequestState !== undefined
-@@ -3340,5 +3352,5 @@
+@@ -3340,5 +3356,5 @@
                      <dt>{t('details.status')}</dt>
                      <dd className={selectedState === 'error' ? css.error : undefined}>
 -                      {statusLabel(selectedState, t)}
 +                      {selected.cell.status?.label ?? statusLabel(selectedState, t)}
                      </dd>
                    </div>
-@@ -3457,5 +3469,5 @@
+@@ -3457,5 +3473,5 @@
                      <dt>{t('details.status')}</dt>
                      <dd className={selectedState === 'error' ? css.error : undefined}>
 -                      {statusLabel(selectedState, t)}
 +                      {selected.cell.status?.label ?? statusLabel(selectedState, t)}
                      </dd>
                    </div>
-@@ -3526,5 +3538,8 @@
+@@ -3526,5 +3542,8 @@
                      </OverviewSection>
                    )}
 -                  {(selected.cell.kind === 'tool' || selected.cell.kind === 'subtool') && (
@@ -80,7 +89,7 @@
 +                  )) && (
                      <OverviewSection label={t('tab.timing')} onOpen={() => { activateTab('timing') }}>
                        <RecordTiming record={selected} preview t={t} />
-@@ -3600,4 +3615,5 @@
+@@ -3600,4 +3619,5 @@
                <RecordTiming record={selected} t={t} />
              )}
 +            </>}
@@ -88,11 +97,12 @@
          </aside>
 --- packages/client/ui-trajectory/src/client/trajectory-record.ts
 +++ packages/client/ui-trajectory/src/client/trajectory-record.ts
-@@ -82,6 +82,8 @@
+@@ -82,6 +82,9 @@
    result?: string
    /** Raw Markdown source converted into the tool-result summary at its consumer. */
    resultPreviewMarkdown?: string
 +  /** Status recorded by the session owner, including human waits and cancellation. */
++  contextInjection?: boolean
 +  status?: { state: 'complete' | 'running' | 'error' | 'waiting' | 'cancelled' | 'not_started'; label: string }
    /** Tool call id used to link message source blocks to tool records. */
    callId?: string

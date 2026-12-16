@@ -117,6 +117,7 @@ try {
   const bodyReads = []
   let bodyMode = "ready"
   let observationAllowed = true
+  let denyManifest = false
   let bodyHold
   function holdBody() {
     let release
@@ -204,6 +205,7 @@ try {
     assert.equal(query.conversation_id, conversation)
     assert.equal(query.run_id, run)
     if (!query.section) {
+      if (denyManifest) return route.fulfill({ status: 403, json: { error: "observation_forbidden" } })
       if (bodyMode === "catalog" && !query.cursor) return route.fulfill({ json: {
         conversation_id: conversation, run_id: run, next_cursor: "matching-request",
         records: [{ seq: 1, execution_epoch: 0, request_id: requestId, stage: "prepared", attempt: 0,
@@ -524,11 +526,44 @@ try {
   bodyMode = "expired"
   await trajectoryInjection.getByRole("button", { name: "Context injection · System instructions" }).click()
   await trajectoryInjection.getByText("The injection content has expired.", { exact: true }).waitFor()
+  bodyMode = "ready"
+  await calls.click()
+  await prepared.locator("summary").first().click()
+  await prepared.locator("[data-tool-exposure] summary").click()
+  await prepared.locator("[data-tool-exposure] code").waitFor()
   bodyMode = "denied"
   await trajectoryInjection.getByRole("button", { name: "View model input" }).click()
   await trajectoryInjection.getByText("You don't have access to this injection content.", { exact: true }).waitFor()
-  await trajectory.locator("#trajectory-detail-overview").click()
-  assert.equal(await trajectoryInjection.locator("[data-context-injection-body]").count(), 0, "revocation clears all sources")
+  await trajectory.locator("[data-observation-revoked]").waitFor()
+  assert.equal(await trajectory.locator("[data-tool-exposure]").count(), 0, "denied preview clears the open model panel")
+  await calls.click()
+  const reselectInjection = async () => {
+    await trajectory.getByText("Context compacted", { exact: true }).first().click()
+    await trajectoryInjection.waitFor({ state: "hidden" })
+    await trajectory.getByText("Context injected", { exact: true }).first().click()
+    await trajectoryInjection.getByText(workdirText, { exact: true }).waitFor()
+    assert.equal(await trajectory.locator("#trajectory-detail-overview").getAttribute("aria-selected"), "true")
+  }
+  bodyMode = "ready"
+  await reselectInjection()
+  const oldPreview = holdBody()
+  await trajectoryInjection.getByRole("button", { name: "View model input" }).click()
+  const oldPreviewRequest = await oldPreview.received
+  const aborted = page.waitForEvent("requestfailed", { predicate: request => request === oldPreviewRequest })
+  denyManifest = true
+  await calls.click()
+  await trajectory.locator("[data-observation-revoked]").waitFor()
+  await trajectoryInjection.getByText("You don't have access to this injection content.", { exact: true }).waitFor()
+  await aborted
+  await calls.click()
+  bodyMode = "ready"
+  denyManifest = false
+  await reselectInjection()
+  bodyMode = "expired"
+  await trajectoryInjection.getByRole("button", { name: "View model input" }).click()
+  await trajectoryInjection.locator("[data-observation-detail]").getByText("Records have expired", { exact: true }).waitFor()
+  oldPreview.release()
+  assert.equal(await trajectoryInjection.getByText(actualBody, { exact: true }).count(), 0)
   bodyMode = "ready"
   await trajectory.getByRole("button", { name: "Chat", exact: true }).click()
   await completedFold.waitFor()

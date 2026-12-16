@@ -540,7 +540,7 @@ export function GatewayChatSidebar({
   const capabilityExposureSaveChainRef = React.useRef<Promise<void>>(
     Promise.resolve()
   )
-  const canInspectRun = useRunObservationAccess(accessToken,currentConversationId)
+  const observationAccess = useRunObservationAccess(accessToken,currentConversationId)
   type TrajectoryFocus = { row: string; call?: string }
   const [selectedViews, setSelectedViews] = React.useState(() => {
     const selected = new Map<string, { view: string; focus?: TrajectoryFocus }>()
@@ -4965,7 +4965,7 @@ export function GatewayChatSidebar({
                   setRenderedEntryLimit(n => n + RENDERED_ENTRY_INCREMENT)
                   return true
                 }}
-                accessToken={accessToken} conversation={currentConversationId} inspect={canInspectRun} selectedRun={inspectedRun?.runId}
+                accessToken={accessToken} conversation={currentConversationId} inspection={observationAccess} selectedRun={inspectedRun?.runId}
                 selectRun={id => setInspectedRun(id ? { conversationId: currentConversationId, runId: id } : null)}
                 returnTo={returnToChatRow} />
             </React.Suspense>

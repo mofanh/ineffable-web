@@ -1568,6 +1568,7 @@ export const resources = {
         },
         turnRail: { label: "轮次导航", earlier: "加载更早的轮次", jump: "跳到已加载的第 {{number}} 轮" },
         contextRecords: {
+          unlinkedRequest: "这条记录未保存对应的模型请求，只能查看来源。",
           sourceCount: "注入来源 · {{count}}", previewRequest: "查看本次模型输入",
           injected: "已注入上下文", injection: "上下文注入", omittedSources: "另有 {{count}} 项来源", openVersion: "查看使用的版本",
           sourceVersion: "版本 {{version}}",
@@ -4493,6 +4494,7 @@ export const resources = {
         },
         turnRail: { label: "Turn navigation", earlier: "Load earlier turns", jump: "Jump to loaded turn {{number}}" },
         contextRecords: {
+          unlinkedRequest: "No model request was linked to this record. Only the sources are available.",
           sourceCount: "Context sources · {{count}}", previewRequest: "View model input",
           injected: "Context injected", injection: "Context injection", omittedSources: "More sources ({{count}})", openVersion: "Open exact version",
           sourceVersion: "Version {{version}}",

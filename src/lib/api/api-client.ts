@@ -2945,17 +2945,22 @@ export type RunObservationPage = {
   records: RunObservation[]
   next_cursor: string | null
 }
-const runObservationRequests = new Map<string, Promise<RunObservationPage>>()
-export function getRunObservations(accessToken: string, conversationId: string, runId: string, cursor?: string, summary = false) {
+// A revocation changes the scope even if the token and URL stay identical.
+// Older in-flight responses must never transfer to a reopened inspector.
+const defaultObservationScope = {}
+const runObservationRequests = new WeakMap<object, Map<string, Promise<RunObservationPage>>>()
+export function getRunObservations(accessToken: string, conversationId: string, runId: string, cursor?: string, summary = false, scope: object = defaultObservationScope) {
+  const pending = runObservationRequests.get(scope) ?? new Map<string, Promise<RunObservationPage>>()
+  runObservationRequests.set(scope, pending)
   const query = new URLSearchParams({ conversation_id: conversationId, run_id: runId, limit: "40" })
   if (summary) query.set("summary", "true")
   if (cursor) query.set("cursor", cursor)
   const key = JSON.stringify([accessToken, query.toString()])
-  const existing = runObservationRequests.get(key)
+  const existing = pending.get(key)
   if (existing) return existing
   const promise = requestApiJson<RunObservationPage>(`/gateway/v1/conversations/run-observations?${query}`, { accessToken })
-    .finally(() => { if (runObservationRequests.get(key) === promise) runObservationRequests.delete(key) })
-  runObservationRequests.set(key, promise)
+    .finally(() => { if (pending.get(key) === promise) pending.delete(key) })
+  pending.set(key, promise)
   return promise
 }
 
