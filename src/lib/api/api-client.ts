@@ -1341,7 +1341,7 @@ export function listConversations(
 export function getConversation(
   accessToken: string,
   conversationId: string,
-  options?: { includeStatistics?: boolean; signal?: AbortSignal },
+  options?: { includeStatistics?: boolean; signal?: AbortSignal; cache?: RequestCache },
 ) {
   const params = new URLSearchParams({
     conversation_id: conversationId,
@@ -1352,6 +1352,7 @@ export function getConversation(
     `/gateway/v1/conversations/get?${params.toString()}`,
     {
       accessToken,
+      cache: options?.cache,
       signal: options?.signal,
     }
   )

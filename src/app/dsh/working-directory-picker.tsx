@@ -110,8 +110,8 @@ export function WorkingDirectoryPicker({ token, preferredEnvironment, onClose, o
 
   function go() {
     if (!environment || locked) return
-    const target = address || "."
-    if (target !== "." && !target.split("/").every(isDirectoryName)) {
+    const target = address === "./" || !address ? "." : address.replace(/^\.\//, "").replace(/\/$/, "")
+    if (address.startsWith("/") || (target !== "." && !target.split("/").every(isDirectoryName))) {
       setError(t("sidebarDirectory.invalidPath"))
       return
     }

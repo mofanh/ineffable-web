@@ -364,6 +364,8 @@ export function GatewayChatSidebar({
     currentSubagent,
     workingDirectories,
     registerDirectory,
+    directoryMoves,
+    directoryBlocked,
     manuallyUnreadRun,
     currentConversationId,
     createConversation,
@@ -507,8 +509,10 @@ export function GatewayChatSidebar({
   const captureDirectory = useActionScope(JSON.stringify([directoryScope, selectedSandboxEnvironmentId]))
   const [directoryBrowser, setDirectoryBrowser] = React.useState<string | null>(null)
   const [directoryWrites, setDirectoryWrites] = React.useState<ReadonlySet<string>>(new Set())
-  const savingDirectory = directoryWrites.has(directoryOwner)
-  const savingPermissions = permissionWrites.has(permissionOwner) || savingDirectory
+  const directoryMove = currentConversationId ? directoryMoves.get(currentConversationId) : undefined
+  const directoryUnconfirmed = directoryMove?.phase === "unconfirmed"
+  const savingDirectory = directoryWrites.has(directoryOwner) || directoryMove?.phase === "moving"
+  const savingPermissions = permissionWrites.has(permissionOwner) || savingDirectory || directoryUnconfirmed
   const awaitingRuntimeSelection = React.useMemo(() => {
     if (!currentConversationId || currentConversationId === hydratedConversationId) return false
     if (typeof window === "undefined") return true
@@ -3882,7 +3886,8 @@ export function GatewayChatSidebar({
     if (!accessToken || (!content.trim() && images.length === 0)) {
       return
     }
-    if (savingPermissions || (!retry && (awaitingRuntimeSelection || missingDraftDirectory))) return false
+    if (savingPermissions || directoryBlocked(currentConversationIdRef.current) ||
+        (!retry && (awaitingRuntimeSelection || missingDraftDirectory))) return false
     if (!retry && !requireRequestIdSupport("chat.gateway.sendFailedTitle")) return false
     if (!retry && selectedModelProfileId && !isModelCatalogLoaded) {
       notify.error({ title: i18n.t("chat.gateway.sendFailedTitle"), description: i18n.t(modelCatalog.error ? "chat.composer.modelCatalogFailed" : "chat.composer.catalogLoading") })
@@ -4109,7 +4114,7 @@ export function GatewayChatSidebar({
       return false
     }
 
-    if (!ownsSession()) { releaseSubmission(); return false }
+    if (!ownsSession() || directoryBlocked(targetConversationId)) { releaseSubmission(); return false }
     const payload: SubmittedDraftInput = retry?.payload ?? {
       conversation_id: targetConversationId,
       input_request_id: crypto.randomUUID(),
@@ -4303,6 +4308,7 @@ export function GatewayChatSidebar({
   }
 
   function goalRuntime(): GoalRuntime {
+    if (directoryBlocked(currentConversationIdRef.current)) throw new Error(i18n.t("sidebarDirectory.unconfirmed"))
     if (missingDraftDirectory) throw new Error(i18n.t("sidebarDirectory.missing"))
     if (savingPermissions) throw new Error(i18n.t("toolPermissions.saving"))
     if (awaitingRuntimeSelection) throw new Error(i18n.t("chat.composer.conversationRuntimeUnconfirmed"))
@@ -4517,7 +4523,7 @@ export function GatewayChatSidebar({
   }
 
   async function handleSend() {
-    if (isSubmittingInput || savingPermissions) return
+    if (isSubmittingInput || savingPermissions || directoryBlocked(currentConversationIdRef.current)) return
     const retry = composerDraft.identity.getPendingAdmission()
     if (retry) {
       await sendContentToApi(retry.payload.content, undefined, retry.imageItemIds, retry.payload.images ?? [], retry)
@@ -4590,7 +4596,7 @@ export function GatewayChatSidebar({
     if (!value || directory) void changeDirectory(directory, false)
   }
 
-  async function changeDirectory(candidate: Parameters<typeof registerDirectory>[0] | undefined, browsing: boolean) {
+  async function changeDirectory(candidate: Parameters<typeof registerDirectory>[0] | undefined, browsing: boolean, verify = false) {
     const active = captureDirectory()
     const navigation = captureConversationNavigation()
     const revision = runtimePreferenceRevisionRef.current
@@ -4600,7 +4606,8 @@ export function GatewayChatSidebar({
         currentConversationIdRef.current === currentConversationId &&
         pendingSubmissionRef.current?.generation !== sendViewRef.current.generation
     }
-    if (!accessToken || !currentSessionId || directoryLocked || !owns()) return
+    if (!accessToken || !currentSessionId || !owns() || (verify ? !directoryUnconfirmed || savingDirectory : directoryLocked)) return
+    let committing = false
     const switchEnvironment = candidate && candidate.environment_id !== selectedSandboxEnvironmentId
     setDirectoryWrites(previous => new Set(previous).add(directoryOwner))
     try {
@@ -4616,13 +4623,16 @@ export function GatewayChatSidebar({
       }
       let target = candidate && workingDirectories.find(item =>
         item.environment_id === candidate.environment_id && item.path === candidate.path)
-      if (candidate && !target) {
+      if (candidate && !target && !verify) {
         target = await registerDirectory(candidate)
         if (!owns()) return
       }
       if (currentConversationId) {
-        if (workingDirectoryId !== target?.id) {
-          await updateSidebar(currentConversationId, { action: "move", working_directory_id: target?.id ?? null })
+        if (verify || (workingDirectoryId ?? null) !== (target?.id ?? null)) {
+          committing = true
+          if (browsing) setDirectoryBrowser(null)
+          await updateSidebar(currentConversationId, verify ? { action: "verify_move" }
+            : { action: "move", working_directory_id: target?.id ?? null })
           if (!owns()) return
         }
         if (target && switchEnvironment) handleSandboxEnvironmentChange(target.environment_id)
@@ -4644,7 +4654,7 @@ export function GatewayChatSidebar({
       setDirectoryBrowser(null)
     } catch (error) {
       if (!owns()) return
-      if (browsing) throw error
+      if (browsing && !committing) throw error
       notify.error({ title: i18n.t("sidebarDirectory.switchFailed"), description: normalizeAppError(error).message })
     } finally {
       setDirectoryWrites(previous => {
@@ -5199,6 +5209,9 @@ export function GatewayChatSidebar({
                   locked: directoryLocked,
                   saving: savingDirectory,
                   missing: missingDraftDirectory,
+                  onVerify: directoryUnconfirmed ? () => void changeDirectory(
+                    workingDirectories.find(item => item.id === directoryMove.target), false, true,
+                  ) : undefined,
                   onChange: handleDirectoryChoice,
                 } : undefined}
                 getConversationSelectionIdentity={getConversationSelectionIdentity}
@@ -5225,7 +5238,8 @@ export function GatewayChatSidebar({
                 canStop={canStop}
                 isSubmittingInput={isSubmittingInput}
                 retrySend={Boolean(composerDraft.pending)}
-                sendDisabledReason={savingDirectory ? i18n.t("sidebarDirectory.switching")
+                sendDisabledReason={directoryUnconfirmed ? i18n.t("sidebarDirectory.unconfirmed")
+                  : savingDirectory ? i18n.t("sidebarDirectory.switching")
                   : missingDraftDirectory ? i18n.t("sidebarDirectory.missing")
                   : savingPermissions ? i18n.t("toolPermissions.saving")
                   : awaitingRuntimeSelection ? i18n.t("chat.composer.conversationRuntimeUnconfirmed")

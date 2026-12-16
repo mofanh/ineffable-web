@@ -774,7 +774,7 @@ try {
   await picker.getByRole("alert").filter({ hasText: "relative path" }).waitFor()
   assert.equal(await acceptDirectory.isDisabled(), true, "typed paths must be opened before selection")
   assert.equal(paths.size, previousReads, "invalid paths stay local")
-  await address.fill("src/docs")
+  await address.fill("./src/docs/")
   await address.press("Enter")
   await picker.getByRole("button", { name: "docs", exact: true }).waitFor()
   await picker.getByRole("button", { name: "New folder" }).click()

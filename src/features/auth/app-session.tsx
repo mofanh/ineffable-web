@@ -95,6 +95,9 @@ type CreateConversationOptions = {
   sandboxPermission?: SandboxPermissionOverride
 }
 
+type DirectoryMove = { target: string | null; phase: "moving" | "unconfirmed" }
+type ConversationAction = SidebarAction | { action: "verify_move" }
+
 type ConversationSessionContextValue = {
   conversations: Conversation[]
   currentSubagent: Conversation | null
@@ -106,7 +109,9 @@ type ConversationSessionContextValue = {
   currentConversationId: string | null
   selectionVersion: number
   refreshConversations: (options?: { preserveSelection?: boolean }) => Promise<void>
-  updateSidebar: (conversationId: string, action: SidebarAction) => Promise<void>
+  updateSidebar: (conversationId: string, action: ConversationAction) => Promise<void>
+  directoryMoves: ReadonlyMap<string, DirectoryMove>
+  directoryBlocked: (conversationId: string | null) => boolean
   archiveDirectory: (directory: string | null) => Promise<number>
   renameConversation: (conversationId: string, title: string) => Promise<void>
   createConversation: (title: string, options?: CreateConversationOptions) => Promise<Conversation>
@@ -283,6 +288,16 @@ export function AppSessionProvider({
   }, [])
   const conversationRefreshRequestRef = React.useRef(0)
   const pendingSidebarActions = React.useRef(new Map<string, Promise<void>>())
+  const [directoryMoves, setDirectoryMoves] = React.useState<ReadonlyMap<string, DirectoryMove>>(new Map())
+  const directoryMovesRef = React.useRef(directoryMoves)
+  const directoryBlocked = React.useCallback((id: string | null) => !!id && directoryMovesRef.current.has(id), [])
+  const changeDirectoryMove = React.useCallback((id: string, move: DirectoryMove | null) => {
+    const next = new Map(directoryMovesRef.current)
+    if (move) next.set(id, move)
+    else next.delete(id)
+    directoryMovesRef.current = next
+    setDirectoryMoves(next)
+  }, [])
   const sessionGenerationRef = React.useRef(0)
   const sessionIdentityRef = React.useRef(currentSessionId)
 
@@ -293,6 +308,8 @@ export function AppSessionProvider({
   const invalidateSession = React.useCallback((identity: string | null) => {
     if (sessionIdentityRef.current && identity !== sessionIdentityRef.current) window.dispatchEvent(new CustomEvent("ineffable:session-ended", { detail: sessionIdentityRef.current }))
     sessionGenerationRef.current += 1
+    directoryMovesRef.current = new Map()
+    setDirectoryMoves(directoryMovesRef.current)
     sessionIdentityRef.current = identity
     conversationRefreshRequestRef.current += 1
     updateConversationSelection({ workspaceId: null, conversationId: null }, true)
@@ -882,15 +899,54 @@ export function AppSessionProvider({
     return saved
   }, [accessToken, isCurrentSession])
 
-  const updateSidebar = React.useCallback(async (id: string, action: SidebarAction) => {
+  const updateSidebar = React.useCallback(async (id: string, action: ConversationAction) => {
     if (!accessToken) throw new Error(i18n.t("error.unauthorized"))
     const generation = sessionGenerationRef.current
     const identity = sessionIdentityRef.current
     const selectionAtRequest = conversationSelectionRef.current
     const key = generation + "/" + id
     const previous = pendingSidebarActions.current.get(key)
+    const pending = directoryMovesRef.current.get(id)
+    const moving = action.action === "move" || action.action === "verify_move"
+    const target = action.action === "move" ? action.working_directory_id : pending?.target ?? null
+    let confirmed = false
+    if (moving) {
+      if (action.action === "verify_move" ? pending?.phase !== "unconfirmed" : pending) {
+        throw new Error(i18n.t(pending?.phase === "unconfirmed" ? "sidebarDirectory.unconfirmed" : "sidebarDirectory.switching"))
+      }
+      // Lock immediately, including time spent behind a previous sidebar mutation.
+      changeDirectoryMove(id, { target, phase: "moving" })
+    }
     const apply = async () => {
       if (!isCurrentSession(generation, identity)) return
+      if (action.action === "move" || action.action === "verify_move") {
+        let applied = target
+        if (action.action === "move") {
+          try {
+            await saveSidebarAction(accessToken, id, action)
+            confirmed = true
+          } catch {
+            // A failed transport may have lost the response after commit.
+          }
+        }
+        if (!isCurrentSession(generation, identity)) return
+        if (!confirmed) {
+          const detail = await getConversation(accessToken, id, { cache: "no-store" })
+          if (!isCurrentSession(generation, identity)) return
+          const actual = detail.working_directory_id
+          if (detail.id !== id || (actual !== null && (typeof actual !== "string" || !actual))) {
+            throw new Error(i18n.t("sidebarDirectory.unconfirmed"))
+          }
+          applied = actual
+          confirmed = true
+        }
+        conversationRefreshRequestRef.current += 1
+        setConversations(rows => rows.map(row => row.id === id ? { ...row, working_directory_id: applied } : row))
+        // The committed move is authoritative even if the background list refresh fails.
+        void refreshConversations(undefined, undefined, true).catch(() => {})
+        if (applied !== target) throw new Error(i18n.t("sidebarDirectory.notMoved"))
+        return
+      }
       await saveSidebarAction(accessToken, id, action)
       if (!isCurrentSession(generation, identity)) return
       // Restore preserves the activity time, so an uncached row can still sort outside the first page.
@@ -915,7 +971,6 @@ export function AppSessionProvider({
             case "pin": return { ...item, sidebar_pinned: action.pinned }
             case "archive": return { ...item, status: "archived" }
             case "restore": return { ...item, status: "active" }
-            case "move": return { ...item, working_directory_id: action.working_directory_id }
           }
         }))
       }
@@ -925,9 +980,12 @@ export function AppSessionProvider({
     const request = previous ? previous.then(apply, apply) : apply()
     pendingSidebarActions.current.set(key, request)
     try { await request } finally {
+      if (moving && isCurrentSession(generation, identity)) {
+        changeDirectoryMove(id, confirmed ? null : { target, phase: "unconfirmed" })
+      }
       if (pendingSidebarActions.current.get(key) === request) pendingSidebarActions.current.delete(key)
     }
-  }, [accessToken, isCurrentSession, refreshConversations])
+  }, [accessToken, changeDirectoryMove, isCurrentSession, refreshConversations])
 
   const archiveDirectory = React.useCallback(async (directory: string | null) => {
     if (!accessToken) throw new Error(i18n.t("error.unauthorized"))
@@ -986,6 +1044,8 @@ export function AppSessionProvider({
       refreshConversations: refreshConversationList,
       renameConversation,
       updateSidebar,
+      directoryMoves,
+      directoryBlocked,
       archiveDirectory,
       createConversation: createConversationForWorkspace,
       forkConversation,
@@ -1008,6 +1068,8 @@ export function AppSessionProvider({
       refreshConversationList,
       renameConversation,
       updateSidebar,
+      directoryMoves,
+      directoryBlocked,
       archiveDirectory,
       selectConversation,
       getConversationSelectionIdentity,

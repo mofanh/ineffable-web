@@ -112,6 +112,7 @@ type ChatComposerProps = {
     locked?: boolean
     saving?: boolean
     missing?: boolean
+    onVerify?: () => void
     onChange: (value: string) => void
   }
   getConversationSelectionIdentity?: ReturnType<typeof useConversationSession>["getConversationSelectionIdentity"]
@@ -448,13 +449,14 @@ export function ChatComposer({
   )
 
   // These menus depend on the session and its catalogs, never on the typed text or caret.
+  const lockMachine = !!(draftDirectory?.saving || draftDirectory?.onVerify)
   const sandboxPicker = React.useMemo(() => (
     <div className="min-w-14 max-w-48 flex-initial">
       <ComposerSingleSelect
         key={scope}
         value={selectedSandboxEnvironmentId || "__disabled__"}
         options={sandboxPickerOptions}
-        disabled={draftDirectory?.saving}
+        disabled={lockMachine}
         icon={<BoxIcon className="size-4 shrink-0" />}
         label={t("chat.composer.sandboxPickerLabel")}
         placeholder={t("chat.composer.sandbox")}
@@ -471,7 +473,7 @@ export function ChatComposer({
       />
     </div>
   ), [
-    scope, selectedSandboxEnvironmentId, sandboxPickerOptions, t, isRefreshingSandboxOptions, draftDirectory?.saving,
+    scope, selectedSandboxEnvironmentId, sandboxPickerOptions, t, isRefreshingSandboxOptions, lockMachine,
     sandboxCatalogError, onSandboxOptionsRefresh, onSandboxEnvironmentChange,
   ])
   const runSettings = React.useMemo(() => (
@@ -941,7 +943,10 @@ export function ChatComposer({
               onValueChange={draftDirectory.onChange}
             />
             {draftDirectory.saving ? <span role="status" className="text-xs text-muted-foreground">{t("sidebarDirectory.switching")}</span>
-              : inactiveDirectory && (directoryMachine ? <Button type="button" size="sm" variant="ghost"
+              : draftDirectory.onVerify ? <div role="alert" className="flex flex-wrap items-center gap-1 text-sm">
+                {t("sidebarDirectory.unconfirmed")}
+                <Button type="button" size="sm" variant="outline" onClick={draftDirectory.onVerify}>{t("sidebarDirectory.verify")}</Button>
+              </div> : inactiveDirectory && (directoryMachine ? <Button type="button" size="sm" variant="ghost"
                 className="min-w-0 max-w-full text-xs text-muted-foreground" disabled={isSubmittingInput || draftDirectory.locked}
                 title={t("sidebarDirectory.differentMachine", { machine: directoryMachine.label })}
                 onClick={() => draftDirectory.onChange(directory.id)}>

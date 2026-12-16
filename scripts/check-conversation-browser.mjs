@@ -46,6 +46,10 @@ try {
   const directoryMoves = []
   const directories = [directory]
   const moveReceipt = Promise.withResolvers()
+  const sidebarReceipt = Promise.withResolvers()
+  let failRefresh = false
+  let failDirectoryCheck = false
+  let directoryChecks = 0
   const sends = []
   const runs = new Map()
   const project = conversation => runs.has(conversation.id) ? {...conversation,current_run_id:runs.get(conversation.id).id,current_run:runs.get(conversation.id)} : conversation
@@ -55,6 +59,10 @@ try {
     let body = { items: [], profiles: [], environments: [], pending_inputs: [], events: [], next_seq: 0 }
     if (path.endsWith("auth/me")) body = { user: { id: "owner", status: "active", role: "user" }, workspaces: [{ id: workspace, name: "Workspace", workspace_type: "personal" }], current_workspace_id: workspace }
     else if (path.endsWith("conversations/preferences")) body = { timezone: "Asia/Shanghai", version: 0, defaults_json: {} }
+    else if (path.endsWith("conversations/list") && failRefresh) {
+      failRefresh = false
+      return route.fulfill({ status: 500, json: { error: "Refresh failed after move" } })
+    }
     else if (path.endsWith("conversations/list")) body = {
       conversations: [root, old, task, ...createdConversations.values()].map(project),
       working_directories: directories,
@@ -89,8 +97,16 @@ try {
       const payload = route.request().postDataJSON()
       if (payload.action === "move") {
         directoryMoves.push(payload.working_directory_id)
-        if (directoryMoves.length === 1) await moveReceipt.promise
+        if (directoryMoves.length === 1) {
+          await moveReceipt.promise
+          failRefresh = true
+        }
+        if (directoryMoves.length === 2) await sidebarReceipt.promise
         old.working_directory_id = payload.working_directory_id
+        if (directoryMoves.length === 2 || directoryMoves.length === 3) {
+          failDirectoryCheck = directoryMoves.length === 2
+          return route.abort("connectionreset")
+        }
       }
       body = old
     }
@@ -108,6 +124,10 @@ try {
     }
     else if (path.endsWith("conversations/get")) {
       const id = url.searchParams.get("conversation_id")
+      if (id === old.id && !url.searchParams.has("include_statistics") && directoryMoves.length > 1) {
+        directoryChecks++
+        if (failDirectoryCheck) return route.fulfill({ status: 503, json: { error: "Directory verification unavailable" } })
+      }
       body = project(createdConversations.get(id) ?? [old, task].find(conversation => conversation.id === id) ?? root)
     }
     else if (path.endsWith("/messages")) {
@@ -232,14 +252,41 @@ try {
   await composer.press("Enter")
   assert.equal(await directoryPicker.isDisabled(), true)
   assert.equal(sends.length, 0, "the draft must not be sent to the previous directory")
+  const failedRefresh = page.waitForResponse(response => response.url().includes("conversations/list") && response.status() === 500)
   moveReceipt.resolve()
+  await failedRefresh
   await directoryPicker.filter({ hasText: "Weekly reports" }).waitFor()
   await sandboxPicker.filter({ hasText: "Machine One" }).waitFor()
-  assert.deepEqual(directoryMoves, [directory.id])
+  assert.deepEqual(directoryMoves, [directory.id], "the confirmed move survives a failed list refresh")
+  await nav.getByRole("treeitem").filter({ hasText: "2026-09-14" }).click({ button: "right" })
+  await page.getByRole("menuitem", { name: /Move to working directory/ }).hover()
+  await page.getByRole("menuitem", { name: "Default directory", exact: true }).click()
+  await page.getByText("Changing working directory", { exact: true }).waitFor()
+  await composer.press("Enter")
+  assert.equal(await directoryPicker.isDisabled(), true)
+  assert.equal(sends.length, 0, "a move from the sidebar blocks the composer too")
+  sidebarReceipt.resolve()
+  const verify = page.getByRole("button", { name: "Check directory again" })
+  await verify.waitFor()
+  await composer.press("Enter")
+  assert.equal(sends.length, 0, "unknown commit cannot send under a stale path")
+  const beforeVerification = directoryChecks
+  failDirectoryCheck = false
+  await verify.click()
+  await directoryPicker.filter({ hasText: "Default directory" }).waitFor()
+  await verify.waitFor({ state: "hidden" })
+  assert.ok(directoryChecks > beforeVerification)
+  assert.deepEqual(directoryMoves, [directory.id, null], "verify reads the server without replaying the move")
+  await directoryPicker.click()
+  const beforeLostReceipt = directoryChecks
+  await weekly.click()
+  await directoryPicker.filter({ hasText: "Weekly reports" }).waitFor()
+  await page.getByText("Changing working directory", { exact: true }).waitFor({ state: "hidden" })
+  assert.ok(directoryChecks > beforeLostReceipt, "a lost acknowledgement is reconciled immediately")
+  assert.deepEqual(directoryMoves, [directory.id, null, directory.id])
   await directoryPicker.click()
   await page.getByRole("option", { name: "Default directory", exact: true }).click()
   await directoryPicker.filter({ hasText: "Default directory" }).waitFor()
-  assert.deepEqual(directoryMoves, [directory.id, null])
   await page.getByText("Changing working directory", { exact: true }).waitFor({ state: "hidden" })
   await composer.fill("Continue this old conversation")
   await composer.press("Enter")

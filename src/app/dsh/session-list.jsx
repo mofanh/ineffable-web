@@ -57,7 +57,7 @@ function SessionList({ items, selected, onSelect, onStartDirectory, token, sessi
   const { t, i18n } = useTranslation()
   const { key: locationKey, pathname } = useLocation()
   const labels = viewLocale(i18n.language, zh, en)
-  const { renameConversation, forkConversation, updateSidebar, archiveDirectory, workingDirectories, registerDirectory, refreshConversations, hasMoreActiveConversations,
+  const { renameConversation, forkConversation, updateSidebar, archiveDirectory, workingDirectories, directoryMoves, registerDirectory, refreshConversations, hasMoreActiveConversations,
     loadMoreActiveConversations, getConversationSelectionIdentity, currentConversationId, selectionVersion } = useConversationSession()
   const dock = useContext(DockActions)
   const dockDrag = useContext(ConversationDrag)
@@ -239,7 +239,7 @@ function SessionList({ items, selected, onSelect, onStartDirectory, token, sessi
       (readToggle === "read" ? { id: "read", label: labels("menu.markRead"), icon: <IconMailReadOutlineRegular />, shortcut: sidebarShortcut("session.toggleRead") }
         : { id: "unread", label: labels("menu.markUnread"), icon: <IconMailUnreadOutlineRegular />, shortcut: sidebarShortcut("session.toggleRead") }),
     target.hasHistory && { id: "fork", label: labels("menu.fork"), icon: <IconBranchOutlineRegular />, shortcut: sidebarShortcut("session.fork") },
-    workingDirectories.length > 0 && { id: "move", label: t("sidebarDirectory.move"), icon: <IconFolderOpenRegular />,
+    workingDirectories.length > 0 && { id: "move", disabled: directoryMoves.has(target.id), label: t("sidebarDirectory.move"), icon: <IconFolderOpenRegular />,
       submenu: [{ id: "move:", label: defaultDirectory, disabled: !target.workingDirectoryId },
         ...workingDirectories.map(group => ({ id: "move:" + group.id, label: group.title, disabled: group.id === target.workingDirectoryId }))] },
     { id: "copy", label: labels("menu.sessionId"), icon: <IconCopyOutlineRegular /> },
