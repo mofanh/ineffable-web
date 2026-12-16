@@ -628,6 +628,7 @@ try {
   const paths = new Map()
   let createCount = 0
   let creationChecks = 0
+  let rootHasProject = false
   await grouped.route("**/gateway/v1/sandbox/execution-requests/file", route => {
     const { environment_id, operation, replay_semantics, idempotency_key } = route.request().postDataJSON()
     assert.equal(environment_id, "machine")
@@ -653,7 +654,8 @@ try {
       } })
     }
     const path = paths.get(execution_session_id)
-    const entries = path === "." ? [{ path: "/home/fixture/src", name: "src", is_dir: true, size_bytes: 0 }] : []
+    const entries = path === "." ? [{ path: "/home/fixture/.home", name: ".home", is_dir: true, size_bytes: 0 }] : []
+    if (rootHasProject && path === ".") entries.push({ path: "/home/fixture/src", name: "src", is_dir: true, size_bytes: 0 })
     return route.fulfill({ json: {
       environment_id: "machine", execution_session_id, status: "completed",
       metadata_json: { result: { kind: "list_dir", entries } },
@@ -739,6 +741,22 @@ try {
   await grouped.waitForFunction(manualOrder)
   await groups.getByRole("button", { name: "Add working directory", exact: true }).click()
   const picker = grouped.getByRole("dialog", { name: "Add working directory" })
+  const address = picker.getByRole("textbox", { name: "Directory path" })
+  const hiddenFolder = picker.getByRole("button", { name: ".home", exact: true })
+  await picker.getByRole("button", { name: "Show hidden folders in this directory" }).waitFor()
+  assert.equal(await hiddenFolder.count(), 0, "a hidden-only root has an explicit disclosure")
+  const initialReads = paths.size
+  await picker.getByRole("button", { name: "Show hidden folders", exact: true }).click()
+  await hiddenFolder.waitFor()
+  await picker.getByRole("button", { name: "Hide hidden folders", exact: true }).click()
+  await hiddenFolder.waitFor({ state: "hidden" })
+  assert.equal(paths.size, initialReads, "showing hidden directories uses the current authorized page")
+  await address.fill(".home")
+  await address.press("Enter")
+  await picker.getByRole("button", { name: "Parent directory" }).waitFor()
+  await picker.getByText("No subdirectories. Select this directory or create a folder.").waitFor()
+  rootHasProject = true
+  await picker.getByRole("button", { name: "Parent directory" }).click()
   await picker.getByRole("button", { name: "src", exact: true }).click({ timeout: 10000 }).catch(async error => {
     throw new Error(JSON.stringify({
       picker: await picker.count() ? await picker.innerText() : await grouped.locator("body").innerText(),
@@ -746,7 +764,6 @@ try {
       errors: directoryFixture.errors,
     }), { cause: error })
   })
-  const address = picker.getByRole("textbox", { name: "Directory path" })
   const acceptDirectory = picker.getByRole("button", { name: "Add current directory" })
   const emptyListing = picker.getByText("No subdirectories. Select this directory or create a folder.")
   await emptyListing.waitFor()

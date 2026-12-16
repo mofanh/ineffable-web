@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react"
-import { ArrowRightIcon, ArrowUpIcon, ChevronRightIcon, FolderIcon, FolderPlusIcon } from "lucide-react"
+import { ArrowRightIcon, ArrowUpIcon, ChevronRightIcon, EyeIcon, EyeOffIcon, FolderIcon, FolderPlusIcon } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { AppDialog, AppDialogFooter } from "@/components/app/app-dialog"
 import { FormControl, FormField } from "@/components/app/form"
@@ -42,6 +42,7 @@ export function WorkingDirectoryPicker({ token, preferredEnvironment, onClose, o
   const environment = machine?.environmentId
   const { path } = selection
   const [address, setAddress] = useState("")
+  const [showHidden, setShowHidden] = useState(false)
   const [creation, setCreation] = useState<Creation | null>(null)
   const [listing, setListing] = useState<Listing | null>(null)
   const [handle, setHandle] = useState<string | null>(null)
@@ -53,7 +54,9 @@ export function WorkingDirectoryPicker({ token, preferredEnvironment, onClose, o
   const dirty = (address || ".") !== path
   const parts = path === "." ? [] : path.split("/")
   const locked = saving || !!creation?.handle
-  const directories = listing?.entries.filter(item => item.is_dir && isDirectoryName(item.name)) ?? []
+  const folders = listing?.entries.filter(item => item.is_dir && isDirectoryName(item.name)) ?? []
+  const directories = showHidden ? folders : folders.filter(item => !item.name.startsWith("."))
+  const hiddenLabel = t(showHidden ? "sidebarDirectory.hideHidden" : "sidebarDirectory.showHidden")
 
   const read = useCallback(async (env: string, path: string, cursor?: string, existing?: string) => {
     pending.current?.abort()
@@ -189,6 +192,10 @@ export function WorkingDirectoryPicker({ token, preferredEnvironment, onClose, o
                 onClick={() => navigate(environment, parts.slice(0, i).join("/") || ".")}>{name}</button>
             </span>)}
           </nav>
+          <Button type="button" variant="ghost" size="icon" aria-pressed={showHidden} aria-label={hiddenLabel}
+            title={hiddenLabel} onClick={() => setShowHidden(value => !value)}>
+            {showHidden ? <EyeOffIcon /> : <EyeIcon />}
+          </Button>
           <Button type="button" variant="ghost" size="sm" disabled={locked || !listing || loading || !!handle || dirty || !!creation}
             onClick={() => { setError(""); setCreation({ name: "" }) }}><FolderPlusIcon />{t("sidebarDirectory.newFolder")}</Button>
         </div>
@@ -207,8 +214,11 @@ export function WorkingDirectoryPicker({ token, preferredEnvironment, onClose, o
             onClick={() => navigate(environment, childPath(path, item.name))}>
             <FolderIcon aria-hidden="true" /><span className="truncate">{item.name}</span>
           </Button>)}
-          {listing && !directories.length && !handle && !listing.next_cursor && !loading &&
-            <p role="status" className="p-4 text-center text-sm text-muted-foreground">{t("sidebarDirectory.empty")}</p>}
+          {listing && !directories.length && !handle && !loading && (folders.length
+            ? <Button type="button" variant="ghost" className="w-full text-muted-foreground" onClick={() => setShowHidden(true)}>
+              {t("sidebarDirectory.onlyHidden")}
+            </Button>
+            : !listing.next_cursor && <p role="status" className="p-4 text-center text-sm text-muted-foreground">{t("sidebarDirectory.empty")}</p>)}
           {handle && <Button type="button" variant="ghost" disabled={loading || locked}
             onClick={() => void read(environment, path, listing?.next_cursor, handle)}>{t("workbench.resumeRead")}</Button>}
           {!handle && listing?.next_cursor && <Button type="button" variant="ghost" disabled={loading || locked}
