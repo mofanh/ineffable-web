@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs"
 import assert from "node:assert/strict"
+import { failedTurnRows } from "../src/features/chat/model/failed-turns.ts"
 import { inputProgressLabel, mergeInputProgress, parseInputProgress } from "../src/features/chat/model/input-progress.ts"
 import { reduceConversationTimeline } from "../src/features/chat/model/conversation-entry-reconciliation.ts"
 
@@ -119,3 +120,19 @@ assert.equal(reduceConversationTimeline([],{type:"hydrate",entries:[queuedA]},he
 assert.equal(reduceConversationTimeline([idleHead],{type:"input-progress",progress:accepted}).length,1,"real acceptance takes over the same bubble")
 
 assert.equal(inputProgressLabel(reduceConversationTimeline([],{type:"hydrate",entries:[queuedA]},headIdentity)[0].inputProgress),"inputProgress.received","placement and label use the same pending snapshot")
+
+
+const failedInput = { ...user, inputProgress: parseInputProgress({ ...accepted, kind: "ordinary", run_state: "failed",
+  is_run_trigger: true, run_error_code: "model_protocol" }) }
+const partial = { id: "a", role: "assistant", runStatus: "failed", runId: "r" }
+const lastPartial = { ...partial, id: "b" }
+const failure = { code: "model_protocol", input: failedInput }
+assert.deepEqual([...failedTurnRows([failedInput])], [["message:m", failure]])
+assert.deepEqual([...failedTurnRows([failedInput, partial, lastPartial])], [["b", failure]])
+assert.equal(failedTurnRows([failedInput, partial], undefined, { id: "r", status: "completed", execution_epoch: 3 }).size, 0)
+assert.deepEqual([...failedTurnRows([failedInput, partial], undefined, { id: "r", status: "failed", execution_epoch: 3 })],
+  [["a", { code: null, input: undefined }]])
+for (const extra of [{ kind: "guided" }, { is_run_trigger: false }, { automation_source: {} }, { agent_report: {} }]) {
+  const input = { ...failedInput, inputProgress: { ...failedInput.inputProgress, ...extra } }
+  assert.equal(failedTurnRows([input, partial]).get("a").input, undefined)
+}

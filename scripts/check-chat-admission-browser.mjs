@@ -174,6 +174,41 @@ try {
   await composer.evaluate(node => node.form.requestSubmit())
   assert.equal(await composer.inputValue(), "/stop", "a command that lost eligibility retains its input")
   assert.equal(sends.length, 1, "observing and resuming never resends the original input")
+  // A previously accepted request failed after generating text. It stays intact
+  // across a fresh load, cancellation and a new, explicitly confirmed request.
+  run = { ...run, id: "failed-run", status: "failed", lifecycle_seq: seq + 2 }
+  const failedInput = { ...inputMessage(), id: "original", timeline_unit_id: "message:original",
+    content: "Inspect the directory", metadata_json: { input_progress: {
+      conversation_id: "first", message_id: "original", message_seq: 1, kind: "ordinary", phase: "accepted",
+      run_id: run.id, run_state: run.status, execution_epoch: 1, run_version: 2,
+      is_run_trigger: true, run_error_code: "model_protocol", input_request_id: "original-request",
+    } } }
+  messages = [failedInput, { ...messages[0], run_id: run.id, run_status: "failed", message_seq: 2,
+    timeline_unit_id: "run:failed-run:anchor:1", timeline_seq: 2, content: "PARTIAL_REPLY" }]
+  await composer.fill("")
+  await page.reload()
+  await page.getByRole("button", { name: "Select first", exact: true }).click()
+  const failure = page.locator('[data-chat-turn-state="failed"]')
+  await failure.getByText(/model returned an invalid response/).waitFor()
+  assert.equal(await failure.count(), 1)
+  const retry = failure.getByRole("button", { name: "Try again" })
+  await composer.fill("unsent draft")
+  await retry.click()
+  assert.equal(await composer.inputValue(), "unsent draft")
+  assert.equal(await page.getByRole("alertdialog").count(), 0)
+  await composer.fill("")
+  await retry.click()
+  const dialog = page.getByRole("alertdialog")
+  await dialog.getByRole("button", { name: "Cancel" }).click()
+  assert.equal(sends.length, 1)
+  await retry.click()
+  const sent = page.waitForResponse(response => response.url().endsWith("/send"))
+  await dialog.getByRole("button", { name: "Try again" }).click()
+  await sent
+  assert.equal(sends.length, 2)
+  assert.equal(sends[1].content, failedInput.content)
+  assert.ok(sends[1].input_request_id && sends[1].input_request_id !== "original-request")
+  assert.equal(await page.getByText("PARTIAL_REPLY", { exact: true }).count(), 1)
   assert.deepEqual(errors, [])
   console.log("durable admission, NULL-run Stop/resume, stale queue GET and canonical SSE handoff checks passed")
 } finally { releaseQueue?.(); for (const stream of streams) stream.end(); await browser?.close(); await server.close() }

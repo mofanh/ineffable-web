@@ -8,6 +8,8 @@ type ModelFailureTranslationKey =
   | "upstreamUnavailable"
   | "transport"
   | "protocol"
+  | "contextOverflow"
+  | "providerError"
 
 const STANDARD_MODEL_FAILURES: Record<string, ModelFailureTranslationKey> = {
   model_rate_limited: "rateLimited",
@@ -19,6 +21,8 @@ const STANDARD_MODEL_FAILURES: Record<string, ModelFailureTranslationKey> = {
   model_upstream_unavailable: "upstreamUnavailable",
   model_transport: "transport",
   model_protocol: "protocol",
+  context_request_overflow: "contextOverflow",
+  model_provider_error: "providerError",
 }
 
 export function modelFailureTranslationKey(category: string | null): ModelFailureTranslationKey | null {

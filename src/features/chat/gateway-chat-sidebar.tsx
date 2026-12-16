@@ -88,6 +88,7 @@ import type {
   AssistantEntry,
   ApprovalEntry,
   ChatEntry,
+  UserEntry,
   StreamStatus,
   SubagentView,
   SystemEntry,
@@ -1644,9 +1645,10 @@ export function GatewayChatSidebar({
 
   const isSending = Boolean(selectedLiveRun)
   const canStop = isSending || hasUnsettledConversationInput(selectedRuntime?.admission)
-  const canManuallyCompact = Boolean(accessToken && currentConversationId && hydratedConversationId === currentConversationId &&
+  const conversationIdle = Boolean(accessToken && currentConversationId && hydratedConversationId === currentConversationId &&
     selectedConversation?.status !== "archived" && !canStop && !isSubmittingInput && !compactingConversation &&
     !["running", "awaiting_human", "suspended"].includes(selectedRuntime?.lifecycle ?? "idle"))
+  const canManuallyCompact = conversationIdle
   // Admission and transport activity never imply that the Agent is executing.
   const isAwaitingVisibleResponse = selectedRuntime?.lifecycle === "running"
   const selectedConversationTitle =
@@ -4442,6 +4444,57 @@ export function GatewayChatSidebar({
     return () => controller.abort()
   }, [accessToken, currentSessionId, restoredAdmission])
 
+  async function handleRetryTurn(input: UserEntry) {
+    const receipt = input.inputProgress
+    const conversationId = currentConversationId
+    if (!conversationId || !accessToken || receipt?.conversation_id !== conversationId ||
+        receipt.run_state !== "failed" || !receipt.is_run_trigger) return
+    const view = { ...sendViewRef.current }
+    const selection = getConversationSelectionIdentity()
+    const preference = runtimePreferenceRevisionRef.current
+    const before = runtimeStoreRef.current.get(conversationId)
+    const revision = draftIdentity.revision
+    const blocked = () => {
+      const pending = pendingInputProjectionRef.current
+      return isSubmittingInput || pendingSubmissionRef.current?.generation === view.generation ||
+        draftIdentity.getPendingAdmission() || draftIdentity.getText() || !fileUploads.empty() ||
+        imageDraft.items.length || preInputQueue.length ||
+        (pending?.conversationId === conversationId && pending.inputs.some(item => !item.cancelled))
+    }
+    if (blocked()) {
+      notify.error({ title: i18n.t("chat.turnState.retryBlocked") })
+      return
+    }
+    if (!await confirm({
+      title: i18n.t("chat.turnState.retryTitle"),
+      description: i18n.t("chat.turnState.retryHint"),
+      confirmLabel: i18n.t("chat.turnState.retry"),
+    })) return
+    const now = runtimeStoreRef.current.get(conversationId)
+    const selected = getConversationSelectionIdentity()
+    if (selected.version !== selection.version || selected.sessionId !== selection.sessionId ||
+        view.generation !== sendViewRef.current.generation || view.session !== sendViewRef.current.session ||
+        currentConversationIdRef.current !== conversationId || preference !== runtimePreferenceRevisionRef.current ||
+        now.runId !== before.runId || now.executionEpoch !== before.executionEpoch ||
+        now.lifecycle !== before.lifecycle || hasUnsettledConversationInput(now.admission) ||
+        ["running", "awaiting_human", "suspended"].includes(now.lifecycle)) return
+    if (draftIdentity.revision !== revision || blocked()) {
+      notify.error({ title: i18n.t("chat.turnState.retryBlocked") })
+      return
+    }
+    const original = entriesRef.current.find((row): row is UserEntry => row.role === "user" &&
+      row.inputProgress?.message_id === receipt.message_id && row.inputProgress.run_id === receipt.run_id &&
+      row.inputProgress.execution_epoch === receipt.execution_epoch && row.inputProgress.is_run_trigger === true &&
+      row.inputProgress.run_state === "failed" && row.inputProgress.phase === "accepted" && row.content === input.content)
+    if (!original) return
+    if (original.images?.length && !modelProfiles.find(model => model.id === selectedModelProfileId)?.supports_vision && !auxiliaryVisionAvailable) {
+      notify.error({ title: i18n.t("chat.gateway.sendFailedTitle"), description: i18n.t("images.visionRequired") })
+      return
+    }
+    // A failed, accepted turn is a new user request, never an admission replay.
+    await sendContentToApi(original.content, undefined, [], original.images ?? [])
+  }
+
   async function handleSend() {
     if (isSubmittingInput) return
     const retry = composerDraft.identity.getPendingAdmission()
@@ -5169,6 +5222,8 @@ export function GatewayChatSidebar({
         >
           <ConversationView id="chat"><ChatMessageList
             key={currentConversationId ?? "draft"}
+            currentRun={selectedRuntime?.currentRun}
+            onRetryTurn={conversationIdle && !awaitingRuntimeSelection && displayedConversationId === currentConversationId ? handleRetryTurn : undefined}
             planningConversationId={currentConversationId}
             rowWindowRef={rowWindowRef}
             onOpenConversation={selectConversationTarget}

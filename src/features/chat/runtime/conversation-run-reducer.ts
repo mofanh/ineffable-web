@@ -165,7 +165,10 @@ export function reduceConversationRunRuntime(
     if (sameRun && state.terminalEventSeen && lifecycle !== state.lifecycle) return state
     const epochChanged = !sameRun || (epoch != null && epoch > (state.executionEpoch ?? 0))
     const startedAt = run.started_at ?? (sameRun ? state.currentRun?.started_at : undefined)
-    return { ...state, currentRun: startedAt === run.started_at ? run : { ...run, started_at: startedAt },
+    const failureCode = !epochChanged && lifecycle === "failed"
+      ? run.failure_code ?? state.currentRun?.failure_code : run.failure_code
+    return { ...state, currentRun: startedAt === run.started_at && failureCode === run.failure_code
+      ? run : { ...run, started_at: startedAt, failure_code: failureCode },
       runId: run.id, executionEpoch: epoch ?? (sameRun ? state.executionEpoch : null),
       runVersion: version ?? (sameRun ? state.runVersion : null), lifecycleSeq: seq, lifecycle,
       terminalEventSeen: isTerminal(lifecycle),
@@ -202,7 +205,7 @@ export function reduceConversationRunRuntime(
       activityVersion: action.executionEpoch != null && action.executionEpoch > (state.executionEpoch ?? 0)
         ? 0 : state.activityVersion,
       currentRun: action.executionEpoch != null && action.executionEpoch > (state.executionEpoch ?? 0) && state.currentRun
-        ? { ...state.currentRun, status: "streaming", execution_epoch: action.executionEpoch, pending_need: null, accepts_guided_input: false } : state.currentRun,
+        ? { ...state.currentRun, failure_code: null, status: "streaming", execution_epoch: action.executionEpoch, pending_need: null, accepts_guided_input: false } : state.currentRun,
       lifecycle: action.executionEpoch != null && action.executionEpoch > (state.executionEpoch ?? 0) ? "running" : state.lifecycle,
       connection: "connecting",
       error: null,
@@ -273,8 +276,10 @@ export function reduceConversationRunRuntime(
   const metadata = action.event.metadata
   const startedAt = nextLifecycle === "running" && typeof metadata?.started_at === "string" && Number.isFinite(Date.parse(metadata.started_at))
     ? metadata.started_at : undefined
+  const failure = metadata?.failure as { category?: unknown } | undefined
   const currentRun = lifecycle ? {
     ...(state.currentRun ?? { id: identity.runId, is_live: false, is_streaming: false, accepts_guided_input: false }),
+    failure_code: lifecycle === "failed" && typeof failure?.category === "string" ? failure.category : null,
     status: nextLifecycle === "running" ? "streaming" : nextLifecycle,
     ...(!state.currentRun?.started_at && startedAt ? { started_at: startedAt } : {}),
     execution_epoch: epoch ?? state.executionEpoch ?? undefined,

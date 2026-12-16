@@ -354,6 +354,7 @@ export type AutomationRun = {
 }
 
 export type ConversationRunSummary = {
+  failure_code?: string | null
   id: string
   status: string
   version?: number

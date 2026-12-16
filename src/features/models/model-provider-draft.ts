@@ -1,7 +1,7 @@
 import { protocols, type ModelCandidate, type ModelService, type Protocol, type ProviderConnection } from "./api/model-services";
 
 export const providerPresets = {
-  openai: { name: "OpenAI", protocol: "openai_compatible", base: protocols.openai_compatible[1] },
+  openai: { name: "OpenAI", protocol: "openai_responses", base: protocols.openai_responses[1] },
   deepseek: { name: "DeepSeek", protocol: "openai_compatible", base: "https://api.deepseek.com" },
   anthropic: { name: "Anthropic", protocol: "anthropic_messages", base: protocols.anthropic_messages[1] },
   gemini: { name: "Google Gemini", protocol: "gemini_api", base: protocols.gemini_api[1] },

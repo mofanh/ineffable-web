@@ -1,5 +1,4 @@
 import * as React from "react"
-import { CircleAlertIcon } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import type { ConversationModelAttempt } from "@/lib/api/api-client"
 import type { AssistantEntry } from "../gateway-chat-types"
@@ -75,15 +74,10 @@ export function ChatProcessNodes({ entry, nodes, contextRecords, accessToken, el
   }
   const pinned = focusedRow ? [...pinnedKeys, focusedRow] : pinnedKeys
   const terminal = entry.runStatus ?? (entry.status === "error" ? "failed" : undefined)
-  const explicitStatus = lastInRun && terminal && ["failed", "cancelled", "awaiting_human", "suspended"].includes(terminal)
+  const explicitStatus = lastInRun && terminal && ["cancelled", "awaiting_human", "suspended"].includes(terminal)
   const retryGroups = retries?.filter(attempts => attempts.length > 0) ?? []
   const hasRetries = retryGroups.length > 0
-  const failedGroup = explicitStatus && terminal === "failed"
-    ? retryGroups.findIndex(attempts => {
-      const last = attempts[attempts.length - 1]
-      return last.run_id === entry.runId && last.run_status === "failed" && last.run_epoch === last.epoch
-    }) : -1
-  const showStatus = Boolean(explicitStatus && (terminal !== "failed" || failedGroup < 0))
+  const showStatus = Boolean(explicitStatus)
   const hasTurnHeading = requested.consolidated || showStatus
   const foldedPrefix = !showGroups && rows[0]?.key !== items[0]?.nodeId
   const followsTurnHeading = hasTurnHeading && !hasRetries && !foldedPrefix
@@ -100,10 +94,7 @@ export function ChatProcessNodes({ entry, nodes, contextRecords, accessToken, el
       <ChatProcessButton expanded={showGroups} disabled={forceOpen} completed controls={controls}
         duration={duration} onToggle={event => toggle(completedGroup, event.currentTarget, layout.groups)} />
     ) : requested.consolidated && <ChatTurnSummary duration={duration} />}
-    {showStatus && (terminal === "failed"
-      ? <span className="inline-flex text-destructive" role="img" aria-label={t("chat.turnState.failed")}
-        title={t("chat.turnState.failed")} data-chat-turn-state="failed"><CircleAlertIcon className="size-4" aria-hidden="true" /></span>
-      : <div className="chat-turn-summary" data-chat-turn-state={terminal}>{t(`chat.turnState.${terminal}`)}</div>)}
+    {showStatus && <div className="chat-turn-summary" data-chat-turn-state={terminal}>{t(`chat.turnState.${terminal}`)}</div>}
     {hasRetries && <div style={{ paddingBlockStart: hasTurnHeading ? TURN_SUMMARY_GAP : undefined }}>
       {retryGroups.map(attempts => <ModelAttempts key={attempts[0].request_id} attempts={attempts} />)}
     </div>}

@@ -1,0 +1,73 @@
+import type { ConversationModelAttempt, ConversationRunSummary } from "@/lib/api/api-client"
+import { chatEntryIdentity, type ChatEntry, type UserEntry } from "../gateway-chat-types"
+import type { ModelAttemptsByStep } from "./conversation-model-measurements"
+
+export type FailedTurn = {
+  code: string | null
+  input?: UserEntry
+}
+
+function retryableInput(input: UserEntry) {
+  const receipt = input.inputProgress
+  return receipt?.phase === "accepted" && receipt.is_run_trigger === true &&
+    !receipt.task_source && !receipt.automation_source && !receipt.goal_source && !receipt.agent_report &&
+    !input.humanInputResponse && ["ordinary", "pre_input"].includes(receipt.kind) &&
+    (input.content.trim() || input.images?.length)
+}
+
+/** One terminal notice per run, at the last assistant row or, if the model
+ * produced no output, its accepted input. Attempts only explain their own epoch. */
+export function failedTurnRows(rows: readonly ChatEntry[], steps?: ModelAttemptsByStep, current?: ConversationRunSummary | null) {
+  const notices = new Map<string, FailedTurn>()
+  const inputs = new Map<string, UserEntry>()
+  const visibleUsers = new Set<string>()
+  const anchors = new Map<string, string>()
+  const attempts = new Map<string, ConversationModelAttempt>()
+  const failed = new Set<string>()
+  for (const row of rows) {
+    if (row.role === "assistant") {
+      if ((row.runStatus ?? row.status) === "failed" || (!row.runStatus && row.status === "error")) {
+        if (row.runId) failed.add(row.runId)
+        else notices.set(chatEntryIdentity(row), { code: null })
+      }
+      if (row.runId) anchors.set(row.runId, chatEntryIdentity(row))
+      continue
+    }
+    if (row.role !== "user" || row.awaitingReportSource) continue
+    visibleUsers.add(chatEntryIdentity(row))
+    const receipt = row.inputProgress
+    if (!receipt?.run_id || receipt.phase !== "accepted") continue
+    if (receipt.run_state === "failed") failed.add(receipt.run_id)
+    if (receipt.is_run_trigger || !inputs.has(receipt.run_id)) inputs.set(receipt.run_id, row)
+  }
+  for (const group of steps?.values() ?? []) {
+    const last = group.at(-1)
+    if (!last || last.run_status !== "failed" || last.epoch !== last.run_epoch ||
+      last.status !== "failed") continue
+    failed.add(last.run_id)
+    const previous = attempts.get(last.run_id)
+    if (!previous || (previous.turn ?? 0) < (last.turn ?? 0)) attempts.set(last.run_id, last)
+  }
+  if (current?.status === "failed") failed.add(current.id)
+  for (const run of failed) {
+    const live = current?.id === run ? current : null
+    if (live && live.status !== "failed") continue
+    const input = inputs.get(run)
+    const receipt = input?.inputProgress
+    const attempt = attempts.get(run)
+    const trigger = attempt?.trigger_message_id && `message:${attempt.trigger_message_id}`
+    const key = anchors.get(run) ?? (input && chatEntryIdentity(input)) ??
+      (trigger && visibleUsers.has(trigger) ? trigger : undefined)
+    if (!key) continue
+    const epoch = live?.execution_epoch ?? receipt?.execution_epoch
+    if (!live && receipt && receipt.run_state !== "failed") continue
+    const matches = epoch == null || receipt?.execution_epoch === epoch
+    const code = live?.failure_code ?? (matches ? receipt?.run_error_code : null) ??
+      (epoch == null || attempt?.epoch === epoch ? attempt?.error_code : null)
+    notices.set(key, {
+      code: code ?? null,
+      input: matches && input && retryableInput(input) && receipt?.run_state === "failed" ? input : undefined,
+    })
+  }
+  return notices
+}
