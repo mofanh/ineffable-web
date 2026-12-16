@@ -2955,6 +2955,10 @@ export function GatewayChatSidebar({
 
     const approvalEntry = approvalNeedFromEvent(event)
     if (approvalEntry) {
+      // The same event can settle a tool occurrence and announce its need.
+      // Commit the tool projection before rendering the separate approval row.
+      if (isToolEvent(event.event)) applyMainEvent(event)
+      assistantVisualScheduler.flushNow()
       upsertApprovalEntry(approvalEntry)
       if (event.event === "run.awaiting_human") {
         markAwaitingHuman(approvalEntry.runId)

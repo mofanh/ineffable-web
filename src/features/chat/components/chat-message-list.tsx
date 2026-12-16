@@ -1,4 +1,7 @@
 import { ToolTrajectoryLink } from "./tool-trajectory-link"
+import type { ToolCallView } from "../chat-pane-state"
+import { projectChatApprovals } from "../model/chat-approval-rows"
+import { ToolApprovalCard } from "./tool-approval-card"
 import { PlanReviewCard } from "./plan-review-card"
 import { assistantAnswerText, assistantCanonicalReply, canAutoCollapseAssistantProcess, hasAssistantReply } from "../model/assistant-process"
 import { ChatProcessDisclosureProvider } from "./chat-process"
@@ -34,7 +37,6 @@ import {
   Clock3Icon,
   CopyIcon,
   Loader2Icon,
-  ShieldAlertIcon,
   SparklesIcon,
   ThumbsDownIcon,
   ThumbsUpIcon,
@@ -247,14 +249,15 @@ export const ChatMessageList = React.memo(function ChatMessageList({
   const today = useMessageDay()
   const messageContentRef = React.useRef<HTMLDivElement | null>(null)
   const messageWindow = React.useRef<ChatRowWindowHandle>(null)
-  const { rows, recordsByRow, owners } = React.useMemo(() => {
+  const { rows, recordsByRow, owners, toolsByApproval } = React.useMemo(() => {
     const reviews = new Set(entries.flatMap(entry => entry.role === "approval" && entry.planReview ? [entry.planReview.id] : []))
     const projected = reviews.size || activePlanReviewId ? entries.filter(entry => {
       if ((entry.role !== "system" && entry.role !== "approval") || !entry.planReview) return true
       if (entry.planReview.id === activePlanReviewId) return false
       return entry.role !== "system" || !reviews.has(entry.planReview.id)
     }) : entries
-    return projectChatContext(projected, interactingRows)
+    const context = projectChatContext(projected, interactingRows)
+    return { ...context, ...projectChatApprovals(context.rows, context.owners) }
   }, [activePlanReviewId, entries, interactingRows])
   React.useImperativeHandle(rowWindowRef, () => ({
     restoreAnchor(key, top, child) {
@@ -364,7 +367,8 @@ export const ChatMessageList = React.memo(function ChatMessageList({
             failure={failures.get(entryKey(entry))}
             onRetryTurn={failures.has(entryKey(entry)) ? onRetryTurn : undefined}
             planningConversationId={planningConversationId}
-            latestAnswer={entry === latestAnswer} today={today}
+            approvalTools={entry.role === "approval" ? toolsByApproval.get(entry.id) : undefined}
+            latestAnswer={!!latestAnswer && entryKey(entry) === entryKey(latestAnswer)} today={today}
             contextRecords={recordsByRow.get(entryKey(entry))}
             lastInRun={entry.role === "assistant" && (!entry.runId || runRows.get(entry.runId) === entryKey(entry))}
             usage={entry.role === "assistant" && entry.runId && runRows.get(entry.runId) === entryKey(entry) &&
@@ -389,7 +393,7 @@ export const ChatMessageList = React.memo(function ChatMessageList({
 
 const estimateEntry = (entry: ChatEntry) => entry.role === "assistant" ? 320 : 88
 const ChatMessageRow = React.memo(function ChatMessageRow({
-  planningConversationId,
+  planningConversationId, approvalTools,
   entry, isLast, lastInRun, failure, onRetryTurn, latestAnswer, today, usage, modelAttempts, missingAttempts, trialVerdict, accessToken, onImageReference,
   contextRecords,
   modelDisplayNames = EMPTY_DISPLAY_NAMES, sandboxDisplayNames = EMPTY_DISPLAY_NAMES, onOpenConversation, onInspectRun,
@@ -401,6 +405,7 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
   "onForkReply" | "forkingReplySeq" | "onLoadOlderContextRecords" | "onReplyFeedback" |
   "onApproveApproval" | "onRejectApproval" | "activeHumanRunId" | "activeHumanNeedId" | "activeHumanNeedKind" | "onSubmitUserInput"> & {
     failure?: FailedTurn
+    approvalTools?: ToolCallView[]
     entry: ChatEntry; isLast: boolean; lastInRun: boolean; latestAnswer: boolean; today: number; prefersReducedMotion: boolean; usage?: ConversationTokenReading
     modelAttempts?: ModelAttemptsByStep
     missingAttempts?: readonly ModelAttemptGroup[]
@@ -561,10 +566,6 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
 
           if (entry.role === "approval") {
             const canRespond = activeHumanNeedKind === "approval" && entry.runId === activeHumanRunId && entry.needId === activeHumanNeedId
-            const isBusy =
-              entry.status === "approving" || entry.status === "rejecting"
-            const isResolved =
-              entry.status === "approved" || entry.status === "rejected" || entry.status === "dismissed"
             if (entry.planReview && planningConversationId) {
               const status = entry.status === "approved" ? t("planning.approved")
                 : entry.status === "rejected" ? t("planning.revisionRequested")
@@ -573,72 +574,8 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
                 <PlanReviewCard plan={entry.planReview} conversation={planningConversationId} status={status} />
               </div>
             }
-            const approvalTitle = entry.status === "approved"
-              ? "chat.messages.approvalAccepted"
-              : entry.status === "rejected" ? "chat.messages.rejected"
-              : entry.status === "dismissed" ? "chat.messages.approvalDismissed"
-              : "chat.messages.approvalWaiting"
-
-            return (
-              <div
-                key={entryKey(entry)}
-                data-chat-row-key={entryKey(entry)}
-                data-chat-entry-role="approval"
-                className="flex justify-start gap-3"
-              >
-                <div className="min-w-0 flex-1 rounded-xl border border-border bg-muted/20 px-4 py-3 text-sm text-foreground">
-                  <div className="space-y-1.5">
-                    <p className={cn("flex items-center gap-2 text-xs font-medium", isResolved ? "text-muted-foreground" : "text-amber-700 dark:text-amber-400")}>
-                      <ShieldAlertIcon aria-hidden="true" className="size-4 shrink-0" />
-                      {t(approvalTitle)}
-                    </p>
-                    <p className="whitespace-pre-wrap break-words leading-6">
-                      {entry.action}
-                    </p>
-                    {entry.executionSessionId ? (
-                      <p className="break-all font-mono text-[11px] text-muted-foreground">
-                        session {entry.executionSessionId}
-                      </p>
-                    ) : null}
-                    {entry.error ? (
-                      <p className="text-xs text-destructive">{entry.error}</p>
-                    ) : null}
-                  </div>
-
-                  <div className="mt-3 flex flex-wrap items-center gap-2">
-                    <Button
-                      type="button"
-                      size="sm"
-                      className="h-8 rounded-md px-3 text-xs"
-                      disabled={isBusy || isResolved || !canRespond}
-                      onClick={() => onApproveApproval(entry.id)}
-                    >
-                      {entry.status === "approving" ? (
-                        <Loader2Icon className="size-3.5 animate-spin" />
-                      ) : (
-                        <CheckIcon className="size-3.5" />
-                      )}
-                      {t("chat.messages.approve")}
-                    </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      className="h-8 rounded-md px-3 text-xs"
-                      disabled={isBusy || isResolved || !canRespond}
-                      onClick={() => onRejectApproval(entry.id)}
-                    >
-                      {entry.status === "rejecting" ? (
-                        <Loader2Icon className="size-3.5 animate-spin" />
-                      ) : (
-                        <XIcon className="size-3.5" />
-                      )}
-                      {t("chat.messages.reject")}
-                    </Button>
-                  </div>
-                </div>
-              </div>
-            )
+            return <ToolApprovalCard entry={entry} tools={approvalTools} canRespond={canRespond}
+              onApprove={onApproveApproval} onReject={onRejectApproval} />
           }
 
           const completedAt = showAnswerFooter ? formatCompletionTime(entry.runCompletedAt) : null

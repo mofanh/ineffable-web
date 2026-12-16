@@ -17,6 +17,23 @@ const conversation = id => ({id, title:"Refresh test",current_run_id:"refresh-ru
   is_live:false,is_streaming:status === "streaming",accepts_guided_input:false,resume_mode:mode === "automatic" ? "automatic" : "none",
   pending_segments:mode === "automatic" ? [{segment_seq:2,attempt:0,status:"pending"}] : [],pending_need:status === "awaiting_human" ? need() : null}})
 const message = id => ({id:"user",conversation_id:id,run_id:"refresh-run",role:"user",message_type:"input",message_seq:1,content:"STATE_FIXTURE",created_at:"2026-10-06T00:00:00Z",updated_at:"2026-10-06T00:00:00Z",metadata_json:{}})
+const approvedHistory = id => {
+  const occurrence = (epoch, type, content, metadata, sequence) => ({
+    ...message(id),id:"operation-"+sequence, role:type==="tool_result"?"tool":"assistant", message_type:type,
+    canonical_seq:sequence, timeline_seq:epoch===1?2:5, timeline_unit_id:"run:refresh-run:anchor:"+(epoch===1?2:5),
+    content, metadata_json:{...metadata,transcript_segment:{id:"refresh-run:"+epoch+":1",turn:1,execution_epoch:epoch}},
+  })
+  const call = {id:"reused",name:"exec_command",input:{command:"echo fixture",cwd:"/tmp/approval-fixture"}}
+  const result = {tool_call_id:call.id,tool_name:call.name}
+  return [
+    occurrence(1,"tool_call","",{tool_calls:[call]},2),
+    occurrence(1,"tool_result","Unstarted placeholder",{...result,settlement_status:"not_started",blocking_need:need()},3),
+    {...message(id),id:"decision",timeline_unit_id:"message:decision",timeline_seq:4,canonical_seq:4,content:"Approved this operation",
+      metadata_json:{human_resolution:{kind:"approval",need_id:needId,approved:true}}},
+    occurrence(2,"tool_call","",{tool_calls:[call]},5),
+    occurrence(2,"tool_result","Actual execution error",{...result,settlement_status:"failed"},6),
+  ]
+}
 const cacheDir = mkdtempSync("node_modules/.vite-canonical-run-")
 const server = await createServer({root:process.cwd(),cacheDir,logLevel:"error",optimizeDeps:{entries:["scripts/live-refresh-fixture.html"]},plugins:[{
   name:"canonical-run-fixture",enforce:"pre",resolveId(id){if(id === "@/features/auth/app-session" || id.endsWith("/src/features/auth/app-session")) return resolve("scripts/live-refresh-session-fixture.ts")},
@@ -62,7 +79,7 @@ try {
         olderStarted?.();await new Promise(resolve=>{heldOlder=resolve})
         return route.fulfill({status:500,json:{error:{message:"STALE_OLDER_FAILURE"}}})
       }
-      body={messages:[message(id),...(mode === "second-approval" ? [
+      body={messages:[message(id),...(mode === "approved-history" ? approvedHistory(id) : []),...(mode === "second-approval" ? [
         {...message(id),id:"old-approval",run_id:"refresh-run",role:"assistant",message_type:"text",message_seq:2,content:"",metadata_json:{blocking_need:{...need(),need_id:"first-need",payload:{action:"FIRST_BATCH",operations:[{call_id:"reused"}]}}}},
         {...message(id),id:"old-receipt",run_id:"refresh-run",message_seq:3,content:"Approved",metadata_json:{human_resolution:{kind:"approval",need_id:"first-need",approved:true}}},
       ] : []),...(mode === "history" ? [
@@ -108,6 +125,18 @@ try {
   assert.equal(new Set(rowKeys).size,rowKeys.length,"approval keeps its own row identity when it shares an assistant reply anchor")
   assert.equal(await page.locator("[data-chat-entry-role=assistant]").count(),1,"all settlements of one batch share the assistant row")
   assert.equal(await page.getByRole("button",{name:"批准",exact:true}).isDisabled(),true,"historical approval is read-only")
+  mode="approved-history";epoch=2
+  await page.goto(url)
+  const decision = page.locator('[data-chat-entry-role="approval"]')
+  await decision.locator("summary").filter({hasText:"已批准"}).waitFor()
+  await page.locator('[data-tool-call-id="refresh-run:2:1:tool:reused"][data-tool-status="failed"]').waitFor()
+  assert.equal(await page.locator("[data-tool-call-id]").count(),1,"only the real execution has a tool row")
+  assert.equal(await page.locator("[data-chat-entry-role=user]").count(),1,"the original task stays without a duplicate decision bubble")
+  assert.equal(await decision.locator("button").count(),0)
+  assert.doesNotMatch(await page.locator("body").innerText(),/Unstarted placeholder|Approved this operation/)
+  await decision.locator("summary").click()
+  await decision.getByText("/tmp/approval-fixture",{exact:true}).waitFor()
+  await decision.locator("pre").filter({hasText:"echo fixture"}).waitFor()
   // Unfinished streaming with no live lease and automatic suspended work both stay observable/stoppable.
   for(const kind of ["non-live","automatic"]) {
     mode=kind;status=kind === "awaiting-human" ? "awaiting_human" : ["automatic","manual-suspended"].includes(kind) ? "suspended" : "streaming";version=3;seq=30;epoch=1
@@ -134,10 +163,11 @@ try {
   mode="second-approval";needId="second-need";status="awaiting_human";version=9;epoch=3;seq=90;calls.length=0
   await page.goto(url);await page.getByText("FORMAL_BATCH",{exact:true}).waitFor()
   const activeApproval=page.getByRole("button",{name:"批准",exact:true})
-  assert.equal(await activeApproval.count(),2)
-  assert.equal(await activeApproval.nth(0).isDisabled(),true)
-  assert.equal(await activeApproval.nth(1).isDisabled(),false)
-  await Promise.all([page.waitForResponse(response=>response.url().endsWith("/runs/resume")),activeApproval.nth(1).click()])
+  await page.locator('[data-chat-entry-role="approval"] summary').filter({hasText:"FIRST_BATCH"}).waitFor()
+  assert.equal(await page.locator('[data-chat-entry-role="user"]').filter({hasText:"Approved"}).count(),0)
+  assert.equal(await activeApproval.count(),1,"only the active approval can be answered")
+  assert.equal(await activeApproval.isDisabled(),false)
+  await Promise.all([page.waitForResponse(response=>response.url().endsWith("/runs/resume")),activeApproval.click()])
   assert.equal(calls.at(-1).payload.resolution.need_id,"second-need")
   needId="formal-need"
   // Menus use the same reducer projection as the selected conversation. A late

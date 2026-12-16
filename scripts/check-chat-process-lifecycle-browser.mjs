@@ -488,6 +488,38 @@ try {
   await ledger.getByRole("tab", { name: "Summary", exact: true }).click()
   await ledger.getByRole("tabpanel").getByText("Argument generation incomplete", { exact: true }).waitFor()
   assert.notEqual(await draftRow.getAttribute("data-error"), "true", "a cancelled draft has no failed tool receipt")
+  // A live canonical settlement owns both the unstarted occurrence and its
+  // approval card. No history response in this scenario contains the batch.
+  status = "streaming"
+  draftSnapshot = undefined
+  const approvalStream = page.waitForResponse(response => new URL(response.url()).pathname.endsWith("/subscribe"))
+  await page.goto(url)
+  await approvalStream
+  await page.getByText("Lifecycle task", { exact: true }).waitFor()
+  const request = { id: "reuse", name: "exec_command", input: { command: "echo approval-fixture" } }
+  const requestedCall = { tool_call_id: request.id, tool_name: request.name, full_arguments: JSON.stringify(request.input) }
+  const approvalSegment = { ...section(1,1,"commentary"), ...requestedCall }
+  frame("tool.call.completed", "", approvalSegment)
+  frame("tool.result", "Before decision", { ...approvalSegment, settlement_status: "not_started" })
+  const placeholder = page.locator('[data-tool-call-id="refresh-run:1:1:tool:reuse"]')
+  await placeholder.waitFor()
+  frame("tool.call.completed", "", { ...approvalSegment, canonical_reconciliation:true, canonical_message_seq:2,
+    canonical_message:{content:"",tool_calls:[request]} })
+  frame("tool.result", "Before decision", { ...approvalSegment, canonical_reconciliation:true, canonical_message_seq:3,
+    transcript_segment_complete:true, settlement_status:"not_started",
+    blocking_need:{kind:"approval",need_id:"shell",action:request.name,payload:{batch_size:1}} })
+  const approvalCard = page.locator('[data-chat-entry-role="approval"]')
+  await approvalCard.locator("pre").filter({hasText:request.input.command}).waitFor()
+  assert.equal(await placeholder.count(),0,"only the approval owns this unstarted tool in dialogue")
+  assert.equal(await approvalCard.count(),1)
+  assert.equal(await approvalCard.getByRole("button",{name:"Approve",exact:true}).isDisabled(),true,
+    "a tool settlement alone cannot authorize a response")
+  const laterCall = { ...section(2,1,"commentary"), ...requestedCall }
+  frame("tool.call.completed", "", laterCall)
+  frame("tool.result", "Command failed after review", { ...laterCall, settlement_status:"failed" })
+  await page.locator('[data-tool-call-id="refresh-run:1:2:tool:reuse"][data-tool-status="failed"]').waitFor()
+  assert.equal(await page.locator("[data-tool-call-id]").count(),1,"later independent settlement keeps its own row")
+  assert.equal(await approvalCard.count(),1,"later tool output cannot duplicate an approval")
   assert.deepEqual(errors,[])
   console.log("real Sidebar covers retries, canonical handoff, live statistics, and interrupted tool argument recovery")
 } finally {

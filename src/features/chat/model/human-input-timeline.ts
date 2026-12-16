@@ -11,6 +11,7 @@ export function humanInputResponseIdentity(
   if (!["user_input", "approval"].includes(String(value.kind)) || typeof value.need_id !== "string" || !value.need_id) {
     return undefined
   }
+  if (value.kind === "approval" && typeof value.approved !== "boolean") return undefined
   return { runId, needId: value.need_id, ...(value.kind === "approval" ? { kind: "approval" as const, approved: value.approved === true } : {}) }
 }
 

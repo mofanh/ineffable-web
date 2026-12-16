@@ -28,6 +28,7 @@ export type ToolCallView = {
   id: string
   protocolId?: string
   needId?: string
+  approval?: { needId: string; batchSize?: number }
   name: string
   input: string
   output: string
@@ -726,7 +727,15 @@ export function buildToolView(
     }
     if (event.event === "tool.result" && event.metadata?.images !== undefined) nextTool.images = imageReferences(event.metadata.images)
     nextTool.output = appendChunk(nextTool.output, event.content ?? "")
-    let need = event.metadata?.blocking_need as {kind?: unknown; need_id?: unknown} | undefined
+    // Only Gateway settlement metadata can associate an unstarted occurrence
+    // with an approval. Tool output itself may contain arbitrary JSON.
+    let need = event.metadata?.blocking_need as { kind?: unknown; need_id?: unknown; payload?: { batch_size?: unknown } } | undefined
+    if (nextTool.approval) delete nextTool.approval
+    if (settlementStatus === "not_started" && need?.kind === "approval" && typeof need.need_id === "string" && need.need_id) {
+      const size = need.payload?.batch_size
+      nextTool.approval = { needId: need.need_id,
+        batchSize: typeof size === "number" && Number.isSafeInteger(size) && size > 0 ? size : undefined }
+    }
     if (!need && event.content) {
       try { need = JSON.parse(event.content)?.blocking_need } catch { /* Plain tool output. */ }
     }
