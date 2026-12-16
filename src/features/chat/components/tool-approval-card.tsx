@@ -20,12 +20,15 @@ export function ToolApprovalCard({ entry, tools, canRespond, onApprove, onReject
   const StatusIcon = entry.status === "approved" ? CheckIcon : entry.status === "rejected" ? XIcon : ShieldAlertIcon
   // Use the resolved operation and frozen arguments even before history arrives.
   // Older needs without structured operations keep their original tool details.
-  const required = entry.operations?.map(({ callId, name, input }): ToolCallView =>
-    ({ id: callId, name, input, output: "", status: "waiting" }))
-  const ids = new Set(required?.map(tool => tool.id))
+  const required = entry.operations
+  const ids = new Set(required?.map(op => op.callId))
   const peers = required && tools?.filter(tool => tool.protocolId && !ids.has(tool.protocolId))
-  const requests = (required ?? tools ?? []).map(tool => ({
-    tool, view: getToolCallPresentation({ ...tool, output: "" }),
+  const originals = new Map(tools?.map(tool => [tool.protocolId, tool]))
+  const requests = (required?.map(operation => ({
+    operation, tool: { id: operation.callId, name: operation.name, input: operation.input, output: "", status: "waiting" } satisfies ToolCallView,
+  })) ?? (tools ?? []).map(tool => ({ tool, operation: undefined }))).map(({ tool, operation }) => ({
+    tool, operation, original: operation && originals.get(operation.callId),
+    view: getToolCallPresentation({ ...tool, output: "" }),
   }))
   const summary = requests.length === 1
     ? requests[0].view.terminalCommand?.command || requests[0].view.title
@@ -33,15 +36,23 @@ export function ToolApprovalCard({ entry, tools, canRespond, onApprove, onReject
   const details = (
     <div className="min-w-0 space-y-1.5 text-sm text-foreground">
       {!required && <p className="whitespace-pre-wrap wrap-anywhere leading-6">{entry.action}</p>}
-      {requests.map(({ tool, view }) => (
+      {requests.map(({ tool, view, operation, original }) => (
         <div key={tool.id} className="min-w-0 space-y-1">
           {required ? <p className="wrap-anywhere leading-6">{view.title}
             {tool.name !== view.title && <span className="ms-2 text-xs text-muted-foreground">{tool.name}</span>}
           </p> : tool.name !== entry.action && <p className="wrap-anywhere text-xs text-muted-foreground">{tool.name}</p>}
+          {operation?.providerId && <p className="wrap-anywhere text-xs text-muted-foreground">
+            {t("chat.messages.approvalSource")} <bdi>{operation.providerId}</bdi>
+            {operation.capabilityId && operation.capabilityId !== tool.name && <> · <bdi>{operation.capabilityId}</bdi></>}
+          </p>}
           {!required && view.terminalCommand?.cwd && <p className="wrap-anywhere font-mono text-xs text-muted-foreground">{view.terminalCommand.cwd}</p>}
           <pre className="max-h-56 overflow-auto rounded-md bg-muted px-2.5 py-2 text-xs whitespace-pre-wrap wrap-anywhere">
             {required ? tool.input : view.terminalCommand?.command || tool.input}
           </pre>
+          {original && (!operation?.providerId || original.name !== tool.name) && <details className="text-xs text-muted-foreground">
+            <summary className="cursor-pointer">{t("chat.messages.approvalOriginal")}</summary>
+            <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap wrap-anywhere">{original.name} {original.input}</pre>
+          </details>}
         </div>
       ))}
       {!!peers?.length && <details className="text-xs text-muted-foreground">

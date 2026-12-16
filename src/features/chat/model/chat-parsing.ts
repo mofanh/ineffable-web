@@ -47,7 +47,11 @@ function approvalOperations(raw: unknown): ApprovalEntry["operations"] {
     const args = objectValue(record?.operation_arguments)
     if (!callId || !name || !args || ids.has(callId)) return
     ids.add(callId)
-    operations.push({ callId, name, input: JSON.stringify(args, null, 2) })
+    operations.push({
+      callId, name, input: JSON.stringify(args, null, 2),
+      providerId: stringValue(record?.provider_id) || undefined,
+      capabilityId: stringValue(record?.capability_id) || undefined,
+    })
   }
   return operations
 }
@@ -175,6 +179,9 @@ export function approvalNeedFromEvent(
     return fromMetadata
   }
 
+  // A tool result or assistant text may contain examples of a blocking need.
+  // Only the lifecycle envelope may carry the need in its body.
+  if (event.event !== "run.awaiting_human") return null
   const parsedContent = parseJsonObject(event.content)
   return approvalNeedFromRaw(
     objectValue(parsedContent?.blocking_need) ??
@@ -190,18 +197,8 @@ export function approvalNeedFromMessage(
   const runId = message.run_id || stringValue(metadata?.run_id) || null
   const sessionKey = stringValue(metadata?.session_key) || null
   const context = { runId, sessionKey }
-  const fromMetadata = approvalNeedFromRaw(
-    objectValue(metadata?.pending_need) ?? objectValue(metadata?.blocking_need),
-    context
-  )
-  if (fromMetadata) {
-    return fromMetadata
-  }
-
-  const parsedContent = parseJsonObject(message.content)
   return approvalNeedFromRaw(
-    objectValue(parsedContent?.blocking_need) ??
-      objectValue(parsedContent?.pending_need),
+    objectValue(metadata?.pending_need) ?? objectValue(metadata?.blocking_need),
     context
   )
 }

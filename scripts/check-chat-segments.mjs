@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import { projectChatApprovals } from "../src/features/chat/model/chat-approval-rows.ts"
+import { approvalNeedFromEvent } from "../src/features/chat/model/chat-parsing.ts"
 import { trajectoryTurns } from "../src/features/chat/model/trajectory-records.ts"
 import { projectConversationOutputEvent, projectConversationUserInputNeed } from "../src/features/chat/runtime/conversation-event-projector.ts"
 import { mapConversationMessagesToEntries, reconcilePendingUserInput } from "../src/features/chat/model/chat-history.ts"
@@ -151,6 +152,11 @@ const unproven = mapConversationMessagesToEntries([approvalBatch,...approvalResu
   content:JSON.stringify({blocking_need:approvalResults[0].metadata_json.blocking_need}),
   metadata_json:{...result.metadata_json,blocking_need:undefined}}))])
 assert.equal(visibleToolIds(projectChatApprovals(unproven,new Map()).rows[0]).length,2,"raw output is not an approval association")
+assert.ok(!unproven.some(entry=>entry.role==="approval"),"raw tool output cannot request approval")
+const exampleNeed = JSON.stringify({pending_need:approvalResults[0].metadata_json.blocking_need})
+assert.deepEqual(mapConversationMessagesToEntries([record(191,"output",exampleNeed,48)]).map(entry=>entry.role),["assistant"])
+for (const type of ["tool.result","assistant.delta"]) assert.equal(approvalNeedFromEvent(event(191,type,exampleNeed)),null)
+assert.equal(approvalNeedFromEvent(event(191,"run.awaiting_human",exampleNeed))?.needId,"batch")
 
 // Expanded production canonical calls repeat metadata, not the assistant body.
 const parallel = ["a","b"].map((id,index)=>({...record(200,"tool_call","",401,{

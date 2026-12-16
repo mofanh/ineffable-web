@@ -16,6 +16,13 @@ const need = () => mode === "mixed-approval" ? {
   kind:"approval",need_id:needId,action:"tools",payload:{batch_size:2,operations:[
     {call_id:"write",action:"tools",operation:"workspace.write",operation_arguments:{path:"note.md",content:"confirmed content"}},
   ]},
+} : mode === "multi-provider" ? {
+  kind:"approval",need_id:needId,action:"tools",payload:{batch_size:2,operations:
+    ["gateway-mcp","sandbox-mcp"].map(provider_id=>({
+      call_id:provider_id,action:"tools",operation:"mcp__demo__store",operation_arguments:{path:"same.txt"},
+      provider_id,capability_id:"demo.store",
+    })),
+  },
 } : mode === "lookup-rule" ? {
   kind:"approval",need_id:needId,action:"tools",payload:{batch_size:1,operations:[
     {call_id:"help",action:"tools",operation:"tools",operation_arguments:{command:"help",name:"workspace.write"}},
@@ -199,12 +206,21 @@ try {
   const card = page.locator('[data-chat-entry-role="approval"]')
   await card.getByText(/查看工具帮助.*workspace.write/).waitFor()
   assert.equal(await activeApproval.count(),1)
+  // Identical names and arguments are not sufficient to identify an MCP target.
+  mode="multi-provider"
+  await page.goto(url)
+  for (const provider of ["gateway-mcp","sandbox-mcp"]) await card.getByText(provider,{exact:true}).waitFor()
+  assert.equal(await card.getByText("demo.store",{exact:true}).count(),2)
+  assert.equal(await card.locator("pre").filter({hasText:"same.txt"}).count(),2)
+  assert.equal(await activeApproval.count(),1)
   // The first not-started tool only carries the need. Approval targets the
   // resolved write, even when its same-batch peer has the same model tool name.
   mode="mixed-approval";calls.length=0
   await page.goto(url)
   await card.getByText("workspace.write",{exact:true}).waitFor()
-  await card.locator("pre").filter({hasText:"confirmed content"}).waitFor()
+  await card.locator("pre:visible").filter({hasText:"confirmed content"}).waitFor()
+  await card.getByText("查看原始调用",{exact:true}).click()
+  await card.locator("details pre").filter({hasText:"call"}).waitFor()
   await card.getByText("同批的其他操作（1）",{exact:true}).click()
   await card.locator("details pre").filter({hasText:"help"}).waitFor()
   assert.equal(await page.locator('[data-chat-turn-state="awaiting_human"]').count(),0)
