@@ -12,11 +12,34 @@ let heldStop, heldOlder, stopStarted, olderStarted, receiptPage, releaseReceiptP
 const seenReads = []
 let needId = "formal-need"
 const calls = []
-const need = () => ({ kind: "approval", need_id: needId, payload: { action: "FORMAL_BATCH", operations: [{call_id:"reused"}], ...(mode === "sandbox" ? {approval_id:"sandbox-id"} : {}) } })
+const need = () => mode === "mixed-approval" ? {
+  kind:"approval",need_id:needId,action:"tools",payload:{batch_size:2,operations:[
+    {call_id:"write",action:"tools",operation:"workspace.write",operation_arguments:{path:"note.md",content:"confirmed content"}},
+  ]},
+} : mode === "lookup-rule" ? {
+  kind:"approval",need_id:needId,action:"tools",payload:{batch_size:1,operations:[
+    {call_id:"help",action:"tools",operation:"tools",operation_arguments:{command:"help",name:"workspace.write"}},
+  ]},
+} : ({ kind: "approval", need_id: needId, payload: { action: "FORMAL_BATCH", operations: [{call_id:"reused"}], ...(mode === "sandbox" ? {approval_id:"sandbox-id"} : {}) } })
 const conversation = id => ({id, title:"Refresh test",current_run_id:"refresh-run",current_run:{id:"refresh-run",status,version,execution_epoch:epoch,lifecycle_seq:seq,
   is_live:false,is_streaming:status === "streaming",accepts_guided_input:false,resume_mode:mode === "automatic" ? "automatic" : "none",
   pending_segments:mode === "automatic" ? [{segment_seq:2,attempt:0,status:"pending"}] : [],pending_need:status === "awaiting_human" ? need() : null}})
 const message = id => ({id:"user",conversation_id:id,run_id:"refresh-run",role:"user",message_type:"input",message_seq:1,content:"STATE_FIXTURE",created_at:"2026-10-06T00:00:00Z",updated_at:"2026-10-06T00:00:00Z",metadata_json:{}})
+const mixedBatch = id => {
+  const calls = [
+    { id:"help", name:"tools", input:{command:"help",name:"workspace.write"} },
+    { id:"write", name:"tools", input:{command:"call",name:"workspace.write",arguments:{path:"note.md",content:"confirmed content"}} },
+  ]
+  const segment = {id:"refresh-run:3:1",turn:1,execution_epoch:3}
+  const anchor = {...message(id),timeline_seq:4,timeline_unit_id:"run:refresh-run:anchor:4"}
+  return [
+    {...anchor,id:"call",role:"assistant",message_type:"tool_call",canonical_seq:4,content:"Checking workspace",
+      metadata_json:{transcript_segment:segment,tool_calls:calls}},
+    ...calls.map((tool,index)=>({...anchor,id:"result-"+tool.id,role:"tool",message_type:"tool_result",canonical_seq:5+index,
+      content:"Not started",metadata_json:{transcript_segment:segment,tool_call_id:tool.id,tool_name:"tools",
+        settlement_status:"not_started",...(index===0?{blocking_need:need()}:{})}})),
+  ]
+}
 const approvedHistory = id => {
   const occurrence = (epoch, type, content, metadata, sequence) => ({
     ...message(id),id:"operation-"+sequence, role:type==="tool_result"?"tool":"assistant", message_type:type,
@@ -79,7 +102,7 @@ try {
         olderStarted?.();await new Promise(resolve=>{heldOlder=resolve})
         return route.fulfill({status:500,json:{error:{message:"STALE_OLDER_FAILURE"}}})
       }
-      body={messages:[message(id),...(mode === "approved-history" ? approvedHistory(id) : []),...(mode === "second-approval" ? [
+      body={messages:[message(id),...(mode === "approved-history" ? approvedHistory(id) : []),...(mode === "mixed-approval" ? mixedBatch(id) : []),...(mode === "second-approval" ? [
         {...message(id),id:"old-approval",run_id:"refresh-run",role:"assistant",message_type:"text",message_seq:2,content:"",metadata_json:{blocking_need:{...need(),need_id:"first-need",payload:{action:"FIRST_BATCH",operations:[{call_id:"reused"}]}}}},
         {...message(id),id:"old-receipt",run_id:"refresh-run",message_seq:3,content:"Approved",metadata_json:{human_resolution:{kind:"approval",need_id:"first-need",approved:true}}},
       ] : []),...(mode === "history" ? [
@@ -170,6 +193,25 @@ try {
   await Promise.all([page.waitForResponse(response=>response.url().endsWith("/runs/resume")),activeApproval.click()])
   assert.equal(calls.at(-1).payload.resolution.need_id,"second-need")
   needId="formal-need"
+  // A rule can still require help approval, even before tool history arrives.
+  mode="lookup-rule";status="awaiting_human";epoch=3;seq=92;version=11
+  await page.goto(url)
+  const card = page.locator('[data-chat-entry-role="approval"]')
+  await card.getByText(/查看工具帮助.*workspace.write/).waitFor()
+  assert.equal(await activeApproval.count(),1)
+  // The first not-started tool only carries the need. Approval targets the
+  // resolved write, even when its same-batch peer has the same model tool name.
+  mode="mixed-approval";calls.length=0
+  await page.goto(url)
+  await card.getByText("workspace.write",{exact:true}).waitFor()
+  await card.locator("pre").filter({hasText:"confirmed content"}).waitFor()
+  await card.getByText("同批的其他操作（1）",{exact:true}).click()
+  await card.locator("details pre").filter({hasText:"help"}).waitFor()
+  assert.equal(await page.locator('[data-chat-turn-state="awaiting_human"]').count(),0)
+  assert.equal(await activeApproval.count(),1)
+  await Promise.all([page.waitForResponse(response=>response.url().endsWith("/runs/resume")),activeApproval.click()])
+  assert.equal(calls.at(-1).payload.resolution.need_id,"formal-need")
+  assert.equal(calls.at(-1).payload.resolution.approved,true)
   // Menus use the same reducer projection as the selected conversation. A late
   // list response cannot reopen an already viewed terminal or create new unread.
   mode="non-live";status="streaming";version=3;epoch=1;seq=30

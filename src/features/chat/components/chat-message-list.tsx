@@ -265,6 +265,10 @@ export const ChatMessageList = React.memo(function ChatMessageList({
     },
   }), [owners])
   const hasEntries = rows.length > 0
+  const activeApprovalRun = activeHumanNeedKind === "approval" && activeHumanRunId && activeHumanNeedId &&
+    rows.some(entry => entry.role === "approval" && !entry.planReview &&
+      entry.runId === activeHumanRunId && entry.needId === activeHumanNeedId)
+    ? activeHumanRunId : null
   const pinnedRows = React.useMemo(() => {
     const pinned = activeHumanRunId ? rows.filter(entry => entry.role === "assistant" && entry.runId === activeHumanRunId &&
       Object.values(entry.pane.tools).some(tool => (tool.needId ?? tool.protocolId) === activeHumanNeedId)).map(entryKey) : []
@@ -370,6 +374,7 @@ export const ChatMessageList = React.memo(function ChatMessageList({
             approvalTools={entry.role === "approval" ? toolsByApproval.get(entry.id) : undefined}
             latestAnswer={!!latestAnswer && entryKey(entry) === entryKey(latestAnswer)} today={today}
             contextRecords={recordsByRow.get(entryKey(entry))}
+            hasApprovalCard={entry.role === "assistant" && !!activeApprovalRun && entry.runId === activeApprovalRun}
             lastInRun={entry.role === "assistant" && (!entry.runId || runRows.get(entry.runId) === entryKey(entry))}
             usage={entry.role === "assistant" && entry.runId && runRows.get(entry.runId) === entryKey(entry) &&
               canAutoCollapseAssistantProcess(entry) ? runUsage?.[entry.runId] : undefined}
@@ -393,7 +398,7 @@ export const ChatMessageList = React.memo(function ChatMessageList({
 
 const estimateEntry = (entry: ChatEntry) => entry.role === "assistant" ? 320 : 88
 const ChatMessageRow = React.memo(function ChatMessageRow({
-  planningConversationId, approvalTools,
+  planningConversationId, approvalTools, hasApprovalCard,
   entry, isLast, lastInRun, failure, onRetryTurn, latestAnswer, today, usage, modelAttempts, missingAttempts, trialVerdict, accessToken, onImageReference,
   contextRecords,
   modelDisplayNames = EMPTY_DISPLAY_NAMES, sandboxDisplayNames = EMPTY_DISPLAY_NAMES, onOpenConversation, onInspectRun,
@@ -405,6 +410,7 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
   "onForkReply" | "forkingReplySeq" | "onLoadOlderContextRecords" | "onReplyFeedback" |
   "onApproveApproval" | "onRejectApproval" | "activeHumanRunId" | "activeHumanNeedId" | "activeHumanNeedKind" | "onSubmitUserInput"> & {
     failure?: FailedTurn
+    hasApprovalCard: boolean
     approvalTools?: ToolCallView[]
     entry: ChatEntry; isLast: boolean; lastInRun: boolean; latestAnswer: boolean; today: number; prefersReducedMotion: boolean; usage?: ConversationTokenReading
     modelAttempts?: ModelAttemptsByStep
@@ -599,7 +605,7 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
                   sandboxDisplayNames={sandboxDisplayNames}
                   accessToken={accessToken} onImageReference={onImageReference}
                   pane={entry.pane}
-                  process={{ entry, retries, lastInRun, contextRecords,
+                  process={{ entry, retries, lastInRun, contextRecords, hasApprovalCard,
                     forceOpen: entry.status === "error" || ["failed", "cancelled", "awaiting_human", "suspended"].includes(entry.runStatus ?? "") || Boolean(activeHumanRunId && entry.runId === activeHumanRunId),
                     duration: lastInRun ? duration : null }}
                   isStreaming={showStreamingTail}

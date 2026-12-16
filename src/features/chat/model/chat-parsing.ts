@@ -34,6 +34,24 @@ export function readPlanReviewRecord(value: unknown): PlanReview | undefined {
   return { id: record.id, markdown: record.markdown, plan_revision: record.plan_revision }
 }
 
+// The need contains only the operations that require a decision. Do not infer
+// them from the first settlement, the agent's description or the batch order.
+function approvalOperations(raw: unknown): ApprovalEntry["operations"] {
+  if (!Array.isArray(raw) || !raw.length) return
+  const ids = new Set<string>()
+  const operations = []
+  for (const item of raw) {
+    const record = objectValue(item)
+    const callId = stringValue(record?.call_id)
+    const name = stringValue(record?.operation)
+    const args = objectValue(record?.operation_arguments)
+    if (!callId || !name || !args || ids.has(callId)) return
+    ids.add(callId)
+    operations.push({ callId, name, input: JSON.stringify(args, null, 2) })
+  }
+  return operations
+}
+
 export function approvalNeedFromRaw(
   raw: unknown,
   context?: {
@@ -64,6 +82,7 @@ export function approvalNeedFromRaw(
     role: "approval",
     needId: needId || approvalId || executionSessionId,
     action,
+    operations: approvalOperations(payload?.operations),
     planReview: action === "plan_review" ? readPlanReviewRecord(payload) : undefined,
     approvalId: approvalId || null,
     executionSessionId: executionSessionId || null,

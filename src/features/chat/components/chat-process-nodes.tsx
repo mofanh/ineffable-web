@@ -30,7 +30,7 @@ function processRowGap(row: Row, previous?: Row) {
 
 /** One ordered window for nodes and their disclosure controls. Expanding keeps
  * original node identity/order and never remounts a second renderer hierarchy. */
-export function ChatProcessNodes({ entry, nodes, contextRecords, accessToken, eligible, forceOpen, duration, lastInRun, retries, pinnedKeys, activeNeedId, children }: {
+export function ChatProcessNodes({ entry, nodes, contextRecords, accessToken, eligible, forceOpen, duration, lastInRun, hasApprovalCard, retries, pinnedKeys, activeNeedId, children }: {
   entry: AssistantEntry
   nodes: WebNodeView[]
   contextRecords?: readonly ContextRecord[]
@@ -39,6 +39,7 @@ export function ChatProcessNodes({ entry, nodes, contextRecords, accessToken, el
   forceOpen: boolean
   duration: string | null
   lastInRun: boolean
+  hasApprovalCard: boolean
   retries?: readonly (readonly ConversationModelAttempt[])[]
   pinnedKeys: string[]
   activeNeedId?: string | null
@@ -77,7 +78,7 @@ export function ChatProcessNodes({ entry, nodes, contextRecords, accessToken, el
   const explicitStatus = lastInRun && terminal && ["cancelled", "awaiting_human", "suspended"].includes(terminal)
   const retryGroups = retries?.filter(attempts => attempts.length > 0) ?? []
   const hasRetries = retryGroups.length > 0
-  const showStatus = Boolean(explicitStatus)
+  const showStatus = Boolean(explicitStatus) && !(terminal === "awaiting_human" && hasApprovalCard)
   const hasTurnHeading = requested.consolidated || showStatus
   const foldedPrefix = !showGroups && rows[0]?.key !== items[0]?.nodeId
   const followsTurnHeading = hasTurnHeading && !hasRetries && !foldedPrefix

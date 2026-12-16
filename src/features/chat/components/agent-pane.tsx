@@ -1193,6 +1193,7 @@ export const WebNodeList = React.memo(function WebNodeList({
     forceOpen: boolean
     duration: string | null
     lastInRun: boolean
+    hasApprovalCard: boolean
     retries?: readonly (readonly ConversationModelAttempt[])[]
     contextRecords?: readonly ContextRecord[]
   }
@@ -1230,7 +1231,7 @@ export const WebNodeList = React.memo(function WebNodeList({
   const eligible = React.useCallback((node: (typeof nodes)[number]) =>
     !projectionCache.isDeclaredNode(pane, node) && DEFAULT_WEB_NODE_REGISTRY.resolve(node) !== null, [pane, projectionCache])
   if (process) return <ChatProcessNodes entry={process.entry} nodes={nodes} contextRecords={process.contextRecords} accessToken={accessToken} eligible={eligible}
-    forceOpen={process.forceOpen} duration={process.duration} lastInRun={process.lastInRun} retries={process.retries}
+    forceOpen={process.forceOpen} duration={process.duration} lastInRun={process.lastInRun} hasApprovalCard={process.hasApprovalCard} retries={process.retries}
     pinnedKeys={pinnedKeys} activeNeedId={activeHumanNeedId}>
     {node => <AnswerFileScope source={projectionCache.answerSource(pane, node, process.entry)} names={sandboxDisplayNames}>
       <WebNodeItem node={node} context={context} />

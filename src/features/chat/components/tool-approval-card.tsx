@@ -18,21 +18,38 @@ export function ToolApprovalCard({ entry, tools, canRespond, onApprove, onReject
     : entry.status === "rejected" ? t("chat.messages.rejected")
     : entry.status === "dismissed" ? t("chat.messages.approvalDismissed") : null
   const StatusIcon = entry.status === "approved" ? CheckIcon : entry.status === "rejected" ? XIcon : ShieldAlertIcon
-  // Describe the submitted input even if a not-started result contains JSON.
-  const requests = tools?.map(tool => ({ tool, terminal: getToolCallPresentation({ ...tool, output: "" }).terminalCommand }))
-  const summary = requests?.length === 1 ? requests[0].terminal?.command || entry.action : entry.action
+  // Use the resolved operation and frozen arguments even before history arrives.
+  // Older needs without structured operations keep their original tool details.
+  const required = entry.operations?.map(({ callId, name, input }): ToolCallView =>
+    ({ id: callId, name, input, output: "", status: "waiting" }))
+  const ids = new Set(required?.map(tool => tool.id))
+  const peers = required && tools?.filter(tool => tool.protocolId && !ids.has(tool.protocolId))
+  const requests = (required ?? tools ?? []).map(tool => ({
+    tool, view: getToolCallPresentation({ ...tool, output: "" }),
+  }))
+  const summary = requests.length === 1
+    ? requests[0].view.terminalCommand?.command || requests[0].view.title
+    : required ? required.map(tool => tool.name).join(" · ") : entry.action
   const details = (
     <div className="min-w-0 space-y-1.5 text-sm text-foreground">
-      <p className="whitespace-pre-wrap wrap-anywhere leading-6">{entry.action}</p>
-      {requests?.map(({ tool, terminal }) => (
+      {!required && <p className="whitespace-pre-wrap wrap-anywhere leading-6">{entry.action}</p>}
+      {requests.map(({ tool, view }) => (
         <div key={tool.id} className="min-w-0 space-y-1">
-          {tool.name !== entry.action && <p className="wrap-anywhere text-xs text-muted-foreground">{tool.name}</p>}
-          {terminal?.cwd && <p className="wrap-anywhere font-mono text-xs text-muted-foreground">{terminal.cwd}</p>}
+          {required ? <p className="wrap-anywhere leading-6">{view.title}
+            {tool.name !== view.title && <span className="ms-2 text-xs text-muted-foreground">{tool.name}</span>}
+          </p> : tool.name !== entry.action && <p className="wrap-anywhere text-xs text-muted-foreground">{tool.name}</p>}
+          {!required && view.terminalCommand?.cwd && <p className="wrap-anywhere font-mono text-xs text-muted-foreground">{view.terminalCommand.cwd}</p>}
           <pre className="max-h-56 overflow-auto rounded-md bg-muted px-2.5 py-2 text-xs whitespace-pre-wrap wrap-anywhere">
-            {terminal?.command || tool.input}
+            {required ? tool.input : view.terminalCommand?.command || tool.input}
           </pre>
         </div>
       ))}
+      {!!peers?.length && <details className="text-xs text-muted-foreground">
+        <summary className="cursor-pointer">{t("chat.messages.approvalPeers", { n: peers.length })}</summary>
+        {peers.map(tool => <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap wrap-anywhere" key={tool.id}>
+          {tool.name} {tool.input}
+        </pre>)}
+      </details>}
       {entry.executionSessionId && <p className="wrap-anywhere font-mono text-[11px] text-muted-foreground">
         session {entry.executionSessionId}
       </p>}
