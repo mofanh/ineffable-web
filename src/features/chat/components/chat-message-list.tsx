@@ -57,7 +57,7 @@ import { failedTurnRows, type FailedTurn } from "../model/failed-turns"
 import { FailedTurnNotice } from "./failed-turn-notice"
 import { ModelAttempts } from "./model-attempts"
 import { ContextRecordPageRow, ContextRecordRow } from "./context-record-row"
-import { projectChatContext, type ContextRecord } from "../model/context-records"
+import { contextRecordIdentity, contextRecordNodeId, projectChatContext, type ContextRecord } from "../model/context-records"
 
 function showAttemptGroup(group: ModelAttemptGroup) {
   return group.length > 1 || group[0]?.run_status !== "failed"
@@ -261,9 +261,13 @@ export const ChatMessageList = React.memo(function ChatMessageList({
   }, [activePlanReviewId, entries, interactingRows])
   React.useImperativeHandle(rowWindowRef, () => ({
     restoreAnchor(key, top, child) {
-      messageWindow.current?.restoreAnchor(owners.get(key) ?? key, top, child)
+      const owner = owners.get(key)
+      // Compaction markers retain their own seat even when the surrounding tools are collapsed.
+      const marker = owner && !child && recordsByRow.get(owner)?.find(record =>
+        record.kind === "compaction" && contextRecordIdentity(record) === key)
+      messageWindow.current?.restoreAnchor(owner ?? key, top, marker ? { key: contextRecordNodeId(marker), top } : child)
     },
-  }), [owners])
+  }), [owners, recordsByRow])
   const hasEntries = rows.length > 0
   const activeApprovalRun = activeHumanNeedKind === "approval" && activeHumanRunId && activeHumanNeedId &&
     rows.some(entry => entry.role === "approval" && !entry.planReview &&

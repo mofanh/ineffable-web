@@ -59,6 +59,10 @@ export function contextRecordIdentity(record: ContextRecord) {
   return `context-record:${record.id}`
 }
 
+export function contextRecordNodeId(record: ContextRecord) {
+  return `context-record/${record.id}`
+}
+
 export function contextRecordEntry(record: ContextRecord): SystemEntry | null {
   if (!isWorkspaceResourceId(record.id) || !isWorkspaceResourceId(record.conversation_id) || !Number.isSafeInteger(record.seq) ||
       !Number.isSafeInteger(record.anchor_message_seq) || record.anchor_message_seq < 0) return null

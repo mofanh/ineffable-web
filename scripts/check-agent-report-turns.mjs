@@ -125,6 +125,21 @@ for (const run_status of ["streaming","failed","cancelled","awaiting_human"]) {
 }
 checkOrdinarySteps([prefix,output(7,1,"commentary","r",0),output(8,1,"final_answer")],
   ["answer 7",...markers,"answer 8"])
+// A tool-only step can have multiple results. The next step starts after all of them.
+function toolStep(turn, names) {
+  const base = output(turn,1,"commentary")
+  const calls = names.map(name=>({id:name,name,input:{}}))
+  const { transcript_segment } = base.metadata_json
+  return [{...base,canonical_seq:turn*10,content:"",message_type:"tool_call",metadata_json:{transcript_segment,tool_calls:calls}},
+    ...calls.map((call,index)=>({...base,id:call.id,role:"tool",message_type:"tool_result",canonical_seq:turn*10+index+1,
+      content:"ok",metadata_json:{transcript_segment,tool_name:call.name,tool_call_id:call.id,settlement_status:"succeeded"}}))]
+}
+const tools = projectChatContext([prepared,compact].reduce(appendContext,
+  page([question,...toolStep(6,["a","b"]),...toolStep(7,["c"])])))
+const toolsRow = tools.rows[1]
+const toolNodes = new WebNodeProjectionCache().project(toolsRow.pane,{streaming:false,canRespondToUserInput:false})
+assert.deepEqual(projectAssistantProcessItems(toolsRow,toolNodes,tools.recordsByRow.get(chatEntryIdentity(toolsRow)))
+  .map(item=>item.contextRecord?.id ?? item.payload.tool.name),["a","b",...markers,"c"])
 for (const record of [contextRow(22,"other",1,7,"compaction"),contextRow(23,"r",3,7,"compaction")]) {
   assert.ok(projectChatContext([human,record,observedRows[1]]).rows.includes(record),"never borrow a different run or input")
 }

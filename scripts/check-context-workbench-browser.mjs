@@ -506,6 +506,9 @@ try {
   assert.equal(await injected.count(), 0)
   assert.equal(await page.getByText("Task complete", { exact: true }).isVisible(), true, "the final answer remains readable")
   assert.equal(await compacted.count(), 1)
+  await summaryLink.click()
+  await summary.getByRole("heading", { name: "Preserved decision" }).waitFor()
+  assert.equal(await completedFold.getAttribute("aria-expanded"), "false", "opening the summary keeps the process folded")
   await page.getByRole("tab", { name: "Trajectory", exact: true }).click()
   const trajectory = page.locator('[data-slot="conversation-trajectory"]')
   const beforeSelection = bodyReads.length
@@ -631,7 +634,19 @@ try {
   await trajectory.getByText("auto_compact_execute", { exact: true }).waitFor()
   await trajectory.getByText("4 ms", { exact: true }).waitFor()
 
-  await page.getByRole("tab", { name: "Chat", exact: true }).click()
+  // Make the preceding and following text each taller than the scroller.
+  // Neither the beginning of this reply nor its tail shows the marker.
+  const longReply = await page.addStyleTag({ content: '[data-chat-entry-role="assistant"] [data-web-node-row] { min-height: 120vh }' })
+  await trajectory.getByRole("button", { name: "Chat", exact: true }).click()
+  await compacted.waitFor()
+  await page.waitForFunction(id => {
+    const marker = document.querySelector('[data-context-record="' + id + '"]')
+    const scroller = marker?.closest("[data-chat-scroll-region]")
+    if (!scroller) return false
+    const bounds = marker.getBoundingClientRect(), view = scroller.getBoundingClientRect()
+    return bounds.height > 0 && bounds.top >= view.top - 1 && bounds.bottom <= view.bottom + 1
+  }, compaction, { timeout: 5_000 })
+  await longReply.evaluate(node => node.remove())
   await page.evaluate(() => Object.defineProperty(window.crypto, "randomUUID", { value: undefined, configurable: true }))
   await composer.fill("/compact")
   assert.equal(await compactOption.getAttribute("aria-disabled"), "false")

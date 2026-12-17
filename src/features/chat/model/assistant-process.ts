@@ -3,7 +3,7 @@ import { reportSectionNodeId } from "./agent-report-turns"
 import type { WebNodeView } from "../web-node"
 import { DEFAULT_WEB_PLUGIN_ID } from "../web-node"
 import type { TextWebNodePayload, ToolWebNodePayload } from "../runtime/web-node-projection"
-import type { ContextRecord } from "./context-records"
+import { contextRecordNodeId, type ContextRecord } from "./context-records"
 import { assistantStepKey, contextPositionsForSection } from "./conversation-model-measurements"
 import { getToolProcessActivity, type ToolProcessActivity } from "./tool-call-presentation"
 
@@ -101,7 +101,7 @@ export function projectAssistantProcessItems(
     }
     const contextPositions = contextPositionsForSection(contextRecords, part, steps, start ?? nextSectionStart, nextSectionStart)
     for (const [position, records] of contextPositions) {
-      const contextItems = records.map(record => ({ nodeId: `context-record/${record.id}`, contextRecord: record }))
+      const contextItems = records.map(record => ({ nodeId: contextRecordNodeId(record), contextRecord: record }))
       const inserted = additions.get(position)
       if (inserted) inserted.unshift(...contextItems)
       else additions.set(position, contextItems)
