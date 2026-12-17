@@ -1,6 +1,7 @@
 import type { ConversationModelAttempt } from "@/lib/api/api-client"
 import { chatEntryIdentity, type AssistantEntry, type ChatEntry } from "../gateway-chat-types"
 import { isAgentReportInput } from "./agent-report-turns"
+import { compareTranscriptSteps, type TranscriptSegment } from "./assistant-segments"
 import { contextProcessOwner, type ContextRecord } from "./context-records"
 
 export type ModelAttemptGroup = readonly ConversationModelAttempt[]
@@ -34,8 +35,8 @@ export function assistantStepKey(entry: AssistantEntry) {
   return entry.runId && identity ? modelStepKey(entry.runId, identity.execution_epoch, identity.turn) : null
 }
 
-/** Place owned context at its exact model step when that step is visible.
- * Before an upcoming model step renders, retain its context at the current tail. */
+/** A step can be pending, paged out or have no output after a failure.
+ * Keep its context before the next visible step, independent of run status. */
 export function contextPositionsForSection(
   records: readonly ContextRecord[],
   section: AssistantEntry,
@@ -44,11 +45,28 @@ export function contextPositionsForSection(
   nextPosition: number,
 ) {
   const positions = new Map<number, ContextRecord[]>()
-  const fallback = section.status === "streaming" && steps.size ? nextPosition : firstPosition
+  let visible: { step: TranscriptSegment; position: number }[] | undefined
+  function missingPosition(record: ContextRecord) {
+    const { execution_epoch, data: { turn } } = record
+    if (turn == null || execution_epoch == null || !steps.size) return firstPosition
+    visible ??= Object.values(section.segments ?? { current: section }).flatMap(segment => {
+      const key = assistantStepKey(segment)
+      const position = key ? steps.get(key) : undefined
+      return position != null && segment.segmentIdentity ? [{ step: segment.segmentIdentity, position }] : []
+    }).sort((a, b) => compareTranscriptSteps(a.step, b.step))
+    const target = { turn, execution_epoch }
+    let low = 0, high = visible.length
+    while (low < high) {
+      const mid = (low + high) >>> 1
+      if (compareTranscriptSteps(visible[mid].step, target) < 0) low = mid + 1
+      else high = mid
+    }
+    return visible[low]?.position ?? nextPosition
+  }
   for (const record of records) {
     if (contextProcessOwner(record) !== section.timelineUnitId) continue
     const step = contextModelStepKey(record)
-    const position = (step ? steps.get(step) : undefined) ?? fallback
+    const position = (step ? steps.get(step) : undefined) ?? missingPosition(record)
     const attached = positions.get(position)
     if (attached) attached.push(record)
     else positions.set(position, [record])

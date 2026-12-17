@@ -747,6 +747,11 @@ pending 接口中的 message_id/run_id 是清理旧 received/guided/无进度气
 旧 epoch、旧会话响应及旧人机等待回放不得覆盖更新状态。终态结束提示；不把检查
 压缩阈值当成实际压缩，不新增聊天气泡，不要求运行观察套餐权限。
 
+对话与轨迹按同一输入锚点和 run 归属展示自动压缩，按 turn 与 execution_epoch 放在对应模型步骤前，
+同一步按事件序号排列压缩和注入。步骤还没有输出时，记录位于下一可见步骤之前或本段末尾。
+压缩摘要在执行过程折叠后仍可打开。手动压缩和归属不完整的压缩保留独立行。
+运行 `npm run check:chat-web-runtime` 与 `node scripts/check-context-workbench-browser.mjs` 回归。
+
 普通发送的 POST 只确认持久输入 receipt，不建立 assistant/run/stream 状态，也不占用 run 的 AbortController。
 queued/consuming/consumed/cancelled/guided_injected 共用收据解析；会话 list/get、收据与 pending
 摘要按 admission revision/generation 进入同一 run reducer。pending-only 会话仍由现有后台刷新

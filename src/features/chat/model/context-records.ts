@@ -71,7 +71,9 @@ export function contextProcessOwner(record: ContextRecord) {
   if (!record.run_id) return null
   // Automatic compaction belongs to its live model step. Manual compaction
   // is a separate conversation action, even if it has an input anchor.
-  if (record.kind === "compaction" && (record.data.manual || record.execution_epoch == null || record.data.turn == null)) return null
+  if (record.kind === "compaction" && (record.data.manual ||
+      !Number.isSafeInteger(record.execution_epoch) || (record.execution_epoch ?? -1) < 0 ||
+      !Number.isSafeInteger(record.data.turn) || (record.data.turn ?? -1) < 0)) return null
   // Gateway uses the input sequence for the record and input sequence + 1 for its reply unit.
   return `run:${record.run_id}:anchor:${record.anchor_message_seq + 1}`
 }
@@ -87,7 +89,7 @@ export function projectChatContext(entries: ChatEntry[], interactingRows?: Reado
     else recordsByRow.set(row, [record])
   }
   const records = entries.filter((entry): entry is SystemEntry & { contextRecord: ContextRecord } =>
-    entry.role === "system" && entry.contextRecord?.kind === "injection" && !!entry.contextRecord.run_id &&
+    entry.role === "system" && !!entry.contextRecord && !!contextProcessOwner(entry.contextRecord) &&
     !interactingRows?.has(chatEntryIdentity(entry)))
 
   const sections = new Map<string, { runId: string; row: string }>()

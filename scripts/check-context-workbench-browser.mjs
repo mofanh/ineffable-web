@@ -51,6 +51,8 @@ const adjacentBody = "Adjacent observation item"
 const date = "2026-11-30T08:00:00Z"
 const responseToInput = { response_to_message_seq: 1, response_to_message_id: "fixture-input",
   transcript_segment: { id: `${run}:1:1`, turn: 1, execution_epoch: 1 } }
+const afterCompaction = { ...responseToInput, transcript_segment: { id: `${run}:1:2`, turn: 2, execution_epoch: 1 } }
+const progressText = "Checked the project structure."
 const reasoning = "Inspect the workspace using its configured tools."
 const streams = new Set()
 const eventLog = []
@@ -157,13 +159,15 @@ try {
       created_at: date, updated_at: date, message_seq: 1, canonical_seq: 1,
       timeline_seq: 1, timeline_unit_id: "message:fixture-input", metadata_json: {},
     }
-    const answer = { ...message, id: "fixture-output", role: "assistant", message_type: "output",
-      content: "Task complete", run_id: run, run_status: "completed", run_duration_ms: 11000, message_seq: 2, canonical_seq: 2,
+    const progress = { ...message, id: "fixture-progress", role: "assistant", message_type: "output",
+      content: progressText, run_id: run, run_status: "completed", run_duration_ms: 11000, message_seq: 2, canonical_seq: 2,
       timeline_seq: 2, timeline_unit_id: `run:${run}:anchor:2`,
-      metadata_json: { ...responseToInput, assistant_phase: "final_answer", reasoning_content: reasoning },
+      metadata_json: { ...responseToInput, assistant_phase: "commentary", reasoning_content: reasoning },
     }
+    const answer = { ...progress, id: "fixture-output", content: "Task complete", message_seq: 3, canonical_seq: 3,
+      metadata_json: { ...afterCompaction, assistant_phase: "final_answer" } }
     return route.fulfill({ json: {
-      messages: id === conversation && completed ? [message, answer] : [message],
+      messages: id === conversation && completed ? [message, progress, answer] : [message],
       context_records: id === conversation ? records : [],
       context_record_cursor: id === conversation && includeEarlier
         ? { from_anchor: 0, until_anchor: null, through_seq: seq, before_anchor: 1, before_seq: records[0].seq }
@@ -275,7 +279,7 @@ try {
     assert.equal(params.get("conversation_id"), conversation)
     assert.equal(params.get("run_id"), run)
     return route.fulfill({ json: { nodes: [
-      { seq: 8, execution_epoch: 1, id: "auto_compact_execute", turn: 1, stage: "before_model", duration_ms: 4, outcome: "succeeded" },
+      { seq: 8, execution_epoch: 1, id: "auto_compact_execute", turn: 2, stage: "before_model", duration_ms: 4, outcome: "succeeded" },
     ], next_seq: null } })
   })
   await page.route("**/gateway/v1/conversations/compact", route => {
@@ -291,7 +295,7 @@ try {
       return route.fulfill({ json: manualRecord })
     }
     manualRecord = {
-      id: manual, conversation_id: conversation, run_id: null, seq: ++seq, anchor_message_seq: 2,
+      id: manual, conversation_id: conversation, run_id: null, seq: ++seq, anchor_message_seq: 3,
       kind: "compaction", data: { manual: true, changed: true, tokens_before: 5000, tokens_after: 1000 },
       summary_available: false,
     }
@@ -361,26 +365,46 @@ try {
   await page.evaluate(() => window.getSelection().removeAllRanges())
   await assistant.locator(injected).waitFor()
   assert.equal(await injected.count(), 1, "the live injection moves into its assistant process")
-  publish(compaction, "compaction", { turn: 1, tokens_before: 24500, tokens_after: 13000 }, true)
+  emit("model.text.delta", { ...responseToInput, assistant_phase: "commentary" }, progressText)
+  const progressRow = assistant.getByText(progressText, { exact: true })
+  await progressRow.waitFor()
+  publish(compaction, "compaction", { turn: 2, tokens_before: 24500, tokens_after: 13000 }, true)
   const summaryLink = compacted.getByRole("button", { name: /Context compacted.*Open summary/ })
+  async function checkCompactionPosition(completed) {
+    await summaryLink.waitFor()
+    const start = await progressRow.boundingBox()
+    const marker = await compacted.boundingBox()
+    assert.ok(start && marker && start.y + start.height <= marker.y, "compaction follows the previous step")
+    if (completed) {
+      const answer = await assistant.getByText("Task complete", { exact: true }).boundingBox()
+      assert.ok(answer && marker.y + marker.height <= answer.y, "compaction precedes the response it prepared")
+    }
+  }
+  await checkCompactionPosition(false)
   await summaryLink.click()
   const summary = page.locator('[data-slot="resource-dock"] [data-compaction-preview="' + compaction + '"]')
   await summary.getByRole("heading", { name: "Preserved decision" }).waitFor()
   await summary.getByText("This preview shows the beginning of a longer summary.").waitFor()
   assert.equal(summaries, 1)
   assert.equal(new URL(page.url()).pathname, "/chat/" + conversation)
+  // Leaving focus in the process deliberately defers automatic folding.
+  await composer.focus()
 
   completed = true
-  emit("assistant.snapshot", { ...responseToInput, assistant_phase: "final_answer", reasoning_content: reasoning,
-    canonical_reconciliation: true, canonical_message_seq: 2, transcript_segment_complete: true }, "Task complete")
-  emit("run.completed", { run_version: 2, run_state: "completed", canonical_message_seq_end: 2, canonical_reconcile_message_seq_end: 2 })
+  emit("assistant.snapshot", { ...responseToInput, assistant_phase: "commentary", reasoning_content: reasoning,
+    canonical_reconciliation: true, canonical_message_seq: 2, transcript_segment_complete: true }, progressText)
+  emit("assistant.snapshot", { ...afterCompaction, assistant_phase: "final_answer",
+    canonical_reconciliation: true, canonical_message_seq: 3, transcript_segment_complete: true }, "Task complete")
+  emit("run.completed", { run_version: 2, run_state: "completed", canonical_message_seq_end: 3, canonical_reconcile_message_seq_end: 3 })
   await page.getByText("Task complete", { exact: true }).waitFor()
   await completedFold.waitFor()
   assert.equal(await completedFold.getAttribute("aria-expanded"), "false")
   assert.equal(await injected.count(), 0, "completed context is folded with the rest of the process")
   assert.equal(await compacted.count(), 1, "canonical handoff does not duplicate the live compaction")
+  await checkCompactionPosition(true)
   await page.reload()
   await completedFold.getByText(/Completed in/).waitFor()
+  await checkCompactionPosition(true)
   assert.equal(await injected.count(), 0, "history restores the same default presentation")
   await completedFold.click()
   await injectionGroup.click()

@@ -177,12 +177,8 @@ function processActivities(items: readonly AssistantProcessItem[]): AssistantPro
   const seen = new Set<string>()
   let hasReasoning = false
   let onlyContext = true
-  let hasCompaction = false
   for (const item of items) {
-    if ("contextRecord" in item) {
-      hasCompaction ||= item.contextRecord.kind === "compaction"
-      continue
-    }
+    if ("contextRecord" in item) continue
     onlyContext = false
     if (item.renderer === "reasoning") hasReasoning = true
     if (item.renderer === "tool" && !seen.has(item.nodeId)) {
@@ -195,7 +191,7 @@ function processActivities(items: readonly AssistantProcessItem[]): AssistantPro
     // Stable sorting retains first appearance when call counts tie.
     return [...counts].sort((left, right) => right[1] - left[1]).map(([activity]) => activity)
   }
-  if (onlyContext && !hasCompaction) return ["context"]
+  if (onlyContext) return ["context"]
   return hasReasoning ? ["analysis"] : undefined
 }
 
@@ -229,7 +225,11 @@ export function projectAssistantProcessLayout(
   }
   for (const node of nodes) {
     if ("contextRecord" in node) {
-      pending.push(node)
+      // The summary remains accessible when either side of the process is folded.
+      if (node.contextRecord.kind === "compaction") {
+        flush()
+        stageId = `${scope}:process:after:${node.nodeId}`
+      } else pending.push(node)
       continue
     }
     if (!eligible(node)) continue

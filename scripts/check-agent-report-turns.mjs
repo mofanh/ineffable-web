@@ -76,8 +76,9 @@ assert.deepEqual(joinedItems.map(item=>item.contextRecord?.id ?? item.renderer),
   ["text", "agent-report", autoCompaction.contextRecord.id, followupInjection.contextRecord.id, "text"])
 const joinedLayout = projectAssistantProcessLayout(joinedAnswer, joinedItems, ()=>true)
 assert.equal(joinedLayout.consolidated,true)
-assert.equal(joinedLayout.membership.get(`context-record/${autoCompaction.contextRecord.id}`).activities,undefined,
-  "a mixed context group uses the neutral process disclosure")
+assert.ok(!joinedLayout.membership.has(`context-record/${autoCompaction.contextRecord.id}`),
+  "folding a report turn keeps the compaction summary accessible")
+assert.deepEqual(joinedLayout.membership.get(`context-record/${followupInjection.contextRecord.id}`).activities, ["context"])
 const [observedTrace] = trajectoryTurns(observedTurn.rows, String, String, undefined, undefined,
   record => record.id)
 const traceCells = observedTrace.groups.flatMap(group=>group.cells)
@@ -91,9 +92,42 @@ assert.equal(focused.at(-1),observedRows.at(-1))
 const manualCompaction = contextRow(13,"r",2,6,"compaction",{manual:true})
 const manual = projectChatContext(projectAgentReportTurns(appendContext(observedRows,manualCompaction))).rows
 assert.ok(manual.includes(manualCompaction),"manual compaction remains a separate conversation action")
-const standaloneCompaction = contextRow(14,"r",1,4,"compaction")
-assert.ok(projectChatContext([human,standaloneCompaction,observedRows[1]]).rows.includes(standaloneCompaction),
-  "compaction outside a joined report retains its separate row")
+const legacyCompaction = contextRow(14,"r",1,undefined,"compaction")
+assert.ok(projectChatContext([human,legacyCompaction,observedRows[1]]).rows.includes(legacyCompaction),
+  "a compaction without a known step remains a separate action")
+
+// The input anchor is shared by all steps of an ordinary multi-step reply.
+const compact = contextRow(20,"r",1,7,"compaction")
+const prepared = contextRow(21,"r",1,7)
+function checkOrdinarySteps(messages, expected) {
+  const entries = [prepared,compact,firstInjection,compact].reduce(appendContext,page([question,...messages]))
+  const { rows, recordsByRow, owners } = projectChatContext(entries)
+  assert.deepEqual(rows.map(entry=>entry.role),["user","assistant"])
+  const answer = rows[1]
+  assert.equal(owners.get(compact.id),chatEntryIdentity(answer))
+  const nodes = new WebNodeProjectionCache().project(answer.pane,{streaming:false,canRespondToUserInput:false})
+  const items = projectAssistantProcessItems(answer,nodes,recordsByRow.get(chatEntryIdentity(answer)))
+  const order = [firstInjection.contextRecord.id,"answer 4",...expected]
+  assert.deepEqual(items.map(item=>item.contextRecord?.id ?? item.payload.content),order)
+  const [trace] = trajectoryTurns(entries,String,String,undefined,undefined,record=>record.id)
+  assert.deepEqual(trace.groups.flatMap(group=>group.cells.map(cell=>cell.previewMarkdown)),[envelope,...order])
+  return projectAssistantProcessLayout(answer,items,()=>true)
+}
+const markers = [compact.contextRecord.id, prepared.contextRecord.id]
+const ordinary = checkOrdinarySteps([prefix,output(6,1,"commentary"),output(7,1,"final_answer")],
+  ["answer 6",...markers,"answer 7"])
+assert.ok(!ordinary.membership.has(`context-record/${compact.contextRecord.id}`))
+assert.notEqual(ordinary.membership.get(`context-record/${firstInjection.contextRecord.id}`).id,
+  ordinary.membership.get(`context-record/${prepared.contextRecord.id}`).id, "folding groups cannot span a compaction")
+checkOrdinarySteps([prefix,output(8,1,"final_answer")],[...markers,"answer 8"])
+for (const run_status of ["streaming","failed","cancelled","awaiting_human"]) {
+  checkOrdinarySteps([{...prefix,run_status}],markers)
+}
+checkOrdinarySteps([prefix,output(7,1,"commentary","r",0),output(8,1,"final_answer")],
+  ["answer 7",...markers,"answer 8"])
+for (const record of [contextRow(22,"other",1,7,"compaction"),contextRow(23,"r",3,7,"compaction")]) {
+  assert.ok(projectChatContext([human,record,observedRows[1]]).rows.includes(record),"never borrow a different run or input")
+}
 
 const secondPrefix = output(5,1,"commentary")
 const secondInjection = contextRow(15,"r",1,5)
