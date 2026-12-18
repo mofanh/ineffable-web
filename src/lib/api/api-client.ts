@@ -430,6 +430,7 @@ export type ModelProfile = {
   id: string
   display_name: string
   context_window_tokens?: number | null
+  context_window_source?: "profile" | "catalog" | "estimated" | null
   max_output_tokens?: number | null
   supports_tool_calls: boolean
   supports_reasoning: boolean

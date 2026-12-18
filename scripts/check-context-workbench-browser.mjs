@@ -288,7 +288,8 @@ try {
     const body = route.request().postDataJSON()
     assert.equal(body.conversation_id, conversation)
     assert.match(body.request_id, /^[0-9a-f-]{36}$/)
-    assert.deepEqual(Object.keys(body).sort(), ["conversation_id", "request_id"])
+    assert.equal(body.model_profile_id, "model")
+    assert.deepEqual(Object.keys(body).sort(), ["conversation_id", "model_profile_id", "request_id"])
     requestedCompactions.push(body)
     if (manualRecord) {
       assert.equal(body.request_id, requestedCompactions[0].request_id)
@@ -647,6 +648,10 @@ try {
     return bounds.height > 0 && bounds.top >= view.top - 1 && bounds.bottom <= view.bottom + 1
   }, compaction, { timeout: 5_000 })
   await longReply.evaluate(node => node.remove())
+  await page.getByRole("button", { name: /Choose a model:/ }).click()
+  await page.getByRole("button", { name: /^Model / }).click()
+  await page.getByRole("option", { name: /^Fixture model/ }).click()
+  await page.keyboard.press("Escape")
   await page.evaluate(() => Object.defineProperty(window.crypto, "randomUUID", { value: undefined, configurable: true }))
   await composer.fill("/compact")
   assert.equal(await compactOption.getAttribute("aria-disabled"), "false")

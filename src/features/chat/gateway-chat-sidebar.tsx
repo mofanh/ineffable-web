@@ -408,7 +408,7 @@ export function GatewayChatSidebar({
     sessionId: string; version: number; messageSeq: number
   } | null>(null)
   const forkRequestRef = React.useRef<typeof forkingReply>(null)
-  const manualCompactionRequest = React.useRef<{ conversation: string; session: string; id: string; pending: boolean } | null>(null)
+  const manualCompactionRequest = React.useRef<{ conversation: string; session: string; modelProfileId: string; id: string; pending: boolean } | null>(null)
   const goalControls = React.useRef<ConversationGoalHandle>(null)
   const [goalChangeVersion, refreshGoal] = React.useReducer((version: number) => version + 1, 0)
   const planSelectionBusy = React.useRef(false)
@@ -3604,10 +3604,11 @@ export function GatewayChatSidebar({
     const conversation = currentConversationId
     const selection = getConversationSelectionIdentity()
     const session = selection.sessionId
+    const modelProfileId = selectedModelProfileId
     const previous = manualCompactionRequest.current
     if (!canManuallyCompact || !conversation || !session || previous?.pending || !accessToken ||
         session !== currentSessionId || displayedConversationIdRef.current !== conversation) return false
-    const reusable = previous?.conversation === conversation && previous.session === session
+    const reusable = previous?.conversation === conversation && previous.session === session && previous.modelProfileId === modelProfileId
     if (!reusable && !requireRequestIdSupport("chat.contextRecords.failed")) return false
     const ownsNavigation = captureConversationNavigation()
     const ownsSelection = () => {
@@ -3616,13 +3617,13 @@ export function GatewayChatSidebar({
         current.sessionId === session && current.version === selection.version
     }
     const id = reusable ? previous.id : globalThis.crypto.randomUUID()
-    const request = { conversation, session, id, pending: true }
+    const request = { conversation, session, modelProfileId, id, pending: true }
     manualCompactionRequest.current = request
     setCompactingConversation(conversation)
     async function submit(token: string, target: string, sessionId: string) {
       let retry = false
       try {
-        const record = await compactConversation(token, target, id, sessionId)
+        const record = await compactConversation(token, target, id, sessionId, modelProfileId)
         const entry = record.conversation_id === target ? contextRecordEntry(record) : null
         if (!entry) throw new Error(i18n.t("chat.contextRecords.invalidReceipt"))
         if (ownsSelection()) setEntries(current => ownsSelection() ? reduceCurrentTimeline(current, { type: "context-record", entry }) : current)

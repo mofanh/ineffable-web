@@ -23,6 +23,7 @@ export type ModelCandidate = {
   name?: string;
   reasoning?: ModelReasoningOptions | null;
   catalog_reasoning?: ModelReasoningOptions;
+  window_hint?: { tokens: number; source: "catalog" | "estimated" };
   inherit_reasoning?: boolean;
   details?: ModelCatalogDetails;
 };

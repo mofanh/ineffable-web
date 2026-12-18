@@ -105,7 +105,9 @@ function ModelProfileCard({ profile }: { profile: ModelProfile }) {
               {t("modelCenter.contextWindow")}
             </p>
             <p className="mt-1 font-semibold">
-              {formatTokenLimit(profile.context_window_tokens)}
+              {profile.context_window_source === "estimated"
+                ? t("modelCenter.estimatedWindow", { tokens: formatTokenLimit(profile.context_window_tokens) })
+                : formatTokenLimit(profile.context_window_tokens)}
             </p>
           </div>
           <div>

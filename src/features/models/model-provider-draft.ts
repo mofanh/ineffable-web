@@ -51,6 +51,18 @@ export function providerSelection(draft: ProviderDraft): ProviderModelSelection 
   return { candidates: [...candidates.values()], models: new Set(service?.models), planId: null, confirmed: false };
 }
 
+// Refresh fills missing provider facts. Explicit restore reverses precedence.
+export function mergeCatalogDetails(preferred: ModelCandidate, fallback?: ModelCandidate) {
+  const first = preferred.details;
+  const second = fallback?.details;
+  if (!first || !second) return first ?? second;
+  return {
+    context_window_tokens: first.context_window_tokens ?? second.context_window_tokens,
+    max_output_tokens: first.max_output_tokens ?? second.max_output_tokens,
+    supports_vision: first.supports_vision ?? second.supports_vision,
+  };
+}
+
 export function editedModel(candidate: ModelCandidate, saved?: ModelCandidate): ModelCandidate {
   const { id, name, details, reasoning, inherit_reasoning } = candidate;
   const displayName = name?.trim();
