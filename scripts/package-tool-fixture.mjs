@@ -15,7 +15,7 @@ export async function verifyToolReceipt(browser, port) {
   const installed = {
     approved: true, active: true, enabled: true, revision: receipt.revision, binding: receipt.binding, digest: "f".repeat(64), config: {},
     manifest: {
-      api_version: 2, id: receipt.plugin_id, name: "Report", actions: ["compute"], slots: [], permissions: ["compute", "agent.tools"],
+      api_version: 2, id: receipt.plugin_id, name: "Report", dependencies: [], actions: ["compute"], slots: [], permissions: ["compute", "agent.tools"],
       operations: { "fixture.summary": { title: "Summary", handler: "compute", surfaces: ["tool"], output: "FileCounts" } },
     },
   }
