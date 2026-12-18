@@ -96,7 +96,7 @@ export function ChatProcessNodes({ entry, nodes, contextRecords, accessToken, el
     {turnGroup ? (
       <ChatProcessButton expanded={showGroups} disabled={forceOpen} controls={controls}
         summary={stopped ? (turnGroup.hasFailures ? "cancelledWithFailures" : "cancelled")
-          : entry.approvedContinuationTools ? "beforeApproval" : "completed"}
+          : entry.approvalProcess ? "beforeApproval" : "completed"}
         duration={duration} onToggle={event => toggle(turnGroup, event.currentTarget, layout.groups)} />
     ) : !stopped && requested.consolidated && <ChatTurnSummary duration={duration} />}
     {showStatus && <div className="chat-turn-summary" data-chat-turn-state={terminal}>{t(`chat.turnState.${terminal}`)}</div>}

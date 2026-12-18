@@ -66,18 +66,25 @@ const approvedHistory = id => {
 }
 const answeredHistory = id => {
   const [call,placeholder,decision,resumed,result] = approvedHistory(id)
-  const step = {id:"check",name:"exec_command",input:{command:"pwd"}}
+  const tools = Array.from({length:24},(_,i)=>({id:"check-"+i,name:"exec_command",input:{command:"pwd"}}))
   const first = (record,sequence,content,metadata) => ({...record,id:"step-"+sequence,canonical_seq:sequence,content,
     metadata_json:{...metadata,transcript_segment:{id:"refresh-run:1:0",turn:0,execution_epoch:1}}})
-  return [
-    first(call,2,"Checking before approval",{assistant_phase:"commentary",tool_calls:[step]}),
-    first(placeholder,3,"Checked",{tool_name:step.name,tool_call_id:step.id,settlement_status:"succeeded"}),
-    {...call,canonical_seq:4},{...placeholder,canonical_seq:5},{...decision,timeline_seq:6,canonical_seq:6},
-    ...[resumed,result,{...resumed,id:"final",message_type:"output",content:"Final after approval",
-      metadata_json:{assistant_phase:"final_answer",transcript_segment:{id:"refresh-run:2:2",turn:2,execution_epoch:2}}}]
-      .map((row,index)=>({...row,canonical_seq:7+index,timeline_seq:7,timeline_unit_id:"run:refresh-run:anchor:7",
-        metadata_json:{...row.metadata_json,response_to_message_id:decision.id,response_to_message_seq:6}})),
-  ].map(row=>({...row,run_status:"completed"}))
+  const receiptSeq = tools.length+5
+  const earlier = [
+    first(call,2,"Checking before approval",{assistant_phase:"commentary",tool_calls:tools}),
+    ...tools.map((tool,index)=>first(placeholder,3+index,"Checked",{
+      tool_name:tool.name,tool_call_id:tool.id,settlement_status:"succeeded"})),
+    {...call,canonical_seq:receiptSeq-2,content:"Request details"},{...placeholder,canonical_seq:receiptSeq-1},
+  ]
+  const final = {...resumed,id:"final",message_type:"output",content:"Final after approval",
+    metadata_json:{assistant_phase:"final_answer",transcript_segment:{id:"refresh-run:2:2",turn:2,execution_epoch:2}}}
+  const later = [
+    {...decision,timeline_seq:receiptSeq,canonical_seq:receiptSeq},
+    ...[resumed,result,final].map((row,index)=>({...row,canonical_seq:receiptSeq+1+index,timeline_seq:receiptSeq+1,
+      timeline_unit_id:"run:refresh-run:anchor:"+(receiptSeq+1),
+      metadata_json:{...row.metadata_json,response_to_message_id:decision.id,response_to_message_seq:receiptSeq}})),
+  ]
+  return {earlier,later}
 }
 const cacheDir = mkdtempSync("node_modules/.vite-canonical-run-")
 const server = await createServer({root:process.cwd(),cacheDir,logLevel:"error",optimizeDeps:{entries:["scripts/live-refresh-fixture.html"]},plugins:[{
@@ -120,11 +127,17 @@ try {
     if(path.endsWith("/sidebar")) seenReads.push(route.request().postDataJSON())
     if(path.endsWith("/messages")) {
       if(receiptPage) await receiptPage
+      if(mode === "answered-history") {
+        const {earlier,later} = answeredHistory(id)
+        const older = url.searchParams.get("before") === "approval-page"
+        const messages = (older ? [message(id),...earlier] : later).map(row=>({...row,run_status:"completed"}))
+        return route.fulfill({json:{messages,next_seq:seq,page:{has_older:!older,before:older?null:"approval-page"}}})
+      }
       if(url.searchParams.has("before") && mode === "older") {
         olderStarted?.();await new Promise(resolve=>{heldOlder=resolve})
         return route.fulfill({status:500,json:{error:{message:"STALE_OLDER_FAILURE"}}})
       }
-      body={messages:[message(id),...(mode === "answered-history" ? answeredHistory(id) : mode === "approved-history" ? approvedHistory(id) : []),...(mode === "mixed-approval" ? mixedBatch(id) : []),...(mode === "second-approval" ? [
+      body={messages:[message(id),...(mode === "approved-history" ? approvedHistory(id) : []),...(mode === "mixed-approval" ? mixedBatch(id) : []),...(mode === "second-approval" ? [
         {...message(id),id:"old-approval",run_id:"refresh-run",role:"assistant",message_type:"text",message_seq:2,content:"",metadata_json:{blocking_need:{...need(),need_id:"first-need",payload:{action:"FIRST_BATCH",operations:[{call_id:"reused"}]}}}},
         {...message(id),id:"old-receipt",run_id:"refresh-run",message_seq:3,content:"Approved",metadata_json:{human_resolution:{kind:"approval",need_id:"first-need",approved:true}}},
       ] : []),...(mode === "history" ? [
@@ -190,12 +203,23 @@ try {
   for (const reload of [false,true]) {
     if (reload) await page.reload()
     await answer.waitFor()
+    await page.getByRole("button",{name:"更早消息",exact:true}).click()
+    await page.getByText("STATE_FIXTURE",{exact:true}).waitFor()
     await decision.locator("summary").filter({hasText:"已批准"}).waitFor()
     assert.equal(await before.getAttribute("aria-expanded"),"false")
     assert.equal(await purpose.count(),0)
+    await page.getByText("Request details",{exact:true}).waitFor()
     assert.equal(await page.locator("[data-tool-call-id]").count(),0)
     await before.click()
     await purpose.waitFor()
+    await page.locator("[data-process-group] button").first().click()
+    await page.locator("[data-tool-call-id]").first().waitFor()
+    const viewport = page.locator("[data-chat-scroll-region]")
+    await viewport.hover()
+    await page.mouse.wheel(0,550)
+    await page.waitForFunction(()=>document.querySelector("[data-chat-scroll-region]").scrollTop > 0)
+    await page.mouse.wheel(0,-1800)
+    await page.waitForFunction(()=>document.querySelector("[data-chat-scroll-region]").scrollTop === 0)
     assert.equal(await answer.count(),1)
     assert.equal(await decision.count(),1)
     await before.click()

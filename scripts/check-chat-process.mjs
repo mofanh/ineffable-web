@@ -195,7 +195,7 @@ const answer = {...message(4,"final_answer"),timeline_seq:1,canonical_seq:7}
     assert.equal(hasCompletedAssistantReply(before),false)
     assert.equal(assistantCanonicalReply(before),undefined)
     assert.equal(assistantCanonicalReply(reply).messageSeq,10)
-    assert.equal(entries[0].approvedContinuationTools,undefined,"projection does not mutate history")
+    assert.equal(entries[0].approvalProcess,undefined,"projection does not mutate history")
     for (const runStatus of ["streaming","awaiting_human","suspended","failed"]) {
       assert.equal(process(present(entries.map(row=>({...row,runStatus})))[0]).consolidated,false)
     }
@@ -209,6 +209,19 @@ const answer = {...message(4,"final_answer"),timeline_seq:1,canonical_seq:7}
     [receipt,{...final,metadata_json:{...final.metadata_json,assistant_phase:"commentary"}}],
     [{...receipt,metadata_json:{human_resolution:{...receipt.metadata_json.human_resolution,approved:false}}},final]]) {
     assert.equal(process(present(map([...prefix,...suffix]))[0]).consolidated,false,"require exact approval, receipt and answer")
+  }
+  for (const phase of [undefined,"partial_answer"]) {
+    const note = {...request,content:"Still working",metadata_json:{...request.metadata_json,assistant_phase:phase}}
+    const before = [...head,...done,note,placeholder,receipt]
+    assert.equal(process(present(map(before))[0]).consolidated,false,
+      "unmarked or partial prose on the approval request cannot confirm completion")
+    const confirmed = present(map([...before,final]))[0]
+    const view = cache.project(confirmed.pane,{streaming:false,canRespondToUserInput:false})
+    const group = process(confirmed).turnGroup
+    const visible = view.filter(node=>!group.nodeIds.has(node.nodeId))
+    assert.deepEqual(visible.map(node=>node.payload.content),["Still working"],"preserve independent prose")
+    assert.equal(process(present(map([note,placeholder,receipt,final]))[0]).consolidated,false,
+      "no empty disclosure above standalone prose")
   }
   const partial = present(map([...head,request,placeholder,receipt,final]))
   assert.equal(process(partial[0]).consolidated,false,"a still-running operation and its explanation stay visible")

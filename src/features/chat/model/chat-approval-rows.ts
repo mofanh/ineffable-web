@@ -39,7 +39,7 @@ function approvalTools(
     return block.type !== "tool" || !hidden.has(block.toolId)
   })
   return { ...entry, pane: { ...entry.pane, blockOrder },
-    ...(continued.size ? { approvedContinuationTools: continued } : {}) }
+    approvalProcess: { answeredToolIds: continued } }
 }
 
 function confirmsContinuation(entry: AssistantEntry, input: ApprovedInput) {
@@ -49,8 +49,8 @@ function confirmsContinuation(entry: AssistantEntry, input: ApprovedInput) {
   const segments = Object.values(first.segments ?? { first })
   if (!segments.every(part => part.canonicalReplyTo?.seq === input.seq &&
       `message:${part.canonicalReplyTo.id}` === input.inputId)) return false
-  return !!entry.approvedContinuationTools ||
-    (!!assistantCanonicalReply(entry) && finalAssistantBlockIds(entry).size > 0)
+  if (entry.approvalProcess) return entry.approvalProcess.answeredToolIds.size > 0
+  return !!assistantCanonicalReply(entry) && finalAssistantBlockIds(entry).size > 0
 }
 
 /** Dialogue only. Keep the canonical input boundary, original tool records
