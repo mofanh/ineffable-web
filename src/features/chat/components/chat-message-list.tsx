@@ -106,11 +106,13 @@ function InputStatusIcon({ label, phase }: { label: string; phase?: string }) {
   )
 }
 
+export type ChatMessageListHandle = ChatRowWindowHandle & { rows: ChatEntry[] }
+
 type ChatMessageListProps = {
   currentRun?: ConversationRunSummary | null
   onRetryTurn?: (input: import("../gateway-chat-types").UserEntry) => void
   planningConversationId?: string | null
-  rowWindowRef?: React.Ref<ChatRowWindowHandle>
+  rowWindowRef?: React.Ref<ChatMessageListHandle>
   onOpenConversation?: (conversationId: string) => void
   compactingRunId?: string | null
   accessToken?: string | null
@@ -264,6 +266,7 @@ export const ChatMessageList = React.memo(function ChatMessageList({
     return { ...context, ...projectChatApprovals(context.rows, context.owners) }
   }, [activePlanReviewId, entries, interactingRows])
   React.useImperativeHandle(rowWindowRef, () => ({
+    rows,
     restoreAnchor(key, top, child) {
       const owner = owners.get(key)
       // Target the marker inside its owner. A folded process reveals it on demand.
@@ -271,7 +274,7 @@ export const ChatMessageList = React.memo(function ChatMessageList({
         record.kind === "compaction" && contextRecordIdentity(record) === key)
       messageWindow.current?.restoreAnchor(owner ?? key, top, marker ? { key: contextRecordNodeId(marker), top, reveal: true } : child)
     },
-  }), [owners, recordsByRow])
+  }), [owners, recordsByRow, rows])
   const hasEntries = rows.length > 0
   const activeApprovalRun = activeHumanNeedKind === "approval" && activeHumanRunId && activeHumanNeedId &&
     rows.some(entry => entry.role === "approval" && !entry.planReview &&

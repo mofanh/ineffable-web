@@ -7,11 +7,11 @@ import { ChildDocument } from "./components/session-panel"
 import { pendingInputErrorKey } from "@/features/chat/model/pending-queue-presentation"
 import { acceptsRunLifecycleEvent, selectConversationRunPresentation } from "./runtime/conversation-run-reducer"
 import { MAX_FILE_REFERENCES, mergeReferences, removeImageFileReference, type WorkspaceFileReference } from "@/lib/workspace-file-reference"
-import type { ChatRowWindowHandle } from "@/features/chat/components/chat-row-window"
+import { flushSync } from "react-dom"
 import { IMAGE_REFERENCE_REQUEST, IMAGE_REFERENCE_TARGET_PROBE, IMAGE_REFERENCE_TARGET_READY, type ImageReferenceRequest } from "@/lib/image-reference-events"
 import { canAnalyzeImageInput } from "./model/capability-catalog-selection";
 import { terminalPageKey, terminalRunKey, useSidebarReadReceipt } from "./model/use-sidebar-read-receipt"
-import { foldedRows, readEarlierMessages } from "./runtime/earlier-messages"
+import { foldedRows, precedingRow, readEarlierMessages } from "./runtime/earlier-messages"
 import { captureConversationNavigation, conversationIdFromPath } from "@/routes/conversation-path"
 import { useComposerDraft, useNewDraftGeneration, type PendingDraftAdmission, type SubmittedDraftInput } from "./model/use-composer-draft"
 import { useImageAttachments } from "@/features/chat/model/use-image-attachments"
@@ -67,7 +67,7 @@ import {
   ChatComposer,
   type PreInputQueueItem,
 } from "@/features/chat/components/chat-composer"
-import { ChatMessageList } from "@/features/chat/components/chat-message-list"
+import { ChatMessageList, type ChatMessageListHandle } from "@/features/chat/components/chat-message-list"
 import { ChatScrollBody } from "@/features/chat/components/chat-scroll-body"
 import { ConversationStatisticsDock } from "@/features/chat/components/conversation-statistics"
 import { ConversationTurnRail } from "@/features/chat/components/conversation-turn-rail"
@@ -104,7 +104,7 @@ import {
   reconcilePendingUserInput,
   reconcilePendingApproval,
 } from "@/features/chat/model/chat-history"
-import { contextRecordEntry, readContextRecordEvent } from "@/features/chat/model/context-records"
+import { chatWindowEntries, contextRecordEntry, readContextRecordEvent } from "@/features/chat/model/context-records"
 import { compactConversation, getContextRecords } from "@/features/chat/api/context-records"
 import {
   hasCanonicalAssistantHandoff,
@@ -771,7 +771,7 @@ export function GatewayChatSidebar({
   const observedWorkspaceChanges = workspaceObservationsRef.current.seen
   const quoteTarget = React.useRef<ComposerQuoteTarget>(null)
   const scrollViewportRef = React.useRef<HTMLDivElement | null>(null)
-  const rowWindowRef = React.useRef<ChatRowWindowHandle>(null)
+  const rowWindowRef = React.useRef<ChatMessageListHandle>(null)
   const autoStickToBottomRef = React.useRef(true)
   const userScrollDirectionRef = React.useRef<"up" | "down" | null>(null)
   const lastViewportScrollTopRef = React.useRef(0)
@@ -781,7 +781,14 @@ export function GatewayChatSidebar({
   const pendingOlderLoadMetricsRef = React.useRef<{ reveal?: string } | null>(null)
   const earlierReadRef = React.useRef<AbortController | null>(null)
   React.useEffect(() => () => earlierReadRef.current?.abort(), [currentConversationId, currentSessionId])
-  const olderLoadResetTimerRef = React.useRef<number | null>(null)
+  const resetEarlierRead = React.useCallback(() => {
+    pendingOlderLoadMetricsRef.current = null
+    earlierReadRef.current?.abort()
+    earlierReadRef.current = null
+    setOlderReadCount(0)
+    setOlderMessagesError(null)
+    setIsLoadingOlderEntries(false)
+  }, [])
   const backgroundRefreshInFlightRef = React.useRef(false)
   const [showScrollToBottom, setShowScrollToBottom] = React.useState(false)
   const pendingInputProjectionRef = React.useRef<{ conversationId: string; inputs: QueuedInputIdentity[] } | null>(null)
@@ -815,6 +822,7 @@ export function GatewayChatSidebar({
       conversationId: string | null,
       snapshot: ConversationWindowSnapshot | null
     ) => {
+      resetEarlierRead()
       setHydratedTranscriptRun(null)
       const nextEntries = snapshot?.entries ?? []
       entriesRef.current = nextEntries
@@ -836,7 +844,7 @@ export function GatewayChatSidebar({
       setShowScrollToBottom(scrollAnchor?.atBottom === false)
       setIsLoadingMessages(Boolean(conversationId && !snapshot))
     },
-    []
+    [resetEarlierRead]
   )
 
   const selectConversationTarget = React.useCallback(
@@ -1257,9 +1265,6 @@ export function GatewayChatSidebar({
       runtimeController.disconnectAll()
       if (recoveryTimerRef.current != null) {
         window.clearTimeout(recoveryTimerRef.current)
-      }
-      if (olderLoadResetTimerRef.current != null) {
-        window.clearTimeout(olderLoadResetTimerRef.current)
       }
       // React Strict Mode replays effect setup/cleanup while preserving component
       // state. Permanently disposing this state-owned scheduler here would leave
@@ -1798,8 +1803,8 @@ export function GatewayChatSidebar({
   const pendingTimelineReadRef = React.useRef<string | null>(null)
   const { turns: displayTurns, interactingRows } = useAgentReportTurns(visibleEntries, scrollViewportRef)
   const renderedEntries = React.useMemo(
-    () => displayTurns.slice(Math.max(0, displayTurns.length - renderedEntryLimit)),
-    [renderedEntryLimit, displayTurns]
+    () => chatWindowEntries(displayTurns, renderedEntryLimit, interactingRows),
+    [renderedEntryLimit, displayTurns, interactingRows]
   )
   const unrepresentedAttempts = React.useMemo(
     () => unrepresentedModelAttempts(renderedEntries, modelAttempts), [renderedEntries, modelAttempts]
@@ -1903,14 +1908,14 @@ export function GatewayChatSidebar({
   React.useLayoutEffect(() => {
     const metrics = pendingOlderLoadMetricsRef.current
     const viewport = scrollViewportRef.current
-    if (!metrics || !viewport || isLoadingOlderEntries) {
+    if (!metrics || isLoadingOlderEntries) {
       return
     }
 
     pendingOlderLoadMetricsRef.current = null
     // Wheel prefetch keeps the window's prepend anchor. A button click is
     // navigation, unless the reader moved on while the request was pending.
-    if (metrics.reveal && readingDialogue && !userScrollDirectionRef.current && !autoStickToBottomRef.current) {
+    if (metrics.reveal && viewport && readingDialogue && !userScrollDirectionRef.current && !autoStickToBottomRef.current) {
       rowWindowRef.current?.restoreAnchor(metrics.reveal, 12)
     }
   }, [renderedEntryCount, entries, isLoadingOlderEntries, readingDialogue])
@@ -1986,19 +1991,13 @@ export function GatewayChatSidebar({
     setShowScrollToBottom(true)
 
     if (hasHiddenLoadedEntries) {
-      setRenderedEntryLimit((current) =>
-        Math.min(current + RENDERED_ENTRY_INCREMENT, displayTurns.length)
-      )
-
-      if (olderLoadResetTimerRef.current != null) {
-        window.clearTimeout(olderLoadResetTimerRef.current)
-      }
-      olderLoadResetTimerRef.current = window.setTimeout(() => {
-        if (!ownsView()) return
-        pendingOlderLoadMetricsRef.current = null
-        setIsLoadingOlderEntries(false)
-        olderLoadResetTimerRef.current = null
-      }, 250)
+      const previous = seekEarlierTurn && rowWindowRef.current?.rows
+      const extend = () => setRenderedEntryLimit(limit => Math.min(limit + RENDERED_ENTRY_INCREMENT, displayTurns.length))
+      if (previous) {
+        flushSync(extend)
+        navigation.reveal = precedingRow(rowWindowRef.current?.rows ?? [], previous)
+      } else extend()
+      setIsLoadingOlderEntries(false)
       return true
     }
 
@@ -2013,23 +2012,30 @@ export function GatewayChatSidebar({
     const current = () => ownsView() && earlierReadRef.current === controller && !controller.signal.aborted
     return readEarlierMessages({
       before: olderMessagesCursor,
-      loaded: entriesRef.current,
-      folded: seekEarlierTurn ? () => foldedRows(viewport) : undefined,
+      snapshot: seekEarlierTurn ? () => ({
+        rows: rowWindowRef.current?.rows ?? [], folded: foldedRows(viewport),
+      }) : undefined,
+      reveal: key => { navigation.reveal = key },
       current,
       read: before => getConversationMessages(accessToken, currentConversationId, {
         limit: CONVERSATION_MESSAGES_PAGE_LIMIT, before, signal: controller.signal,
       }),
-      accept: (response, olderEntries, next, reveal) => {
-        navigation.reveal = reveal
+      accept: (response, olderEntries, next) => {
         notifyWorkspaceOutputMessages(response.messages, observedWorkspaceChanges)
-        setEntries(entries => ownsView() ? reduceCurrentTimeline(entries, {
-          type: "prepend-history", entries: olderEntries,
-        }) : entries)
-        setRenderedEntryLimit(limit => limit + olderEntries.length)
-        setOlderMessagesCursor(next)
-        setHasOlderMessages(!!next)
-        setOlderMessagesError(null)
-        setOlderReadCount(0)
+        const prepend = () => {
+          setEntries(entries => ownsView() ? reduceCurrentTimeline(entries, {
+            type: "prepend-history", entries: olderEntries,
+          }) : entries)
+          setRenderedEntryLimit(limit => limit + olderEntries.length)
+          setOlderMessagesCursor(next)
+          setHasOlderMessages(!!next)
+          setOlderMessagesError(null)
+          setOlderReadCount(0)
+        }
+        // Only an explicit click needs the committed list to decide whether
+        // this page revealed a row. Wheel prefetch stays batched.
+        if (seekEarlierTurn) flushSync(prepend)
+        else prepend()
       },
       progress: setOlderReadCount,
     })
@@ -2054,8 +2060,10 @@ export function GatewayChatSidebar({
       .finally(() => {
         if (earlierReadRef.current !== controller) return
         earlierReadRef.current = null
-        if (!ownsView()) return
-        if (controller.signal.aborted) setOlderReadCount(0)
+        if (!ownsView() || controller.signal.aborted) {
+          pendingOlderLoadMetricsRef.current = null
+          setOlderReadCount(0)
+        }
         setIsLoadingOlderEntries(false)
       })
   }, [
@@ -2107,6 +2115,7 @@ export function GatewayChatSidebar({
       freshness: "fresh" | "coalesce" = "fresh"
     ) => {
       if (!accessToken) {
+        resetEarlierRead()
         setEntries([])
         setOlderMessagesCursor(null)
         setHasOlderMessages(false)
@@ -2210,6 +2219,7 @@ export function GatewayChatSidebar({
             entriesRef.current.length === 0) &&
           !(handoff && !handoffConfirmed && entriesRef.current.length > 0)
         if (shouldReplaceTranscript) {
+          resetEarlierRead()
           // Replacing the projection also replaces its coverage. A previously
           // observed transport cursor must not skip content absent from this page.
           conversationSeqRef.current.set(conversationId, response.next_seq ?? 0)
@@ -2290,7 +2300,7 @@ export function GatewayChatSidebar({
         }
       }
     },
-    [accessToken, setConversationLastSeq, reduceCurrentTimeline, latestPageLoader, reportChatError, observedWorkspaceChanges, acceptStatistics, requestStatistics]
+    [accessToken, resetEarlierRead, setConversationLastSeq, reduceCurrentTimeline, latestPageLoader, reportChatError, observedWorkspaceChanges, acceptStatistics, requestStatistics]
   )
 
   useSidebarReadReceipt(
@@ -2345,12 +2355,7 @@ export function GatewayChatSidebar({
       setCapabilityExposureSelection(null)
       setCapabilityExposurePolicy(null)
     }
-    pendingOlderLoadMetricsRef.current = null
-    earlierReadRef.current?.abort()
-    earlierReadRef.current = null
-    setOlderReadCount(0)
-    setOlderMessagesError(null)
-    setIsLoadingOlderEntries(false)
+    resetEarlierRead()
 
     if (!currentConversationId) {
       return
@@ -2362,6 +2367,7 @@ export function GatewayChatSidebar({
   }, [
     assistantVisualScheduler,
     applyConversationWindow,
+    resetEarlierRead,
     clearRecoveryTimer,
     currentConversationId,
     reportChatError,
@@ -3532,13 +3538,9 @@ export function GatewayChatSidebar({
     setIsLoadingMessages(false)
     setIsSubmittingInput(false)
     setRenderedEntryLimit(INITIAL_RENDERED_ENTRY_COUNT)
-    pendingOlderLoadMetricsRef.current = null
-    earlierReadRef.current?.abort()
-    earlierReadRef.current = null
-    setOlderReadCount(0)
+    resetEarlierRead()
     setOlderMessagesCursor(null)
     setHasOlderMessages(false)
-    setIsLoadingOlderEntries(false)
     resetTurnState()
     clearRecoveryTimer()
     activeStreamConversationIdRef.current = null

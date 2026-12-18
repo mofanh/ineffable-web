@@ -182,12 +182,54 @@ try {
   heldStop();await page.waitForTimeout(200)
   assert.equal(await page.getByText(/STALE_STOP_FAILURE/).count(),0)
   mode="older";status="completed";version=6;seq=50;await page.goto(url)
+  const sameView = new Promise(resolve=>{olderStarted=resolve})
+  const earlierButton = page.getByRole("button",{name:"更早消息",exact:true})
+  await earlierButton.click();await sameView
+  await page.locator("aside").getByText("Refresh test",{exact:true}).first().click()
+  await earlierButton.waitFor()
+  heldOlder()
+  await page.waitForTimeout(150)
+  assert.equal(await page.getByText(/STALE_OLDER_FAILURE/).count(),0,"reselecting cancels the old request and releases its lock")
   const older = new Promise(resolve=>{olderStarted=resolve})
   await page.getByRole("button",{name:"更早消息",exact:true}).click();await older
   await select("other-conversation");await page.getByText("STATE_FIXTURE",{exact:true}).waitFor();await select("refresh-conversation")
   await page.getByRole("button",{name:"更早消息",exact:true}).waitFor();heldOlder();await page.waitForTimeout(200)
   assert.equal(await page.getByText(/STALE_OLDER_FAILURE/).count(),0)
   assert.equal(await page.getByRole("button",{name:"重试更早消息",exact:true}).count(),0)
+  // Restore a cached view while its latest page is held. A late prepend from
+  // that cache must not move the cursor of the replacing transcript.
+  await select("other-conversation")
+  await page.getByText("STATE_FIXTURE",{exact:true}).waitFor()
+  const target = url=>url.pathname.endsWith("/messages") && url.searchParams.get("conversation_id")==="refresh-conversation"
+  const requests = []
+  let resolveLatest, resolveStale
+  const latest = new Promise(resolve=>{resolveLatest=resolve})
+  const stale = new Promise(resolve=>{resolveStale=resolve})
+  await page.route(target, async route=>{
+    const before = new URL(route.request().url()).searchParams.get("before")
+    const reply = (content,cursor)=>route.fulfill({json:{messages:[{...message("refresh-conversation"),id:content,content}],
+      next_seq:seq,page:{has_older:true,before:cursor}}})
+    if (!before) {
+      resolveLatest(()=>reply("REPLACED_WINDOW","new-cursor"))
+    } else {
+      requests.push(before)
+      if (requests.length===1) resolveStale(()=>reply("STALE_PREPEND","skipped-cursor"))
+      else await reply("NEW_PREPEND","next-cursor")
+    }
+  })
+  await page.locator("aside").getByText("Refresh test",{exact:true}).first().click()
+  const replace = await latest
+  await earlierButton.click()
+  const completeStale = await stale
+  await replace()
+  await page.getByText("REPLACED_WINDOW",{exact:true}).waitFor()
+  assert.equal(await page.getByText("STATE_FIXTURE",{exact:true}).count(),0,"latest page replaced the cached transcript")
+  await completeStale()
+  await earlierButton.click()
+  await page.getByText("NEW_PREPEND",{exact:true}).waitFor()
+  assert.deepEqual(requests,["older-cursor","new-cursor"])
+  assert.equal(await page.getByText("STALE_PREPEND",{exact:true}).count(),0)
+  await page.unroute(target)
   // A previously answered occurrence with the same protocol ID must not disable
   // the current independently persisted approval need.
   mode="second-approval";needId="second-need";status="awaiting_human";version=9;epoch=3;seq=90;calls.length=0

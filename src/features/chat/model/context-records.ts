@@ -122,6 +122,21 @@ export function projectChatContext(entries: ChatEntry[], interactingRows?: Reado
   return { rows, recordsByRow, owners }
 }
 
+// Attached records expand inside their owning row. Counting them against the
+// row limit can otherwise spend an entire click on invisible history.
+export function chatWindowEntries(entries: ChatEntry[], limit: number, interactingRows?: ReadonlyMap<string, string>) {
+  if (entries.length <= limit) return entries
+  if (!entries.some(entry => entry.role === "system" && entry.contextRecord)) return entries.slice(-limit)
+  const { rows, owners } = projectChatContext(entries, interactingRows)
+  if (rows.length <= limit) return entries
+  if (!owners.size) return entries.slice(-limit)
+  const visible = new Set(rows.slice(-limit).map(chatEntryIdentity))
+  return entries.filter(entry => {
+    const key = chatEntryIdentity(entry)
+    return visible.has(owners.get(key) ?? key)
+  })
+}
+
 export function readContextRecordEvent(event: GatewayChatStreamEvent): ContextRecord | null {
   const kind = event.event === "agent.context.prepared" ? "injection"
     : ["agent.compaction.applied", "conversation.context_compacted"].includes(event.event) ? "compaction" : null

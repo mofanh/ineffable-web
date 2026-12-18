@@ -87,6 +87,7 @@ export function ChatProcessNodes({ entry, nodes, contextRecords, accessToken, el
   return <div ref={rootRef} className="text-sm"
     data-chat-process-mode={layout.consolidated ? entry.runStatus : "stages"}
     data-chat-process-expanded={turnGroup ? showGroups : undefined}
+    data-chat-process-visible-count={rows.length}
     onFocusCapture={event => {
       const row = event.target.closest<HTMLElement>("[data-chat-row-key]")
       setFocusedRow(row?.getAttribute("data-chat-row-key") ?? null)

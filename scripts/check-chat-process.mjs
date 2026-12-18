@@ -5,6 +5,7 @@ import { assistantCanonicalReply, hasCompletedAssistantReply, assistantAnswerTex
 import { WebNodeProjectionCache } from "../src/features/chat/runtime/web-node-projection.ts"
 import { projectAcceptedRunStatus, reduceConversationTimeline } from "../src/features/chat/model/conversation-entry-reconciliation.ts"
 import { getToolCallPresentation } from "../src/features/chat/model/tool-call-presentation.ts"
+import { chatWindowEntries } from "../src/features/chat/model/context-records.ts"
 import { readEarlierMessages } from "../src/features/chat/runtime/earlier-messages.ts"
 import { ChatRuntimeStore } from "../src/features/chat/runtime/chat-runtime-store.ts"
 
@@ -195,7 +196,8 @@ const earlierPage = (before, options = {}) => ({messages:stoppedSteps[0],
   page:{has_older:true,before,payload_bytes:500_000,...options}})
 const accepted = []
 const walk = {
-  before:"a",loaded:[stoppedWhole],folded:()=>new Set([stoppedWhole.timelineUnitId]),
+  before:"a",snapshot:()=>({rows:[stoppedWhole],folded:new Map([[stoppedWhole.timelineUnitId,0]])}),
+  reveal:()=>assert.fail("no new row"),
   current:()=>true,progress:()=>{},accept:(_page,_entries,cursor)=>accepted.push(cursor),
 }
 await assert.rejects(readEarlierMessages({...walk,read:async cursor=>earlierPage(cursor==="a"?"b":"a")}),/cursor/)
@@ -204,9 +206,19 @@ let current = true
 assert.equal(await readEarlierMessages({...walk,current:()=>current,read:async()=>{current=false;return earlierPage("c")}}),false)
 assert.deepEqual(accepted,["b"],"a switched view cannot accept or advance a page")
 await readEarlierMessages({...walk,read:async()=>earlierPage("d",{oversized_unit:true})})
-await readEarlierMessages({...walk,folded:()=>new Set(),read:async()=>earlierPage("e")})
+await readEarlierMessages({...walk,snapshot:()=>({rows:[stoppedWhole],folded:new Map()}),read:async()=>earlierPage("e")})
 assert.deepEqual(accepted,["b","d","e"],"oversized units and expanded processes each stop after one page")
 accepted.length = 0
 await readEarlierMessages({...walk,read:async()=>earlierPage(String(accepted.length))})
 assert.equal(accepted.length,64,"a click never chases an unbounded folded prefix")
+accepted.length = 0
+await readEarlierMessages({...walk,read:async()=>earlierPage("f"),snapshot:()=>({
+  rows:[stoppedWhole],folded:new Map([[stoppedWhole.timelineUnitId,accepted.length]]),
+})})
+assert.deepEqual(accepted,["f"],"stop if a new visible detail appears in the same collapsed turn")
+const context = Array.from({length:100},(_,seq)=>({role:"system",id:"rec-"+seq,
+  contextRecord:{id:String(seq),kind:"injection",run_id:history.runId,anchor_message_seq:0,seq}}))
+const first = {role:"user",id:"question"}
+const window = chatWindowEntries([{role:"user",id:"older"},first,...context,history],2)
+assert.deepEqual(window,[first,...context,history],"attached context does not consume visible window slots")
 console.log("chat process semantics and canonical handoff checks passed")
