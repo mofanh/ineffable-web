@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { readEarlierMessages } from "../src/features/chat/runtime/earlier-messages.ts"
 import { trajectoryTurns } from "../src/features/chat/model/trajectory-records.ts"
 import { chatEntryIdentity } from "../src/features/chat/gateway-chat-types.ts"
 import { mapConversationMessagesToEntries } from "../src/features/chat/model/chat-history.ts"
@@ -231,4 +232,21 @@ const reportHistory = reduceConversationTimeline(tailHistory,{type:"prepend-hist
 const allHistory = reduceConversationTimeline(reportHistory,{type:"prepend-history",entries:page([question,{...prefix,run_status:"cancelled"}])})
 assert.equal(keyFor(reportHistory),keyFor(tailHistory))
 assert.equal(keyFor(allHistory),keyFor(tailHistory))
+let reading = tailHistory
+const cursors = [], revealed = []
+await readEarlierMessages({
+  before:"receipt",current:()=>true,progress:()=>{},reveal:key=>revealed.push(key),
+  snapshot:()=>{
+    const rows = projectAgentReportTurns(reading)
+    return {rows,folded:new Map([[chatEntryIdentity(rows.at(-1)),0]])}
+  },
+  read:async before=>{
+    cursors.push(before)
+    return before === "receipt" ? {messages:[receipt],page:{has_older:true,before:"input"}} :
+      {messages:[question,{...prefix,run_status:"cancelled"}],page:{has_older:false}}
+  },
+  accept:(_,entries)=>{reading=reduceConversationTimeline(reading,{type:"prepend-history",entries})},
+})
+assert.deepEqual(cursors,["receipt","input"],"a new leading receipt does not interrupt earlier navigation")
+assert.deepEqual(revealed,[question.timeline_unit_id],"navigate to an actual input, not a merged receipt")
 console.log("Agent mailbox reports preserve source, order, epoch, paging, canonical coverage and human input boundaries")

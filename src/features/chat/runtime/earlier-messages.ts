@@ -16,14 +16,21 @@ export function foldedRows(viewport: HTMLElement | null) {
   return folded
 }
 
+// A report arriving on an earlier page can change the outer DOM key. The
+// trailing assistant section still owns the same process disclosure.
+function rowIdentity(entry: ChatEntry) {
+  const tail = entry.role === "assistant" && entry.reportTurn?.at(-1)
+  return chatEntryIdentity(tail && tail.role === "assistant" ? tail : entry)
+}
+
 export function precedingRow(rows: ChatEntry[], previous: ChatEntry[]) {
-  const known = new Set(previous.map(chatEntryIdentity))
+  const known = new Set(previous.map(rowIdentity))
   let answer: string | undefined
   let other: string | undefined
   for (let index = rows.length - 1; index >= 0; index--) {
     const entry = rows[index]
     const key = chatEntryIdentity(entry)
-    if (known.has(key)) continue
+    if (known.has(rowIdentity(entry))) continue
     if (entry.role === "user") return key
     if (entry.role === "assistant") answer ??= key
     other ??= key
@@ -32,6 +39,33 @@ export function precedingRow(rows: ChatEntry[], previous: ChatEntry[]) {
 }
 
 type Snapshot = { rows: ChatEntry[]; folded: Map<string, number> }
+
+function stillFolded(entries: ChatEntry[], previous: Snapshot, now: Snapshot) {
+  const remaining = new Map<string, number>()
+  for (const row of previous.rows) {
+    const count = previous.folded.get(chatEntryIdentity(row))
+    if (count !== undefined) remaining.set(rowIdentity(row), count)
+  }
+  const sections = new Set<string>()
+  const reports = new Set<string>()
+  for (const row of now.rows) {
+    if (row.role !== "assistant") continue
+    const identity = rowIdentity(row)
+    const size = remaining.get(identity)
+    if (size === undefined) continue
+    const visible = now.folded.get(chatEntryIdentity(row))
+    if (visible === undefined || visible > size) return false
+    remaining.delete(identity)
+    for (const part of row.reportTurn ?? [row]) {
+      if (part.role === "assistant") sections.add(chatEntryIdentity(part))
+      else reports.add(part.id)
+    }
+  }
+  return !remaining.size && entries.some(entry =>
+    entry.role === "assistant" ? sections.has(chatEntryIdentity(entry)) :
+      entry.role === "user" && reports.has(entry.id))
+}
+
 type Page = ConversationMessagesResponse
 type EarlierRead = {
   before: string
@@ -67,19 +101,7 @@ export async function readEarlierMessages({ before, snapshot, read, current, acc
       reveal(target)
       return true
     }
-    if (!next || page.page?.oversized_unit || !previous.folded.size) return true
-    for (const [key, size] of previous.folded) {
-      // Extra visible content (e.g. a pending operation) ends the search.
-      if (!now.folded.has(key) || now.folded.get(key)! > size) return true
-    }
-    const sections = new Set<string>()
-    for (const row of now.rows) {
-      if (row.role !== "assistant" || !now.folded.has(chatEntryIdentity(row))) continue
-      for (const part of row.reportTurn ?? [row]) {
-        if (part.role === "assistant") sections.add(chatEntryIdentity(part))
-      }
-    }
-    if (!entries.some(entry => entry.role === "assistant" && sections.has(chatEntryIdentity(entry)))) return true
+    if (!next || page.page?.oversized_unit || !previous.folded.size || !stillFolded(entries, previous, now)) return true
     bytes += page.page?.payload_bytes ?? 0
     count += page.messages.length
     progress(count)
