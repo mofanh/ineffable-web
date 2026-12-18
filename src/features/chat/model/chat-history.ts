@@ -532,14 +532,37 @@ function buildAssistantEntryFromMessages(
   }
 }
 
+function rawHistorySegment(entry: AssistantEntry): AssistantEntry | undefined {
+  return entry.segments ? entry.segments.legacy : entry
+}
+
+/** A tail refresh owns its covered rows. Preserve the previously loaded raw
+ * prefix even when the same page also contains identified model segments. */
+export function patchAssistantHistory(previous: AssistantEntry, next: AssistantEntry): AssistantEntry {
+  const prior = rawHistorySegment(previous)
+  const incoming = rawHistorySegment(next)
+  if (prior?.historyMessages?.length && incoming?.historyMessages?.length) {
+    const ids = new Set(incoming.historyMessages.map(message => message.id))
+    const overlap = prior.historyMessages.findIndex(message => ids.has(message.id))
+    const first = Math.min(...incoming.historyMessages.map(message => message.canonical_seq ?? Infinity))
+    const prefix = overlap >= 0 ? prior.historyMessages.slice(0, overlap)
+      : prior.historyMessages.filter(message => message.canonical_seq != null &&
+          Number.isFinite(first) && message.canonical_seq < first)
+    const legacy = prependUnsegmentedHistory(incoming, { ...prior, historyMessages: prefix })
+    if (!previous.segments && !next.segments) return legacy
+    next = { ...next, segments: { ...next.segments, legacy } }
+  }
+  return previous.segments || next.segments ? mergeAssistantSegments(previous, next) : next
+}
+
 /** Prepend only unseen message identities; preserve the current live pane tail. */
 export function prependAssistantHistory(current: AssistantEntry, older: AssistantEntry): AssistantEntry {
   if (!current.segments && !older.segments) return prependUnsegmentedHistory(current, older)
   // A page containing only raw canonical rows has no segments object. Merge
   // these rows into the same slot used by an unsplit mixed history page.
-  const prefix = older.segments ? older.segments.legacy : older
+  const prefix = rawHistorySegment(older)
   if (!prefix) return mergeAssistantSegments(current, older, false)
-  const tail = current.segments ? current.segments.legacy : current
+  const tail = rawHistorySegment(current)
   const legacy = tail ? prependUnsegmentedHistory(tail, prefix) : prefix
   return mergeAssistantSegments({ ...current, segments: { ...current.segments, legacy } }, older, false)
 }

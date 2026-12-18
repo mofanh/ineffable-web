@@ -83,6 +83,16 @@ assert.deepEqual(Object.values(mixedPages[0].pane.tools).map(t=>t.output),["resu
 assert.equal(body(mixedPages[0]),"canonical-1|canonical-2|canonical-3")
 assert.equal(mixedPages[0].canonicalMessageSeqEnd,8)
 
+// Refresh fetches just the original mixed tail without resetting the older cursor.
+const mixedTail = () => mapConversationMessagesToEntries([...fallbackPage(2)[0].historyMessages,...canonical(3)])
+let refreshed = reduceConversationTimeline(mixedTail(),{type:"prepend-history",entries:fallbackPage(1)})
+for (let i=0;i<2;i++) {
+  refreshed = reduceConversationTimeline(refreshed,{type:"canonical-patch",entries:mixedTail()})
+  assert.equal(body(refreshed[0]),body(mixedPages[0]))
+  assert.deepEqual(Object.values(refreshed[0].pane.tools).map(t=>t.output),["result-1","result-2","result-3"])
+  assert.equal(refreshed[0].canonicalMessageSeqEnd,8)
+}
+
 let needEntry=projectConversationOutputEvent(undefined,event(1,"tool.call.completed","",{tool_call_id:"ask",tool_name:"request_user_input",full_arguments:"{}"}),"run")
 const need={needId:"ask",runId:"run",sessionKey:null,questions:[]}
 needEntry=projectConversationUserInputNeed(needEntry,event(1,"tool.result","",{tool_call_id:"ask",tool_name:"request_user_input",status:"succeeded"}),need)
