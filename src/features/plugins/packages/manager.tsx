@@ -1,4 +1,5 @@
 import { isUpgrade } from "./version"
+import { documentPermissions } from "./typed"
 import { useLayoutEffect, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { Link } from "react-router-dom"
@@ -99,16 +100,17 @@ export function usePackageManager(session: Session, selected: string | null, dis
   }
   async function toggle(enabled: boolean, current: Installation) {
     const { manifest: { id, name }, digest, revision } = current
-    const description = !enabled && impact(id)
+    const grant = enabled ? documentPermissions(current.manifest) : undefined
+    const description = grant ? t("packages.confirmDocument", { permissions: grant.join(", "), digest }) : !enabled && impact(id)
     if (description) {
       const active = scope()
       const accepted = await confirm({
-        title: t("packages.disablePrompt", { name }), description,
-        confirmLabel: t("packages.disable"),
+        title: grant ? name : t("packages.disablePrompt", { name }), description,
+        confirmLabel: t(grant ? "packages.grant" : "packages.disable"),
       })
       if (!accepted || !active()) return
     }
-    await change({ action: enabled ? "enable" : "disable", id, digest, revision })
+    await change({ action: enabled ? "enable" : "disable", id, digest, revision, confirmed_permissions: grant })
   }
   async function remove(row: Release, current?: Installation) {
     const active = scope()
@@ -150,14 +152,16 @@ export function usePackageManager(session: Session, selected: string | null, dis
     const busy = operations.blocked
     const revision = current?.revision ?? null
     const active = Boolean(current?.active && current.enabled && current.approved)
+    const ready = manifest.api_version === 3 ? active && !!current?.binding : !!module
     const entryId = "package:" + id
     const status = !approved ? t("packages.withdrawn") : !current ? t("pluginHub.available")
       : !current.enabled ? t("builtin.disabled") : !active ? t("packages.inactive")
-        : t("packages.active") + " · " + t(module ? "packages.webReady" : module === null ? "packages.webFailed" : "common.loading")
+        : manifest.api_version === 3 ? t(ready ? "packages.active" : "packages.inactive")
+          : t("packages.active") + " · " + t(module ? "packages.webReady" : module === null ? "packages.webFailed" : "common.loading")
     entries.push({
       id: entryId, kind: current ? "installed" : "available", title: manifest.name,
       version: manifest.version, description: manifest.description, keywords: [manifest.publisher, ...manifest.actions],
-      attributes: { "data-package-id": id, "data-package-version": manifest.version, "data-package-ready": String(!!module) },
+      attributes: { "data-package-id": id, "data-package-version": manifest.version, "data-package-ready": String(ready) },
       icon: <BotLogo id={id} fallback={<Package className="text-primary" />} />, status,
       action: current ? <Switch aria-label={manifest.name} disabled={busy || !approved} checked={current.enabled}
         onCheckedChange={enabled => void toggle(enabled, current)} />
@@ -165,7 +169,7 @@ export function usePackageManager(session: Session, selected: string | null, dis
           onClick={() => open({ release })}>{t("workbenchPlugins.install")}</Button>,
       detail: {
         actions: current && <>
-          {module && manifest.slots.includes("page") && <Button asChild size="sm">
+          {ready && manifest.slots.includes("page") && <Button asChild size="sm">
             <Link to={pagePath(id)}>{t("packages.open")}</Link>
           </Button>}
           {previous && <Button size="sm" variant="outline" data-package-rollback disabled={busy}
@@ -179,7 +183,7 @@ export function usePackageManager(session: Session, selected: string | null, dis
           {active && module === null && <Button variant="outline" size="sm" onClick={() => host?.retry(id)}>{t("packages.retryWeb")}</Button>}
           {active && current && <ConnectionSummary installation={current} session={session} />}
           <ReleaseFacts release={release} catalog={catalog} links />
-          {current && approved && <Configuration key={revision} installation={current} busy={busy || !active}
+          {current && approved && manifest.api_version !== 3 && <Configuration key={revision} installation={current} busy={busy || !active}
             save={config => void change({ action: "configure", id, digest, revision, config })} />}
           <FormSection title={t("packages.versions")}>
             {versions.map(row => <div key={row.digest} className="flex flex-wrap items-center gap-2 text-sm">
@@ -202,6 +206,8 @@ export function usePackageManager(session: Session, selected: string | null, dis
     builtin, entries, official, operations, resource: host?.catalog, upload: catalog?.admin ? () => open("upload") : undefined,
     feedback: <>
       <ErrorState error={host?.catalog.error} onRetry={host?.catalog.reload} />
+      {!!(catalog?.incompatible?.installed || catalog?.incompatible?.available) &&
+        <p className="text-sm text-muted-foreground">{t("packages.unsupported")}</p>}
       {!target && operations.feedback}
       {catalog && !host?.catalog.isRefreshing && selected?.startsWith("package:") && !entries.some(entry => entry.id === selected) &&
         <p className="text-sm text-muted-foreground">{t("pluginHub.unavailable")}</p>}

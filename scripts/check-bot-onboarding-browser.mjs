@@ -48,8 +48,8 @@ try {
   await page.route("**/gateway/v1/plugins/delegation*", route => route.fulfill({ json: { targets: [], plugins: [] } }))
   await page.route("**/gateway/v1/workspaces/list*", route => route.fulfill({ json: { workspaces: [] } }))
   await page.route("**/gateway/v1/conversations/preferences*", route => route.fulfill({ json: { defaults_json: runtime } }))
-  await page.route("**" + packages, route => route.fulfill({ json: { admin: true, installed, available: installed } }))
-  await page.route("**" + packages + "/official", route => route.fulfill({ json: {
+  await page.route("**" + packages + "?manifest_version=3", route => route.fulfill({ json: { admin: true, installed, available: installed } }))
+  await page.route("**" + packages + "/official?manifest_version=3", route => route.fulfill({ json: {
     tag: "v1", registry_digest: "f".repeat(64), max_install: 8, packages: [im, qq],
     runtime_supported: true, source: "github", warning: null,
   } }))
@@ -58,7 +58,7 @@ try {
     return route.fulfill({ json: { revision: item.revision, digest: item.digest,
       web: `() => ({ api_version: 1, title: ${JSON.stringify(item.manifest.name)}, body: "" })` } })
   })
-  await page.route("**" + packages + "/change", route => {
+  await page.route("**" + packages + "/change?manifest_version=3", route => {
     const body = route.request().postDataJSON()
     assert.equal(body.action, "install")
     assert.equal(body.id, qq.manifest.id)
@@ -398,14 +398,14 @@ try {
   const approved = [{ ...im, active: true }, qq]
   const mine = []
   await member.route("**/gateway/v1/plugins/delegation*", route => route.fulfill({ json: { targets: [], plugins: [] } }))
-  await member.route("**" + packages, route => route.fulfill({ json: { admin: false, available: approved, installed: mine } }))
+  await member.route("**" + packages + "?manifest_version=3", route => route.fulfill({ json: { admin: false, available: approved, installed: mine } }))
   await member.route("**" + packages + "/*/receipts", route => route.fulfill({ json: { receipts: [] } }))
   await member.route("**" + packages + "/*/module?*", route => {
     const item = mine.find(r => r.manifest.id === new URL(route.request().url()).pathname.split("/").at(-2))
     return route.fulfill({ json: { revision: item.revision, digest: item.digest,
       web: `() => ({ api_version: 1, title: ${JSON.stringify(item.manifest.name)}, body: "" })` } })
   })
-  await member.route("**" + packages + "/change", route => {
+  await member.route("**" + packages + "/change?manifest_version=3", route => {
     const next = approved[mine.length]
     const body = route.request().postDataJSON()
     assert.deepEqual(body, { action: "install", id: next.manifest.id, digest: next.digest,

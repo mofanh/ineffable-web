@@ -43,10 +43,10 @@ export async function verifyOfficialPackages(context, base) {
   let store = { tag: "pack-1", registry_digest: "1".repeat(64), max_install: 8, packages: [im, qq, feishu, onebot],
     runtime_supported: false, source: "bundled", warning: "official_download_failed" }
   await page.route("**/gateway/v1/plugins/delegation*", route => route.fulfill({ json: { targets: [], plugins: [] } }))
-  await page.route("**" + root, route => route.fulfill({ json: {
+  await page.route("**" + root + "?manifest_version=3", route => route.fulfill({ json: {
     admin, installed, available: (admin ? installed : [im, qq]).map(row => ({ ...row, approved: true })),
   } }))
-  await page.route("**" + root + "/official", route => {
+  await page.route("**" + root + "/official?manifest_version=3", route => {
     assert.equal(admin, true)
     assert.equal(route.request().method(), "GET")
     if (++reads === 1) return route.fulfill({ status: 503, json: { error: "temporarily unavailable" } })
@@ -61,7 +61,7 @@ export async function verifyOfficialPackages(context, base) {
       web: '() => ({ api_version:1, title:"Bots", body:"" })' } })
   })
   await page.route("**" + root + "/*/receipts", route => route.fulfill({ json: { receipts } }))
-  await page.route("**" + root + "/change", route => {
+  await page.route("**" + root + "/change?manifest_version=3", route => {
     const body = route.request().postDataJSON()
     const target = changes.length ? updated : qq
     assert.match(body.operation_id, /^[a-f0-9-]{36}$/)

@@ -8,7 +8,7 @@ import { normalizeAppError } from "@/lib/app/api-errors"
 import { confirm } from "@/lib/app/confirm"
 import { useActionScope } from "@/lib/app/use-action-scope"
 import { useApiResource, invalidateApiResourceCache } from "@/lib/app/use-api-resource"
-import { officialCatalogKey, operationId, packagesPath, packageUrl, receiptsKey, type Receipt, type Session } from "./api"
+import { format, officialCatalogKey, operationId, packagesPath, packageUrl, receiptsKey, type Receipt, type Session } from "./api"
 import { usePackageHost } from "./host"
 import { officialErrorKeys } from "./official-plan"
 import { CurrentServiceReceipt, ReceiptResult } from "../package-receipt"
@@ -80,7 +80,7 @@ export function usePackageOperations(session: Session, scope: string) {
     if (write) remember(item)
     try {
       const receipt = await requestApiJson<Receipt>(
-        write?.path ?? packagesPath + "/receipts/" + encodeURIComponent(operation_id),
+        write ? write.path + format : packagesPath + "/receipts/" + encodeURIComponent(operation_id),
         {
           ...session, cache: "no-store", method: write ? "POST" : "GET",
           signal: AbortSignal.timeout(60000), body: write && { ...write.body, operation_id },
@@ -102,6 +102,7 @@ export function usePackageOperations(session: Session, scope: string) {
       if (receipt.status === "succeeded") return receipt
       const failure = (receipt.result as { error?: string } | null)?.error
       setError(t(receipt.status === "interrupted" ? "packages.interrupted" :
+        failure === "document_version_conflict" ? "packages.conflict" :
         failure === "revision_changed" ? "packages.stale" :
         failure === "startup_failed" ? "packages.startupFailed" :
         failure === "execution_failed" ? "packages.actionFailed" : officialError(failure ?? "") ?? "common.operationFailed"))
@@ -117,7 +118,7 @@ export function usePackageOperations(session: Session, scope: string) {
         const missing = !write && failure.status === 404
         if (!write) setUnconfirmed(true)
         const official = officialError(failure.message)
-        setError(missing ? t("packages.noReceipt") : official ? t(official) : failure.message)
+        setError(missing ? t("packages.noReceipt") : failure.message === "document_version_conflict" ? t("packages.conflict") : official ? t(official) : failure.message)
       }
     } finally {
       locked.current = false

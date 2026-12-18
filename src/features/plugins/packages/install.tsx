@@ -11,14 +11,16 @@ import { normalizeAppError } from "@/lib/app/api-errors"
 import { useActionScope } from "@/lib/app/use-action-scope"
 import { PluginFacts } from "../plugin-details"
 import {
-  detailPath, officialDetailPath, packagesPath, serviceOperations, type Bundle, type Catalog, type Change,
+  detailPath, format, officialDetailPath, packagesPath, serviceOperations, type Bundle, type Catalog, type Change,
   type Installation, type OfficialCatalog, type PackageVersion, type Preview, type Session,
 } from "./api"
 import { officialRequest, type OfficialPlan } from "./official-plan"
 import type { usePackageOperations } from "./operations"
+import { documentPermissions, supports } from "./typed"
 
 const permissionKeys = new Map([
   ["workbench.views", "pluginHub.viewPermission"],
+  ["document.read", "packages.readDocument"], ["document.write", "packages.writeDocument"],
   ["delegation.execute", "delegationPlugins.permission"],
   ["files.metadata", "packages.filesPermission"], ["compute", "packages.compute"],
   ["workspace.metadata", "packages.workspacePermission"], ["agent.tools", "packages.toolsPermission"],
@@ -77,7 +79,7 @@ export function ReleaseFacts({ release, catalog, official, links = false }: {
     <div key={index}>{from} · <code className="text-xs">{service}.{method}</code></div>)])
   if (exports.length) relations.push([t("packages.exports"), exports.map(([name, methods]) =>
     <div key={name}><code className="text-xs">{name}</code> · {Object.keys(methods).join(", ")}</div>)])
-  if (services.length) relations.push([t("packages.scope"), t("packages.directoryScope")])
+  if (services.length) relations.push([t("packages.scope"), t(manifest.api_version === 3 ? "packages.typedScope" : "packages.directoryScope")])
   return <PluginFacts rows={[
     [t("pluginHub.identity"), manifest.id],
     [t("packages.publisher"), manifest.publisher],
@@ -103,6 +105,7 @@ export function ReleaseFacts({ release, catalog, official, links = false }: {
         <div>{operation.title} · {operation.surfaces.map(surface => t(surface === "tool" ? "packages.tool" : "packages.page")).join(" / ")}</div>
         <code className="text-xs">{id}</code>
         <p className="text-muted-foreground">{operation.description}</p>
+        {"document" in operation && operation.document && <p>{t(operation.document === "write" ? "packages.writeDocument" : "packages.readDocument")}</p>}
       </div>)}
       {local.length > 0 && <div>{local.join(", ")}</div>}
     </div> : local.join(", ") || "—"],
@@ -162,7 +165,8 @@ export function InstallDialog({ session, catalog, target, officialError, operati
         return
       }
       if (!active()) return
-      const checked = await requestApiJson<Preview>(packagesPath + "/inspect", { ...session, method: "POST", body: { bundle } })
+      const checked = await requestApiJson<Preview>(packagesPath + "/inspect" + format, { ...session, method: "POST", body: { bundle } })
+      if (!supports(checked.manifest)) { if (active()) setError(t("packages.unsupported")); return }
       if (active()) setPreview({ ...checked, bundle })
     } catch (cause) {
       if (active()) setError(normalizeAppError(cause).message)
@@ -177,6 +181,7 @@ export function InstallDialog({ session, catalog, target, officialError, operati
     const saved = await change({
       id: preview.manifest.id, digest: rollback ? current!.digest : preview.digest,
       action: rollback ? "rollback" : "install", revision: preview.revision, bundle: preview.bundle,
+      confirmed_permissions: documentPermissions(preview.manifest),
       official: official && officialRequest(official.store, official.plan),
     })
     if (saved && active()) close()

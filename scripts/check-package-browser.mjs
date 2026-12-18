@@ -175,7 +175,7 @@ try {
   loadingFailure = false
   await page.getByRole("button", { name: "Retry", exact: true }).click()
   await main.waitFor()
-  await page.route("**" + root + "/fixture.report/invoke", route => route.abort(), { times: 1 })
+  await page.route("**" + root + "/fixture.report/invoke?manifest_version=3", route => route.abort(), { times: 1 })
   await page.route("**" + root + "/receipts/*", route => route.fulfill({ status: 404, json: { error: "receipt not found" } }), { times: 1 })
   await main.locator("input[type=file]").setInputFiles({ name: "test.txt", mimeType: "text/plain", buffer: Buffer.from("x") })
   await main.locator("button[type=submit]").click()
@@ -214,7 +214,7 @@ try {
   let connected
   let bindCount = 0
   let creationCount = 0
-  await channels.route("**" + root, route => route.fulfill({ json: { admin: true, available: [], installed: [adapter] } }))
+  await channels.route("**" + root + "?manifest_version=3", route => route.fulfill({ json: { admin: true, available: [], installed: [adapter] } }))
   await channels.route("**" + root + "/" + protocol + "/module?*", route =>
     route.fulfill({ json: { web: secureView, digest: adapter.digest, revision: adapter.revision } }))
   await channels.route("**/gateway/v1/workspaces/list*", route => route.fulfill({ json: { workspaces: [] } }))
@@ -275,7 +275,7 @@ try {
       permissions: ["channels.adapter"], channel: { transport } },
   }))
   await channels.route("**/gateway/v1/plugins/delegation*", route => route.fulfill({ json: { targets: [], plugins: [] } }))
-  await channels.route("**" + root, route => route.fulfill({ json: { admin: false, available, installed: [] } }))
+  await channels.route("**" + root + "?manifest_version=3", route => route.fulfill({ json: { admin: false, available, installed: [] } }))
   await channels.goto(base + "/plugins")
   for (const [id, name] of pending) {
     await channels.locator(`[data-package-install="${id}"]`).click()

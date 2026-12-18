@@ -839,7 +839,7 @@ try {
     digest: "a".repeat(64), approved: true, enabled: true, active: true, revision: "signed-revision",
     config: {}, previous_digest: null, issue: null,
   }
-  await scoped.route("**/plugins/packages", route => route.fulfill({ json: {
+  await scoped.route("**/plugins/packages?manifest_version=3", route => route.fulfill({ json: {
     admin: false, available: [], installed: [...builtinPackages(), signedCodex],
   } }))
   await scoped.route("**/plugins/packages/subagent-codex/module?*", route => route.fulfill({ json: {
