@@ -1670,7 +1670,7 @@ export const resources = {
           contextTokens: "上下文 {{count}} tok",
           capacity: "配置的模型窗口",
           capacityUnavailable: "未记录",
-          contextHint: "来自最近一次成功模型请求的实测输入。",
+          contextHint: "输入量取自最近一次成功请求。模型未提供窗口且目录无记录时，占用比例按估算窗口计算。",
         },
         composer: {
           workingDirectory: "工作目录",
@@ -4646,7 +4646,7 @@ export const resources = {
           contextTokens: "Context {{count}} tok",
           capacity: "Configured model window",
           capacityUnavailable: "Unrecorded",
-          contextHint: "Measured input from the latest successful model request.",
+          contextHint: "Input is measured on the last successful request. Usage uses an estimated window when both the model settings and the catalog lack a capacity.",
         },
         composer: {
           workingDirectory: "Working directory",
