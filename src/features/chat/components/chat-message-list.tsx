@@ -128,6 +128,8 @@ type ChatMessageListProps = {
   sandboxDisplayNames?: Record<string, string>
   hasOlderEntries: boolean
   isLoadingOlderEntries: boolean
+  olderReadCount?: number
+  onStopOlderRead?: () => void
   olderEntriesError: string | null
   runningRun?: Pick<ConversationRunSummary, "id" | "started_at"> | null
   runClockPaused?: boolean
@@ -224,6 +226,8 @@ export const ChatMessageList = React.memo(function ChatMessageList({
   sandboxDisplayNames = EMPTY_DISPLAY_NAMES,
   hasOlderEntries,
   isLoadingOlderEntries,
+  olderReadCount = 0,
+  onStopOlderRead,
   olderEntriesError,
   runningRun,
   runClockPaused = false,
@@ -359,8 +363,15 @@ export const ChatMessageList = React.memo(function ChatMessageList({
               ) : null}
               {olderEntriesError
                 ? t("chat.messages.retryOlder")
-                : t("chat.messages.older")}
+                : olderReadCount > 0
+                  ? t(isLoadingOlderEntries ? "chat.messages.readingEarlier" : "chat.messages.continueEarlier", { count: olderReadCount })
+                  : t("chat.messages.older")}
             </Button>
+            {isLoadingOlderEntries && olderReadCount > 0 && onStopOlderRead && (
+              <Button type="button" variant="ghost" size="sm" onClick={onStopOlderRead}>
+                {t("chat.messages.stopReading")}
+              </Button>
+            )}
             {olderEntriesError ? (
               <p className="ml-2 max-w-[220px] truncate text-xs text-destructive">
                 {olderEntriesError}

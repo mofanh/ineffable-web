@@ -5,6 +5,7 @@ import { assistantCanonicalReply, hasCompletedAssistantReply, assistantAnswerTex
 import { WebNodeProjectionCache } from "../src/features/chat/runtime/web-node-projection.ts"
 import { projectAcceptedRunStatus, reduceConversationTimeline } from "../src/features/chat/model/conversation-entry-reconciliation.ts"
 import { getToolCallPresentation } from "../src/features/chat/model/tool-call-presentation.ts"
+import { readEarlierMessages } from "../src/features/chat/runtime/earlier-messages.ts"
 import { ChatRuntimeStore } from "../src/features/chat/runtime/chat-runtime-store.ts"
 
 const segment = turn => ({ id:`process-run:0:${turn}`, turn, execution_epoch:0 })
@@ -189,4 +190,23 @@ for (const tail of [[], observation(3,"different","completed"), observation(3,"s
   assert.ok(!layout.turnGroup?.nodeIds.has(comment.nodeId))
   assert.ok(!layout.membership.has(view.find(n=>n.renderer==="tool").nodeId))
 }
+// The gateway may repeat anchors. Only the next cursor proves where to resume.
+const earlierPage = (before, options = {}) => ({messages:stoppedSteps[0],
+  page:{has_older:true,before,payload_bytes:500_000,...options}})
+const accepted = []
+const walk = {
+  before:"a",loaded:[stoppedWhole],folded:()=>new Set([stoppedWhole.timelineUnitId]),
+  current:()=>true,progress:()=>{},accept:(_page,_entries,cursor)=>accepted.push(cursor),
+}
+await assert.rejects(readEarlierMessages({...walk,read:async cursor=>earlierPage(cursor==="a"?"b":"a")}),/cursor/)
+assert.deepEqual(accepted,["b"])
+let current = true
+assert.equal(await readEarlierMessages({...walk,current:()=>current,read:async()=>{current=false;return earlierPage("c")}}),false)
+assert.deepEqual(accepted,["b"],"a switched view cannot accept or advance a page")
+await readEarlierMessages({...walk,read:async()=>earlierPage("d",{oversized_unit:true})})
+await readEarlierMessages({...walk,folded:()=>new Set(),read:async()=>earlierPage("e")})
+assert.deepEqual(accepted,["b","d","e"],"oversized units and expanded processes each stop after one page")
+accepted.length = 0
+await readEarlierMessages({...walk,read:async()=>earlierPage(String(accepted.length))})
+assert.equal(accepted.length,64,"a click never chases an unbounded folded prefix")
 console.log("chat process semantics and canonical handoff checks passed")

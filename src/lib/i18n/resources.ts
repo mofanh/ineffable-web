@@ -1832,6 +1832,9 @@ export const resources = {
           startDescription:
             "描述你要完成的任务，或输入 @ 引用工作区文件。",
           older: "更早消息",
+          readingEarlier: "正在加载更早消息 · 已读取 {{count}} 条记录",
+          continueEarlier: "继续加载更早消息 · 已读取 {{count}} 条记录",
+          stopReading: "停止加载",
           retryOlder: "重试更早消息",
           approvalWaiting: "等待审批",
           approvalPeers: "同批的其他操作（{{n}}）",
@@ -4815,6 +4818,9 @@ export const resources = {
           startDescription:
             "Describe what you want to do, or type @ to reference workspace files.",
           older: "Earlier messages",
+          readingEarlier: "Loading earlier messages · {{count}} records read",
+          continueEarlier: "Continue loading earlier messages · {{count}} records read",
+          stopReading: "Stop loading",
           retryOlder: "Retry earlier messages",
           approvalWaiting: "Awaiting approval",
           approvalPeers: "Other operations in this batch ({{n}})",

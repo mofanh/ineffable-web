@@ -31,12 +31,25 @@ export async function checkStoppedHistory(page, { origin, conversation, run, dat
       assistant_phase: "final_answer", transcript_segment: { id: `${run}:1:1`, turn: 1, execution_epoch: 1 } },
   }]
   let singlePage = false
-  await page.route(url => url.pathname.endsWith("/conversations/messages"), route => {
+  let holdNext = true
+  let release
+  let requestStart
+  const held = new Promise(resolve => { release = resolve })
+  const requested = new Promise(resolve => { requestStart = resolve })
+  const boundaries = []
+  await page.route(url => url.pathname.endsWith("/conversations/messages"), async route => {
     const before = new URL(route.request().url()).searchParams.get("before")
     const end = singlePage ? 28 : before ? Number(before) : steps.length
     const start = end <= 50 ? 0 : end - 5
+    boundaries.push(end)
+    if (holdNext && end === 50) {
+      holdNext = false
+      requestStart()
+      await held
+      return route.abort()
+    }
     return route.fulfill({ json: {
-      messages: [input(1, "Long task"), ...steps.slice(start,end).flat(), ...(before ? [] : tail)],
+      messages: [...(start === 0 ? [input(1, "Long task")] : []), ...steps.slice(start,end).flat(), ...(before ? [] : tail)],
       context_records: before ? [] : [{ id: record, kind: "compaction", seq: 650, conversation_id: conversation,
         run_id: stopped, execution_epoch: 1, anchor_message_seq: 1, summary_available: false,
         data: { turn: singlePage ? 2 : 58, tokens_before: 7000, tokens_after: 3000 } }],
@@ -56,16 +69,41 @@ export async function checkStoppedHistory(page, { origin, conversation, run, dat
     assert.equal(await fold.getAttribute("aria-expanded"), "false")
     assert.equal(await tools.count(), 0)
     assert.equal(await marker.count(), 0)
+    const first = boundaries.length
     await older.click()
+    if (!pass) {
+      await page.getByRole("button", {name: "Stop loading"}).waitFor()
+      await requested
+      await page.getByRole("button", { name: "Stop loading" }).click()
+      release()
+      await older.waitFor()
+      assert.deepEqual(boundaries.slice(first), [55, 50])
+    } else {
+      await older.waitFor({ state: "detached" })
+      await page.getByText("Long task", { exact: true }).waitFor()
+      assert.deepEqual(boundaries.slice(first), [55, 50], "one click reaches the preceding input across folded pages")
+    }
     await fold.filter({hasText:"Some actions failed"}).waitFor()
     assert.equal(await fold.getAttribute("aria-expanded"), "false")
     assert.equal(await tools.count(), 0)
     await fold.click()
+    if (pass) {
+      // The error belongs to step 51, beyond the first virtual window.
+      await fold.hover()
+      for (let i = 0; i < 12 && !await tools.filter({hasText:"Missing workspace ID"}).count(); i++) {
+        await page.mouse.wheel(0, 300)
+        await page.waitForTimeout(80)
+      }
+    }
     await tools.filter({hasText:"Missing workspace ID"}).waitFor()
-    assert.equal(await tools.count(), 10)
-    assert.equal(await marker.count(), 1)
-    await older.click()
-    await older.waitFor({state:"detached"})
+    if (!pass) {
+      assert.equal(await tools.count(), 10, "stop keeps the pages already accepted")
+      assert.equal(await marker.count(), 1)
+      await older.click()
+      await older.waitFor({state:"detached"})
+      assert.deepEqual(boundaries.slice(first), [55, 50, 50], "resume uses the last accepted cursor")
+    }
+    await page.getByText("Long task", {exact:true}).waitFor()
     assert.equal(await fold.getAttribute("aria-expanded"), "true")
     assert.ok(await tools.count() < 60, "expanded details are windowed")
     await fold.click()

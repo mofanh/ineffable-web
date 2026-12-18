@@ -100,7 +100,7 @@ try {
       body = {messages: history, next_seq: coverage, page: {has_older: olderHistory.length > 0, before: olderHistory.length ? "older-page" : null}}
       if (url.searchParams.has("before")) {
         olderReads++
-        body = {...body, messages: olderHistory, next_seq: 99999}
+        body = {...body, messages: olderHistory, next_seq: 99999, page: {has_older: true, before: "older-page-" + olderReads}}
       }
       if (holdHistory) await new Promise(resolve => { releaseHistory = resolve })
     }
@@ -165,6 +165,7 @@ try {
     await response
     await page.getByText("EARLIER_OUTPUT", {exact: true}).waitFor()
     assert.equal(olderReads, attempt)
+    assert.equal(new URL((await response).url()).searchParams.get("before"), attempt === 1 ? "older-page" : "older-page-1")
     assert.equal(await page.getByText("EARLIER_OUTPUT", {exact: true}).count(), 1)
     assert.equal(await page.getByText("BEFORE_TOOL", {exact: true}).count(), 1)
     assert.equal(await page.getByText(/AFTER_TOOL.*REFRESH_SUFFIX.*COVERAGE_TAIL/).count(), 1)

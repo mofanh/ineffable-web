@@ -415,6 +415,8 @@ export type ConversationMessagesResponse = {
   page?: {
     before?: string | null
     has_older: boolean
+    payload_bytes?: number
+    oversized_unit?: boolean
   }
 }
 
