@@ -3,7 +3,7 @@ import { mapConversationMessagesToEntries } from "../src/features/chat/model/cha
 import { projectConversationOutputEvent } from "../src/features/chat/runtime/conversation-event-projector.ts"
 import { canAutoCollapseAssistantProcess, assistantAnswerText, projectAssistantProcessLayout } from "../src/features/chat/model/assistant-process.ts"
 import { WebNodeProjectionCache } from "../src/features/chat/runtime/web-node-projection.ts"
-import { projectAcceptedRunStatus } from "../src/features/chat/model/conversation-entry-reconciliation.ts"
+import { projectAcceptedRunStatus, reduceConversationTimeline } from "../src/features/chat/model/conversation-entry-reconciliation.ts"
 import { ChatRuntimeStore } from "../src/features/chat/runtime/chat-runtime-store.ts"
 
 const segment = turn => ({ id:`process-run:0:${turn}`, turn, execution_epoch:0 })
@@ -61,4 +61,42 @@ for (const status of ["cancelled","failed","suspended"]) {
   assert.equal(canAutoCollapseAssistantProcess(projected[0]),false)
   assert.equal(projectAcceptedRunStatus(projected,store.getRunProjection().getRun("other")),projected)
 }
+// Simulate a long answer in five-step pages. A delayed prefix can carry an
+// earlier run snapshot, but only owns the segments it actually contributes.
+const pagedSteps = Array.from({ length: 100 }, (_, index) => {
+  const turn = index + 1
+  const epoch = turn > 70 ? 1 : 0
+  const call = { id: `read-${turn}`, name: "workspace.read", input: {} }
+  const row = { ...message(turn), timeline_seq: 1, content: "" }
+  const metadata = { transcript_segment: { id: `process-run:${epoch}:${turn}`, turn, execution_epoch: epoch } }
+  return [
+    { ...row, message_type: "tool_call", canonical_seq: turn * 2 - 1, metadata_json: { ...metadata, tool_calls: [call] } },
+    { ...row, role: "tool", message_type: "tool_result", id: `result-${turn}`, content: "ok", canonical_seq: turn * 2,
+      metadata_json: { ...metadata, tool_call_id: call.id, tool_name: call.name, settlement_status: "succeeded" } },
+  ]
+})
+const final = { ...message(101,"final_answer"), timeline_seq: 1, canonical_seq: 201, run_duration_ms: 9000,
+  metadata_json: { assistant_phase: "final_answer", transcript_segment: { id: "process-run:1:101", turn: 101, execution_epoch: 1 } } }
+const fold = entry => projectAssistantProcessLayout(entry, cache.project(entry.pane,
+  { streaming: false, canRespondToUserInput: false }), () => true).completedGroup
+const projected = mapConversationMessagesToEntries([...pagedSteps.flat(),final])[0]
+const whole = fold(projected)
+assert.equal(whole.nodeIds.size,100)
+let timeline = reduceConversationTimeline([], { type: "hydrate",
+  entries: mapConversationMessagesToEntries([...pagedSteps.slice(-4).flat(),final]) })
+for (let end = 96; end > 0; end -= 5) {
+  const messages = pagedSteps.slice(Math.max(0,end-5),end).flat()
+  const prefix = mapConversationMessagesToEntries(messages.map(row =>
+    end === 91 ? { ...row, run_status: "streaming" } : row))
+  timeline = reduceConversationTimeline(timeline,{ type: "prepend-history", entries: prefix })
+  assert.equal(timeline.length,1)
+  const [answer] = timeline
+  assert.equal(answer.canonicalMessageSeqEnd,201)
+  assert.equal(answer.runStatus,"completed")
+  assert.equal(answer.runDurationMs,9000)
+  assert.equal(assistantAnswerText(answer),final.content)
+  assert.equal(fold(answer).id,whole.id)
+  assert.equal(fold(answer).nodeIds.size,100-Math.max(0,end-5))
+}
+assert.deepEqual([...fold(timeline[0]).nodeIds],[...whole.nodeIds])
 console.log("chat process semantics and canonical handoff checks passed")

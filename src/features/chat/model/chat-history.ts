@@ -534,7 +534,7 @@ function buildAssistantEntryFromMessages(
 
 /** Prepend only unseen message identities; preserve the current live pane tail. */
 export function prependAssistantHistory(current: AssistantEntry, older: AssistantEntry): AssistantEntry {
-  if (current.segments || older.segments) return mergeAssistantSegments(current, { ...older, status: current.status, eventCoverage: current.eventCoverage }, false)
+  if (current.segments || older.segments) return mergeAssistantSegments(current, older, false)
   const loaded = new Set(current.historyMessages?.map(message => message.id))
   const missing = older.historyMessages?.filter(message => !loaded.has(message.id)) ?? []
   if (!missing.length) return current

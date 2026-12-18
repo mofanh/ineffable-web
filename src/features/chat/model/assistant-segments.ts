@@ -73,8 +73,11 @@ export function mergeAssistantSegments(
     const occurrences = ordered.flatMap(segment => segment.subagents[id] ? [segment.subagents[id]] : [])
     return [id, { ...occurrences.at(-1)!, ...joinPanes(occurrences) }]
   }))
-  return { ...base, ...incoming, segments, pane: joinPanes(ordered.map(segment => segment.pane)),
-    subagentOrder, subagents, eventCoverage: Math.max(base.eventCoverage ?? 0, incoming.eventCoverage ?? 0) }
+  // An older page owns missing segments, not the status, final reply or
+  // coverage of the already displayed tail.
+  const tail = preferIncoming ? { ...base, ...incoming } : base
+  return { ...tail, segments, pane: joinPanes(ordered.map(segment => segment.pane)),
+    subagentOrder, subagents, eventCoverage: preferIncoming ? Math.max(base.eventCoverage ?? 0, incoming.eventCoverage ?? 0) : base.eventCoverage }
 }
 
 function replacePaneSegment(root: AgentPaneState, previous: AgentPaneState | undefined, next: AgentPaneState): AgentPaneState {
