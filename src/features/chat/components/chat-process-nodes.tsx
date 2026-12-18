@@ -53,9 +53,10 @@ export function ChatProcessNodes({ entry, nodes, contextRecords, accessToken, el
   const layout = React.useMemo(() => requested.consolidated && !consolidate
     ? projectAssistantProcessLayout(entry, items, eligible, activeNeedId, false) : requested,
   [entry, items, eligible, activeNeedId, requested, consolidate])
-  const { completedGroup } = layout
-  const { isExpanded, toggle } = useChatProcessDisclosures(forceOpen)
-  const showGroups = !completedGroup || isExpanded(completedGroup)
+  const { turnGroup } = layout
+  const stopped = entry.runStatus === "cancelled"
+  const { isExpanded, toggle, reveal } = useChatProcessDisclosures(forceOpen)
+  const showGroups = !turnGroup || isExpanded(turnGroup)
   const [focusedRow, setFocusedRow] = React.useState<string | null>(null)
   const controls = React.useId()
   const inserted = new Set<string>()
@@ -63,11 +64,11 @@ export function ChatProcessNodes({ entry, nodes, contextRecords, accessToken, el
   for (const node of items) {
     const group = layout.membership.get(node.nodeId)
     if (group && !showGroups) continue
-    if (group && !inserted.has(group.id)) {
+    if (group && !stopped && !inserted.has(group.id)) {
       inserted.add(group.id)
       rows.push({ key: group.id, group })
     }
-    if (!group || isExpanded(group)) rows.push({ key: node.nodeId, node,
+    if (stopped || !group || isExpanded(group)) rows.push({ key: node.nodeId, node,
       // Native process rows share a compact rhythm. Replies and resources
       // keep their own spacing and original renderer.
       detail: "contextRecord" in node || Boolean(group) || (["reasoning", "update", "tool", "agent-report"].includes(node.renderer) && eligible(node)),
@@ -78,29 +79,33 @@ export function ChatProcessNodes({ entry, nodes, contextRecords, accessToken, el
   const explicitStatus = lastInRun && terminal && ["cancelled", "awaiting_human", "suspended"].includes(terminal)
   const retryGroups = retries?.filter(attempts => attempts.length > 0) ?? []
   const hasRetries = retryGroups.length > 0
-  const showStatus = Boolean(explicitStatus) && !(terminal === "awaiting_human" && hasApprovalCard)
+  const showStatus = !turnGroup && Boolean(explicitStatus) && !(terminal === "awaiting_human" && hasApprovalCard)
   const hasTurnHeading = requested.consolidated || showStatus
   const foldedPrefix = !showGroups && rows[0]?.key !== items[0]?.nodeId
   const followsTurnHeading = hasTurnHeading && !hasRetries && !foldedPrefix
   const hasLeadingContent = hasTurnHeading || hasRetries
   return <div ref={rootRef} className="text-sm"
-    data-chat-process-mode={layout.consolidated ? "completed" : "stages"}
-    data-chat-process-expanded={completedGroup ? showGroups : undefined}
+    data-chat-process-mode={layout.consolidated ? entry.runStatus : "stages"}
+    data-chat-process-expanded={turnGroup ? showGroups : undefined}
     onFocusCapture={event => {
       const row = event.target.closest<HTMLElement>("[data-chat-row-key]")
       setFocusedRow(row?.getAttribute("data-chat-row-key") ?? null)
     }}
     onBlurCapture={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocusedRow(null) }}>
-    {completedGroup ? (
-      <ChatProcessButton expanded={showGroups} disabled={forceOpen} completed controls={controls}
-        duration={duration} onToggle={event => toggle(completedGroup, event.currentTarget, layout.groups)} />
-    ) : requested.consolidated && <ChatTurnSummary duration={duration} />}
+    {turnGroup ? (
+      <ChatProcessButton expanded={showGroups} disabled={forceOpen} controls={controls}
+        summary={!stopped ? "completed" : turnGroup.hasFailures ? "cancelledWithFailures" : "cancelled"}
+        duration={duration} onToggle={event => toggle(turnGroup, event.currentTarget, layout.groups)} />
+    ) : !stopped && requested.consolidated && <ChatTurnSummary duration={duration} />}
     {showStatus && <div className="chat-turn-summary" data-chat-turn-state={terminal}>{t(`chat.turnState.${terminal}`)}</div>}
     {hasRetries && <div style={{ paddingBlockStart: hasTurnHeading ? TURN_SUMMARY_GAP : undefined }}>
       {retryGroups.map(attempts => <ModelAttempts key={attempts[0].request_id} attempts={attempts} />)}
     </div>}
     <div id={controls}>
-      <ChatRowWindow nested items={rows} getKey={rowKey} estimateSize={estimateRow} gap={PROCESS_ROW_GAP} pinnedKeys={pinned}>
+      <ChatRowWindow nested items={rows} getKey={rowKey} estimateSize={estimateRow} gap={PROCESS_ROW_GAP} pinnedKeys={pinned}
+        onRevealKey={stopped && turnGroup && !showGroups ? key => {
+          if (turnGroup.nodeIds.has(key)) reveal(turnGroup)
+        } : undefined}>
         {(row, index) => {
           // Extra spacing stays in the measured row so its reading anchor
           // stays accurate when unfolding a virtualized group.
@@ -113,7 +118,7 @@ export function ChatProcessNodes({ entry, nodes, contextRecords, accessToken, el
                 <ContextRecordRow record={row.node.contextRecord} accessToken={accessToken} />
               </div> : children(row.node) : (
                 <div data-chat-row-key={row.key} data-process-group={row.key}>
-                  <ChatProcessButton expanded={isExpanded(row.group)} disabled={forceOpen} completed={false}
+                  <ChatProcessButton expanded={isExpanded(row.group)} disabled={forceOpen}
                     activities={row.group.activities} onToggle={event => toggle(row.group, event.currentTarget)} />
                 </div>
               )}

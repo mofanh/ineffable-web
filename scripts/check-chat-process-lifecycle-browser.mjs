@@ -116,7 +116,15 @@ try {
       metadata:{conversation_id:"refresh-conversation",execution_epoch:1,run_version:2,canonical_message_seq_end:2,resume_mode:mode}}
     for (const stream of streams) stream.write(`data: ${JSON.stringify({type:"event",event})}\n\n`)
     await page.locator(`[data-chat-turn-state="${outcome}"]`).waitFor()
-    assert.equal(await allToggles.count(),0)
+    if (outcome === "cancelled") {
+      // The initial page already confirmed this segment (canonical_seq=2).
+      // Its commentary remains visible, and the reasoning is still reachable.
+      assert.equal(await allToggles.count(),1)
+      assert.equal(await toggle.getAttribute("aria-expanded"),"false")
+      assert.equal(await page.getByText("LIVE THINKING",{exact:true}).count(),0)
+      assert.equal(await page.getByText("LIVE PROCESS CONTENT",{exact:true}).isVisible(),true)
+      await toggle.click()
+    } else assert.equal(await allToggles.count(),0)
     await activity.waitFor({state:"hidden"})
     assert.equal(await page.getByText("LIVE PROCESS CONTENT",{exact:true}).isVisible(),true)
     assert.equal(await page.getByText("LIVE THINKING",{exact:true}).isVisible(),true)

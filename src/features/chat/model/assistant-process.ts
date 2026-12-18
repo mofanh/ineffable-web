@@ -40,11 +40,15 @@ export function assistantCanonicalReply(entry: AssistantEntry) {
   return { messageSeq: tail.canonicalReplyMessageSeq, createdAt: tail.createdAt }
 }
 
-export function canAutoCollapseAssistantProcess(entry: AssistantEntry) {
-  if (entry.runStatus !== "completed" || entry.status !== "done") return false
-  if (entry.reportTurn && (entry.reportTurn.at(-1)?.role !== "assistant" ||
-      !entry.reportTurn.every(part => part.role !== "assistant" || hasCanonicalCoverage(part)))) return false
-  return hasCanonicalCoverage(entry) &&
+function hasSettledProcess(entry: AssistantEntry) {
+  if (entry.status !== "done" || !hasCanonicalCoverage(entry)) return false
+  return !entry.reportTurn || (entry.reportTurn.at(-1)?.role === "assistant" &&
+    entry.reportTurn.every(part => part.role !== "assistant" || hasCanonicalCoverage(part)))
+}
+
+// Only successful answers qualify for final text selection and usage.
+export function hasCompletedAssistantReply(entry: AssistantEntry) {
+  return entry.runStatus === "completed" && hasSettledProcess(entry) &&
     Object.values(entry.pane.blocks).some(block => block.type === "text" && (block.images?.length || (block.assistantPhase !== "commentary" && block.content.trim())))
 }
 
@@ -58,7 +62,7 @@ export type AssistantProcessLayout = {
   groups: AssistantProcessGroup[]
   membership: ReadonlyMap<string, AssistantProcessGroup>
   consolidated: boolean
-  completedGroup?: AssistantProcessGroup
+  turnGroup?: AssistantProcessGroup & { hasFailures: boolean }
 }
 
 type ProcessContext = { nodeId: string; contextRecord: ContextRecord }
@@ -129,7 +133,7 @@ function blockOwners(entry: AssistantEntry) {
 /** A complete answer can contain several Markdown blocks. Position alone is
  * never evidence of finality; terminal state and canonical coverage are required. */
 export function finalAssistantBlockIds(entry: AssistantEntry): ReadonlySet<string> {
-  if (!canAutoCollapseAssistantProcess(entry)) return new Set()
+  if (!hasCompletedAssistantReply(entry)) return new Set()
   const texts = entry.pane.blockOrder.flatMap(id => {
     const block = entry.pane.blocks[id]
     return block?.type === "text" && block.content.trim() ? [block] : []
@@ -204,7 +208,8 @@ export function projectAssistantProcessLayout(
   activeNeedId?: string | null,
   allowConsolidation = true
 ): AssistantProcessLayout {
-  const consolidated = allowConsolidation && canAutoCollapseAssistantProcess(entry)
+  const stopped = entry.runStatus === "cancelled"
+  const consolidated = allowConsolidation && (stopped ? hasSettledProcess(entry) : hasCompletedAssistantReply(entry))
   const groups: AssistantProcessGroup[] = []
   const membership = new Map<string, AssistantProcessGroup>()
   if (!consolidated) return { groups, membership, consolidated }
@@ -212,12 +217,13 @@ export function projectAssistantProcessLayout(
   const scope = entry.timelineUnitId ?? `${entry.runId ?? "local"}:${entry.humanInputBoundarySeq ?? entry.id}`
   let stageId = `${scope}:process`
   let pending: AssistantProcessItem[] = []
+  let hasFailures = false
   const flush = () => {
     if (pending.length === 0) return
     const group: AssistantProcessGroup = {
       id: stageId,
       nodeIds: new Set(pending.map(node => node.nodeId)),
-      activities: processActivities(pending),
+      activities: stopped ? undefined : processActivities(pending),
     }
     groups.push(group)
     for (const id of group.nodeIds) membership.set(id, group)
@@ -225,8 +231,9 @@ export function projectAssistantProcessLayout(
   }
   for (const node of nodes) {
     if ("contextRecord" in node) {
-      // The summary remains accessible when either side of the process is folded.
-      if (node.contextRecord.kind === "compaction") {
+      // A stopped run can contain hundreds of automatic compactions without
+      // a final answer. Reveal them in place with the rest of that run.
+      if (!stopped && node.contextRecord.kind === "compaction") {
         flush()
         stageId = `${scope}:process:after:${node.nodeId}`
       } else pending.push(node)
@@ -238,12 +245,16 @@ export function projectAssistantProcessLayout(
       flush()
       stageId = `${scope}:process:after:${node.nodeId}`
     } else if (canFoldProcessNode(node, activeNeedId)) {
+      if (stopped && node.renderer === "tool") {
+        const { tool } = node.payload as ToolWebNodePayload
+        if (tool.status === "failed" && tool.settlementStatus !== "not_started") hasFailures = true
+      }
       pending.push(node)
     }
   }
   flush()
-  const completedGroup = groups.length
-    ? { id: `${scope}:completed-process`, nodeIds: new Set(membership.keys()) }
+  const turnGroup = groups.length
+    ? { id: `${scope}:${stopped ? "cancelled" : "completed"}-process`, nodeIds: new Set(membership.keys()), hasFailures }
     : undefined
-  return { groups, membership, consolidated, completedGroup }
+  return { groups, membership, consolidated: !stopped || !!turnGroup, turnGroup }
 }

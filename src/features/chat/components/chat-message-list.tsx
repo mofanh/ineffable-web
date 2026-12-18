@@ -3,7 +3,7 @@ import type { ToolCallView } from "../chat-pane-state"
 import { projectChatApprovals } from "../model/chat-approval-rows"
 import { ToolApprovalCard } from "./tool-approval-card"
 import { PlanReviewCard } from "./plan-review-card"
-import { assistantAnswerText, assistantCanonicalReply, canAutoCollapseAssistantProcess, hasAssistantReply } from "../model/assistant-process"
+import { assistantAnswerText, assistantCanonicalReply, hasCompletedAssistantReply, hasAssistantReply } from "../model/assistant-process"
 import { ChatProcessDisclosureProvider } from "./chat-process"
 import { splitChatInput } from "../model/chat-input-references"
 import { ConversationReferenceText } from "./conversation-references"
@@ -262,10 +262,10 @@ export const ChatMessageList = React.memo(function ChatMessageList({
   React.useImperativeHandle(rowWindowRef, () => ({
     restoreAnchor(key, top, child) {
       const owner = owners.get(key)
-      // Compaction markers retain their own seat even when the surrounding tools are collapsed.
+      // Target the marker inside its owner. A folded process reveals it on demand.
       const marker = owner && !child && recordsByRow.get(owner)?.find(record =>
         record.kind === "compaction" && contextRecordIdentity(record) === key)
-      messageWindow.current?.restoreAnchor(owner ?? key, top, marker ? { key: contextRecordNodeId(marker), top } : child)
+      messageWindow.current?.restoreAnchor(owner ?? key, top, marker ? { key: contextRecordNodeId(marker), top, reveal: true } : child)
     },
   }), [owners, recordsByRow])
   const hasEntries = rows.length > 0
@@ -381,7 +381,7 @@ export const ChatMessageList = React.memo(function ChatMessageList({
             hasApprovalCard={entry.role === "assistant" && !!activeApprovalRun && entry.runId === activeApprovalRun}
             lastInRun={entry.role === "assistant" && (!entry.runId || runRows.get(entry.runId) === entryKey(entry))}
             usage={entry.role === "assistant" && entry.runId && runRows.get(entry.runId) === entryKey(entry) &&
-              canAutoCollapseAssistantProcess(entry) ? runUsage?.[entry.runId] : undefined}
+              hasCompletedAssistantReply(entry) ? runUsage?.[entry.runId] : undefined}
             modelAttempts={modelAttempts}
             missingAttempts={unrepresentedAttempts?.get(entryKey(entry))}
             trialVerdict={trialVerdict} accessToken={accessToken}
@@ -610,7 +610,7 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
                   accessToken={accessToken} onImageReference={onImageReference}
                   pane={entry.pane}
                   process={{ entry, retries, lastInRun, contextRecords, hasApprovalCard,
-                    forceOpen: entry.status === "error" || ["failed", "cancelled", "awaiting_human", "suspended"].includes(entry.runStatus ?? "") || Boolean(activeHumanRunId && entry.runId === activeHumanRunId),
+                    forceOpen: entry.status === "error" || ["failed", "awaiting_human", "suspended"].includes(entry.runStatus ?? "") || Boolean(activeHumanRunId && entry.runId === activeHumanRunId),
                     duration: lastInRun ? duration : null }}
                   isStreaming={showStreamingTail}
                   prefersReducedMotion={prefersReducedMotion}

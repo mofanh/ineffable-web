@@ -265,14 +265,14 @@ assert.ok(body(continued).includes("still live"),"incomplete canonical draft can
 
 // Reproduce production lifecycle interleaving without private conversation data.
 const { processCompletionEvents } = await import("./process-completion-events.mjs")
-const { canAutoCollapseAssistantProcess, finalAssistantBlockIds } = await import("../src/features/chat/model/assistant-process.ts")
+const { hasCompletedAssistantReply, finalAssistantBlockIds } = await import("../src/features/chat/model/assistant-process.ts")
 const { finalizePane } = await import("../src/features/chat/chat-pane-state.ts")
 let completedLive
 for (const incoming of processCompletionEvents()) completedLive=projectConversationOutputEvent(completedLive,incoming,"refresh-run")
 completedLive={...completedLive,status:"done",runStatus:"completed",pane:finalizePane(completedLive.pane)}
 assert.equal(completedLive.segments.unattributed,undefined,"empty lifecycle events must not create an uncovered output segment")
 assert.equal(Object.keys(completedLive.segments).length,3)
-assert.equal(canAutoCollapseAssistantProcess(completedLive),true,"live canonical handoff can collapse without rebuilding from history")
+assert.equal(hasCompletedAssistantReply(completedLive),true,"live canonical handoff can collapse without rebuilding from history")
 assert.equal(finalAssistantBlockIds(completedLive).size,1)
 
 // No event-name whitelist: preserve real output and parser state even without
@@ -295,7 +295,7 @@ for (const incoming of [
 ]) {
  const retained=projectConversationOutputEvent(completedLive,incoming,"refresh-run")
  assert.ok(retained.segments.unattributed,`${incoming.event} has meaningful projection state`)
- assert.equal(canAutoCollapseAssistantProcess({...retained,status:"done"}),false,"real uncovered state must continue to block consolidation")
+ assert.equal(hasCompletedAssistantReply({...retained,status:"done"}),false,"real uncovered state must continue to block consolidation")
 }
 let tagged=projectConversationOutputEvent(completedLive,{...baseEvent,event:"model.text.delta",content:"<thi"},"refresh-run")
 assert.equal(tagged.segments.unattributed.pane.pendingTagBuffer,"<thi")

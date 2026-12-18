@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { checkStoppedHistory } from "./stopped-history-browser.mjs"
 import { existsSync, mkdtempSync, rmSync } from "node:fs"
 import { chromium } from "playwright-core"
 import { createServer } from "vite"
@@ -716,6 +717,7 @@ try {
   await page.route(accessRoute, route => route.fulfill({ json: { conversation_id: conversation, allowed: true } }))
   await trajectoryInjection.getByRole("button", { name: "Retry", exact: true }).click()
   await trajectoryInjection.getByText(workdirText, { exact: true }).waitFor()
+  await checkStoppedHistory(page, { origin, conversation, run, date })
   assert.deepEqual(fixture.errors, [])
   console.log("injection snapshot disclosure, authorization, live handoff, exact rule version, paged recovery, trajectory, and compaction passed")
 } finally {

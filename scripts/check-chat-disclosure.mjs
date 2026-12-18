@@ -131,12 +131,12 @@ const finalNodes=nodes(history).filter(n=>finalIds.has(n.nodeId))
 assert.equal(finalNodes.map(n=>n.payload.content).join(""),"Final paragraphs\n\nFinal table","retain the entire final response, not its last DOM block")
 assert.equal(layout(history).consolidated,true)
 assert.deepEqual(layout(history).groups.map(group=>[...group.nodeIds].length),[1,1,1])
-assert.equal(layout(history).completedGroup.nodeIds.size,3)
+assert.equal(layout(history).turnGroup.nodeIds.size,3)
 assert.deepEqual(nodes(history).filter(n=>!layout(history).membership.has(n.nodeId)).map(n=>n.payload.content),
   ["Stage one","Stage two","Final paragraphs\n\nFinal table"])
 const restored=mapConversationMessagesToEntries(records).find(e=>e.role==="assistant")
 assert.equal(layout(history).groups[0].id,layout(restored).groups[0].id,"canonical reconstruction retains group identity")
-for(const status of ["streaming","failed","cancelled","awaiting_human","suspended",undefined]) assert.equal(layout({...history,runStatus:status}).consolidated,false)
+for(const status of ["streaming","failed","awaiting_human","suspended",undefined]) assert.equal(layout({...history,runStatus:status}).consolidated,false)
 const uncovered={...history,segments:{...history.segments,"not-covered":{...live,canonicalMessageSeqEnd:undefined}}}
 assert.equal(layout(uncovered).consolidated,false,"a completed tail cannot hide an uncovered live prefix")
 const draft={...history,segments:Object.fromEntries(Object.entries(history.segments).map(([id,s])=>[id,{...s,canonicalDraft:live}]))}
@@ -166,9 +166,11 @@ const mixed = projectAssistantProcessLayout(history, [...activities, ...nodes(hi
 assert.deepEqual(mixed.groups[0].activities, ["read", "terminal", "subagent", "list", "tool"],
   "the summary counts each call once, normalizes navigation and preserves first appearance for ties")
 const settled = [toolNode("first-command","failed"),toolNode("second-command","cancelled")]
-for (const entry of [live,uncovered,{...history,runStatus:"failed"},{...history,runStatus:"cancelled"}]) {
+const stopped = { ...history, runStatus: "cancelled" }
+assert.equal(finalAssistantBlockIds(stopped).size, 0, "stopping never promotes partial text to final")
+for (const entry of [live,uncovered,{...history,runStatus:"failed"}, ...[uncovered,draft,live].map(item=>({...item,runStatus:"cancelled"}))]) {
   const projected = projectAssistantProcessLayout(entry,[...settled,...nodes(entry)],()=>true)
-  for (const node of settled) assert.equal(projected.membership.has(node.nodeId),false,"failed and cancelled calls remain visible before a confirmed successful answer")
+  for (const node of settled) assert.equal(projected.membership.has(node.nodeId),false,"failed and cancelled calls remain visible without a confirmed handoff and foldable run state")
 }
 const pinned=[
  ...["preparing","pending","running","waiting"].map(status=>toolNode(status,status)),
@@ -186,7 +188,15 @@ const pinned=[
 ]
 const guarded=projectAssistantProcessLayout(history,[...settled,...pinned,...nodes(history)],()=>true,"open-need")
 for(const node of pinned) assert.equal(guarded.membership.has(node.nodeId),false,`${node.nodeId} remains visible`)
-assert.equal(guarded.completedGroup.nodeIds.size,5)
+assert.equal(guarded.turnGroup.nodeIds.size,5)
+const stoppedLayout = projectAssistantProcessLayout(stopped,[...settled,...pinned,...nodes(stopped)],()=>true,"open-need")
+assert.equal(stoppedLayout.turnGroup.hasFailures,true)
+const unstarted = toolNode("skipped","failed",{settlementStatus:"not_started"})
+assert.equal(projectAssistantProcessLayout(stopped,[unstarted],()=>true).turnGroup.hasFailures,false)
+assert.deepEqual([...stoppedLayout.turnGroup.nodeIds], [...guarded.turnGroup.nodeIds])
+assert.equal(projectAssistantProcessLayout(stopped,pinned,()=>true,"open-need").consolidated,false,"no empty stopped disclosure")
+assert.notEqual(stoppedLayout.turnGroup.id,guarded.turnGroup.id)
+assert.equal(layout({...stopped,status:"streaming"}).consolidated,false)
 assert.deepEqual([...guarded.groups[0].nodeIds].slice(0,2),["first-command","second-command"],"completed disclosure contains both settled calls in order")
 for (const key of ["settlement_status","status","tool_status","result_status"]) {
   const result = projectConversationOutputEvent(undefined,event(1,"tool.result","",{tool_name:"exec_command",tool_call_id:"uncertain",[key]:"outcome_unknown"}),"run")
