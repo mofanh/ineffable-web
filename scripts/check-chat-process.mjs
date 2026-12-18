@@ -4,6 +4,7 @@ import { projectConversationOutputEvent } from "../src/features/chat/runtime/con
 import { assistantCanonicalReply, hasCompletedAssistantReply, assistantAnswerText, projectAssistantProcessLayout } from "../src/features/chat/model/assistant-process.ts"
 import { WebNodeProjectionCache } from "../src/features/chat/runtime/web-node-projection.ts"
 import { projectAcceptedRunStatus, reduceConversationTimeline } from "../src/features/chat/model/conversation-entry-reconciliation.ts"
+import { getToolCallPresentation } from "../src/features/chat/model/tool-call-presentation.ts"
 import { ChatRuntimeStore } from "../src/features/chat/runtime/chat-runtime-store.ts"
 
 const segment = turn => ({ id:`process-run:0:${turn}`, turn, execution_epoch:0 })
@@ -138,4 +139,54 @@ assert.equal(stageGroups.length,2)
 assert.equal(stageGroups[1],groupsFor(tailOnly)[0])
 assert.notEqual(stageGroups[0],stageGroups[1])
 assert.deepEqual(groupsFor(mapConversationMessagesToEntries([...stages,...later])),stageGroups)
+// A foreground command returns a running observation. Two later terminal
+// observations share the execution identity, even across a history boundary.
+const observation = (turn, id, state) => {
+  const name = turn === 1 ? "exec_command" : "terminal"
+  const call = { id: "cmd-" + turn, name, input: turn === 1 ? { command: "pwd" } : { command: "read" } }
+  const row = { ...message(turn), timeline_seq: 1, content: "" }
+  const meta = { ...row.metadata_json, transcript_segment: segment(turn) }
+  return [
+    { ...row, message_type:"tool_call", canonical_seq:turn*2-1, content:turn===1?"Checking the project":"",
+      metadata_json:{...meta,assistant_phase:"commentary",tool_calls:[call]} },
+    { ...row, role:"tool", message_type:"tool_result", id:"r-"+turn, canonical_seq:turn*2,
+      content:JSON.stringify({status:state==="completed"?"exited":state,stdout:"chunk "+turn}),
+      metadata_json:{...meta,tool_call_id:call.id,tool_name:name,settlement_status:"succeeded",
+        tool_operation:{status:state,execution_identity:id}} },
+  ]
+}
+const head = observation(1,"session-a","running")
+const observing = observation(2,"session-a","running")
+const done = observation(3,"session-a","completed")
+const answer = {...message(4,"final_answer"),timeline_seq:1,canonical_seq:7}
+const checkCommand = entry => {
+  const view = cache.project(entry.pane,{streaming:false,canRespondToUserInput:false})
+  const layout = projectAssistantProcessLayout(entry,view,()=>true)
+  const tool = view.find(node=>node.renderer==="tool").payload.tool
+  const comment = view.find(node=>node.payload.content==="Checking the project")
+  assert.ok(comment)
+  return {view,layout,tool,comment}
+}
+for (const entry of [
+  mapConversationMessagesToEntries([...head,...observing,...done,answer])[0],
+  reduceConversationTimeline(mapConversationMessagesToEntries([...done,answer]),
+    {type:"prepend-history",entries:mapConversationMessagesToEntries([...head,...observing])})[0],
+]) {
+  const {view,layout,tool,comment} = checkCommand(entry)
+  assert.deepEqual(view.filter(n=>n.renderer==="tool").map(n=>n.payload.tool.operation.status),["completed","completed","completed"])
+  assert.equal(Object.values(entry.pane.tools)[0].operation.status,"running","raw observation remains available")
+  assert.equal(getToolCallPresentation(tool).terminalCommand.result.stdout,"chunk 1")
+  assert.equal(getToolCallPresentation(tool).terminalCommand.result.status,"completed")
+  assert.ok(layout.turnGroup.nodeIds.has(comment.nodeId))
+  assert.equal(layout.turnGroup.nodeIds.size,4)
+  assert.equal(layout.membership.has(comment.nodeId),false,"turn expansion reveals the purpose above the subgroup")
+  assert.equal(assistantAnswerText(entry),"body-4")
+}
+for (const tail of [[], observation(3,"different","completed"), observation(3,"session-a","unknown"),
+  observation(3,"session-a","save_pending"),observation(3,"session-a","no_operation")]) {
+  const {view,layout,tool,comment}=checkCommand(mapConversationMessagesToEntries([...head,...tail,answer])[0])
+  assert.equal(tool.operation.status,"running")
+  assert.ok(!layout.turnGroup?.nodeIds.has(comment.nodeId))
+  assert.ok(!layout.membership.has(view.find(n=>n.renderer==="tool").nodeId))
+}
 console.log("chat process semantics and canonical handoff checks passed")

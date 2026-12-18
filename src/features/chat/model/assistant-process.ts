@@ -222,6 +222,26 @@ function processTextBoundaries(entry: AssistantEntry) {
   return boundaries
 }
 
+// Keep standalone prose and partial answers visible. Commentary accompanying
+// a settled tool batch belongs inside the turn, above its individual groups.
+function includeToolCommentary(entry: AssistantEntry, ids: Set<string>, candidates: ReadonlySet<string>) {
+  if (!candidates.size || !finalAssistantBlockIds(entry).size) return
+  const parts = entry.reportTurn ?? [entry]
+  parts.forEach((part, index) => {
+    if (part.role !== "assistant") return
+    for (const segment of Object.values(part.segments ?? { current: part })) {
+      if (!segment.segmentIdentity) continue
+      const { blockOrder, blocks } = segment.pane
+      const tools = blockOrder.filter(id => blocks[id]?.type === "tool")
+      if (!tools.length || !tools.every(id => ids.has(reportSectionNodeId(part, index, id)))) continue
+      for (const id of blockOrder) {
+        const key = reportSectionNodeId(part, index, id)
+        if (candidates.has(key)) ids.add(key)
+      }
+    }
+  })
+}
+
 /** Pure presentation over the existing ordered nodes. Payloads, lifecycle and
  * canonical transcript are untouched; membership retains references only. */
 export function projectAssistantProcessLayout(
@@ -242,6 +262,7 @@ export function projectAssistantProcessLayout(
   const scope = section.timelineUnitId ?? `${section.runId ?? "local"}:${section.humanInputBoundarySeq ?? section.id}`
   let boundaries: Map<string, string> | undefined
   let pending: AssistantProcessItem[] = []
+  const commentary = new Set<string>()
   let hasFailures = false
   const flush = (boundary = "tail") => {
     if (pending.length === 0) return
@@ -266,6 +287,9 @@ export function projectAssistantProcessLayout(
     if (!eligible(node)) continue
     const text = textPayload(node)
     if (text && (text.content.trim() || text.images?.length)) {
+      if (!stopped && text.assistantPhase === "commentary" && !text.images?.length && node.status === "settled") {
+        commentary.add(node.nodeId)
+      }
       if (!stopped && pending.length) {
         boundaries ??= processTextBoundaries(entry)
         flush(`before:text:${boundaries.get(node.nodeId) ?? node.nodeId}`)
@@ -280,8 +304,10 @@ export function projectAssistantProcessLayout(
     }
   }
   flush()
+  const nodeIds = new Set(membership.keys())
+  includeToolCommentary(entry, nodeIds, commentary)
   const turnGroup = groups.length
-    ? { id: `${scope}:${stopped ? "cancelled" : "completed"}-process`, nodeIds: new Set(membership.keys()), hasFailures }
+    ? { id: `${scope}:${stopped ? "cancelled" : "completed"}-process`, nodeIds, hasFailures }
     : undefined
   return { groups, membership, consolidated: !stopped || !!turnGroup, turnGroup }
 }

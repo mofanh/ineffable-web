@@ -63,7 +63,7 @@ export function ChatProcessNodes({ entry, nodes, contextRecords, accessToken, el
   const rows: Row[] = []
   for (const node of items) {
     const group = layout.membership.get(node.nodeId)
-    if (group && !showGroups) continue
+    if (!showGroups && turnGroup?.nodeIds.has(node.nodeId)) continue
     if (group && !stopped && !inserted.has(group.id)) {
       inserted.add(group.id)
       rows.push({ key: group.id, group })

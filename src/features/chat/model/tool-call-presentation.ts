@@ -372,11 +372,12 @@ function resultSummary(kind: ResultKind | undefined, result: JsonObject | null, 
     const exitCode = integer(result?.exit_code)
     const status = stringValue(result?.status)
     if (status === "running") parts.push(i18n.t("chat.agent.terminalRunning"))
+    else if (status === "completed" && exitCode === null) parts.push(i18n.t("chat.agent.terminalCompleted"))
     else if (exitCode !== null) parts.push(`${i18n.t("chat.agent.exitCode")} ${exitCode}`)
     else if (status === "exited") parts.push(i18n.t("chat.agent.toolResults.missingExitCode"))
     if (status === "failed") parts.push(i18n.t("chat.agent.failed"))
     if (status === "timed_out") parts.push(i18n.t("chat.agent.terminalTimedOut"))
-    if (status === "interrupted") parts.push(i18n.t("chat.agent.terminalInterrupted"))
+    if (status === "interrupted" || status === "cancelled") parts.push(i18n.t("chat.agent.terminalInterrupted"))
     if (status === "unknown") parts.push(i18n.t("chat.agent.toolResults.observationPending"))
     if (result?.recovery_action === "observe") parts.push(i18n.t("chat.agent.toolResults.observeAgain"))
     const failure = firstString(result, ["failure_reason", "error"])
@@ -499,7 +500,11 @@ export function getToolCallPresentation(tool: ToolCallView) {
   const { name, key, input, payload } = invocation(tool, true)
   const operation = operationFor(key, input)
   const { result: rawResult, text } = invocationResult(key, payload, Boolean(operation?.title))
-  const result = objectValue(rawResult)
+  const observation = objectValue(rawResult)
+  const state = tool.operation?.status
+  const result = operation?.resultKind === "terminal" && observation?.status === "running" && state &&
+    ["completed", "failed", "timed_out", "cancelled"].includes(state)
+    ? { ...observation, status: state } : observation
   const settled = ["succeeded", "failed", "cancelled"].includes(tool.status)
   const failed = tool.status === "failed" || tool.status === "cancelled"
   const confirmed = tool.status === "succeeded" && tool.settlementStatus !== "outcome_unknown" && tool.operation?.status !== "save_pending"
@@ -560,7 +565,7 @@ export function getToolCallPresentation(tool: ToolCallView) {
   const extraDescription = description === displayTarget ? null : description
   const summary = inlineSummary([extraDescription ?? fallback, inlineSummary(error) || outcome].filter(Boolean).join(" · "))
   const commandFailed = isTerminalCommand && settled && (
-    ["failed", "timed_out", "interrupted"].includes(stringValue(result?.status)) ||
+    ["failed", "timed_out", "interrupted", "cancelled"].includes(stringValue(result?.status)) ||
     (integer(result?.exit_code) !== null && result?.exit_code !== 0)
   )
   let details = confirmed ? fileToolDetails(key, input, result, text) : []
