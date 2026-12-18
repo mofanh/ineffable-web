@@ -218,4 +218,17 @@ for (const expected of [inputRow.inputProgress.agent_report, null]) {
 }
 const paged = reduceConversationTimeline(rows.slice(2),{type:"prepend-history",entries:rows.slice(0,2)})
 assert.deepEqual(projectAgentReportTurns(paged).at(-1).reportTurn.map(p=>p.id),turn.reportTurn.map(p=>p.id))
+// Display rows can acquire a new leading report on prepend. A stopped
+// disclosure stays anchored at the original tail reply throughout.
+const interrupted = { ...mid, run_status:"cancelled", metadata_json:{ ...mid.metadata_json, reasoning_content:"Working" } }
+const keyFor = history => {
+  const entry = projectAgentReportTurns(history).at(-1)
+  const items = cache.project(entry.pane,{streaming:false,canRespondToUserInput:false},undefined,entry.reportTurn)
+  return projectAssistantProcessLayout(entry,items,()=>true).turnGroup.id
+}
+const tailHistory = page([interrupted])
+const reportHistory = reduceConversationTimeline(tailHistory,{type:"prepend-history",entries:page([receipt])})
+const allHistory = reduceConversationTimeline(reportHistory,{type:"prepend-history",entries:page([question,{...prefix,run_status:"cancelled"}])})
+assert.equal(keyFor(reportHistory),keyFor(tailHistory))
+assert.equal(keyFor(allHistory),keyFor(tailHistory))
 console.log("Agent mailbox reports preserve source, order, epoch, paging, canonical coverage and human input boundaries")

@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next"
 import { Button } from "@/components/ui/button"
 import { TrajectoryLedger } from "@/app/dsh/trajectory-ledger"
 import { trajectoryTurns, type TraceRecord } from "../model/trajectory-records"
-import { contextRecordEntry } from "../model/context-records"
+import { contextProcessOwner, contextRecordEntry } from "../model/context-records"
 import { chatEntryIdentity, type ChatEntry } from "../gateway-chat-types"
 import { WebNodeList } from "./agent-pane"
 import { requestApiJson } from "@/lib/api/base-client"
@@ -30,7 +30,7 @@ function FrozenSettings({token, conversation, run}:{token:string; conversation:s
 type Props = {
   entries: ChatEntry[]; hasOlder: boolean; loadOlder(): boolean | Promise<boolean>; loading: boolean; initialLoading: boolean
   accessToken: string | null; conversation: string | null; selectedRun?: string; inspection: ReturnType<typeof useRunObservationAccess>
-  focus?: { row: string; call?: string }; selectRun(run?: string): void; returnTo(key: string): void
+  focus?: { row: string; call?: string }; selectRun(run?: string): void; returnTo(key: string, revealProcess?: boolean): void
   attempts: ModelAttemptsByStep
   unrepresented: ModelAttemptsByAnchor
   interactingRows: ReadonlyMap<string, string>
@@ -73,7 +73,7 @@ export function ConversationTrajectory({ entries, hasOlder, loadOlder, loading, 
           accessToken={accessToken} inspection={inspection} />
       }} /></div>
     {selected && <div className="flex shrink-0 flex-wrap items-center gap-2 border-t px-3" data-trajectory-actions="">
-      <Button size="sm" variant="ghost" onClick={() => returnTo(chatEntryIdentity(selected))}>{t("workbench.dialogue")}</Button>
+      <Button size="sm" variant="ghost" onClick={() => returnTo(chatEntryIdentity(selected), context?.kind === "compaction" && !!contextProcessOwner(context))}>{t("workbench.dialogue")}</Button>
       {selection?.protocolId && <code className="select-all text-xs">{t("workbench.callId")} · {selection.protocolId}</code>}
       {run && accessToken && conversation && <Button size="sm" variant="ghost" aria-expanded={nodeRun === run}
         onClick={() => setNodeRun(current => current === run ? null : run)}>{t("chat.contextRecords.nodes")}</Button>}

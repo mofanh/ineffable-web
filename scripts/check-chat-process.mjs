@@ -126,4 +126,16 @@ for (let end = 100; end > 0; end -= 5) {
   assert.equal(group.hasFailures,end===5)
 }
 assert.deepEqual([...fold(stoppedTimeline[0]).nodeIds],[...stoppedGroup.nodeIds])
+// The original first subgroup becomes the second one when a preceding
+// page includes another stage. Preserve its preference through a fresh patch.
+const groupsFor = ([entry]) => projectAssistantProcessLayout(entry,cache.project(entry.pane,
+  {streaming:false,canRespondToUserInput:false}),()=>true).groups.map(group=>group.id)
+const stages = [...pagedSteps[0],{...message(2,"commentary"),timeline_seq:1,canonical_seq:3}]
+const later = [...pagedSteps[2],final]
+const tailOnly = mapConversationMessagesToEntries(later)
+const stageGroups = groupsFor(reduceConversationTimeline(tailOnly,{type:"prepend-history",entries:mapConversationMessagesToEntries(stages)}))
+assert.equal(stageGroups.length,2)
+assert.equal(stageGroups[1],groupsFor(tailOnly)[0])
+assert.notEqual(stageGroups[0],stageGroups[1])
+assert.deepEqual(groupsFor(mapConversationMessagesToEntries([...stages,...later])),stageGroups)
 console.log("chat process semantics and canonical handoff checks passed")

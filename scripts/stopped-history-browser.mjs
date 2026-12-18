@@ -30,15 +30,16 @@ export async function checkStoppedHistory(page, { origin, conversation, run, dat
     content: "Newer answer", metadata_json: { response_to_message_seq: 122, response_to_message_id: "input-122",
       assistant_phase: "final_answer", transcript_segment: { id: `${run}:1:1`, turn: 1, execution_epoch: 1 } },
   }]
+  let singlePage = false
   await page.route(url => url.pathname.endsWith("/conversations/messages"), route => {
     const before = new URL(route.request().url()).searchParams.get("before")
-    const end = before ? Number(before) : steps.length
+    const end = singlePage ? 28 : before ? Number(before) : steps.length
     const start = end <= 50 ? 0 : end - 5
     return route.fulfill({ json: {
       messages: [input(1, "Long task"), ...steps.slice(start,end).flat(), ...(before ? [] : tail)],
       context_records: before ? [] : [{ id: record, kind: "compaction", seq: 650, conversation_id: conversation,
         run_id: stopped, execution_epoch: 1, anchor_message_seq: 1, summary_available: false,
-        data: { turn: 58, tokens_before: 7000, tokens_after: 3000 } }],
+        data: { turn: singlePage ? 2 : 58, tokens_before: 7000, tokens_after: 3000 } }],
       next_seq: 700, page: { has_older: start > 0, before: start ? String(start) : null },
     } })
   })
@@ -70,20 +71,35 @@ export async function checkStoppedHistory(page, { origin, conversation, run, dat
     await fold.click()
     assert.equal(await tools.count(), 0)
   }
-  await page.getByRole("tab", { name:"Trajectory", exact:true }).click()
   const trajectory = page.locator('[data-slot="conversation-trajectory"]')
-  // The trajectory ledger is virtualized too. Reach the last few steps.
-  await trajectory.locator('tr[data-kind="tool"]').first().hover()
-  await page.mouse.wheel(0, 5000)
-  await trajectory.getByText("Context compacted", { exact:true }).click()
-  await trajectory.getByRole("button", { name:"Chat", exact:true }).click()
-  await marker.waitFor()
-  assert.equal(await fold.getAttribute("aria-expanded"), "true")
-  await page.waitForFunction(id => {
-    const marker = document.querySelector(`[data-context-record="${id}"]`)
-    const view = marker?.closest("[data-chat-scroll-region]")?.getBoundingClientRect()
-    const bounds = marker?.getBoundingClientRect()
-    return view && bounds.height > 0 && bounds.top >= view.top - 1 && bounds.bottom <= view.bottom + 1
-  }, record, { timeout: 5000 })
+  for (const initial of [false, true]) {
+    if (initial) {
+      // No earlier scroll or page fetch has released tail following. The
+      // folded page fits the viewport, but the revealed steps overflow it.
+      singlePage = true
+      await page.reload()
+      await fold.waitFor()
+      assert.equal(await fold.getAttribute("aria-expanded"), "false")
+      assert.ok(await page.locator("[data-chat-scroll-region]").evaluate(n=>n.scrollHeight===n.clientHeight))
+    }
+    await page.getByRole("tab", { name:"Trajectory", exact:true }).click()
+    if (!initial) {
+      await trajectory.locator('tr[data-kind="tool"]').first().hover()
+      await page.mouse.wheel(0, 5000)
+    }
+    await trajectory.getByText("Context compacted", { exact:true }).click()
+    await trajectory.getByRole("button", { name:"Chat", exact:true }).click()
+    await marker.waitFor()
+    assert.equal(await fold.getAttribute("aria-expanded"), "true")
+    // Allow layout, resize observations and the bounded anchor correction to settle.
+    await page.evaluate(async () => {
+      for (let frame = 0; frame < 20; frame++) await new Promise(requestAnimationFrame)
+    })
+    assert.ok(await marker.evaluate(node => {
+      const view = node.closest("[data-chat-scroll-region]").getBoundingClientRect()
+      const bounds = node.getBoundingClientRect()
+      return bounds.height > 0 && bounds.top >= view.top - 1 && bounds.bottom <= view.bottom + 1
+    }), "the target stays in view after expansion")
+  }
   console.log("stopped history reload, paging, failure disclosure and compaction navigation passed")
 }

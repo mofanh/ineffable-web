@@ -534,7 +534,17 @@ function buildAssistantEntryFromMessages(
 
 /** Prepend only unseen message identities; preserve the current live pane tail. */
 export function prependAssistantHistory(current: AssistantEntry, older: AssistantEntry): AssistantEntry {
-  if (current.segments || older.segments) return mergeAssistantSegments(current, older, false)
+  if (!current.segments && !older.segments) return prependUnsegmentedHistory(current, older)
+  // A page containing only raw canonical rows has no segments object. Merge
+  // these rows into the same slot used by an unsplit mixed history page.
+  const prefix = older.segments ? older.segments.legacy : older
+  if (!prefix) return mergeAssistantSegments(current, older, false)
+  const tail = current.segments ? current.segments.legacy : current
+  const legacy = tail ? prependUnsegmentedHistory(tail, prefix) : prefix
+  return mergeAssistantSegments({ ...current, segments: { ...current.segments, legacy } }, older, false)
+}
+
+function prependUnsegmentedHistory(current: AssistantEntry, older: AssistantEntry) {
   const loaded = new Set(current.historyMessages?.map(message => message.id))
   const missing = older.historyMessages?.filter(message => !loaded.has(message.id)) ?? []
   if (!missing.length) return current

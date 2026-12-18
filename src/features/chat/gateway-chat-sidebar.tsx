@@ -1859,11 +1859,12 @@ export function GatewayChatSidebar({
     }
   }, [])
 
-  const returnToChatRow = React.useCallback((key: string) => {
+  const returnToChatRow = React.useCallback((key: string, revealProcess = false) => {
     if (!currentConversationId || currentConversationIdRef.current !== currentConversationId) return
     pendingScrollRestoreRef.current = null
     const viewport = scrollViewportRef.current
-    if (viewport && viewport.scrollHeight > viewport.clientHeight) handleViewportScrollIntent("up")
+    // A folded target can become scrollable only after the jump opens it.
+    if (revealProcess || (viewport && viewport.scrollHeight > viewport.clientHeight)) handleViewportScrollIntent("up")
     if (readingDialogue) {
       rowWindowRef.current?.restoreAnchor(key, 0)
     } else {

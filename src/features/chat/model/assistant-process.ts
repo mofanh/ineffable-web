@@ -161,7 +161,9 @@ function canFoldProcessNode(node: WebNodeView, activeNeedId?: string | null) {
   if (node.pluginId !== DEFAULT_WEB_PLUGIN_ID || node.status === "waiting") return false
   if (node.renderer === "tool") {
     const tool = (node.payload as Partial<ToolWebNodePayload> | null)?.tool
-    if (!tool || tool.images?.length || tool.operation?.status === "save_pending" || tool.settlementStatus === "outcome_unknown") return false
+    if (!tool || tool.images?.length || tool.settlementStatus === "outcome_unknown") return false
+    // A successful observation can still refer to a running or uncertain operation.
+    if (tool.operation && !["completed", "failed", "timed_out", "cancelled", "no_operation"].includes(tool.operation.status)) return false
     if (activeNeedId && (tool.needId ?? tool.protocolId) === activeNeedId) return false
     return ["succeeded", "failed", "cancelled"].includes(tool.status)
   }
@@ -199,6 +201,27 @@ function processActivities(items: readonly AssistantProcessItem[]): AssistantPro
   return hasReasoning ? ["analysis"] : undefined
 }
 
+// Only the leading edge of a stage can change on prepend. Key the other
+// edge by the model segment owning the next prose, never a generated DOM id.
+// Multiple prose blocks within one segment are distinguished from its end.
+function processTextBoundaries(entry: AssistantEntry) {
+  const boundaries = new Map<string, string>()
+  const sections = entry.reportTurn ?? [entry]
+  sections.forEach((part, partIndex) => {
+    if (part.role !== "assistant") return
+    for (const segment of Object.values(part.segments ?? { current: part })) {
+      const owner = segment.segmentIdentity?.id ?? part.timelineUnitId ?? part.id
+      let text = 0
+      const { blockOrder, blocks } = segment.pane
+      for (let index = blockOrder.length - 1; index >= 0; index--) {
+        const id = blockOrder[index]
+        if (blocks[id]?.type === "text") boundaries.set(reportSectionNodeId(part, partIndex, id), `${owner}:${text++}`)
+      }
+    }
+  })
+  return boundaries
+}
+
 /** Pure presentation over the existing ordered nodes. Payloads, lifecycle and
  * canonical transcript are untouched; membership retains references only. */
 export function projectAssistantProcessLayout(
@@ -214,14 +237,16 @@ export function projectAssistantProcessLayout(
   const membership = new Map<string, AssistantProcessGroup>()
   if (!consolidated) return { groups, membership, consolidated }
 
-  const scope = entry.timelineUnitId ?? `${entry.runId ?? "local"}:${entry.humanInputBoundarySeq ?? entry.id}`
-  let stageId = `${scope}:process`
+  const tail = entry.reportTurn?.at(-1)
+  const section = tail?.role === "assistant" ? tail : entry
+  const scope = section.timelineUnitId ?? `${section.runId ?? "local"}:${section.humanInputBoundarySeq ?? section.id}`
+  let boundaries: Map<string, string> | undefined
   let pending: AssistantProcessItem[] = []
   let hasFailures = false
-  const flush = () => {
+  const flush = (boundary = "tail") => {
     if (pending.length === 0) return
     const group: AssistantProcessGroup = {
-      id: stageId,
+      id: `${scope}:process:${boundary}`,
       nodeIds: new Set(pending.map(node => node.nodeId)),
       activities: stopped ? undefined : processActivities(pending),
     }
@@ -234,20 +259,22 @@ export function projectAssistantProcessLayout(
       // A stopped run can contain hundreds of automatic compactions without
       // a final answer. Reveal them in place with the rest of that run.
       if (!stopped && node.contextRecord.kind === "compaction") {
-        flush()
-        stageId = `${scope}:process:after:${node.nodeId}`
+        flush(`before:${node.nodeId}`)
       } else pending.push(node)
       continue
     }
     if (!eligible(node)) continue
     const text = textPayload(node)
     if (text && (text.content.trim() || text.images?.length)) {
-      flush()
-      stageId = `${scope}:process:after:${node.nodeId}`
+      if (!stopped && pending.length) {
+        boundaries ??= processTextBoundaries(entry)
+        flush(`before:text:${boundaries.get(node.nodeId) ?? node.nodeId}`)
+      }
     } else if (canFoldProcessNode(node, activeNeedId)) {
       if (stopped && node.renderer === "tool") {
         const { tool } = node.payload as ToolWebNodePayload
-        if (tool.status === "failed" && tool.settlementStatus !== "not_started") hasFailures = true
+        if ((tool.status === "failed" && tool.settlementStatus !== "not_started") ||
+            tool.operation?.status === "failed" || tool.operation?.status === "timed_out") hasFailures = true
       }
       pending.push(node)
     }

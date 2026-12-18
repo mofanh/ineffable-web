@@ -76,6 +76,13 @@ const fallbacks=reduceConversationTimeline(fallbackPage(2),{type:"prepend-histor
 assert.equal(Object.keys(fallbacks.pane.tools).length,2)
 assert.deepEqual(Object.values(fallbacks.pane.tools).map(t=>t.output),["result-1","result-2"])
 
+// A single run can have both raw fallback and segmented canonical pages.
+let mixedPages = mapConversationMessagesToEntries(canonical(3))
+for (const n of [2,1,1]) mixedPages = reduceConversationTimeline(mixedPages,{type:"prepend-history",entries:fallbackPage(n)})
+assert.deepEqual(Object.values(mixedPages[0].pane.tools).map(t=>t.output),["result-1","result-2","result-3"])
+assert.equal(body(mixedPages[0]),"canonical-1|canonical-2|canonical-3")
+assert.equal(mixedPages[0].canonicalMessageSeqEnd,8)
+
 let needEntry=projectConversationOutputEvent(undefined,event(1,"tool.call.completed","",{tool_call_id:"ask",tool_name:"request_user_input",full_arguments:"{}"}),"run")
 const need={needId:"ask",runId:"run",sessionKey:null,questions:[]}
 needEntry=projectConversationUserInputNeed(needEntry,event(1,"tool.result","",{tool_call_id:"ask",tool_name:"request_user_input",status:"succeeded"}),need)

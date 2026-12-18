@@ -186,6 +186,21 @@ const pinned=[
  {schemaVersion:1,pluginId:"ineffable.web.default",renderer:"future",nodeId:"future",status:"settled",payload:{},fallback:{title:"unknown"}},
  {schemaVersion:1,pluginId:"ineffable.web.default",renderer:"text",nodeId:"image",status:"settled",payload:{content:"picture",images:[{}]},fallback:{title:"picture"}},
 ]
+// The observation may have succeeded while the operation itself continues.
+const observed = status => {
+  const rows = retryHistory.slice(-2)
+  const [entry] = mapConversationMessagesToEntries(rows.map(row => ({...row,run_status:"cancelled",
+    metadata_json: {...row.metadata_json, tool_operation:{status}}})))
+  const node = nodes(entry).find(node=>node.renderer==="tool")
+  assert.equal(node.payload.tool.status,"succeeded")
+  return projectAssistantProcessLayout(entry,[node],()=>true)
+}
+for (const status of ["queued","running","control_unavailable","unknown","save_pending"]) {
+  assert.equal(observed(status).consolidated,false,status)
+}
+for (const status of ["completed","cancelled","no_operation","failed","timed_out"]) {
+  assert.equal(observed(status).turnGroup.hasFailures,["failed","timed_out"].includes(status),status)
+}
 const guarded=projectAssistantProcessLayout(history,[...settled,...pinned,...nodes(history)],()=>true,"open-need")
 for(const node of pinned) assert.equal(guarded.membership.has(node.nodeId),false,`${node.nodeId} remains visible`)
 assert.equal(guarded.turnGroup.nodeIds.size,5)
