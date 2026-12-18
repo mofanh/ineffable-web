@@ -64,6 +64,21 @@ const approvedHistory = id => {
     occurrence(2,"tool_result","Actual execution error",{...result,settlement_status:"failed"},6),
   ]
 }
+const answeredHistory = id => {
+  const [call,placeholder,decision,resumed,result] = approvedHistory(id)
+  const step = {id:"check",name:"exec_command",input:{command:"pwd"}}
+  const first = (record,sequence,content,metadata) => ({...record,id:"step-"+sequence,canonical_seq:sequence,content,
+    metadata_json:{...metadata,transcript_segment:{id:"refresh-run:1:0",turn:0,execution_epoch:1}}})
+  return [
+    first(call,2,"Checking before approval",{assistant_phase:"commentary",tool_calls:[step]}),
+    first(placeholder,3,"Checked",{tool_name:step.name,tool_call_id:step.id,settlement_status:"succeeded"}),
+    {...call,canonical_seq:4},{...placeholder,canonical_seq:5},{...decision,timeline_seq:6,canonical_seq:6},
+    ...[resumed,result,{...resumed,id:"final",message_type:"output",content:"Final after approval",
+      metadata_json:{assistant_phase:"final_answer",transcript_segment:{id:"refresh-run:2:2",turn:2,execution_epoch:2}}}]
+      .map((row,index)=>({...row,canonical_seq:7+index,timeline_seq:7,timeline_unit_id:"run:refresh-run:anchor:7",
+        metadata_json:{...row.metadata_json,response_to_message_id:decision.id,response_to_message_seq:6}})),
+  ].map(row=>({...row,run_status:"completed"}))
+}
 const cacheDir = mkdtempSync("node_modules/.vite-canonical-run-")
 const server = await createServer({root:process.cwd(),cacheDir,logLevel:"error",optimizeDeps:{entries:["scripts/live-refresh-fixture.html"]},plugins:[{
   name:"canonical-run-fixture",enforce:"pre",resolveId(id){if(id === "@/features/auth/app-session" || id.endsWith("/src/features/auth/app-session")) return resolve("scripts/live-refresh-session-fixture.ts")},
@@ -109,7 +124,7 @@ try {
         olderStarted?.();await new Promise(resolve=>{heldOlder=resolve})
         return route.fulfill({status:500,json:{error:{message:"STALE_OLDER_FAILURE"}}})
       }
-      body={messages:[message(id),...(mode === "approved-history" ? approvedHistory(id) : []),...(mode === "mixed-approval" ? mixedBatch(id) : []),...(mode === "second-approval" ? [
+      body={messages:[message(id),...(mode === "answered-history" ? answeredHistory(id) : mode === "approved-history" ? approvedHistory(id) : []),...(mode === "mixed-approval" ? mixedBatch(id) : []),...(mode === "second-approval" ? [
         {...message(id),id:"old-approval",run_id:"refresh-run",role:"assistant",message_type:"text",message_seq:2,content:"",metadata_json:{blocking_need:{...need(),need_id:"first-need",payload:{action:"FIRST_BATCH",operations:[{call_id:"reused"}]}}}},
         {...message(id),id:"old-receipt",run_id:"refresh-run",message_seq:3,content:"Approved",metadata_json:{human_resolution:{kind:"approval",need_id:"first-need",approved:true}}},
       ] : []),...(mode === "history" ? [
@@ -167,6 +182,25 @@ try {
   await decision.locator("summary").click()
   await decision.getByText("/tmp/approval-fixture",{exact:true}).waitFor()
   await decision.locator("pre").filter({hasText:"echo fixture"}).waitFor()
+  mode="answered-history"
+  await page.goto(url)
+  const before = page.getByRole("button",{name:"审批前的步骤",exact:true})
+  const purpose = page.getByText("Checking before approval",{exact:true})
+  const answer = page.getByText("Final after approval",{exact:true})
+  for (const reload of [false,true]) {
+    if (reload) await page.reload()
+    await answer.waitFor()
+    await decision.locator("summary").filter({hasText:"已批准"}).waitFor()
+    assert.equal(await before.getAttribute("aria-expanded"),"false")
+    assert.equal(await purpose.count(),0)
+    assert.equal(await page.locator("[data-tool-call-id]").count(),0)
+    await before.click()
+    await purpose.waitFor()
+    assert.equal(await answer.count(),1)
+    assert.equal(await decision.count(),1)
+    await before.click()
+    await purpose.waitFor({state:"hidden"})
+  }
   // Unfinished streaming with no live lease and automatic suspended work both stay observable/stoppable.
   for(const kind of ["non-live","automatic"]) {
     mode=kind;status=kind === "awaiting-human" ? "awaiting_human" : ["automatic","manual-suspended"].includes(kind) ? "suspended" : "streaming";version=3;seq=30;epoch=1

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { projectChatApprovals } from "../src/features/chat/model/chat-approval-rows.ts"
 import { mapConversationMessagesToEntries } from "../src/features/chat/model/chat-history.ts"
 import { projectConversationOutputEvent } from "../src/features/chat/runtime/conversation-event-projector.ts"
 import { assistantCanonicalReply, hasCompletedAssistantReply, assistantAnswerText, projectAssistantProcessLayout } from "../src/features/chat/model/assistant-process.ts"
@@ -161,6 +162,63 @@ const head = observation(1,"session-a","running")
 const observing = observation(2,"session-a","running")
 const done = observation(3,"session-a","completed")
 const answer = {...message(4,"final_answer"),timeline_seq:1,canonical_seq:7}
+// A run may finish only after one or more approval receipts. Keep each
+// canonical boundary and project the earlier process even on a page prepend.
+{
+  const after = (row, seq) => ({...row, timeline_unit_id:"run:process-run:anchor:"+(seq+1), timeline_seq:seq+1,
+    metadata_json:{...row.metadata_json,response_to_message_id:"receipt-"+seq,response_to_message_seq:seq}})
+  const approval = turn => {
+    const [call, result] = observation(turn,"ignored","completed")
+    const need_id = "need-"+turn
+    const seq = turn*2+1
+    const {tool_call_id,tool_name,transcript_segment} = result.metadata_json
+    return [call,{...result,metadata_json:{tool_call_id,tool_name,transcript_segment,settlement_status:"not_started",
+      blocking_need:{kind:"approval",need_id,payload:{action:"tools",batch_size:1}}}},
+    {...message(turn),id:"receipt-"+seq,role:"user",message_type:"input",canonical_seq:seq,timeline_seq:seq,
+      timeline_unit_id:"message:receipt-"+seq,metadata_json:{human_resolution:{kind:"approval",need_id,approved:true}}}]
+  }
+  const [request,placeholder,receipt] = approval(4)
+  const prefix = [...head,...observing,...done,request,placeholder]
+  const final = after({...message(5,"final_answer"),canonical_seq:10},9)
+  const present = entries => projectChatApprovals(entries,new Map()).rows
+  const process = row => projectAssistantProcessLayout(row,cache.project(row.pane,
+    {streaming:false,canRespondToUserInput:false}),()=>true)
+  const map = mapConversationMessagesToEntries
+  const prepend = (entries,records) => reduceConversationTimeline(entries,{type:"prepend-history",entries:map(records)})
+  const tail = map([receipt,final])
+  const waiting = prepend(tail,[request,placeholder])
+  assert.equal(process(present(waiting)[0]).consolidated,false,"no empty heading for an approval-only placeholder")
+  for (const entries of [map([...prefix,receipt,final]),prepend(waiting,[...head,...observing,...done])]) {
+    const [before,card,reply] = present(entries)
+    assert.equal(card.status,"approved")
+    assert.equal(process(before).turnGroup.nodeIds.size,4,"settled tools and commentary before approval collapse together")
+    assert.equal(hasCompletedAssistantReply(before),false)
+    assert.equal(assistantCanonicalReply(before),undefined)
+    assert.equal(assistantCanonicalReply(reply).messageSeq,10)
+    assert.equal(entries[0].approvedContinuationTools,undefined,"projection does not mutate history")
+    for (const runStatus of ["streaming","awaiting_human","suspended","failed"]) {
+      assert.equal(process(present(entries.map(row=>({...row,runStatus})))[0]).consolidated,false)
+    }
+    for (const index of [0,entries.length-1]) {
+      const draft = entries.with(index,{...entries[index],segments:{...entries[index].segments,live:{pane:{tools:{}},canonicalDraft:{}}}})
+      assert.equal(process(present(draft)[0]).consolidated,false,"both sides require canonical coverage")
+    }
+  }
+  for(const suffix of [[],[receipt],[final],[receipt,after(final,10)],
+    [receipt,{...final,run_id:"other"}],[receipt,{...final,metadata_json:{...final.metadata_json,response_to_message_id:"stale"}}],
+    [receipt,{...final,metadata_json:{...final.metadata_json,assistant_phase:"commentary"}}],
+    [{...receipt,metadata_json:{human_resolution:{...receipt.metadata_json.human_resolution,approved:false}}},final]]) {
+    assert.equal(process(present(map([...prefix,...suffix]))[0]).consolidated,false,"require exact approval, receipt and answer")
+  }
+  const partial = present(map([...head,request,placeholder,receipt,final]))
+  assert.equal(process(partial[0]).consolidated,false,"a still-running operation and its explanation stay visible")
+  const [call2,result2,receipt2] = approval(6)
+  const chain = present(map([...prefix,receipt,after(call2,9),after(result2,9),receipt2,
+    after({...message(7,"final_answer"),canonical_seq:14},13)]))
+  assert.equal(process(chain[0]).turnGroup.nodeIds.size,4,"follow consecutive approvals back to the first request")
+  assert.equal(process(chain[2]).consolidated,false,"a second placeholder alone has no heading")
+}
+
 const checkCommand = entry => {
   const view = cache.project(entry.pane,{streaming:false,canRespondToUserInput:false})
   const layout = projectAssistantProcessLayout(entry,view,()=>true)

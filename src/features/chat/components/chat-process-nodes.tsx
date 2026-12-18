@@ -95,7 +95,8 @@ export function ChatProcessNodes({ entry, nodes, contextRecords, accessToken, el
     onBlurCapture={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocusedRow(null) }}>
     {turnGroup ? (
       <ChatProcessButton expanded={showGroups} disabled={forceOpen} controls={controls}
-        summary={!stopped ? "completed" : turnGroup.hasFailures ? "cancelledWithFailures" : "cancelled"}
+        summary={stopped ? (turnGroup.hasFailures ? "cancelledWithFailures" : "cancelled")
+          : entry.approvedContinuationTools ? "beforeApproval" : "completed"}
         duration={duration} onToggle={event => toggle(turnGroup, event.currentTarget, layout.groups)} />
     ) : !stopped && requested.consolidated && <ChatTurnSummary duration={duration} />}
     {showStatus && <div className="chat-turn-summary" data-chat-turn-state={terminal}>{t(`chat.turnState.${terminal}`)}</div>}
