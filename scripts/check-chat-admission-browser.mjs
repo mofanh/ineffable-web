@@ -201,6 +201,18 @@ try {
   await failure.getByText(/The agent changed/).waitFor()
   assert.equal(await failure.count(), 1)
   assert.equal(await retry.count(), 1)
+  messages = [{ ...failedInput, metadata_json: { input_progress: {
+    ...failedInput.metadata_json.input_progress, run_error_code: "run_lease_expired",
+  } } }]
+  await page.reload()
+  await page.getByRole("button", { name: "Select first", exact: true }).click()
+  await failure.getByText(/This run was interrupted. Check which actions completed/).waitFor()
+  assert.equal(await failure.count(), 1)
+  await retry.click()
+  const interruptedRetry = page.getByRole("alertdialog")
+  await interruptedRetry.getByText(/Actions may run again/).waitFor()
+  await interruptedRetry.getByRole("button", { name: "Cancel" }).click()
+  assert.equal(sends.length, 1, "recovery and cancelling retry never replay the original operation")
   for (const source of [{ goal_source: { id: "g", round: 1, round_limit: 3, revision: 1 } },
     { agent_report: { task_id: "child", name: "Child", content: "Completed" } }, {}]) {
     messages = [{ ...failedInput, metadata_json: { input_progress: {
