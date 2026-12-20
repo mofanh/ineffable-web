@@ -1,3 +1,7 @@
+import { useState } from "react"
+import { useHistoryRows, HistoryReadStatus } from "./use-history-rows"
+import { mapConversationMessagesToEntries } from "../model/chat-history"
+import { projectChatApprovals } from "../model/chat-approval-rows"
 import { CheckIcon, ChevronRightIcon, Loader2Icon, ShieldAlertIcon, XIcon } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { Button } from "@/components/ui/button"
@@ -6,8 +10,9 @@ import type { ApprovalEntry } from "../gateway-chat-types"
 import { hasOriginalApprovalTarget } from "../model/chat-parsing"
 import { getToolCallPresentation } from "../model/tool-call-presentation"
 
-export function ToolApprovalCard({ entry, tools, canRespond, onApprove, onReject }: {
+export function ToolApprovalCard({ entry, tools, accessToken, canRespond, onApprove, onReject }: {
   entry: ApprovalEntry
+  accessToken?: string | null
   tools?: ToolCallView[]
   canRespond: boolean
   onApprove: (id: string) => void
@@ -18,6 +23,18 @@ export function ToolApprovalCard({ entry, tools, canRespond, onApprove, onReject
   const decision = entry.status === "approved" ? t("chat.messages.approvalAccepted")
     : entry.status === "rejected" ? t("chat.messages.rejected")
     : entry.status === "dismissed" ? t("chat.messages.approvalDismissed") : null
+  const [expanded, setExpanded] = useState(false)
+  const batch = entry.historyBatch
+  const read = useHistoryRows(accessToken, decision && expanded && batch ? [batch] : [])
+  const records = batch && read.rows.get(batch.marker)
+  if (records) {
+    const entries = mapConversationMessagesToEntries(records.map(row => ({ ...row, timeline_unit_id: entry.id })))
+    const approval = entries.find(item => item.role === "approval" && item.id === entry.id)
+    if (approval?.role === "approval") {
+      tools = projectChatApprovals(entries, new Map()).toolsByApproval.get(entry.id)
+      entry = { ...entry, operations: approval.operations }
+    }
+  }
   const StatusIcon = entry.status === "approved" ? CheckIcon : entry.status === "rejected" ? XIcon : ShieldAlertIcon
   // Use the resolved operation and frozen arguments even before history arrives.
   // Older needs without structured operations keep their original tool details.
@@ -76,14 +93,14 @@ export function ToolApprovalCard({ entry, tools, canRespond, onApprove, onReject
   )
   return <div data-chat-row-key={entry.id} data-chat-entry-role="approval" className="min-w-0">
     {decision ? (
-      <details className="group min-w-0 text-xs text-muted-foreground">
+      <details onToggle={event => setExpanded(event.currentTarget.open)} className="group min-w-0 text-xs text-muted-foreground">
         <summary className="flex min-h-6 cursor-pointer list-none items-center gap-2 rounded-sm focus-visible:outline-2 focus-visible:outline-ring">
           <StatusIcon aria-hidden="true" className="size-3.5 shrink-0" />
           <span className="shrink-0 font-medium">{decision}</span>
           <span className="truncate">{summary}</span>
           <ChevronRightIcon aria-hidden="true" className="size-3.5 shrink-0 group-open:rotate-90" />
         </summary>
-        <div className="mt-1 ps-5">{details}</div>
+        <div className="mt-1 ps-5"><HistoryReadStatus read={read} />{(!batch || records) && details}</div>
       </details>
     ) : (
       <div className="space-y-2 rounded-xl border border-border bg-muted/20 px-4 py-3">

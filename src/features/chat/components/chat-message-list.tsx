@@ -598,7 +598,7 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
                 <PlanReviewCard plan={entry.planReview} conversation={planningConversationId} status={status} />
               </div>
             }
-            return <ToolApprovalCard entry={entry} tools={approvalTools} canRespond={canRespond}
+            return <ToolApprovalCard accessToken={accessToken} entry={entry} tools={approvalTools} canRespond={canRespond}
               onApprove={onApproveApproval} onReject={onRejectApproval} />
           }
 

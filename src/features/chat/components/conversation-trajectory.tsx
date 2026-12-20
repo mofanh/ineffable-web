@@ -5,6 +5,8 @@ import { TrajectoryLedger } from "@/app/dsh/trajectory-ledger"
 import { trajectoryTurns, type TraceRecord } from "../model/trajectory-records"
 import { contextProcessOwner, contextRecordEntry } from "../model/context-records"
 import { chatEntryIdentity, type ChatEntry } from "../gateway-chat-types"
+import { processRanges, withProcessRows } from "../model/history-process"
+import { HistoryReadStatus, useHistoryRows } from "./use-history-rows"
 import { WebNodeList } from "./agent-pane"
 import { requestApiJson } from "@/lib/api/base-client"
 import { useApiResource } from "@/lib/app/use-api-resource"
@@ -36,10 +38,18 @@ type Props = {
   interactingRows: ReadonlyMap<string, string>
 }
 
-export function ConversationTrajectory({ entries, hasOlder, loadOlder, loading, initialLoading, accessToken, conversation, selectedRun, focus, selectRun, inspection, returnTo, attempts, unrepresented, interactingRows }: Props) {
+export function ConversationTrajectory({ entries: source, hasOlder, loadOlder, loading, initialLoading, accessToken, conversation, selectedRun, focus, selectRun, inspection, returnTo, attempts, unrepresented, interactingRows }: Props) {
   const { t, i18n } = useTranslation()
   const [selection, setSelection] = useState<TraceRecord | null>(null)
   const [nodeRun, setNodeRun] = useState<string | null>(null)
+  const index = useHistoryRows(accessToken, source.flatMap(entry => processRanges(entry)))
+  const indexed = useMemo(() => source.map(entry => entry.role === "assistant"
+    ? withProcessRows(entry, index.rows) : entry), [source, index.rows])
+  const target = selection?.nodeId && indexed.find(entry => chatEntryIdentity(entry) === selection.row)
+  const detail = useHistoryRows(accessToken, target && selection?.nodeId
+    ? processRanges(target, new Set([selection.nodeId])) : [])
+  const entries = useMemo(() => indexed.map(entry => entry === target && entry.role === "assistant"
+    ? withProcessRows(entry, detail.rows) : entry), [indexed, target, detail.rows])
   const turns = useMemo(() => trajectoryTurns(entries, n => t("workbench.trajectoryStep", { n }), status =>
     status === "incomplete_arguments" ? t("chat.agent.incompleteArguments") : t(`trajectory.statuses.${status}`, { defaultValue: status }), attempts, unrepresented,
     record => t(record.kind === "injection" ? "chat.contextRecords.injected" : record.data.changed === false ? "chat.contextRecords.noChange" : "chat.contextRecords.compacted"),
@@ -63,6 +73,8 @@ export function ConversationTrajectory({ entries, hasOlder, loadOlder, loading, 
   const selectedAttempts = selection?.modelStep ? attempts.get(selection.modelStep) : undefined
   const earlier = async () => { if (!hasOlder || loading) return false; return loadOlder() }
   return <section data-slot="conversation-trajectory" className="flex min-h-0 flex-1 flex-col">
+    <HistoryReadStatus read={index} />
+    <HistoryReadStatus read={detail} />
     <div className="min-h-0 flex-1"><TrajectoryLedger turns={turns} language={i18n.language} accessToken={accessToken} hasOlder={hasOlder}
       loading={loading} initialLoading={initialLoading} loadOlder={earlier} focus={focus} onSelected={setSelection}
       renderContextDetail={(id, tab, preview) => {

@@ -45,6 +45,7 @@ export type ApprovalEntryStatus =
 export type ApprovalEntry = {
   id: string
   role: "approval"
+  historyBatch?: import("./model/history-process").ProcessRange
   needId: string
   action: string
   operations?: { callId: string; action: string; name: string; input: string; providerId?: string; capabilityId?: string }[]
@@ -90,6 +91,8 @@ export type AssistantEntry = {
   segmentIdentity?: import("./model/assistant-segments").TranscriptSegment
   segments?: Record<string, AssistantEntry>
   canonicalDraft?: AssistantEntry
+  historyReceipts?: UserEntry[]
+  historyProcess?: import("./api/chat-api").ConversationMessageRecord
   historyMessages?: import("./api/chat-api").ConversationMessageRecord[]
   eventCoverage?: number
   humanInputBoundarySeq?: number

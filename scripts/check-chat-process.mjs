@@ -4,7 +4,9 @@ import { mapConversationMessagesToEntries } from "../src/features/chat/model/cha
 import { projectConversationOutputEvent } from "../src/features/chat/runtime/conversation-event-projector.ts"
 import { assistantCanonicalReply, hasCompletedAssistantReply, assistantAnswerText, projectAssistantProcessLayout } from "../src/features/chat/model/assistant-process.ts"
 import { WebNodeProjectionCache } from "../src/features/chat/runtime/web-node-projection.ts"
-import { projectAcceptedRunStatus, reduceConversationTimeline } from "../src/features/chat/model/conversation-entry-reconciliation.ts"
+import { processRanges, withProcessRows } from "../src/features/chat/model/history-process.ts"
+import { projectAssistantProcessItems } from "../src/features/chat/model/assistant-process.ts"
+import { hasCanonicalAssistantHandoff, projectAcceptedRunStatus, reduceConversationTimeline } from "../src/features/chat/model/conversation-entry-reconciliation.ts"
 import { getToolCallPresentation } from "../src/features/chat/model/tool-call-presentation.ts"
 import { chatWindowEntries } from "../src/features/chat/model/context-records.ts"
 import { readEarlierMessages } from "../src/features/chat/runtime/earlier-messages.ts"
@@ -185,6 +187,27 @@ const answer = {...message(4,"final_answer"),timeline_seq:1,canonical_seq:7}
     {streaming:false,canRespondToUserInput:false}),()=>true)
   const map = mapConversationMessagesToEntries
   const prepend = (entries,records) => reduceConversationTimeline(entries,{type:"prepend-history",entries:map(records)})
+  const compact = { ...placeholder, role:"assistant", message_type:"process_summary", content:"",
+    metadata_json:{transcript_segment:segment(4),history_first_seq:1,
+      blocking_need:{...placeholder.metadata_json.blocking_need,first_result_seq:8}} }
+  const [summary,card] = present(map([compact,receipt,final]))
+  assert.equal(card.status,"approved")
+  assert.deepEqual([card.historyBatch.from,card.historyBatch.through],[7,8])
+  const replayedBatch={...compact,canonical_seq:null,metadata_json:{...compact.metadata_json,
+    history_replay_run:compact.run_id,history_position:4,blocking_need:{...compact.metadata_json.blocking_need,
+      first_result_seq:3,payload:{batch_size:2}}}}
+  const replayedCard=map([replayedBatch,receipt,final]).find(row=>row.role==="approval")
+  assert.deepEqual([replayedCard.historyBatch.from,replayedCard.historyBatch.through],[1,4])
+  const expanded = new Map([[compact.id,prefix]])
+  assert.equal(process(withProcessRows(summary,expanded,true)).turnGroup.nodeIds.size,4)
+  assert.equal(Object.keys(withProcessRows(summary,expanded).pane.tools).length,4,"trajectory keeps the original request")
+  const question = { ...request,metadata_json:{...request.metadata_json,tool_calls:[{id:"question",name:"request_user_input",input:{}}]} }
+  const questionResult = {...placeholder,metadata_json:{...placeholder.metadata_json,tool_call_id:"question",
+    blocking_need:{kind:"user_input",need_id:"user-input:authoritative-need"}}}
+  const answer = {...receipt,metadata_json:{human_resolution:{kind:"user_input",need_id:"user-input:authoritative-need"}}}
+  const [asked] = map([{...compact,metadata_json:{transcript_segment:segment(4),history_first_seq:7}},answer,final])
+  const replied = withProcessRows(asked,new Map([[compact.id,[question,questionResult]]]),true)
+  assert.equal(Object.values(replied.pane.tools)[0].responseMessageId,"message:receipt-9")
   const tail = map([receipt,final])
   const waiting = prepend(tail,[request,placeholder])
   assert.equal(process(present(waiting)[0]).consolidated,false,"no empty heading for an approval-only placeholder")
@@ -293,3 +316,65 @@ const first = {role:"user",id:"question"}
 const window = chatWindowEntries([{role:"user",id:"older"},first,...context,history],2)
 assert.deepEqual(window,[first,...context,history],"attached context does not consume visible window slots")
 console.log("chat process semantics and canonical handoff checks passed")
+
+// A long answer reopens with a single locator. Manual expansion and the
+// trajectory must use the same canonical batch identities as the full page.
+{
+  const marker = { ...pagedSteps.at(-1)[1], role:"assistant", message_type:"process_summary", content:"",
+    metadata_json:{transcript_segment:pagedSteps.at(-1)[1].metadata_json.transcript_segment,history_first_seq:1} }
+  const [overview] = mapConversationMessagesToEntries([marker, final])
+  assert.equal(fold(overview).id,whole.id)
+  assert.equal(assistantAnswerText(overview),final.content)
+  assert.equal(hasCanonicalAssistantHandoff([overview],{runId:overview.runId,messageSeqEnd:200}),false)
+  assert.equal(Object.keys(overview.pane.tools).length,0)
+  assert.equal(processRanges(overview)[0].through,200)
+  const index = withProcessRows(overview,new Map([[marker.id,pagedSteps.flat()]]))
+  const nodes = cache.project(index.pane,{streaming:false,canRespondToUserInput:false})
+  const context = {id:"compact-id",kind:"compaction",run_id:index.runId,anchor_message_seq:0,
+    seq:500,execution_epoch:0,data:{turn:51}}
+  const items = projectAssistantProcessItems(index,nodes,[context])
+  const layout = projectAssistantProcessLayout(index,items,()=>true)
+  assert.equal(items[50].contextRecord?.id,"compact-id")
+  assert.equal(layout.groups.length,2)
+  assert.deepEqual(layout.groups.map(group=>processRanges(index,group.nodeIds).map(r=>[r.from,r.through])),
+    [[[1,100]],[[101,200]]])
+  assert.equal(assistantAnswerText(index),final.content)
+  assert.equal(Object.keys(overview.pane.tools).length,0)
+  const legacy = [head,observing].flat().map(row => ({...row,metadata_json:{
+    ...row.metadata_json, canonical_source_message_id:row.id, transcript_segment:undefined }}))
+  const oldMarker = { ...marker, id:legacy.at(-1).id, canonical_seq:4, metadata_json:{history_first_seq:1} }
+  const [old] = mapConversationMessagesToEntries([oldMarker])
+  const older = withProcessRows(old,new Map([[oldMarker.id,legacy]]))
+  const firstTool = older.pane.blockOrder.find(id=>older.pane.blocks[id].type==="tool")
+  assert.deepEqual(processRanges(older,new Set([firstTool])).map(r=>[r.from,r.through]),[[1,2]])
+  const report = {...history, reportTurn:[overview,history]}
+  assert.equal(processRanges(report).length,1)
+  assert.equal(Object.keys(withProcessRows(report,new Map([[marker.id,pagedSteps.flat()]])).reportTurn[0].pane.tools).length,100)
+  const [stopped] = mapConversationMessagesToEntries([{...marker,run_status:"cancelled",
+    metadata_json:{...marker.metadata_json,history_failures:true}}])
+  assert.equal(fold(stopped).hasFailures,true)
+  assert.equal(assistantCanonicalReply(stopped),undefined)
+  const [patched] = reduceConversationTimeline([overview],{type:"canonical-patch",entries:[projected]})
+  assert.equal(patched.historyProcess.id,marker.id)
+}
+
+// A stop can have a canonical body followed by an uncommitted argument draft.
+// The projection position is local to this replay, even when message_seq differs.
+{
+  const row = { ...message(1), canonical_seq:null, run_status:"cancelled" }
+  const partial = { ...row, id:"saved-output",canonical_seq:52,content:"Partial output",
+    metadata_json:{ transcript_segment:segment(1),history_position:1 } }
+  const draft = { ...row, id:"draft",message_type:"tool_call_draft",content:"",
+    metadata_json:{transcript_occurrence_id:"tmp",tool_call_id:"draft-call",tool_name:"workspace.read",transcript_segment:segment(2),history_position:2} }
+  const marker = { ...draft,message_type:"process_summary",metadata_json:{
+    ...draft.metadata_json,history_first_seq:2,history_replay_run:row.run_id} }
+  const [summary] = mapConversationMessagesToEntries([partial,marker])
+  assert.equal(processRanges(summary)[0].replay,row.run_id)
+  const index = withProcessRows(summary,new Map([[marker.id,[draft]]]))
+  const tool = index.pane.blockOrder.find(id=>index.pane.blocks[id].type==="tool")
+  const [request] = processRanges(index,new Set([tool]))
+  assert.deepEqual([request.from,request.through,request.replay],[2,2,row.run_id])
+  const detail = withProcessRows(index,new Map([[marker.id,[{...draft,metadata_json:{...draft.metadata_json,arguments_delta:"partial arguments"}}]]]))
+  assert.equal(Object.values(detail.pane.tools)[0].input,"partial arguments")
+  assert.equal(detail.canonicalMessageSeqEnd,52)
+}

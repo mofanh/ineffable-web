@@ -3,7 +3,9 @@ import { useTranslation } from "react-i18next"
 import type { ConversationModelAttempt } from "@/lib/api/api-client"
 import type { AssistantEntry } from "../gateway-chat-types"
 import type { WebNodeView } from "../web-node"
-import { projectAssistantProcessItems, projectAssistantProcessLayout, type AssistantProcessGroup, type AssistantProcessItem } from "../model/assistant-process"
+import { historyPosition, processRanges, withProcessRows } from "../model/history-process"
+import { HistoryReadStatus, useHistoryRows } from "./use-history-rows"
+import { turnDisclosureId, projectAssistantProcessItems, projectAssistantProcessLayout, type AssistantProcessGroup, type AssistantProcessItem } from "../model/assistant-process"
 import type { ContextRecord } from "../model/context-records"
 import { ChatProcessButton, ChatTurnSummary, useChatProcessDisclosures, useProcessConsolidation } from "./chat-process"
 import { ChatRowWindow } from "./chat-row-window"
@@ -30,8 +32,9 @@ function processRowGap(row: Row, previous?: Row) {
 
 /** One ordered window for nodes and their disclosure controls. Expanding keeps
  * original node identity/order and never remounts a second renderer hierarchy. */
-export function ChatProcessNodes({ entry, nodes, contextRecords, accessToken, eligible, forceOpen, duration, lastInRun, hasApprovalCard, retries, pinnedKeys, activeNeedId, children }: {
+export function ChatProcessNodes({ entry: source, nodes: original, projectHistory, contextRecords, accessToken, eligible, forceOpen, duration, lastInRun, hasApprovalCard, retries, pinnedKeys, activeNeedId, children }: {
   entry: AssistantEntry
+  projectHistory: (entry: AssistantEntry) => WebNodeView[]
   nodes: WebNodeView[]
   contextRecords?: readonly ContextRecord[]
   accessToken?: string | null
@@ -46,6 +49,14 @@ export function ChatProcessNodes({ entry, nodes, contextRecords, accessToken, el
   children: (node: WebNodeView) => React.ReactNode
 }) {
   const { t } = useTranslation()
+  const ranges = React.useMemo(() => processRanges(source), [source])
+  const deferred = ranges.length > 0
+  const locked = forceOpen && !(deferred && source.runStatus === "failed")
+  const { isExpanded, toggle, reveal } = useChatProcessDisclosures(locked)
+  const open = deferred && isExpanded({ id: turnDisclosureId(source), nodeIds: new Set() })
+  const index = useHistoryRows(accessToken, open ? ranges : [])
+  const entry = React.useMemo(() => withProcessRows(source, index.rows, true), [source, index.rows])
+  const nodes = React.useMemo(() => source === entry ? original : projectHistory(entry), [source, entry, original, projectHistory])
   const items = React.useMemo(() => projectAssistantProcessItems(entry, nodes, contextRecords), [entry, nodes, contextRecords])
   const requested = React.useMemo(() => projectAssistantProcessLayout(entry, items, eligible, activeNeedId), [entry, items, eligible, activeNeedId])
   const rootRef = React.useRef<HTMLDivElement>(null)
@@ -55,20 +66,39 @@ export function ChatProcessNodes({ entry, nodes, contextRecords, accessToken, el
   [entry, items, eligible, activeNeedId, requested, consolidate])
   const { turnGroup } = layout
   const stopped = entry.runStatus === "cancelled"
-  const { isExpanded, toggle, reveal } = useChatProcessDisclosures(forceOpen)
   const showGroups = !turnGroup || isExpanded(turnGroup)
+  const nested = !stopped || deferred
+  const expanded = open && index.rows.size ? layout.groups.filter(isExpanded) : []
+  const details = useHistoryRows(accessToken, expanded.flatMap(group => processRanges(entry, group.nodeIds)))
+  const resolvedTools = React.useMemo(() => {
+    const ids = new Set<string>()
+    for (const group of layout.groups) {
+      if (!details.rows.size) break
+      const requests = processRanges(entry, group.nodeIds)
+      if (requests.length && requests.every(r => details.rows.get(r.marker)?.some(m => historyPosition(m,r.replay) === r.through))) {
+        for (const id of group.nodeIds) ids.add(id)
+      }
+    }
+    return ids
+  }, [entry, layout.groups, details.rows])
+  const visibleItems = React.useMemo(() => {
+    if (!details.rows.size) return items
+    const full = withProcessRows(entry, details.rows, true)
+    return projectAssistantProcessItems(full, projectHistory(full), contextRecords)
+  }, [details.rows, entry, items, projectHistory, contextRecords])
   const [focusedRow, setFocusedRow] = React.useState<string | null>(null)
   const controls = React.useId()
   const inserted = new Set<string>()
   const rows: Row[] = []
-  for (const node of items) {
+  for (const node of visibleItems) {
     const group = layout.membership.get(node.nodeId)
     if (!showGroups && turnGroup?.nodeIds.has(node.nodeId)) continue
-    if (group && !stopped && !inserted.has(group.id)) {
+    if (group && nested && !inserted.has(group.id)) {
       inserted.add(group.id)
       rows.push({ key: group.id, group })
     }
-    if (stopped || !group || isExpanded(group)) rows.push({ key: node.nodeId, node,
+    if (group && deferred && !("contextRecord" in node) && node.renderer === "tool" && !resolvedTools.has(node.nodeId)) continue
+    if (!nested || !group || isExpanded(group)) rows.push({ key: node.nodeId, node,
       // Native process rows share a compact rhythm. Replies and resources
       // keep their own spacing and original renderer.
       detail: "contextRecord" in node || Boolean(group) || (["reasoning", "update", "tool", "agent-report"].includes(node.renderer) && eligible(node)),
@@ -78,7 +108,7 @@ export function ChatProcessNodes({ entry, nodes, contextRecords, accessToken, el
   const terminal = entry.runStatus ?? (entry.status === "error" ? "failed" : undefined)
   const explicitStatus = lastInRun && terminal && ["cancelled", "awaiting_human", "suspended"].includes(terminal)
   const retryGroups = retries?.filter(attempts => attempts.length > 0) ?? []
-  const hasRetries = retryGroups.length > 0
+  const hasRetries = retryGroups.length > 0 && (!deferred || showGroups)
   const showStatus = !turnGroup && Boolean(explicitStatus) && !(terminal === "awaiting_human" && hasApprovalCard)
   const hasTurnHeading = requested.consolidated || showStatus
   const foldedPrefix = !showGroups && rows[0]?.key !== items[0]?.nodeId
@@ -94,8 +124,8 @@ export function ChatProcessNodes({ entry, nodes, contextRecords, accessToken, el
     }}
     onBlurCapture={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocusedRow(null) }}>
     {turnGroup ? (
-      <ChatProcessButton expanded={showGroups} disabled={forceOpen} controls={controls}
-        summary={stopped ? (turnGroup.hasFailures ? "cancelledWithFailures" : "cancelled")
+      <ChatProcessButton expanded={showGroups} disabled={locked} controls={controls}
+        summary={entry.runStatus === "failed" ? "failed" : stopped ? (turnGroup.hasFailures ? "cancelledWithFailures" : "cancelled")
           : entry.approvalProcess ? "beforeApproval" : "completed"}
         duration={duration} onToggle={event => toggle(turnGroup, event.currentTarget, layout.groups)} />
     ) : !stopped && requested.consolidated && <ChatTurnSummary duration={duration} />}
@@ -104,8 +134,10 @@ export function ChatProcessNodes({ entry, nodes, contextRecords, accessToken, el
       {retryGroups.map(attempts => <ModelAttempts key={attempts[0].request_id} attempts={attempts} />)}
     </div>}
     <div id={controls}>
+      <HistoryReadStatus read={index} />
+      <HistoryReadStatus read={details} />
       <ChatRowWindow nested items={rows} getKey={rowKey} estimateSize={estimateRow} gap={PROCESS_ROW_GAP} pinnedKeys={pinned}
-        onRevealKey={stopped && turnGroup && !showGroups ? key => {
+        onRevealKey={(stopped || deferred) && turnGroup && !showGroups ? key => {
           if (turnGroup.nodeIds.has(key)) reveal(turnGroup)
         } : undefined}>
         {(row, index) => {
@@ -120,7 +152,7 @@ export function ChatProcessNodes({ entry, nodes, contextRecords, accessToken, el
                 <ContextRecordRow record={row.node.contextRecord} accessToken={accessToken} />
               </div> : children(row.node) : (
                 <div data-chat-row-key={row.key} data-process-group={row.key}>
-                  <ChatProcessButton expanded={isExpanded(row.group)} disabled={forceOpen}
+                  <ChatProcessButton expanded={isExpanded(row.group)} disabled={locked}
                     activities={row.group.activities} onToggle={event => toggle(row.group, event.currentTarget)} />
                 </div>
               )}

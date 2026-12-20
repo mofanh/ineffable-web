@@ -8,6 +8,9 @@ import { ApiRequestError, normalizeAppError } from "@/lib/app/api-errors"
 import { Button } from "@/components/ui/button"
 import { RouteLoading } from "@/components/app/route-loading"
 import { ChatMessageList } from "./chat-message-list"
+import { getContextRecords } from "../api/context-records"
+import { contextRecordPageEntry } from "../model/context-records"
+import type { SystemEntry } from "../gateway-chat-types"
 import { mapConversationMessagesToEntries } from "../model/chat-history"
 
 function ignoreAction() {}
@@ -37,7 +40,7 @@ function ConversationHistory({ conversation, accessToken, session }: { conversat
     async function load() {
       try {
         const detail = await getConversation(accessToken, conversation, { signal: controller.signal })
-        const page = await getConversationMessages(accessToken, conversation, { limit: 30, expectedSessionId: session, signal: controller.signal })
+        const page = await getConversationMessages(accessToken, conversation, { view: "turns", limit: 30, expectedSessionId: session, signal: controller.signal })
         if (!controller.signal.aborted && owns()) {
           setTitle(detail.title ?? undefined)
           setPages(current => current.length > 1 && current.at(-1)?.page?.before === page.page?.before
@@ -80,11 +83,34 @@ function ConversationHistory({ conversation, accessToken, session }: { conversat
   const hasOlder = Boolean(before && pages[0]?.page?.has_older)
   const entries = useMemo(() => {
     const messages = new Map(pages.flatMap(page => page.messages.map(message => [message.id, message] as const)))
-    return mapConversationMessagesToEntries(
+    const rows = mapConversationMessagesToEntries(
       [...messages.values()].sort((a, b) => a.timeline_seq - b.timeline_seq),
       pages.flatMap(page => page.context_records ?? []),
-    ).filter(entry => entry.role !== "approval")
+    ).filter(entry => entry.role !== "approval" || ["approved", "rejected", "dismissed"].includes(entry.status))
+    for (const page of pages) {
+      if (page.context_record_cursor) rows.push(contextRecordPageEntry(page.context_record_cursor))
+    }
+    return rows.sort((a,b) => (a.timelineSeq ?? 0) - (b.timelineSeq ?? 0))
   }, [pages])
+
+  async function olderContext(entry: SystemEntry) {
+    const cursor = entry.contextRecordPage?.cursor
+    if (!cursor || restricted) return
+    const owns = captureAuthSession(accessToken, session)
+    try {
+      const page = await getContextRecords(accessToken, conversation, cursor)
+      if (!owns()) return
+      setPages(current => current.map(part => part.context_record_cursor !== cursor ? part : {
+        ...part, context_record_cursor: page.next ?? undefined,
+        context_records: [...page.records.filter(record => record.conversation_id === conversation), ...part.context_records ?? []],
+      }))
+    } catch (cause) {
+      if (!owns()) return
+      if (cause instanceof ApiRequestError && [401, 403, 404].includes(cause.status ?? 0)) {
+        window.dispatchEvent(new CustomEvent("ineffable:conversation-denied", { detail: { session, conversation } }))
+      } else setError(normalizeAppError(cause, { fallbackMessage: label }).message)
+    }
+  }
 
   async function older() {
     if (!hasOlder || !before || inFlight.current || restricted) return
@@ -119,7 +145,7 @@ function ConversationHistory({ conversation, accessToken, session }: { conversat
     : <RouteLoading />
 
   return <article data-conversation-document={conversation} aria-label={title || label} className="px-4 py-3">
-    <ChatMessageList entries={entries} accessToken={accessToken} hasOlderEntries={hasOlder} isLoadingOlderEntries={loading}
+    <ChatMessageList entries={entries} onLoadOlderContextRecords={olderContext} accessToken={accessToken} hasOlderEntries={hasOlder} isLoadingOlderEntries={loading}
       olderEntriesError={error ?? null} isLoadingInitial={false} onLoadOlderConversationMessagesPage={() => void older()}
       onStreamingContentProgress={ignoreAction} onApproveApproval={ignoreAction} onRejectApproval={ignoreAction}
       activeHumanRunId={null} onSubmitUserInput={ignoreSubmission} />

@@ -1230,7 +1230,10 @@ export const WebNodeList = React.memo(function WebNodeList({
   }).map(webNodeKey) : [], [activeHumanNeedId, nodes])
   const eligible = React.useCallback((node: (typeof nodes)[number]) =>
     !projectionCache.isDeclaredNode(pane, node) && DEFAULT_WEB_NODE_REGISTRY.resolve(node) !== null, [pane, projectionCache])
-  if (process) return <ChatProcessNodes entry={process.entry} nodes={nodes} contextRecords={process.contextRecords} accessToken={accessToken} eligible={eligible}
+  const projectHistory = React.useCallback((entry: AssistantEntry) =>
+    projectionCache.project(entry.pane, { streaming: false, canRespondToUserInput: false, showWorkspaceArtifacts: artifactsVisible },
+      { order: entry.subagentOrder, records: entry.subagents }, entry.reportTurn), [projectionCache, artifactsVisible])
+  if (process) return <ChatProcessNodes projectHistory={projectHistory} entry={process.entry} nodes={nodes} contextRecords={process.contextRecords} accessToken={accessToken} eligible={eligible}
     forceOpen={process.forceOpen} duration={process.duration} lastInRun={process.lastInRun} hasApprovalCard={process.hasApprovalCard} retries={process.retries}
     pinnedKeys={pinnedKeys} activeNeedId={activeHumanNeedId}>
     {node => <AnswerFileScope source={projectionCache.answerSource(pane, node, process.entry)} names={sandboxDisplayNames}>

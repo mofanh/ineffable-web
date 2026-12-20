@@ -143,7 +143,7 @@ function processGroupTitle(t: TFunction, activities?: AssistantProcessGroup["act
 export function ChatProcessButton({ expanded, disabled, summary, duration, activities, controls, onToggle }: {
   expanded: boolean
   disabled: boolean
-  summary?: "completed" | "beforeApproval" | "cancelled" | "cancelledWithFailures"
+  summary?: "failed" | "completed" | "beforeApproval" | "cancelled" | "cancelledWithFailures"
   duration?: string | null
   activities?: AssistantProcessGroup["activities"]
   controls?: string
@@ -152,6 +152,7 @@ export function ChatProcessButton({ expanded, disabled, summary, duration, activ
   const { t } = useTranslation()
   const activity = activities?.[0]
   const title = !summary ? processGroupTitle(t, activities)
+    : summary === "failed" ? t("chat.modelAttempts.failed")
     : summary === "beforeApproval" ? t("presentation.processBeforeApproval")
     : summary === "cancelledWithFailures" ? t("presentation.stoppedWithFailures")
     : summary === "cancelled" ? t("chat.turnState.cancelled")
