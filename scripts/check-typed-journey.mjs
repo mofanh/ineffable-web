@@ -157,6 +157,11 @@ try {
     await notices.first().waitFor()
     await page.reload()
     await notices.first().waitFor()
+    // Initial hydration may only include the last five requests. Traverse the
+    // real history control before checking all four distinct interrupted runs.
+    const earlier = page.getByRole("button", { name: "更早消息", exact: true })
+    if (await earlier.isVisible()) await earlier.click()
+    await notices.nth(3).waitFor()
     // The fifth rejected tool belonged to a renewed run that explained the failure.
     assert.equal(await notices.count(), 4, "one interruption per failed run, not per failed tool")
     await page.setViewportSize({ width: 390, height: 844 })

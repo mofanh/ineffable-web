@@ -61,6 +61,9 @@ export function CurrentServiceReceipt({ session, operation, receipt, id, request
   // Install binding identifies the approval, not the service invocation contract.
   const matches = installed && personal && personal.revision === verified.revision &&
     !!verified.digest && personal.digest === verified.digest
+  const invoked = verified && !isPersonalInstall(verified) && verified.status === "succeeded" && verified.result != null &&
+    personal && personal.revision === verified.revision && !!personal.binding && personal.binding === verified.binding &&
+    (!verified.digest || personal.digest === verified.digest)
   const refreshed = useRef<string | null>(null)
   const revalidate = host?.revalidate
   useEffect(() => {
@@ -74,7 +77,7 @@ export function CurrentServiceReceipt({ session, operation, receipt, id, request
   if (!verified || !plugin || exact.isRefreshing) return <p role="status" className="text-sm text-muted-foreground">{t("common.loading")}</p>
   return <>
     <ReceiptResult id={plugin} receipt={verified} disclosure={{ open, setOpen }} />
-    {!id && matches && personal && <PersonalPluginLinks id={plugin} digest={personal.digest} revision={personal.revision} />}
+    {!id && (matches || invoked) && personal && <PersonalPluginLinks id={plugin} digest={personal.digest} revision={personal.revision} />}
   </>
 }
 

@@ -75,6 +75,7 @@ export async function verifyToolReceipt(browser, port) {
     await held.fulfill({ json: receipt })
     await page.waitForLoadState("networkidle")
     assert.equal(await details.count(), 0)
+    assert.equal(await manage.count(), 0, "a withdrawn result does not expose the old action links")
     revoked = false
     await page.evaluate(() => window.dispatchEvent(new Event("focus")))
     await details.getByText("37 ms", { exact: true }).waitFor()
