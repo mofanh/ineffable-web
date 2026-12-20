@@ -16,6 +16,11 @@ function confirmation(value: unknown, account: string | undefined) {
   const { id, source_id, name, description, version, digest, source_digest, revision, publisher, dependencies,
     permissions: requested, previous_version, previous_permissions } = data
   const source = objectValue(data.source)
+  const tests = objectValue(data.author_tests)
+  const passed = tests?.passed, total = tests?.total
+  const authorTests = typeof passed === "number" && typeof total === "number" && Number.isInteger(passed) &&
+    Number.isInteger(total) && passed >= 0 && passed <= total && total > 0 && total <= 65535 ? { passed, total } : null
+  if (data.author_tests != null && !authorTests) return null
   if (!text(id) || !text(source_id) || !text(name) || typeof description !== "string" || !text(version) ||
       !text(publisher) || !publisher.startsWith("personal.") || !permissions(dependencies) ||
       !text(digest) || !/^[0-9a-f]{64}$/.test(digest) || !text(source_digest) || !/^[0-9a-f]{64}$/.test(source_digest) ||
@@ -24,7 +29,7 @@ function confirmation(value: unknown, account: string | undefined) {
       !source || !isWorkspaceResourceId(source.workspace_id) || !isWorkspaceResourceId(source.object_id) ||
       !isWorkspaceResourceId(source.version_id)) return null
   return { account, id, sourceId: source_id, name, description, version, digest, sourceDigest: source_digest,
-    publisher, dependencies, revision, permissions: requested, previousVersion: previous_version, previousPermissions: previous_permissions,
+    publisher, dependencies, authorTests, revision, permissions: requested, previousVersion: previous_version, previousPermissions: previous_permissions,
     source: { workspaceId: source.workspace_id, objectId: source.object_id, versionId: source.version_id } }
 }
 

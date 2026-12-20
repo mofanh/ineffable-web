@@ -36,6 +36,7 @@ export function PluginInstallDetails({ install }: { install: PersonalPluginInsta
       <p>{install.id} · <code>{install.digest}</code></p>
       <p>{install.sourceId} · <code>{install.sourceDigest}</code></p>
     </details>
+    <p className="text-xs">{install.authorTests ? t("packages.authorTests", install.authorTests) : t("packages.noAuthorTests")}</p>
     <p className="text-xs text-muted-foreground">{t("packages.preflightOnly")}</p>
   </div>
 }

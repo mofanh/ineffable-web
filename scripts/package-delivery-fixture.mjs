@@ -8,7 +8,7 @@ export async function verifyPersonalDelivery(browser, base) {
   const source = { workspace_id: workspace, object_id: "21000000-0000-4000-8000-000000000001", version_id: "31000000-0000-4000-8000-000000000001" }
   const confirmation = { kind: "personal_plugin_install", id: "test.delivery", source_id: "draft.delivery", name: "My report",
     description: "test".repeat(48), version: "2.0.0", permissions: ["compute", "agent.tools"], digest: "f".repeat(64),
-    publisher: "personal.user", dependencies: [], previous_version: null, previous_permissions: [], source, source_digest: "b".repeat(64), revision: null }
+    author_tests: { passed: 2, total: 5 }, publisher: "personal.user", dependencies: [], previous_version: null, previous_permissions: [], source, source_digest: "b".repeat(64), revision: null }
   const operation = { call_id: "call", provider_id: "gateway-plugin-delivery", operation: "plugin.submit_draft", confirmation,
     operation_arguments: { confirmation: { ...confirmation, name: "Forged arguments" } } }
   const need = { kind: "approval", need_id: "personal-need", action: "delegate", payload: { operations: [operation] } }
@@ -58,7 +58,7 @@ export async function verifyPersonalDelivery(browser, base) {
   assert.equal(await details.count(), 1)
   const text = await details.innerText()
   assert.equal(text, liveText, "SSE and restored approvals agree")
-  for (const expected of ["My report", "fixture@example.test", "personal.user", "No dependencies", "agent.tools", "functional tests", source.version_id]) assert.ok(text.includes(expected), text)
+  for (const expected of ["My report", "fixture@example.test", "personal.user", "2 / 5", "No dependencies", "agent.tools", "functional tests", source.version_id]) assert.ok(text.includes(expected), text)
   assert.doesNotMatch(text, /Forged/)
   assert.deepEqual(decisions, [])
   assert.deepEqual(reads, [])
@@ -87,6 +87,7 @@ export async function verifyPersonalDelivery(browser, base) {
   assert.deepEqual(decisions[1].resolution, { kind: "approval", need_id: need.need_id, approved: true })
   assert.doesNotMatch(await page.locator("body").innerText(), /安装成功|升级成功/)
   for (const operations of [[operation, { ...operation, call_id: "other" }], [{ ...operation, confirmation: undefined }],
+    [{ ...operation, confirmation: { ...confirmation, author_tests: { passed: 2, total: 1 } } }],
     [{ ...operation, confirmation: { ...confirmation, permissions: [1] } }]]) {
     need.payload.operations = operations
     await page.reload()
