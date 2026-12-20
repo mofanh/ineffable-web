@@ -14,7 +14,7 @@ import { confirm } from "@/lib/app/confirm"
 import { notify } from "@/lib/app/notifications"
 import { useActionScope } from "@/lib/app/use-action-scope"
 import type { PluginEntry } from "../plugin-catalog-row"
-import { packagesPath, pagePath, type Change, type Installation, type Release, type Session } from "./api"
+import { isPersonalPlugin, packagesPath, pagePath, type Change, type Installation, type Release, type Session } from "./api"
 import { ConnectionSummary } from "./connection-summary"
 import { usePackageHost } from "./host"
 import { dependents, InstallDialog, ReleaseFacts, type InstallTarget } from "./install"
@@ -147,6 +147,7 @@ export function usePackageManager(session: Session, selected: string | null, dis
     const current = installations.get(id)
     const release = current ?? versions.find(item => item.approved) ?? versions[0]
     const { manifest, digest, approved } = release
+    const personal = isPersonalPlugin(manifest)
     const previous = versions.find(item => item.approved && item.digest === current?.previous_digest)
     const module = host?.active.find(item => item.installation.manifest.id === id)?.module
     const busy = operations.blocked
@@ -162,7 +163,8 @@ export function usePackageManager(session: Session, selected: string | null, dis
       id: entryId, kind: current ? "installed" : "available", title: manifest.name,
       version: manifest.version, description: manifest.description, keywords: [manifest.publisher, ...manifest.actions],
       attributes: { "data-package-id": id, "data-package-version": manifest.version, "data-package-ready": String(ready) },
-      icon: <BotLogo id={id} fallback={<Package className="text-primary" />} />, status,
+      icon: <BotLogo id={id} fallback={<Package className="text-primary" />} />,
+      status: personal ? `${t("packages.personal")} · ${status}` : status,
       action: current ? <Switch aria-label={manifest.name} disabled={busy || !approved} checked={current.enabled}
         onCheckedChange={enabled => void toggle(enabled, current)} />
         : approved && <Button size="sm" variant="outline" disabled={busy} data-package-install={id}
@@ -173,7 +175,7 @@ export function usePackageManager(session: Session, selected: string | null, dis
             <Link to={pagePath(id)}>{t("packages.open")}</Link>
           </Button>}
           {previous && <Button size="sm" variant="outline" data-package-rollback disabled={busy}
-            onClick={() => open({ release: previous, current, rollback: true })}>{t("packages.rollback")}</Button>}
+            onClick={() => open({ release: previous, current, rollback: true })}>{t("packages.rollback")}{personal && ` · ${previous.manifest.version}`}</Button>}
           <Button size="sm" variant="outline" className="text-destructive" disabled={busy} data-package-remove
             onClick={() => void remove(current, current)}>{t("workbenchPlugins.remove")}</Button>
         </>,
@@ -187,13 +189,17 @@ export function usePackageManager(session: Session, selected: string | null, dis
             save={config => void change({ action: "configure", id, digest, revision, config })} />}
           <FormSection title={t("packages.versions")}>
             {versions.map(row => <div key={row.digest} className="flex flex-wrap items-center gap-2 text-sm">
-              <span className="min-w-0 flex-1 wrap-anywhere">{row.manifest.version} · <code title={row.digest}>{row.digest.slice(0, 12)}</code></span>
+              <span className="min-w-0 flex-1 wrap-anywhere">{row.manifest.version} · <code title={row.digest}>{row.digest.slice(0, 12)}</code>
+                {personal && <span className="block text-xs text-muted-foreground">
+                  {row.manifest.permissions.join(", ") || t("packages.noPermissions")}
+                </span>}
+              </span>
               {!row.approved ? <span className="text-muted-foreground">{t("packages.withdrawn")}</span>
                 : row.digest === current?.digest ? <span className="text-muted-foreground">{t("pluginHub.installed")}</span>
                   : current && !isUpgrade(row.manifest.version, current.manifest.version) ? null
                   : <Button size="sm" variant="outline" disabled={busy} data-package-version={row.manifest.version}
                     onClick={() => open({ release: row, current })}>{t(current ? "packages.switch" : "workbenchPlugins.install")}</Button>}
-              {catalog?.admin && row.approved && <Button size="sm" variant="ghost" className="text-destructive" disabled={busy}
+              {catalog?.admin && row.approved && !personal && !isPersonalPlugin(row.manifest) && <Button size="sm" variant="ghost" className="text-destructive" disabled={busy}
                 data-package-revoke={row.manifest.version} onClick={() => void remove(row)}>{t("packages.withdraw")}</Button>}
             </div>)}
           </FormSection>

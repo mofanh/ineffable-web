@@ -32,6 +32,10 @@ export type Manifest = ({ api_version: 1 | 2; operations?: Record<string, Servic
   delegation?: import("../delegation-plugin-api").DelegationPluginManifest
   channel?: { transport: string; endpoints?: { base: string } }
 }
+export function isPersonalPlugin(manifest: Manifest) {
+  return manifest.publisher?.startsWith("personal.") === true
+}
+
 export type PackageVersion = { manifest: Manifest; digest: string }
 export type Release = PackageVersion & { approved: boolean }
 export type OfficialCatalog = {
@@ -69,6 +73,7 @@ export type Change = {
   confirmed_permissions?: string[]
 }
 export type Receipt = {
+  digest?: string | null
   operation_id: string
   plugin_id: string
   binding?: string | null

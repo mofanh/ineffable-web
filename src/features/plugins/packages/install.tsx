@@ -11,21 +11,13 @@ import { normalizeAppError } from "@/lib/app/api-errors"
 import { useActionScope } from "@/lib/app/use-action-scope"
 import { PluginFacts } from "../plugin-details"
 import {
-  detailPath, format, officialDetailPath, packagesPath, serviceOperations, type Bundle, type Catalog, type Change,
+  detailPath, format, officialDetailPath, isPersonalPlugin, packagesPath, serviceOperations, type Bundle, type Catalog, type Change,
   type Installation, type OfficialCatalog, type PackageVersion, type Preview, type Session,
 } from "./api"
 import { officialRequest, type OfficialPlan } from "./official-plan"
 import type { usePackageOperations } from "./operations"
+import { PackagePermissions } from "./permissions"
 import { documentPermissions, supports } from "./typed"
-
-const permissionKeys = new Map([
-  ["workbench.views", "pluginHub.viewPermission"],
-  ["document.read", "packages.readDocument"], ["document.write", "packages.writeDocument"],
-  ["delegation.execute", "delegationPlugins.permission"],
-  ["files.metadata", "packages.filesPermission"], ["compute", "packages.compute"],
-  ["workspace.metadata", "packages.workspacePermission"], ["agent.tools", "packages.toolsPermission"],
-  ["channels.manage", "packages.channelPermission"], ["channels.adapter", "packages.adapterPermission"],
-])
 
 export function dependents(catalog: Catalog | null | undefined, id: string) {
   const downstream = new Map<string, Installation[]>()
@@ -91,10 +83,7 @@ export function ReleaseFacts({ release, catalog, official, links = false }: {
       ? [[t("packages.endpoint"), manifest.channel.endpoints.base] as [string, string]]
       : []),
     [t("packages.digest"), <code className="text-xs">{digest}</code>],
-    [t("packages.permissions"), manifest.permissions.map(key => {
-      const label = permissionKeys.get(key)
-      return <div key={key}>{label ? t(label) + " · " : ""}{key}</div>
-    })],
+    [t("packages.permissions"), <PackagePermissions permissions={manifest.permissions} />],
     ...(manifest.workbench_views?.length ? [[t("pluginHub.views"), manifest.workbench_views.map(
       view => view.name + " · " + t(`pluginHub.${view.source}`),
     ).join(", ")] as [string, string]] : []),
@@ -217,6 +206,9 @@ export function InstallDialog({ session, catalog, target, officialError, operati
             <ReleaseFacts release={row} catalog={catalog} official={official.store} />
           </div>)}
         </section>}
+        {current && isPersonalPlugin(current.manifest) && <PluginFacts rows={[
+          [t("packages.previousPermissions"), <PackagePermissions permissions={current.manifest.permissions} />],
+        ]} />}
         <ReleaseFacts release={preview} catalog={catalog} official={official?.store} />
         {preview.manifest.workbench_views?.length && !rollback
           ? <p className="text-sm text-muted-foreground">{t("pluginHub.workbenchMigration")}</p>

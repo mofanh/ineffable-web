@@ -11,9 +11,10 @@ const lines = createInterface({ input: process.stdin })[Symbol.asyncIterator]()
 const read = async () => JSON.parse((await lines.next()).value)
 const { gateway, token, digest, dir, review } = await read()
 assert.match(gateway, /^http:\/\/127\.0\.0\.1:\d+$/)
-const task = JSON.parse(readFileSync(dir + "/case.json", "utf8"))
-const bundle = readFileSync(dir + "/bundle.json")
-const { manifest } = JSON.parse(JSON.parse(bundle).payload)
+const task = review?.delivery ? { id: review.delivery.id, page: JSON.parse(readFileSync(dir + "/check.json", "utf8")) }
+  : JSON.parse(readFileSync(dir + "/case.json", "utf8"))
+const bundle = review?.delivery ? null : readFileSync(dir + "/bundle.json")
+const { manifest } = bundle ? JSON.parse(JSON.parse(bundle).payload) : JSON.parse(readFileSync(dir + "/draft.json", "utf8"))
 const root = "/gateway/v1/plugins/packages"
 const serve = outDir => preview({ configFile: false, logLevel: "error", build: { outDir },
   preview: { host: "127.0.0.1", port: 0, proxy: { "/gateway": { target: gateway, changeOrigin: true } } } })
@@ -106,7 +107,39 @@ try {
     await receipt.waitFor()
     return receipt
   }
-  if (review) {
+  if (review?.delivery) {
+    const { delivery, conversation, run: runId } = review
+    const decisions = []
+    page.on("request", request => {
+      if (new URL(request.url()).pathname === "/gateway/v1/runs/resume" && request.method() === "POST") decisions.push(request.postDataJSON())
+    })
+    await page.goto(origin + "/chat/" + conversation)
+    const approval = page.locator(`[data-plugin-install="${task.id}"]`)
+    await approval.waitFor()
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.reload()
+    await approval.waitFor()
+    assert.ok((await approval.textContent()).includes(delivery.name))
+    assert.equal(await approval.evaluate(el => el.scrollWidth <= el.clientWidth + 1), true)
+    assert.equal(decisions.length, 0)
+    const resumed = page.waitForResponse(r => new URL(r.url()).pathname === "/gateway/v1/runs/resume" && r.request().method() === "POST")
+    await page.getByRole("button", { name: delivery.previous_version ? "确认升级并启用" : "确认安装并启用" }).click()
+    assert.equal((await resumed).status(), 200)
+    assert.equal(decisions.length, 1)
+    assert.equal(decisions[0].run_id, runId)
+    assert.equal(decisions[0].resolution.approved, true)
+    process.stdout.write(JSON.stringify(runId) + "\n")
+    const [invocation] = await read()
+    const links = page.locator(`[data-chat-row-key^="approval-${runId}:"] [data-personal-plugin="${task.id}"]`)
+    await links.getByRole("link", { name: "管理个人插件" }).waitFor({ timeout: 8000 })
+    assert.ok((await links.innerText()).includes(delivery.version))
+    assert.ok(await links.evaluate(el => el.scrollWidth <= el.clientWidth + 1))
+    await links.getByRole("link", { name: "打开插件" }).click()
+    await page.waitForURL(url => url.pathname === "/plugins" && url.searchParams.get("page") === task.id)
+    await run(task.page)
+    await openReceipt(invocation)
+    console.error("Restored private install card, approved, inspected real invocation and page result", runId)
+  } else if (review) {
     assert.equal(task.id, "private-todo")
     assert.equal(review.failed.length, 5)
     assert.equal(new Set(review.failed).size, 5)
