@@ -4,7 +4,9 @@ import { mapConversationMessagesToEntries } from "../src/features/chat/model/cha
 import { projectConversationOutputEvent } from "../src/features/chat/runtime/conversation-event-projector.ts"
 import { assistantCanonicalReply, hasCompletedAssistantReply, assistantAnswerText, projectAssistantProcessLayout } from "../src/features/chat/model/assistant-process.ts"
 import { WebNodeProjectionCache } from "../src/features/chat/runtime/web-node-projection.ts"
-import { projectAcceptedRunStatus, reduceConversationTimeline } from "../src/features/chat/model/conversation-entry-reconciliation.ts"
+import { processRanges, withProcessRows } from "../src/features/chat/model/history-process.ts"
+import { projectAssistantProcessItems } from "../src/features/chat/model/assistant-process.ts"
+import { hasCanonicalAssistantHandoff, projectAcceptedRunStatus, reduceConversationTimeline } from "../src/features/chat/model/conversation-entry-reconciliation.ts"
 import { getToolCallPresentation } from "../src/features/chat/model/tool-call-presentation.ts"
 import { chatWindowEntries } from "../src/features/chat/model/context-records.ts"
 import { readEarlierMessages } from "../src/features/chat/runtime/earlier-messages.ts"
@@ -293,3 +295,34 @@ const first = {role:"user",id:"question"}
 const window = chatWindowEntries([{role:"user",id:"older"},first,...context,history],2)
 assert.deepEqual(window,[first,...context,history],"attached context does not consume visible window slots")
 console.log("chat process semantics and canonical handoff checks passed")
+
+// A long answer reopens with a single locator. Manual expansion and the
+// trajectory must use the same canonical batch identities as the full page.
+{
+  const marker = { ...pagedSteps.at(-1)[1], role:"assistant", message_type:"process_summary", content:"",
+    metadata_json:{transcript_segment:pagedSteps.at(-1)[1].metadata_json.transcript_segment,history_first_seq:1} }
+  const [overview] = mapConversationMessagesToEntries([marker, final])
+  assert.equal(fold(overview).id,whole.id)
+  assert.equal(assistantAnswerText(overview),final.content)
+  assert.equal(hasCanonicalAssistantHandoff([overview],{runId:overview.runId,messageSeqEnd:200}),false)
+  assert.equal(Object.keys(overview.pane.tools).length,0)
+  assert.equal(processRanges(overview)[0].through,200)
+  const index = withProcessRows(overview,new Map([[marker.id,pagedSteps.flat()]]))
+  const nodes = cache.project(index.pane,{streaming:false,canRespondToUserInput:false})
+  const context = {id:"compact-id",kind:"compaction",run_id:index.runId,anchor_message_seq:0,
+    seq:500,execution_epoch:0,data:{turn:51}}
+  const items = projectAssistantProcessItems(index,nodes,[context])
+  const layout = projectAssistantProcessLayout(index,items,()=>true)
+  assert.equal(items[50].contextRecord?.id,"compact-id")
+  assert.equal(layout.groups.length,2)
+  assert.deepEqual(layout.groups.map(group=>processRanges(index,group.nodeIds).map(r=>[r.from,r.through])),
+    [[[1,100]],[[101,200]]])
+  assert.equal(assistantAnswerText(index),final.content)
+  assert.equal(Object.keys(overview.pane.tools).length,0)
+  const [stopped] = mapConversationMessagesToEntries([{...marker,run_status:"cancelled",
+    metadata_json:{...marker.metadata_json,history_failures:true}}])
+  assert.equal(fold(stopped).hasFailures,true)
+  assert.equal(assistantCanonicalReply(stopped),undefined)
+  const [patched] = reduceConversationTimeline([overview],{type:"canonical-patch",entries:[projected]})
+  assert.equal(patched.historyProcess.id,marker.id)
+}

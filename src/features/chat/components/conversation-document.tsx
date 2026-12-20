@@ -37,7 +37,7 @@ function ConversationHistory({ conversation, accessToken, session }: { conversat
     async function load() {
       try {
         const detail = await getConversation(accessToken, conversation, { signal: controller.signal })
-        const page = await getConversationMessages(accessToken, conversation, { limit: 30, expectedSessionId: session, signal: controller.signal })
+        const page = await getConversationMessages(accessToken, conversation, { view: "turns", limit: 30, expectedSessionId: session, signal: controller.signal })
         if (!controller.signal.aborted && owns()) {
           setTitle(detail.title ?? undefined)
           setPages(current => current.length > 1 && current.at(-1)?.page?.before === page.page?.before

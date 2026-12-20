@@ -1409,6 +1409,7 @@ export function getConversationMessages(
   accessToken: string,
   conversationId: string,
   options?: {
+    view?: "turns"
     limit?: number
     before?: string | null
     expectedSessionId?: string
@@ -1425,6 +1426,7 @@ export function getConversationMessages(
     params.set("before", options.before)
   }
 
+  if (options?.view) params.set("view", options.view)
   return requestApiJson<ConversationMessagesResponse>(
     `/gateway/v1/conversations/messages?${params.toString()}`,
     {

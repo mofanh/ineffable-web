@@ -106,7 +106,7 @@ export function hasCanonicalAssistantHandoff(
   return entries.some(
     (entry) =>
       entry.role === "assistant" &&
-      entry.runId === handoff.runId &&
+      !entry.historyProcess && entry.runId === handoff.runId &&
       (entry.canonicalMessageSeqEnd ?? -1) >= handoff.messageSeqEnd
   )
 }

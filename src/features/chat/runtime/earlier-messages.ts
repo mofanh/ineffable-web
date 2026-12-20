@@ -101,7 +101,7 @@ export async function readEarlierMessages({ before, snapshot, read, current, acc
       reveal(target)
       return true
     }
-    if (!next || page.page?.oversized_unit || !previous.folded.size || !stillFolded(entries, previous, now)) return true
+    if (cursor.startsWith("history-v1:") || !next || page.page?.oversized_unit || !previous.folded.size || !stillFolded(entries, previous, now)) return true
     bytes += page.page?.payload_bytes ?? 0
     count += page.messages.length
     progress(count)

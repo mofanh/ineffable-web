@@ -2136,8 +2136,9 @@ export function GatewayChatSidebar({
       const { session, generation: viewGeneration } = sendViewRef.current
       const failureKey = JSON.stringify([session, conversationId, viewGeneration])
       try {
+        const overview = !handoff && (hydratedConversationIdRef.current !== conversationId || !entriesRef.current.length)
         const [response, conversationDetail, exposureSnapshot] = await latestPageLoader.load(
-          JSON.stringify([accessToken, conversationId, viewGeneration]),
+          JSON.stringify([accessToken, conversationId, viewGeneration, overview]),
           async () => {
             // Tag the actual shared read, including delayed freshness barriers.
             // A caller joining an older flight must inherit that flight's fence.
@@ -2150,6 +2151,7 @@ export function GatewayChatSidebar({
             }
             const [messages, detail] = await Promise.all([
               getConversationMessages(accessToken, conversationId, {
+                view: overview ? "turns" : undefined,
                 limit: CONVERSATION_MESSAGES_PAGE_LIMIT,
               }),
               getConversation(accessToken, conversationId, { includeStatistics: true }).catch(error => {

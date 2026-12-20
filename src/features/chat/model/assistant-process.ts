@@ -246,6 +246,17 @@ function includeToolCommentary(entry: AssistantEntry, ids: Set<string>, candidat
   })
 }
 
+function processScope(entry: AssistantEntry) {
+  const tail = entry.reportTurn?.at(-1)
+  const section = tail?.role === "assistant" ? tail : entry
+  const scope = section.timelineUnitId ?? `${section.runId ?? "local"}:${section.humanInputBoundarySeq ?? section.id}`
+  return scope
+}
+
+export function turnDisclosureId(entry: AssistantEntry) {
+  return `${processScope(entry)}:${entry.runStatus === "cancelled" ? "cancelled" : "completed"}-process`
+}
+
 /** Pure presentation over the existing ordered nodes. Payloads, lifecycle and
  * canonical transcript are untouched; membership retains references only. */
 export function projectAssistantProcessLayout(
@@ -260,24 +271,24 @@ export function projectAssistantProcessLayout(
   // response to its approval can confirm completion across this boundary.
   const hasReply = !entry.approvalProcess && hasCompletedAssistantReply(entry)
   const continued = entry.runStatus === "completed" && !!entry.approvalProcess?.answeredToolIds.size
-  const consolidated = allowConsolidation && (hasReply || ((stopped || continued) && hasSettledProcess(entry)))
+  const progressive = (entry.reportTurn ?? [entry]).some(part => part.role === "assistant" && part.historyProcess)
+  const nested = !stopped || progressive
+  const consolidated = allowConsolidation && (progressive || hasReply || ((stopped || continued) && hasSettledProcess(entry)))
   const groups: AssistantProcessGroup[] = []
   const membership = new Map<string, AssistantProcessGroup>()
   if (!consolidated) return { groups, membership, consolidated }
 
-  const tail = entry.reportTurn?.at(-1)
-  const section = tail?.role === "assistant" ? tail : entry
-  const scope = section.timelineUnitId ?? `${section.runId ?? "local"}:${section.humanInputBoundarySeq ?? section.id}`
+  const scope = processScope(entry)
   let boundaries: Map<string, string> | undefined
   let pending: AssistantProcessItem[] = []
   const commentary = new Set<string>()
-  let hasFailures = false
+  let hasFailures = stopped && entry.historyProcess?.metadata_json?.history_failures === true
   const flush = (boundary = "tail") => {
     if (pending.length === 0) return
     const group: AssistantProcessGroup = {
       id: `${scope}:process:${boundary}`,
       nodeIds: new Set(pending.map(node => node.nodeId)),
-      activities: stopped ? undefined : processActivities(pending),
+      activities: nested ? processActivities(pending) : undefined,
     }
     groups.push(group)
     for (const id of group.nodeIds) membership.set(id, group)
@@ -287,7 +298,7 @@ export function projectAssistantProcessLayout(
     if ("contextRecord" in node) {
       // A stopped run can contain hundreds of automatic compactions without
       // a final answer. Reveal them in place with the rest of that run.
-      if (!stopped && node.contextRecord.kind === "compaction") {
+      if (nested && node.contextRecord.kind === "compaction") {
         flush(`before:${node.nodeId}`)
       } else pending.push(node)
       continue
@@ -295,14 +306,14 @@ export function projectAssistantProcessLayout(
     if (!eligible(node)) continue
     const text = textPayload(node)
     if (text && (text.content.trim() || text.images?.length)) {
-      if (!stopped && text.assistantPhase === "commentary" && !text.images?.length && node.status === "settled") {
+      if (nested && text.assistantPhase === "commentary" && !text.images?.length && node.status === "settled") {
         commentary.add(node.nodeId)
       }
-      if (!stopped && pending.length) {
+      if (nested && pending.length) {
         boundaries ??= processTextBoundaries(entry)
         flush(`before:text:${boundaries.get(node.nodeId) ?? node.nodeId}`)
       }
-    } else if (canFoldProcessNode(node, activeNeedId)) {
+    } else if (canFoldProcessNode(node, activeNeedId) || (progressive && node.renderer === "tool")) {
       if (stopped && node.renderer === "tool") {
         const { tool } = node.payload as ToolWebNodePayload
         if ((tool.status === "failed" && tool.settlementStatus !== "not_started") ||
@@ -314,8 +325,13 @@ export function projectAssistantProcessLayout(
   flush()
   const nodeIds = new Set(membership.keys())
   includeToolCommentary(entry, nodeIds, commentary)
-  const turnGroup = nodeIds.size
-    ? { id: `${scope}:${stopped ? "cancelled" : "completed"}-process`, nodeIds, hasFailures }
+  if (progressive) {
+    for (const node of nodes) {
+      if ("contextRecord" in node || textPayload(node)?.assistantPhase === "commentary") nodeIds.add(node.nodeId)
+    }
+  }
+  const turnGroup = progressive || nodeIds.size
+    ? { id: turnDisclosureId(entry), nodeIds, hasFailures }
     : undefined
   return { groups, membership, consolidated: hasReply || !!turnGroup, turnGroup }
 }

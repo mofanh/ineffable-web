@@ -90,6 +90,7 @@ export type AssistantEntry = {
   segmentIdentity?: import("./model/assistant-segments").TranscriptSegment
   segments?: Record<string, AssistantEntry>
   canonicalDraft?: AssistantEntry
+  historyProcess?: import("./api/chat-api").ConversationMessageRecord
   historyMessages?: import("./api/chat-api").ConversationMessageRecord[]
   eventCoverage?: number
   humanInputBoundarySeq?: number

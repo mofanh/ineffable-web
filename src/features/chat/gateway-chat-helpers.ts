@@ -150,7 +150,7 @@ export function createEmptySubagent(id: string, name: string): SubagentView {
 }
 
 export function hasAssistantEntryContent(entry: AssistantEntry) {
-  if (hasAgentPaneContent(entry.pane)) {
+  if (entry.historyProcess || hasAgentPaneContent(entry.pane)) {
     return true
   }
 
