@@ -62,6 +62,7 @@ try {
         body={messages:first,next_seq:5,page:{before:"history-v1:older",has_older:true}}
       } else if(before==="history-v1:older"){
         reads.push("older")
+        if(denied){denied=false;return route.fulfill({status:403,json:{error:{message:"denied"}}})}
         body={messages:[question(1,"Previous question")],page:{has_older:false}}
       } else {
         const {detail,from,through}=JSON.parse(before.slice("history-v1:".length))
@@ -117,7 +118,8 @@ try {
     await groups.first().click()
     await tools.nth(1).waitFor()
     denied=true
-    await groups.last().click()
+    if(width===390) await page.getByRole("button",{name:/earlier messages|older messages/i}).click()
+    else await groups.last().click()
     await page.getByRole("alert").first().waitFor()
     await tools.first().waitFor({state:"detached"})
     assert.equal(await progress.count(),0,"denial clears the process index too")

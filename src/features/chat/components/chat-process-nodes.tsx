@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next"
 import type { ConversationModelAttempt } from "@/lib/api/api-client"
 import type { AssistantEntry } from "../gateway-chat-types"
 import type { WebNodeView } from "../web-node"
-import { processRanges, withProcessRows } from "../model/history-process"
+import { historyPosition, processRanges, withProcessRows } from "../model/history-process"
 import { HistoryReadStatus, useHistoryRows } from "./use-history-rows"
 import { turnDisclosureId, projectAssistantProcessItems, projectAssistantProcessLayout, type AssistantProcessGroup, type AssistantProcessItem } from "../model/assistant-process"
 import type { ContextRecord } from "../model/context-records"
@@ -75,7 +75,7 @@ export function ChatProcessNodes({ entry: source, nodes: original, projectHistor
     for (const group of layout.groups) {
       if (!details.rows.size) break
       const requests = processRanges(entry, group.nodeIds)
-      if (requests.length && requests.every(r => details.rows.get(r.marker)?.some(m => m.canonical_seq === r.through))) {
+      if (requests.length && requests.every(r => details.rows.get(r.marker)?.some(m => historyPosition(m,r.replay) === r.through))) {
         for (const id of group.nodeIds) ids.add(id)
       }
     }

@@ -197,9 +197,11 @@ const answer = {...message(4,"final_answer"),timeline_seq:1,canonical_seq:7}
   assert.equal(process(withProcessRows(summary,expanded,true)).turnGroup.nodeIds.size,4)
   assert.equal(Object.keys(withProcessRows(summary,expanded).pane.tools).length,4,"trajectory keeps the original request")
   const question = { ...request,metadata_json:{...request.metadata_json,tool_calls:[{id:"question",name:"request_user_input",input:{}}]} }
-  const answer = {...receipt,metadata_json:{human_resolution:{kind:"user_input",need_id:"question"}}}
+  const questionResult = {...placeholder,metadata_json:{...placeholder.metadata_json,tool_call_id:"question",
+    blocking_need:{kind:"user_input",need_id:"user-input:authoritative-need"}}}
+  const answer = {...receipt,metadata_json:{human_resolution:{kind:"user_input",need_id:"user-input:authoritative-need"}}}
   const [asked] = map([{...compact,metadata_json:{transcript_segment:segment(4),history_first_seq:7}},answer,final])
-  const replied = withProcessRows(asked,new Map([[compact.id,[question]]]),true)
+  const replied = withProcessRows(asked,new Map([[compact.id,[question,questionResult]]]),true)
   assert.equal(Object.values(replied.pane.tools)[0].responseMessageId,"message:receipt-9")
   const tail = map([receipt,final])
   const waiting = prepend(tail,[request,placeholder])
@@ -349,4 +351,25 @@ console.log("chat process semantics and canonical handoff checks passed")
   assert.equal(assistantCanonicalReply(stopped),undefined)
   const [patched] = reduceConversationTimeline([overview],{type:"canonical-patch",entries:[projected]})
   assert.equal(patched.historyProcess.id,marker.id)
+}
+
+// A stop can have a canonical body followed by an uncommitted argument draft.
+// The projection position is local to this replay, even when message_seq differs.
+{
+  const row = { ...message(1), canonical_seq:null, run_status:"cancelled" }
+  const partial = { ...row, id:"saved-output",canonical_seq:52,content:"Partial output",
+    metadata_json:{ transcript_segment:segment(1),history_position:1 } }
+  const draft = { ...row, id:"draft",message_type:"tool_call_draft",content:"",
+    metadata_json:{transcript_occurrence_id:"tmp",tool_call_id:"draft-call",tool_name:"workspace.read",transcript_segment:segment(2),history_position:2} }
+  const marker = { ...draft,message_type:"process_summary",metadata_json:{
+    ...draft.metadata_json,history_first_seq:2,history_replay_run:row.run_id} }
+  const [summary] = mapConversationMessagesToEntries([partial,marker])
+  assert.equal(processRanges(summary)[0].replay,row.run_id)
+  const index = withProcessRows(summary,new Map([[marker.id,[draft]]]))
+  const tool = index.pane.blockOrder.find(id=>index.pane.blocks[id].type==="tool")
+  const [request] = processRanges(index,new Set([tool]))
+  assert.deepEqual([request.from,request.through,request.replay],[2,2,row.run_id])
+  const detail = withProcessRows(index,new Map([[marker.id,[{...draft,metadata_json:{...draft.metadata_json,arguments_delta:"partial arguments"}}]]]))
+  assert.equal(Object.values(detail.pane.tools)[0].input,"partial arguments")
+  assert.equal(detail.canonicalMessageSeqEnd,52)
 }

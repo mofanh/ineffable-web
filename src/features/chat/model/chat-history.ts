@@ -620,10 +620,12 @@ export function mapConversationMessagesToEntries(
       const need = message.metadata_json?.blocking_need as { first_result_seq?: number; payload?: { batch_size?: number } }
       const first = need?.first_result_seq
       const size = need?.payload?.batch_size ?? 1
+      const replay = message.run_id && message.metadata_json?.history_replay_run === message.run_id ? message.run_id : undefined
+      const end = replay ? Number(message.metadata_json?.history_position) : message.canonical_seq
       if (first && Number.isSafeInteger(first) && Number.isSafeInteger(size) && size > 0 &&
-          first - 1 >= Number(message.metadata_json?.history_first_seq) && first + size - 1 <= (message.canonical_seq ?? 0)) {
+          first - 1 >= Number(message.metadata_json?.history_first_seq) && first + size - 1 <= (end ?? 0)) {
         approval.historyBatch = { view: "process", conversation: message.conversation_id,
-          marker: message.id, from: first - 1, through: first + size - 1, detail: true }
+          marker: message.id, replay, from: first - 1, through: first + size - 1, detail: true }
       }
     }
     target.push({ ...approval, timelineSeq: message.timeline_seq })

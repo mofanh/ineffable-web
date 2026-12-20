@@ -10,7 +10,14 @@ import { buildAssistantEntryFromMessages, projectConversationMessageEvents } fro
 // A summary is a locator only. Neither the index nor a detail read can
 // acknowledge SSE coverage or replace the canonical reply in the timeline.
 export type ProcessRange = {
-  view: "process"; conversation: string; marker: string; from: number; through: number; detail: boolean
+  view: "process"; replay?: string; conversation: string; marker: string; from: number; through: number; detail: boolean
+}
+
+// Event-only tools in a cancelled turn have no canonical sequence. Their
+// position is scoped to the frozen replay and never advances SSE coverage.
+export function historyPosition(row: ConversationMessageRecord, replay?: string) {
+  const position = replay ? row.metadata_json?.history_position : row.canonical_seq
+  return typeof position === "number" && Number.isSafeInteger(position) ? position : undefined
 }
 
 export function processRanges(entry: ChatEntry, members?: ReadonlySet<string>): ProcessRange[] {
@@ -20,10 +27,11 @@ export function processRanges(entry: ChatEntry, members?: ReadonlySet<string>): 
     if (part.role !== "assistant" || !part.historyProcess) continue
     const marker = part.historyProcess
     const from = marker.metadata_json?.history_first_seq
-    const through = marker.canonical_seq
+    const replay = marker.run_id && marker.metadata_json?.history_replay_run === marker.run_id ? marker.run_id : undefined
+    const through = historyPosition(marker, replay)
     if (typeof from !== "number" || !Number.isSafeInteger(from) || !through || from > through) continue
     const range: ProcessRange = { view: "process", conversation: marker.conversation_id,
-      marker: marker.id, from, through, detail: !!members }
+      marker: marker.id, from, through, detail: !!members, ...(replay ? { replay } : {}) }
     if (!members) {
       ranges.push(range)
       continue
@@ -46,9 +54,9 @@ export function processRanges(entry: ChatEntry, members?: ReadonlySet<string>): 
       }
       let include = false
       for (const row of rows) {
-        if (row.message_type === "tool_call") include = !!segment.segmentIdentity || selected.has(row.id)
-        if (row.message_type !== "tool_call" && row.message_type !== "tool_result") continue
-        const seq = row.canonical_seq
+        if (row.message_type === "tool_call" || row.message_type === "tool_call_draft") include = !!segment.segmentIdentity || selected.has(row.id)
+        if (row.message_type !== "tool_call" && row.message_type !== "tool_result" && row.message_type !== "tool_call_draft") continue
+        const seq = historyPosition(row, replay)
         if (!seq || !(include || selected.has(row.id))) continue
         const previous = ranges.at(-1)
         if (previous?.marker === marker.id && previous.through + 1 === seq) previous.through = seq
@@ -77,7 +85,8 @@ export function withProcessRows(entry: AssistantEntry, loaded: HistoryRows, dial
     byId.set(row.id, { ...row, timeline_unit_id: marker.timeline_unit_id, timeline_seq: marker.timeline_seq,
       run_status: marker.run_status })
   }
-  const ordered = [...byId.values()].sort((a, b) => a.canonical_seq! - b.canonical_seq!)
+  const replay = marker.run_id && marker.metadata_json?.history_replay_run === marker.run_id ? marker.run_id : undefined
+  const ordered = [...byId.values()].sort((a, b) => (historyPosition(a,replay) ?? 0) - (historyPosition(b,replay) ?? 0))
   const [fragment] = reconcileHumanInputAnswers([buildAssistantEntryFromMessages(ordered), ...entry.historyReceipts ?? []])
   if (fragment.role !== "assistant") return entry
   const result = { ...entry, historyMessages: ordered, pane: fragment.pane, segments: fragment.segments,

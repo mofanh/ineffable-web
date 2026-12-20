@@ -1,9 +1,8 @@
 import * as React from "react"
 import { useTranslation } from "react-i18next"
 import { getConversationMessages, type ConversationMessageRecord } from "@/lib/api/api-client"
-import { ApiRequestError } from "@/lib/app/api-errors"
 import { captureAuthSession, getCurrentAuthSessionId } from "@/lib/api/auth-session-runtime"
-import type { HistoryRows, ProcessRange } from "../model/history-process"
+import { historyPosition, type HistoryRows, type ProcessRange } from "../model/history-process"
 
 const empty: HistoryRows = new Map()
 
@@ -60,7 +59,8 @@ export function useHistoryRows(accessToken: string | null | undefined, ranges: P
         if (range.conversation !== conversation) throw new Error("Mixed history scopes")
         const messages = saved?.messages.slice() ?? []
         let before: string | null = saved?.before ?? "history-v1:" + id
-        let previous = messages.at(-1)?.canonical_seq ?? range.from - 1
+        const tail = messages.at(-1)
+        let previous = (tail && historyPosition(tail,range.replay)) ?? range.from - 1
         while (before && current()) {
           // Continue from the first unread page on retry or explicit load-more.
           // Keep partial protocol batches out of the renderer.
@@ -71,7 +71,7 @@ export function useHistoryRows(accessToken: string | null | undefined, ranges: P
           if (!page.messages.length) throw new Error("Empty history range")
           const offset = messages.length
           for (const row of page.messages) {
-            const seq = row.canonical_seq
+            const seq = historyPosition(row,range.replay)
             if (row.conversation_id !== conversation || !seq || seq <= previous || seq > range.through) {
               messages.length = offset
               throw new Error("Invalid history sequence")
@@ -89,12 +89,7 @@ export function useHistoryRows(accessToken: string | null | undefined, ranges: P
       }
       commit(false)
     }
-    void read(accessToken).catch(error => {
-      if (!current()) return
-      if (error instanceof ApiRequestError && [401, 403, 404].includes(error.status ?? 0)) {
-        window.dispatchEvent(new CustomEvent("ineffable:conversation-denied", { detail: { session, conversation } }))
-      } else commit(true)
-    })
+    void read(accessToken).catch(() => commit(true))
     return () => {
       controller.abort()
       window.removeEventListener("ineffable:conversation-denied", denied)

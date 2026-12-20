@@ -6,7 +6,8 @@ import {
   type GatewayChatStreamEnvelope,
 } from "@/lib/api/chat/gateway-events"
 import { parseSseStream } from "@/lib/api/chat/sse-stream"
-import type { AuthTokenSet } from "@/lib/api/auth-session-runtime"
+import { ApiRequestError } from "@/lib/app/api-errors"
+import { captureAuthSession, getCurrentAuthSessionId, type AuthTokenSet } from "@/lib/api/auth-session-runtime"
 import {
   createApiError,
   createIdempotencyKey,
@@ -1427,6 +1428,8 @@ export function getConversationMessages(
   }
 
   if (options?.view) params.set("view", options.view)
+  const owns = captureAuthSession(accessToken, options?.expectedSessionId)
+  const session = getCurrentAuthSessionId()
   return requestApiJson<ConversationMessagesResponse>(
     `/gateway/v1/conversations/messages?${params.toString()}`,
     {
@@ -1434,7 +1437,13 @@ export function getConversationMessages(
       expectedSessionId: options?.expectedSessionId,
       signal: options?.signal,
     }
-  )
+  ).catch(error => {
+    if (!options?.signal?.aborted && owns() && error instanceof ApiRequestError &&
+        [401, 403, 404].includes(error.status ?? 0) && typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("ineffable:conversation-denied", { detail: { session, conversation: conversationId } }))
+    }
+    throw error
+  })
 }
 
 function isResponseRecord(value: unknown): value is Record<string, unknown> {
