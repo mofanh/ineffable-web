@@ -63,7 +63,7 @@ export type Catalog = { admin: boolean; available: Release[]; installed: Install
 export type Bundle = { payload: string; signature: string }
 export type Preview = Release & { revision: string | null; added_permissions: string[] }
 export type Change = {
-  action: "install" | "enable" | "disable" | "configure" | "rollback" | "uninstall" | "revoke"
+  action: "install" | "enable" | "disable" | "configure" | "rollback" | "uninstall" | "revoke" | "retire"
   id: string
   digest: string
   revision: string | null

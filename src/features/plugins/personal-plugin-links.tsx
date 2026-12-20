@@ -12,7 +12,8 @@ export function PersonalPluginLinks({ id, digest, revision }: { id: string; dige
   const current = host?.catalog.data?.installed.find(item => item.manifest.id === id && isPersonalPlugin(item.manifest))
   if (!current || host?.catalog.error || current.digest !== digest || (revision && current.revision !== revision)) return null
   const { manifest } = current
-  const open = manifest.slots.includes("page") && host?.active.some(item => item.installation.revision === current.revision && item.installation.manifest.id === id)
+  const open = manifest.slots.includes("page") && (manifest.api_version !== 3 || !!current.binding) &&
+    host?.active.some(item => item.installation.revision === current.revision && item.installation.manifest.id === id)
   return <div data-personal-plugin={id} className="flex flex-wrap items-center gap-2 py-1 text-sm">
     <span className="wrap-anywhere"><bdi>{manifest.name}</bdi> · <bdi>{manifest.version}</bdi></span>
     {open && <Button asChild size="sm" className="max-md:min-h-11"><Link to={pagePath(id)}>{t("packages.open")}</Link></Button>}

@@ -120,6 +120,13 @@ export async function verifyPersonalDelivery(browser, base) {
   await row.locator("[data-plugin-link]").click()
   await page.locator("[data-package-remove]").waitFor()
   assert.equal(await page.locator("[data-package-revoke]").count(), 0)
+  const retire = page.locator("[data-package-retire]")
+  assert.equal(await retire.count(), 1, "Neither installed nor rollback version can be retired")
+  assert.equal(await retire.getAttribute("data-package-retire"), "3.0.0")
+  await retire.click()
+  await page.getByText(/释放一个版本名额/).waitFor()
+  await page.keyboard.press("Escape")
+  await page.getByText(/释放一个版本名额/).waitFor({ state: "hidden" })
   for (const [selector, target] of [['[data-package-rollback]', previous], ['button[data-package-version="3.0.0"]', next]]) {
     await page.locator(selector).click()
     const dialog = page.getByRole("dialog")

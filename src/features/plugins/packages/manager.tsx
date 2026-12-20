@@ -112,6 +112,15 @@ export function usePackageManager(session: Session, selected: string | null, dis
     }
     await change({ action: enabled ? "enable" : "disable", id, digest, revision, confirmed_permissions: grant })
   }
+  async function retire(row: Release) {
+    const active = scope()
+    const { name, version, id } = row.manifest
+    const accepted = await confirm({
+      title: t("packages.retirePrompt", { name, version }),
+      description: t("packages.retireHint"), variant: "destructive", confirmLabel: t("packages.retire"),
+    })
+    if (accepted && active()) await change({ action: "retire", id, digest: row.digest, revision: null })
+  }
   async function remove(row: Release, current?: Installation) {
     const active = scope()
     const { name, version, id } = row.manifest
@@ -199,6 +208,9 @@ export function usePackageManager(session: Session, selected: string | null, dis
                   : current && !isUpgrade(row.manifest.version, current.manifest.version) ? null
                   : <Button size="sm" variant="outline" disabled={busy} data-package-version={row.manifest.version}
                     onClick={() => open({ release: row, current })}>{t(current ? "packages.switch" : "workbenchPlugins.install")}</Button>}
+              {personal && row.approved && row.digest !== current?.digest && row.digest !== current?.previous_digest &&
+                <Button size="sm" variant="ghost" className="text-destructive" disabled={busy}
+                  data-package-retire={row.manifest.version} onClick={() => void retire(row)}>{t("packages.retire")}</Button>}
               {catalog?.admin && row.approved && !personal && !isPersonalPlugin(row.manifest) && <Button size="sm" variant="ghost" className="text-destructive" disabled={busy}
                 data-package-revoke={row.manifest.version} onClick={() => void remove(row)}>{t("packages.withdraw")}</Button>}
             </div>)}
