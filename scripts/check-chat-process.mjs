@@ -193,6 +193,11 @@ const answer = {...message(4,"final_answer"),timeline_seq:1,canonical_seq:7}
   const [summary,card] = present(map([compact,receipt,final]))
   assert.equal(card.status,"approved")
   assert.deepEqual([card.historyBatch.from,card.historyBatch.through],[7,8])
+  const replayedBatch={...compact,canonical_seq:null,metadata_json:{...compact.metadata_json,
+    history_replay_run:compact.run_id,history_position:4,blocking_need:{...compact.metadata_json.blocking_need,
+      first_result_seq:3,payload:{batch_size:2}}}}
+  const replayedCard=map([replayedBatch,receipt,final]).find(row=>row.role==="approval")
+  assert.deepEqual([replayedCard.historyBatch.from,replayedCard.historyBatch.through],[1,4])
   const expanded = new Map([[compact.id,prefix]])
   assert.equal(process(withProcessRows(summary,expanded,true)).turnGroup.nodeIds.size,4)
   assert.equal(Object.keys(withProcessRows(summary,expanded).pane.tools).length,4,"trajectory keeps the original request")
