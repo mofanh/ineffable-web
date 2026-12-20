@@ -143,7 +143,7 @@ function processGroupTitle(t: TFunction, activities?: AssistantProcessGroup["act
 export function ChatProcessButton({ expanded, disabled, summary, duration, activities, controls, onToggle }: {
   expanded: boolean
   disabled: boolean
-  summary?: "completed" | "cancelled" | "cancelledWithFailures"
+  summary?: "completed" | "beforeApproval" | "cancelled" | "cancelledWithFailures"
   duration?: string | null
   activities?: AssistantProcessGroup["activities"]
   controls?: string
@@ -152,12 +152,13 @@ export function ChatProcessButton({ expanded, disabled, summary, duration, activ
   const { t } = useTranslation()
   const activity = activities?.[0]
   const title = !summary ? processGroupTitle(t, activities)
+    : summary === "beforeApproval" ? t("presentation.processBeforeApproval")
     : summary === "cancelledWithFailures" ? t("presentation.stoppedWithFailures")
     : summary === "cancelled" ? t("chat.turnState.cancelled")
     : duration ? t("presentation.processDuration", { duration }) : t("presentation.processCompleted")
   return <button type="button" aria-expanded={expanded} aria-controls={controls}
     disabled={disabled} onClick={onToggle} data-chat-process-toggle data-chat-turn-summary={summary ? true : undefined}
-    data-chat-turn-state={summary && summary !== "completed" ? "cancelled" : undefined}
+    data-chat-turn-state={summary === "cancelled" || summary === "cancelledWithFailures" ? "cancelled" : undefined}
     data-process-activity={activity}
     className={cn("focus-visible:outline-2 focus-visible:outline-ring",
       summary ? "chat-turn-summary" : "chat-process-disclosure chat-process-group-trigger")}>

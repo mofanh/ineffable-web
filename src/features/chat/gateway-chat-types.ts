@@ -83,6 +83,8 @@ export type CapabilityExposureSummary = {
 
 export type AssistantEntry = {
   canonicalReplyTo?: { id: string; seq: number }
+  /** Dialogue only. An approval boundary exists even before its answer is loaded. */
+  approvalProcess?: { answeredToolIds: ReadonlySet<string> }
   reportTurn?: readonly (AssistantEntry | { role: "agent-report"; id: string; report: AgentReport })[]
   processContextRecords?: readonly import("./model/context-records").ContextRecord[]
   segmentIdentity?: import("./model/assistant-segments").TranscriptSegment

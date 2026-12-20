@@ -40,7 +40,7 @@ export function assistantCanonicalReply(entry: AssistantEntry) {
   return { messageSeq: tail.canonicalReplyMessageSeq, createdAt: tail.createdAt }
 }
 
-function hasSettledProcess(entry: AssistantEntry) {
+export function hasSettledProcess(entry: AssistantEntry) {
   if (entry.status !== "done" || !hasCanonicalCoverage(entry)) return false
   return !entry.reportTurn || (entry.reportTurn.at(-1)?.role === "assistant" &&
     entry.reportTurn.every(part => part.role !== "assistant" || hasCanonicalCoverage(part)))
@@ -225,7 +225,7 @@ function processTextBoundaries(entry: AssistantEntry) {
 // Keep standalone prose and partial answers visible. Commentary accompanying
 // a settled tool batch belongs inside the turn, above its individual groups.
 function includeToolCommentary(entry: AssistantEntry, ids: Set<string>, candidates: ReadonlySet<string>) {
-  if (!candidates.size || !finalAssistantBlockIds(entry).size) return
+  if (!candidates.size || (!entry.approvalProcess?.answeredToolIds.size && !finalAssistantBlockIds(entry).size)) return
   const parts = entry.reportTurn ?? [entry]
   parts.forEach((part, index) => {
     if (part.role !== "assistant") return
@@ -233,7 +233,11 @@ function includeToolCommentary(entry: AssistantEntry, ids: Set<string>, candidat
       if (!segment.segmentIdentity) continue
       const { blockOrder, blocks } = segment.pane
       const tools = blockOrder.filter(id => blocks[id]?.type === "tool")
-      if (!tools.length || !tools.every(id => ids.has(reportSectionNodeId(part, index, id)))) continue
+      if (!tools.length || !tools.every(id => {
+        const block = blocks[id]
+        return ids.has(reportSectionNodeId(part, index, id)) ||
+          (block.type === "tool" && entry.approvalProcess?.answeredToolIds.has(block.toolId))
+      })) continue
       for (const id of blockOrder) {
         const key = reportSectionNodeId(part, index, id)
         if (candidates.has(key)) ids.add(key)
@@ -252,7 +256,11 @@ export function projectAssistantProcessLayout(
   allowConsolidation = true
 ): AssistantProcessLayout {
   const stopped = entry.runStatus === "cancelled"
-  const consolidated = allowConsolidation && (stopped ? hasSettledProcess(entry) : hasCompletedAssistantReply(entry))
+  // A tool request may include unphased prose or a partial answer. Only the
+  // response to its approval can confirm completion across this boundary.
+  const hasReply = !entry.approvalProcess && hasCompletedAssistantReply(entry)
+  const continued = entry.runStatus === "completed" && !!entry.approvalProcess?.answeredToolIds.size
+  const consolidated = allowConsolidation && (hasReply || ((stopped || continued) && hasSettledProcess(entry)))
   const groups: AssistantProcessGroup[] = []
   const membership = new Map<string, AssistantProcessGroup>()
   if (!consolidated) return { groups, membership, consolidated }
@@ -306,8 +314,8 @@ export function projectAssistantProcessLayout(
   flush()
   const nodeIds = new Set(membership.keys())
   includeToolCommentary(entry, nodeIds, commentary)
-  const turnGroup = groups.length
+  const turnGroup = nodeIds.size
     ? { id: `${scope}:${stopped ? "cancelled" : "completed"}-process`, nodeIds, hasFailures }
     : undefined
-  return { groups, membership, consolidated: !stopped || !!turnGroup, turnGroup }
+  return { groups, membership, consolidated: hasReply || !!turnGroup, turnGroup }
 }

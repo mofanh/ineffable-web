@@ -892,6 +892,7 @@ export const resources = {
         "process": "查看过程",
         "processDuration": "已完成，用时 {{duration}}",
         "processCompleted": "已完成",
+        "processBeforeApproval": "审批前的步骤",
         "stoppedWithFailures": "已停止 · 部分操作失败",
         "processTools": "已调用工具",
         processActivities: {
@@ -3866,6 +3867,7 @@ export const resources = {
         "process": "View process",
         "processDuration": "Completed in {{duration}}",
         "processCompleted": "Completed",
+        "processBeforeApproval": "Steps before approval",
         "stoppedWithFailures": "Stopped · Some actions failed",
         "processTools": "Tools called",
         processActivities: {
