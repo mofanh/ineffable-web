@@ -55,7 +55,7 @@ export function ChatProcessNodes({ entry: source, nodes: original, projectHistor
   const { isExpanded, toggle, reveal } = useChatProcessDisclosures(locked)
   const open = deferred && isExpanded({ id: turnDisclosureId(source), nodeIds: new Set() })
   const index = useHistoryRows(accessToken, open ? ranges : [])
-  const entry = React.useMemo(() => withProcessRows(source, index.rows), [source, index.rows])
+  const entry = React.useMemo(() => withProcessRows(source, index.rows, true), [source, index.rows])
   const nodes = React.useMemo(() => source === entry ? original : projectHistory(entry), [source, entry, original, projectHistory])
   const items = React.useMemo(() => projectAssistantProcessItems(entry, nodes, contextRecords), [entry, nodes, contextRecords])
   const requested = React.useMemo(() => projectAssistantProcessLayout(entry, items, eligible, activeNeedId), [entry, items, eligible, activeNeedId])
@@ -83,7 +83,7 @@ export function ChatProcessNodes({ entry: source, nodes: original, projectHistor
   }, [entry, layout.groups, details.rows])
   const visibleItems = React.useMemo(() => {
     if (!details.rows.size) return items
-    const full = withProcessRows(entry, details.rows)
+    const full = withProcessRows(entry, details.rows, true)
     return projectAssistantProcessItems(full, projectHistory(full), contextRecords)
   }, [details.rows, entry, items, projectHistory, contextRecords])
   const [focusedRow, setFocusedRow] = React.useState<string | null>(null)
@@ -137,7 +137,7 @@ export function ChatProcessNodes({ entry: source, nodes: original, projectHistor
       <HistoryReadStatus read={index} />
       <HistoryReadStatus read={details} />
       <ChatRowWindow nested items={rows} getKey={rowKey} estimateSize={estimateRow} gap={PROCESS_ROW_GAP} pinnedKeys={pinned}
-        onRevealKey={stopped && turnGroup && !showGroups ? key => {
+        onRevealKey={(stopped || deferred) && turnGroup && !showGroups ? key => {
           if (turnGroup.nodeIds.has(key)) reveal(turnGroup)
         } : undefined}>
         {(row, index) => {

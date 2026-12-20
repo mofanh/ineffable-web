@@ -47,7 +47,7 @@ try {
       metadata_json:{...step(turn),tool_call_id:"repeat",tool_name:"workspace.read",success:true,settlement_status:"succeeded"}},
   ])
   const reads=[]
-  let fail=false
+  let fail=false, denied=false
   await page.route("**/gateway/**",async route=>{
     const {pathname:path,searchParams:params}=new URL(route.request().url())
     if(path.endsWith("/subscribe"))return route.continue()
@@ -66,6 +66,7 @@ try {
       } else {
         const {detail,from,through}=JSON.parse(before.slice("history-v1:".length))
         reads.push([detail,from,through])
+        if(denied){denied=false;return route.fulfill({status:403,json:{error:{message:"denied"}}})}
         if(fail){fail=false;return route.fulfill({status:503,json:{error:{message:"temporary"}}})}
         body={messages:processRows(detail).filter(m=>m.canonical_seq>=from&&m.canonical_seq<=through),page:{has_older:false}}
       }
@@ -111,6 +112,15 @@ try {
     await page.reload()
     await heading.waitFor()
     assert.equal(await heading.getAttribute("aria-expanded"),"false")
+    await heading.click()
+    await progress.waitFor()
+    await groups.first().click()
+    await tools.nth(1).waitFor()
+    denied=true
+    await groups.last().click()
+    await page.getByRole("alert").first().waitFor()
+    await tools.first().waitFor({state:"detached"})
+    assert.equal(await progress.count(),0,"denial clears the process index too")
     assert.deepEqual(errors,[])
     console.log(width, "progressive history requests", JSON.stringify(reads))
   }

@@ -43,7 +43,7 @@ export function ConversationTrajectory({ entries: source, hasOlder, loadOlder, l
   const [selection, setSelection] = useState<TraceRecord | null>(null)
   const [nodeRun, setNodeRun] = useState<string | null>(null)
   const index = useHistoryRows(accessToken, source.flatMap(entry => processRanges(entry)))
-  const indexed = useMemo(() => source.map(entry => entry.role === "assistant" && entry.historyProcess
+  const indexed = useMemo(() => source.map(entry => entry.role === "assistant"
     ? withProcessRows(entry, index.rows) : entry), [source, index.rows])
   const target = selection?.nodeId && indexed.find(entry => chatEntryIdentity(entry) === selection.row)
   const detail = useHistoryRows(accessToken, target && selection?.nodeId

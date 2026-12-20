@@ -187,6 +187,20 @@ const answer = {...message(4,"final_answer"),timeline_seq:1,canonical_seq:7}
     {streaming:false,canRespondToUserInput:false}),()=>true)
   const map = mapConversationMessagesToEntries
   const prepend = (entries,records) => reduceConversationTimeline(entries,{type:"prepend-history",entries:map(records)})
+  const compact = { ...placeholder, role:"assistant", message_type:"process_summary", content:"",
+    metadata_json:{transcript_segment:segment(4),history_first_seq:1,
+      blocking_need:{...placeholder.metadata_json.blocking_need,first_result_seq:8}} }
+  const [summary,card] = present(map([compact,receipt,final]))
+  assert.equal(card.status,"approved")
+  assert.deepEqual([card.historyBatch.from,card.historyBatch.through],[7,8])
+  const expanded = new Map([[compact.id,prefix]])
+  assert.equal(process(withProcessRows(summary,expanded,true)).turnGroup.nodeIds.size,4)
+  assert.equal(Object.keys(withProcessRows(summary,expanded).pane.tools).length,4,"trajectory keeps the original request")
+  const question = { ...request,metadata_json:{...request.metadata_json,tool_calls:[{id:"question",name:"request_user_input",input:{}}]} }
+  const answer = {...receipt,metadata_json:{human_resolution:{kind:"user_input",need_id:"question"}}}
+  const [asked] = map([{...compact,metadata_json:{transcript_segment:segment(4),history_first_seq:7}},answer,final])
+  const replied = withProcessRows(asked,new Map([[compact.id,[question]]]),true)
+  assert.equal(Object.values(replied.pane.tools)[0].responseMessageId,"message:receipt-9")
   const tail = map([receipt,final])
   const waiting = prepend(tail,[request,placeholder])
   assert.equal(process(present(waiting)[0]).consolidated,false,"no empty heading for an approval-only placeholder")
@@ -319,6 +333,16 @@ console.log("chat process semantics and canonical handoff checks passed")
     [[[1,100]],[[101,200]]])
   assert.equal(assistantAnswerText(index),final.content)
   assert.equal(Object.keys(overview.pane.tools).length,0)
+  const legacy = [head,observing].flat().map(row => ({...row,metadata_json:{
+    ...row.metadata_json, canonical_source_message_id:row.id, transcript_segment:undefined }}))
+  const oldMarker = { ...marker, id:legacy.at(-1).id, canonical_seq:4, metadata_json:{history_first_seq:1} }
+  const [old] = mapConversationMessagesToEntries([oldMarker])
+  const older = withProcessRows(old,new Map([[oldMarker.id,legacy]]))
+  const firstTool = older.pane.blockOrder.find(id=>older.pane.blocks[id].type==="tool")
+  assert.deepEqual(processRanges(older,new Set([firstTool])).map(r=>[r.from,r.through]),[[1,2]])
+  const report = {...history, reportTurn:[overview,history]}
+  assert.equal(processRanges(report).length,1)
+  assert.equal(Object.keys(withProcessRows(report,new Map([[marker.id,pagedSteps.flat()]])).reportTurn[0].pane.tools).length,100)
   const [stopped] = mapConversationMessagesToEntries([{...marker,run_status:"cancelled",
     metadata_json:{...marker.metadata_json,history_failures:true}}])
   assert.equal(fold(stopped).hasFailures,true)

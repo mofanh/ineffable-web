@@ -17,10 +17,14 @@ export function humanInputResponseIdentity(
 
 /** The durable user message owns the answer; the question keeps only its receipt identity. */
 export function reconcileHumanInputAnswers(entries: ChatEntry[]): ChatEntry[] {
+  const receipts = new Map<string, UserEntry[]>()
   const answers = new Map<string, Map<string, string>>()
   for (const entry of entries) {
     if (entry.role !== "user" || !entry.humanInputResponse || entry.humanInputResponse.kind === "approval" || !Number.isSafeInteger(entry.timelineSeq)) continue
     const { runId, needId } = entry.humanInputResponse
+    const received = receipts.get(runId) ?? []
+    received.push(entry)
+    receipts.set(runId, received)
     const runAnswers = answers.get(runId) ?? new Map<string, string>()
     runAnswers.set(needId, entry.id)
     answers.set(runId, runAnswers)
@@ -78,7 +82,10 @@ export function reconcileHumanInputAnswers(entries: ChatEntry[]): ChatEntry[] {
       return { ...entry, status, error: null }
     }
     if (entry.role !== "assistant") return entry
-    const resolved = resolveAssistant(entry)
+    let resolved = resolveAssistant(entry)
+    if (entry.historyProcess && entry.runId && receipts.has(entry.runId)) {
+      resolved = { ...resolved, historyReceipts: receipts.get(entry.runId) }
+    }
     changed ||= resolved !== entry
     return resolved
   })

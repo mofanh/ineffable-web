@@ -616,6 +616,16 @@ export function mapConversationMessagesToEntries(
   const appendApproval = (target: ChatEntry[], approval: ApprovalEntry, message: ConversationMessageRecord) => {
     if (seenApprovals.has(approval.id)) return
     seenApprovals.add(approval.id)
+    if (message.message_type === "process_summary") {
+      const need = message.metadata_json?.blocking_need as { first_result_seq?: number; payload?: { batch_size?: number } }
+      const first = need?.first_result_seq
+      const size = need?.payload?.batch_size ?? 1
+      if (first && Number.isSafeInteger(first) && Number.isSafeInteger(size) && size > 0 &&
+          first - 1 >= Number(message.metadata_json?.history_first_seq) && first + size - 1 <= (message.canonical_seq ?? 0)) {
+        approval.historyBatch = { view: "process", conversation: message.conversation_id,
+          marker: message.id, from: first - 1, through: first + size - 1, detail: true }
+      }
+    }
     target.push({ ...approval, timelineSeq: message.timeline_seq })
   }
 
