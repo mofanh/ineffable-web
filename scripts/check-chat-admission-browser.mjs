@@ -194,6 +194,15 @@ try {
   const retry = failure.getByRole("button", { name: "Try again" })
   const partialHistory = messages
   messages = [{ ...failedInput, metadata_json: { input_progress: {
+    ...failedInput.metadata_json.input_progress, run_error_code: "model_output_limit",
+  } } }, partialHistory[1]]
+  await page.reload()
+  await page.getByRole("button", { name: "Select first", exact: true }).click()
+  await failure.getByText(/reply reached the output limit/).waitFor()
+  assert.equal(await failure.count(), 1)
+  assert.equal(await retry.count(), 1)
+  assert.equal(sends.length, 1, "a length stop must not replay the input")
+  messages = [{ ...failedInput, metadata_json: { input_progress: {
     ...failedInput.metadata_json.input_progress, run_error_code: "definition_fingerprint_mismatch",
   } } }]
   await page.reload()
