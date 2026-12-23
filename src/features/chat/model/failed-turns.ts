@@ -2,7 +2,21 @@ import type { ConversationModelAttempt, ConversationRunSummary } from "@/lib/api
 import { chatEntryIdentity, type ChatEntry, type UserEntry } from "../gateway-chat-types"
 import type { ModelAttemptsByStep } from "./conversation-model-measurements"
 
+function nonNegativeInteger(value: number | null) {
+  return value != null && Number.isSafeInteger(value) && value >= 0 ? value : undefined
+}
+
+// Keep request identifiers, upstream messages and arbitrary metadata out of the notice.
+function attemptDetails(attempt: ConversationModelAttempt) {
+  return {
+    attempt: attempt.attempt > 0 ? nonNegativeInteger(attempt.attempt) : undefined,
+    latency_ms: nonNegativeInteger(attempt.latency_ms),
+    output_tokens: nonNegativeInteger(attempt.output_tokens),
+  }
+}
+
 export type FailedTurn = {
+  details?: ReturnType<typeof attemptDetails>
   code: string | null
   input?: UserEntry
 }
@@ -54,18 +68,19 @@ export function failedTurnRows(rows: readonly ChatEntry[], steps?: ModelAttempts
     if (live && live.status !== "failed") continue
     const input = inputs.get(run)
     const receipt = input?.inputProgress
-    const attempt = attempts.get(run)
+    const epoch = live?.execution_epoch ?? receipt?.execution_epoch
+    const candidate = attempts.get(run)
+    const attempt = epoch == null || candidate?.epoch === epoch ? candidate : undefined
     const trigger = attempt?.trigger_message_id && `message:${attempt.trigger_message_id}`
     const key = anchors.get(run) ?? (input && chatEntryIdentity(input)) ??
       (trigger && visibleUsers.has(trigger) ? trigger : undefined)
     if (!key) continue
-    const epoch = live?.execution_epoch ?? receipt?.execution_epoch
     if (!live && receipt && receipt.run_state !== "failed") continue
     const matches = epoch == null || receipt?.execution_epoch === epoch
-    const code = live?.failure_code ?? (matches ? receipt?.run_error_code : null) ??
-      (epoch == null || attempt?.epoch === epoch ? attempt?.error_code : null)
+    const code = live?.failure_code ?? (matches ? receipt?.run_error_code : null) ?? attempt?.error_code
     notices.set(key, {
       code: code ?? null,
+      ...(attempt && attempt.error_code === code ? { details: attemptDetails(attempt) } : {}),
       input: matches && input && retryableInput(input) && receipt?.run_state === "failed" ? input : undefined,
     })
   }

@@ -198,7 +198,9 @@ try {
   } } }, partialHistory[1]]
   await page.reload()
   await page.getByRole("button", { name: "Select first", exact: true }).click()
-  await failure.getByText(/reply reached the output limit/).waitFor()
+  await failure.getByText("Output token limit reached", { exact: true }).waitFor()
+  await failure.getByText(/reply was cut off/).waitFor()
+  assert.equal(await failure.locator("code").count(), 0)
   assert.equal(await failure.count(), 1)
   assert.equal(await retry.count(), 1)
   assert.equal(sends.length, 1, "a length stop must not replay the input")

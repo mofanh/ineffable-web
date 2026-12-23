@@ -704,6 +704,9 @@ try {
   const failureNotice = page.locator('[data-chat-turn-state="failed"]')
   assert.equal(await failureNotice.count(), 1)
   assert.match(await failureNotice.innerText(), /model service is temporarily unavailable/i)
+  await failureNotice.getByText("This turn failed", { exact: true }).waitFor()
+  await failureNotice.getByText("model_upstream_unavailable", { exact: true }).waitFor()
+  assert.deepEqual(JSON.parse(await failureNotice.locator("code").first().textContent()), { attempt: 2, latency_ms: 600 })
   await anchored.locator("summary").click()
   await anchored.getByText("Attempt 2", { exact: true }).waitFor()
   assert.equal(await page.locator('[data-chat-entry-role="assistant"]').count(), 0)
@@ -726,6 +729,20 @@ try {
   await failedAssistant.locator('[data-chat-turn-state="failed"]').getByText(/model service is temporarily unavailable/i).waitFor()
   await failedAssistant.locator("[data-model-attempts] summary").click()
   await failedAssistant.getByText("Attempt 2", { exact: true }).waitFor()
+
+  statistics.recent_model_attempts = statistics.recent_model_attempts.map(attempt => ({
+    ...attempt, error_code: "model_request_timeout", latency_ms: 60000, output_tokens: 0, message: "private-provider-body",
+  }))
+  await page.reload()
+  await chatTab.click()
+  await failureNotice.getByText(/model service request timed out/i).waitFor()
+  await failureNotice.getByText("model_request_timeout", { exact: true }).waitFor()
+  assert.deepEqual(JSON.parse(await failureNotice.locator("code").first().textContent()),
+    { attempt: 2, latency_ms: 60000, output_tokens: 0 })
+  assert.ok(!(await failureNotice.innerText()).includes("private-provider-body"))
+  await page.setViewportSize({ width: 360, height: 844 })
+  assert.ok(await failureNotice.evaluate(el => el.scrollWidth <= el.clientWidth + 1), "inline JSON wraps on narrow screens")
+  await page.setViewportSize({ width: 1512, height: 914 })
 
   statistics.recent_model_attempts = statistics.recent_model_attempts.map(attempt => ({ ...attempt, run_epoch: 2 }))
   await page.reload()
