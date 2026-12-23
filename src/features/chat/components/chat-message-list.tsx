@@ -52,16 +52,12 @@ import type { ConversationRunSummary, ConversationTokenReading } from "@/lib/api
 import { AnswerDetails } from "./conversation-statistics"
 import { CopyAnswerButton, MessageTime, formatCompletionTime, useMessageDay } from "./chat-message-chrome"
 import { formatConversationDuration } from "../model/conversation-duration"
-import { type ModelAttemptGroup, type ModelAttemptsByStep, type ModelAttemptsByAnchor } from "../model/conversation-model-measurements"
-import { failedTurnRows, type FailedTurn } from "../model/failed-turns"
+import { type ModelAttemptGroup, type ModelAttemptsByStep } from "../model/conversation-model-measurements"
+import { chatRetryLayout, failedTurnRows, type FailedTurn } from "../model/failed-turns"
 import { FailedTurnNotice } from "./failed-turn-notice"
 import { ModelAttempts } from "./model-attempts"
 import { ContextRecordPageRow, ContextRecordRow } from "./context-record-row"
 import { contextRecordIdentity, contextRecordNodeId, projectChatContext, type ContextRecord } from "../model/context-records"
-
-function showAttemptGroup(group: ModelAttemptGroup) {
-  return group.length > 1 || Boolean(group[0]?.retry) || group[0]?.run_status !== "failed"
-}
 
 const EMPTY_DISPLAY_NAMES: Record<string, string> = {}
 const EMPTY_INTERACTING_ROWS: ReadonlyMap<string, string> = new Map()
@@ -125,7 +121,6 @@ type ChatMessageListProps = {
   interactingRows?: ReadonlyMap<string, string>
   runUsage?: Readonly<Record<string, ConversationTokenReading>>
   modelAttempts?: ModelAttemptsByStep
-  unrepresentedAttempts?: ModelAttemptsByAnchor
   modelDisplayNames?: Record<string, string>
   sandboxDisplayNames?: Record<string, string>
   hasOlderEntries: boolean
@@ -223,7 +218,6 @@ export const ChatMessageList = React.memo(function ChatMessageList({
   interactingRows = EMPTY_INTERACTING_ROWS,
   runUsage,
   modelAttempts,
-  unrepresentedAttempts,
   modelDisplayNames = EMPTY_DISPLAY_NAMES,
   sandboxDisplayNames = EMPTY_DISPLAY_NAMES,
   hasOlderEntries,
@@ -300,6 +294,7 @@ export const ChatMessageList = React.memo(function ChatMessageList({
     return { runRows: rows, latestAnswer: answer }
   }, [entries])
   const failures = React.useMemo(() => failedTurnRows(rows, modelAttempts, currentRun), [rows, modelAttempts, currentRun])
+  const retries = React.useMemo(() => chatRetryLayout(rows, modelAttempts, failures), [rows, modelAttempts, failures])
   const hasRunningRun = Boolean(runningRun)
 
   React.useLayoutEffect(() => {
@@ -396,8 +391,8 @@ export const ChatMessageList = React.memo(function ChatMessageList({
             lastInRun={entry.role === "assistant" && (!entry.runId || runRows.get(entry.runId) === entryKey(entry))}
             usage={entry.role === "assistant" && entry.runId && runRows.get(entry.runId) === entryKey(entry) &&
               hasCompletedAssistantReply(entry) ? runUsage?.[entry.runId] : undefined}
-            modelAttempts={modelAttempts}
-            missingAttempts={unrepresentedAttempts?.get(entryKey(entry))}
+            modelAttempts={retries.process}
+            trailingAttempts={retries.tail.get(entryKey(entry))}
             trialVerdict={trialVerdict} accessToken={accessToken}
             onImageReference={onImageReference} modelDisplayNames={modelDisplayNames} sandboxDisplayNames={sandboxDisplayNames}
             onOpenConversation={onOpenConversation} onInspectRun={onInspectRun} onApproveApproval={onApproveApproval}
@@ -417,7 +412,7 @@ export const ChatMessageList = React.memo(function ChatMessageList({
 const estimateEntry = (entry: ChatEntry) => entry.role === "assistant" ? 320 : 88
 const ChatMessageRow = React.memo(function ChatMessageRow({
   planningConversationId, approvalTools, hasApprovalCard,
-  entry, isLast, lastInRun, failure, onRetryTurn, latestAnswer, today, usage, modelAttempts, missingAttempts, trialVerdict, accessToken, onImageReference,
+  entry, isLast, lastInRun, failure, onRetryTurn, latestAnswer, today, usage, modelAttempts, trailingAttempts, trialVerdict, accessToken, onImageReference,
   contextRecords,
   modelDisplayNames = EMPTY_DISPLAY_NAMES, sandboxDisplayNames = EMPTY_DISPLAY_NAMES, onOpenConversation, onInspectRun,
   onForkReply, forkingReplySeq, onLoadOlderContextRecords, onReplyFeedback,
@@ -432,11 +427,10 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
     approvalTools?: ToolCallView[]
     entry: ChatEntry; isLast: boolean; lastInRun: boolean; latestAnswer: boolean; today: number; prefersReducedMotion: boolean; usage?: ConversationTokenReading
     modelAttempts?: ModelAttemptsByStep
-    missingAttempts?: readonly ModelAttemptGroup[]
+    trailingAttempts?: readonly ModelAttemptGroup[]
     contextRecords?: readonly ContextRecord[]
   }) {
   const { t } = useTranslation()
-  const retries = React.useMemo(() => missingAttempts?.filter(showAttemptGroup), [missingAttempts])
           const showStreamingTail =
             entry.role === "assistant" &&
             entry.status === "streaming" &&
@@ -455,18 +449,18 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
           const duration = entry.role === "assistant" ? formatConversationDuration(entry.runDurationMs) : null
 
           if (needsReportSource(entry)) return null
-          const inputAttempts = entry.role === "user" && missingAttempts?.filter(showAttemptGroup).map(attempts => {
+          const retryRows = trailingAttempts?.map(attempts => {
             const attempt = attempts[attempts.length - 1]
             return <div key={JSON.stringify([attempt.epoch, attempt.request_id])} className="mt-3" data-model-attempt-anchor>
-              {attempt.run_status === "cancelled" && <div className="chat-turn-summary" data-chat-turn-state={attempt.run_status}>{t(`chat.turnState.${attempt.run_status}`)}</div>}
+              {entry.role === "user" && attempt.run_status === "cancelled" && <div className="chat-turn-summary" data-chat-turn-state={attempt.run_status}>{t(`chat.turnState.${attempt.run_status}`)}</div>}
               <ModelAttempts attempts={attempts} />
             </div>
           })
           if (isAgentReportInput(entry)) {
             return <div data-chat-row-key={entryKey(entry)} data-chat-entry-role="agent-report">
               <AgentReportStep report={entry.inputProgress.agent_report} />
+              {retryRows}
               <FailedTurnNotice failure={failure} />
-              {inputAttempts}
             </div>
           }
           if (entry.role === "user" && entry.inputProgress?.goal_source) {
@@ -475,8 +469,8 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
                 <TargetIcon aria-hidden="true" className="size-4 shrink-0" />
                 {t("goal.roundMarker", { round: entry.inputProgress.goal_source.round })}
               </div>
+              {retryRows}
               <FailedTurnNotice failure={failure} />
-              {inputAttempts}
             </div>
           }
           if (entry.role === "user") {
@@ -524,8 +518,8 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
                       onClick={() => { void copyTextToClipboard(entry.content) }}><CopyIcon aria-hidden="true" className="size-3.5" /></Button>}
                   </div>
                 </div>
+                {retryRows}
                 <FailedTurnNotice failure={failure} onRetry={onRetryTurn} />
-                {inputAttempts}
               </div>
             )
           }
@@ -625,7 +619,7 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
                   sandboxDisplayNames={sandboxDisplayNames}
                   accessToken={accessToken} onImageReference={onImageReference}
                   pane={entry.pane}
-                  process={{ entry, retries, modelAttempts, lastInRun, contextRecords, hasApprovalCard,
+                  process={{ entry, modelAttempts, lastInRun, contextRecords, hasApprovalCard,
                     forceOpen: entry.status === "error" || ["failed", "awaiting_human", "suspended"].includes(entry.runStatus ?? "") || Boolean(activeHumanRunId && entry.runId === activeHumanRunId),
                     duration: lastInRun ? duration : null }}
                   isStreaming={showStreamingTail}
@@ -638,6 +632,7 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
                   subagentOrder={entry.subagentOrder}
                   subagents={entry.subagents}
                 /></ToolTrajectoryLink.Provider>
+                {retryRows}
                 <FailedTurnNotice failure={failure} onRetry={onRetryTurn} />
 
 

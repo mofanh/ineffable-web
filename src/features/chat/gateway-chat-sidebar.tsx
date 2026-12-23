@@ -73,7 +73,6 @@ import { ChatScrollBody } from "@/features/chat/components/chat-scroll-body"
 import { ConversationStatisticsDock } from "@/features/chat/components/conversation-statistics"
 import { ConversationTurnRail } from "@/features/chat/components/conversation-turn-rail"
 import { useModelRetries } from "@/features/chat/model/use-model-retries"
-import { unrepresentedModelAttempts } from "@/features/chat/model/conversation-model-measurements"
 import { ConversationHeading, ConversationNavigation } from "@/app/dsh/conversation-header"
 import { useConversationViews } from "@/app/dsh/workbench-profile"
 import { DockActions } from "@/app/dsh/resource-actions"
@@ -1812,9 +1811,6 @@ export function GatewayChatSidebar({
   const renderedEntries = React.useMemo(
     () => chatWindowEntries(displayTurns, renderedEntryLimit, interactingRows),
     [renderedEntryLimit, displayTurns, interactingRows]
-  )
-  const unrepresentedAttempts = React.useMemo(
-    () => unrepresentedModelAttempts(renderedEntries, modelAttempts), [renderedEntries, modelAttempts]
   )
   const currentRunId = selectedRuntime?.currentRun?.id ?? null
   // The install call can be folded into the approval continuation. A terminal
@@ -5439,7 +5435,6 @@ export function GatewayChatSidebar({
             interactingRows={interactingRows}
             runUsage={statistics?.recent_runs}
             modelAttempts={modelAttempts}
-            unrepresentedAttempts={unrepresentedAttempts}
             modelDisplayNames={modelDisplayNames}
             sandboxDisplayNames={sandboxDisplayNames}
             hasOlderEntries={hasOlderEntries}

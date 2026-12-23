@@ -14,7 +14,6 @@ import { ImageGallery } from "@/components/app/image-gallery"
 import type { ImageReference } from "@/lib/image-reference"
 import * as React from "react"
 import type { ModelAttemptsByStep } from "../model/conversation-model-measurements"
-import type { ConversationModelAttempt } from "@/lib/api/api-client"
 import { useTranslation } from "react-i18next"
 import MarkdownIt from "markdown-it"
 
@@ -1196,7 +1195,6 @@ export const WebNodeList = React.memo(function WebNodeList({
     lastInRun: boolean
     hasApprovalCard: boolean
     modelAttempts?: ModelAttemptsByStep
-    retries?: readonly (readonly ConversationModelAttempt[])[]
     contextRecords?: readonly ContextRecord[]
   }
 }) {
@@ -1236,7 +1234,7 @@ export const WebNodeList = React.memo(function WebNodeList({
     projectionCache.project(entry.pane, { streaming: false, canRespondToUserInput: false, showWorkspaceArtifacts: artifactsVisible },
       { order: entry.subagentOrder, records: entry.subagents }, entry.reportTurn), [projectionCache, artifactsVisible])
   if (process) return <ChatProcessNodes projectHistory={projectHistory} entry={process.entry} nodes={nodes} contextRecords={process.contextRecords} accessToken={accessToken} eligible={eligible}
-    forceOpen={process.forceOpen} duration={process.duration} lastInRun={process.lastInRun} hasApprovalCard={process.hasApprovalCard} retries={process.retries} modelAttempts={process.modelAttempts}
+    forceOpen={process.forceOpen} duration={process.duration} lastInRun={process.lastInRun} hasApprovalCard={process.hasApprovalCard} modelAttempts={process.modelAttempts}
     pinnedKeys={pinnedKeys} activeNeedId={activeHumanNeedId}>
     {node => <AnswerFileScope source={projectionCache.answerSource(pane, node, process.entry)} names={sandboxDisplayNames}>
       <WebNodeItem node={node} context={context} />
