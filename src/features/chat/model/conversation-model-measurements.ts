@@ -1,6 +1,5 @@
 import type { ConversationModelAttempt } from "@/lib/api/api-client"
 import { chatEntryIdentity, type AssistantEntry, type ChatEntry } from "../gateway-chat-types"
-import { isAgentReportInput } from "./agent-report-turns"
 import { compareTranscriptSteps, type TranscriptSegment } from "./assistant-segments"
 import { contextProcessOwner, type ContextRecord } from "./context-records"
 
@@ -89,7 +88,7 @@ function stepsForAssistant(entry: AssistantEntry) {
 export function modelRetryGroups(entry: AssistantEntry, steps: ModelAttemptsByStep) {
   return [...stepsForAssistant(entry)].flatMap(key => {
     const attempts = steps.get(key)
-    return attempts?.some(attempt => attempt.attempt > 1) ? [attempts] : []
+    return attempts?.some(attempt => attempt.attempt > 1 || attempt.retry) ? [attempts] : []
   })
 }
 
@@ -99,6 +98,7 @@ export function unrepresentedModelAttempts(entries: readonly ChatEntry[], steps:
   const represented = new Set<string>()
   const runRows = new Map<string, string>()
   const inputs = new Set<string>()
+  const triggers = new Map<string, string>()
   const byAnchor = new Map<string, ModelAttemptGroup[]>()
   if (!steps.size) return byAnchor
   for (const entry of entries) {
@@ -108,27 +108,32 @@ export function unrepresentedModelAttempts(entries: readonly ChatEntry[], steps:
       for (const section of entry.reportTurn ?? [entry]) {
         if (section.role === "assistant" && section.runId) runRows.set(section.runId, row)
       }
-    } else if (entry.role === "user" && !isAgentReportInput(entry) && Number.isSafeInteger(entry.timelineSeq)) {
-      inputs.add(row)
+    } else if (entry.role === "user") {
+      if (Number.isSafeInteger(entry.timelineSeq)) inputs.add(row)
+      const progress = entry.inputProgress
+      if (progress?.is_run_trigger && progress.run_id) triggers.set(progress.run_id, row)
     }
   }
   for (const [step, attempts] of steps) {
     const last = attempts[attempts.length - 1]
-    if (!last || represented.has(step) || last.run_epoch !== last.epoch ||
-      (last.run_status !== "failed" && last.run_status !== "cancelled") || last.status === "completed") continue
+    if (!last || represented.has(step) || last.run_epoch !== last.epoch) continue
+    const retry = attempts.some(a => a.retry || a.attempt > 1)
+    const failed = (last.run_status === "failed" || last.run_status === "cancelled") && last.status !== "completed"
+    if (!retry && !failed) continue
     const trigger = last.trigger_message_id && `message:${last.trigger_message_id}`
-    const anchor = runRows.get(last.run_id) ?? (trigger && inputs.has(trigger) ? trigger : null)
+    const anchor = runRows.get(last.run_id) ?? triggers.get(last.run_id) ?? (trigger && inputs.has(trigger) ? trigger : null)
     if (!anchor) continue
     const groups = byAnchor.get(anchor)
     if (groups) groups.push(attempts)
     else byAnchor.set(anchor, [attempts])
   }
+  for (const groups of byAnchor.values()) groups.sort((a, b) => (a[0].turn ?? 0) - (b[0].turn ?? 0))
   return byAnchor
 }
 
 export function modelAttemptsDuration(attempts: ModelAttemptGroup) {
   const last = attempts[attempts.length - 1]
-  return last?.metrics?.elapsed_ms ??
+  return last?.metrics?.elapsed_ms ?? last?.elapsed_ms ??
     (last && attempts.length === last.attempt && attempts.every(attempt => attempt.latency_ms != null)
       ? attempts.reduce((sum, attempt) => sum + (attempt.latency_ms ?? 0), 0)
       : null)

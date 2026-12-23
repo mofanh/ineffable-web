@@ -1637,6 +1637,10 @@ export const resources = {
           retryHint: "将使用当前模型和环境开始新一轮，保留原有内容。已执行的操作可能再次执行。",
           retryBlocked: "请先处理输入框中的草稿、附件或排队消息，再重新尝试。", cancelled: "已停止", awaiting_human: "等待你的回复", suspended: "已暂停" },
         modelAttempts: {
+          waiting: "将在 {{seconds}} 秒后重试（{{index}}/{{limit}}）", sending: "正在重试（{{index}}/{{limit}}）",
+          due: "等待重发（{{index}}/{{limit}}）", stopped: "自动重试已停止",
+          timeout: "模型请求超时", unavailable: "模型服务暂时不可用", transport: "模型连接失败",
+          delay: "重试等待 {{delay}} 毫秒",
           title: "模型请求", retried: "已重试模型请求（{{count}} 次）",
           attempt: "第 {{number}} 次", completed: "完成", failed: "失败", cancelled: "已取消",
         },
@@ -4650,6 +4654,10 @@ export const resources = {
           retryHint: "Start a new turn with the current model and environment. Previous output stays in the conversation. Actions may run again.",
           retryBlocked: "Finish your draft, attachments or pending messages before trying again.", cancelled: "Stopped", awaiting_human: "Waiting for your response", suspended: "Paused" },
         modelAttempts: {
+          waiting: "Retrying in {{seconds}} s ({{index}}/{{limit}})", sending: "Retrying ({{index}}/{{limit}})",
+          due: "Waiting to retry ({{index}}/{{limit}})", stopped: "Automatic retry stopped",
+          timeout: "Model request timed out", unavailable: "Model service unavailable", transport: "Model connection failed",
+          delay: "Retry delay {{delay}} ms",
           title: "Model request", retried: "Model request retried ({{count}})",
           attempt: "Attempt {{number}}", completed: "Completed", failed: "Failed", cancelled: "Cancelled",
         },

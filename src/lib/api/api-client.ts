@@ -4,6 +4,7 @@ import { noteFreshRun, releaseFreshRun, trackTelemetry } from "../telemetry/even
 import {
   normalizeGatewayEnvelope,
   type GatewayChatStreamEnvelope,
+  type GatewayChatStreamEvent,
 } from "@/lib/api/chat/gateway-events"
 import { parseSseStream } from "@/lib/api/chat/sse-stream"
 import { ApiRequestError } from "@/lib/app/api-errors"
@@ -158,6 +159,14 @@ export type ConversationInputEstimate = {
 }
 
 export type ConversationModelAttempt = {
+  retry?: {
+    phase: "waiting" | "started" | "ended"
+    scheduledAt: number
+    delayMs: number
+    limit: number
+    httpStatus?: number
+  }
+  elapsed_ms?: number
   run_id: string
   trigger_message_id?: string | null
   run_epoch?: number
@@ -402,6 +411,8 @@ export type ConversationEventsResponse = {
 }
 
 export type ConversationMessagesResponse = {
+  model_retry_events?: GatewayChatStreamEvent[]
+  model_retry_cursor?: string | null
   latest_input_runtime_preference?: {
     canonical_seq: number
     model_profile_id: string
@@ -1430,14 +1441,30 @@ export function getConversationMessages(
   if (options?.view) params.set("view", options.view)
   const owns = captureAuthSession(accessToken, options?.expectedSessionId)
   const session = getCurrentAuthSessionId()
-  return requestApiJson<ConversationMessagesResponse>(
+  const read = () => requestApiJson<ConversationMessagesResponse>(
     `/gateway/v1/conversations/messages?${params.toString()}`,
     {
       accessToken,
       expectedSessionId: options?.expectedSessionId,
       signal: options?.signal,
     }
-  ).catch(error => {
+  )
+  return read().then(async page => {
+    // Retry facts have their own keyset. They never advance transcript/SSE coverage.
+    let cursor = page.model_retry_cursor
+    const seen = new Set<string>()
+    while (cursor) {
+      if (!owns() || options?.signal?.aborted) throw new DOMException("View changed", "AbortError")
+      if (seen.has(cursor)) throw new Error("Model retry cursor did not advance")
+      seen.add(cursor)
+      params.set("before", cursor)
+      const more = await read()
+      if (!owns() || options?.signal?.aborted) throw new DOMException("View changed", "AbortError")
+      ;(page.model_retry_events ??= []).push(...(more.model_retry_events ?? []))
+      cursor = more.model_retry_cursor
+    }
+    return page
+  }).catch(error => {
     if (!options?.signal?.aborted && owns() && error instanceof ApiRequestError &&
         [401, 403, 404].includes(error.status ?? 0) && typeof window !== "undefined") {
       window.dispatchEvent(new CustomEvent("ineffable:conversation-denied", { detail: { session, conversation: conversationId } }))
