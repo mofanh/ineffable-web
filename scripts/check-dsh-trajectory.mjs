@@ -127,9 +127,13 @@ try {
     }
     return route.fulfill({ json: { ...conversation, statistics } })
   })
+  let retryHistory = []
   await page.route(url => ["/workbench/v1/session/history","/gateway/v1/conversations/messages"].includes(url.pathname), route => {
     const requested = new URL(route.request().url()).searchParams.get("conversation_id")
-    return route.fulfill({ json: { messages: requested === other.id ? olderConversationMessages : messages, page: { has_older: false } } })
+    const before = new URL(route.request().url()).searchParams.get("before")
+    if (before === "earlier-model-retries") return route.fulfill({ json: { messages: [], model_retry_events: retryHistory.slice(2) } })
+    return route.fulfill({ json: { messages: requested === other.id ? olderConversationMessages : messages, page: { has_older: false },
+      ...(retryHistory.length && requested === id ? { model_retry_events: retryHistory.slice(0, 2), model_retry_cursor: "earlier-model-retries" } : {}) } })
   })
   await page.route("**/gateway/v1/conversations/run-observations/access*", route => route.fulfill({ json: { allowed: false } }))
   await page.route("**/gateway/v1/plugins/agent-evolution?*", route => route.fulfill({ json: { eligible: false, iteration_requested: false, candidates: [] } }))
@@ -756,6 +760,29 @@ try {
   await chatTab.click()
   await failedAssistant.getByText("Run failed. Check the trace for details.", { exact: true }).waitFor()
   assert.equal(await failedAssistant.locator("[data-model-attempts]").count(), 0, "a failure without attempts keeps its status")
+
+  // The statistics tail has already moved past this step. Its scoped retry
+  // history crosses an event-page boundary, delivered newest first.
+  function retryEvent(seq, event, values) {
+    return { run_id: run, seq, stream: "agentic", scope: "run", event, ts_ms: Date.now(),
+      metadata: { conversation_id: id, source_run_id: run, execution_epoch: 1, run_status: "failed",
+        trigger_message_id: trigger, agent_event_data: { turn: 1, model_request_id: run + ":1:model:1", model_attempt: 1, ...values } } }
+  }
+  const cause = { failure_category: "model_request_timeout", latency_ms: 60000 }
+  retryHistory = [
+    retryEvent(4, "model.attempt.settled", { ...cause, status: "failed", model_attempt: 2, output_tokens: 0 }),
+    retryEvent(3, "model.attempt.settled", { ...cause, status: "failed" }),
+    retryEvent(2, "model.retry.started", {}),
+    retryEvent(1, "model.retry.scheduled", { ...cause, max_retries: 2, http_status: 504, delay_ms: 500 }),
+  ]
+  await page.reload()
+  await chatTab.click()
+  await failedAssistant.locator("[data-model-attempts] summary").click()
+  await failedAssistant.getByText(/HTTP 504.*Retry delay 500 ms/).waitFor()
+  assert.equal(await failedAssistant.locator("[data-model-attempts] li").count(), 2)
+  assert.equal(await page.locator("[data-retry-phase]").count(), 0)
+  assert.equal(await failureNotice.count(), 1)
+  retryHistory = []
 
   const commandCall = "inspect-command"
   const commandInput = { command: "pwd", description: "Check the report directory", cwd: "/reports", profile: "fixture-profile" }

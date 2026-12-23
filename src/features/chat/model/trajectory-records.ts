@@ -104,9 +104,11 @@ export function trajectoryTurns(entries: ChatEntry[], stepLabel: (step: number) 
     for (const group of unrepresented?.get(row) ?? []) {
       const last = group[group.length - 1]
       if (!last || last.turn == null) continue
-      const state = last.status === "cancelled" ? "cancelled" : "error"
+      const active = last.retry && last.retry.phase !== "ended"
+      const stopped = last.status === "cancelled" || last.run_status === "cancelled"
+      const state = active ? "running" : stopped ? "cancelled" : last.status === "completed" ? "complete" : "error"
       const duration = modelAttemptsDuration(group)
-      const label = statusLabel(last.status)
+      const label = statusLabel(active ? "running" : stopped ? "cancelled" : last.status)
       target.groups.push({ title: stepLabel(last.turn), cells: [{
         index: ++index, recordId: JSON.stringify(["model", last.request_id]), row, kind: "message",
         text: label, status: { state, label }, isError: state === "error",

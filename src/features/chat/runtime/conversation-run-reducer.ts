@@ -239,6 +239,10 @@ export function reduceConversationRunRuntime(
   const seq = validCounter(action.event.seq)
   if (seq == null || seq <= state.lastSeq) return state
   const epoch = validCounter(action.event.metadata?.execution_epoch)
+  if (action.event.event === "model.retry.scheduled" || action.event.event === "model.retry.started") {
+    // A wait/dispatch is neither a run lifecycle change nor a billable reading.
+    return { ...state, lastSeq: seq }
+  }
   if (action.event.event === "model.attempt.settled") {
     // A numeric measurement cannot establish a run or execution epoch.
     const accepted = state.lifecycle === "running" && state.currentRun?.id === identity.runId &&

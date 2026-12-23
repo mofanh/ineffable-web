@@ -60,7 +60,7 @@ const server = await createServer({
 function emit(event, content, metadata = {}) {
   assert.ok(streams.size, "wait for the current page's SSE handshake before emitting")
   for (const response of streams) response.write(`data: ${JSON.stringify({ type: "event", event: {
-    run_id: "refresh-run", seq: ++seq, ts_ms: seq, stream: "agentic", event, content,
+    run_id: "refresh-run", seq: ++seq, ts_ms: Date.now(), stream: "agentic", scope: "run", event, content,
     metadata: { conversation_id: "refresh-conversation", execution_epoch: 1, scope: "main", ...metadata },
   } })}\n\n`)
 }
@@ -69,6 +69,11 @@ const history = Array.from({ length: 120 }, (_, index) => ({
   content: `Old message ${index}\n${"Earlier text.\n".repeat(index % 5 + 1)}`, timeline_seq: index + 1,
   created_at: "2026-10-22T00:00:00Z", updated_at: "2026-10-22T00:00:00Z", metadata_json: {},
 }))
+
+history.at(-1).metadata_json.input_progress = {
+  phase: "accepted", kind: "ordinary", conversation_id: "refresh-conversation", message_id: history.at(-1).id,
+  run_id: "refresh-run", run_state: "streaming", execution_epoch: 1, is_run_trigger: true,
+}
 
 // Inspect actual CDP painted PNGs, not rAF geometry (rAF precedes the browser's
 // layout/ResizeObserver phase and can expose intermediates that never paint).
@@ -198,6 +203,33 @@ try {
     await assertIdle("[data-chat-run-activity]")
     assert.equal((await subscribed).status(), 200)
     await page.waitForFunction(() => window.layoutRenders.RunActivity > 0)
+    const fact = { turn: 1, model_request_id: "refresh-run:local:model:1", model_attempt: 1 }
+    const progress = (name, data, epoch = 1) => emit(name, null, {
+      execution_epoch: epoch, source_run_id: "refresh-run", agent_event_data: { ...fact, ...data },
+    })
+    const waiting = { delay_ms: 5000, max_retries: 2, failure_category: "model_request_timeout", http_status: 504,
+      latency_ms: 250, provider_message: "hidden-response" }
+    progress("model.retry.scheduled", waiting, 0)
+    await frames(3)
+    assert.equal(await page.locator("[data-retry-phase]").count(), 0)
+    progress("model.retry.scheduled", waiting)
+    const retry = page.locator("[data-model-attempts]")
+    const countdown = retry.locator('[data-retry-phase="waiting"]')
+    await countdown.waitFor({ timeout: 6000 })
+    assert.match(await countdown.innerText(), /模型请求超时.*504.*秒.*1\/2/)
+    const initial = await countdown.innerText()
+    await page.waitForFunction(s => document.querySelector('[data-retry-phase="waiting"]')?.innerText !== s, initial)
+    progress("model.retry.started", {})
+    await retry.locator('[data-retry-phase="started"]').waitFor()
+    assert.doesNotMatch(await retry.locator("summary").innerText(), /秒/)
+    progress("model.attempt.settled", { status: "failed", failure_category: "model_request_timeout" })
+    progress("model.attempt.settled", { status: "succeeded", model_attempt: 2, latency_ms: 700 })
+    await retry.locator("summary").filter({ hasText: "已重试模型请求" }).waitFor()
+    assert.equal(await retry.count(), 1)
+    await retry.locator("summary").click()
+    assert.match(await retry.innerText(), /504.*5000.*毫秒/)
+    assert.doesNotMatch(await retry.innerText(), /hidden-response/)
+    await retry.locator("summary").click()
     // The first reasoning delta used to misclassify a virtual row correction as
     // an upward user gesture, leaving the activity below the viewport.
     emit("model.reasoning.delta", "Reasoning begins.\n")

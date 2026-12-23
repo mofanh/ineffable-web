@@ -60,7 +60,7 @@ import { ContextRecordPageRow, ContextRecordRow } from "./context-record-row"
 import { contextRecordIdentity, contextRecordNodeId, projectChatContext, type ContextRecord } from "../model/context-records"
 
 function showAttemptGroup(group: ModelAttemptGroup) {
-  return group.length > 1 || group[0]?.run_status !== "failed"
+  return group.length > 1 || Boolean(group[0]?.retry) || group[0]?.run_status !== "failed"
 }
 
 const EMPTY_DISPLAY_NAMES: Record<string, string> = {}
@@ -456,10 +456,18 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
           const duration = entry.role === "assistant" ? formatConversationDuration(entry.runDurationMs) : null
 
           if (needsReportSource(entry)) return null
+          const inputAttempts = entry.role === "user" && missingAttempts?.filter(showAttemptGroup).map(attempts => {
+            const attempt = attempts[attempts.length - 1]
+            return <div key={JSON.stringify([attempt.epoch, attempt.request_id])} className="mt-3" data-model-attempt-anchor>
+              {attempt.run_status === "cancelled" && <div className="chat-turn-summary" data-chat-turn-state={attempt.run_status}>{t(`chat.turnState.${attempt.run_status}`)}</div>}
+              <ModelAttempts attempts={attempts} />
+            </div>
+          })
           if (isAgentReportInput(entry)) {
             return <div data-chat-row-key={entryKey(entry)} data-chat-entry-role="agent-report">
               <AgentReportStep report={entry.inputProgress.agent_report} />
               <FailedTurnNotice failure={failure} />
+              {inputAttempts}
             </div>
           }
           if (entry.role === "user" && entry.inputProgress?.goal_source) {
@@ -469,6 +477,7 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
                 {t("goal.roundMarker", { round: entry.inputProgress.goal_source.round })}
               </div>
               <FailedTurnNotice failure={failure} />
+              {inputAttempts}
             </div>
           }
           if (entry.role === "user") {
@@ -517,13 +526,7 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
                   </div>
                 </div>
                 <FailedTurnNotice failure={failure} onRetry={onRetryTurn} />
-                {missingAttempts?.filter(showAttemptGroup).map(attempts => {
-                  const attempt = attempts[attempts.length - 1]
-                  return <div key={attempt.request_id} className="mt-3" data-model-attempt-anchor>
-                    {attempt.run_status !== "failed" && <div className="chat-turn-summary" data-chat-turn-state={attempt.run_status}>{t(`chat.turnState.${attempt.run_status}`)}</div>}
-                    <ModelAttempts attempts={attempts} />
-                  </div>
-                })}
+                {inputAttempts}
               </div>
             )
           }

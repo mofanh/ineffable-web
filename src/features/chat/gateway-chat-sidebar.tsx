@@ -71,7 +71,8 @@ import { ChatMessageList, type ChatMessageListHandle } from "@/features/chat/com
 import { ChatScrollBody } from "@/features/chat/components/chat-scroll-body"
 import { ConversationStatisticsDock } from "@/features/chat/components/conversation-statistics"
 import { ConversationTurnRail } from "@/features/chat/components/conversation-turn-rail"
-import { indexModelAttempts, unrepresentedModelAttempts } from "@/features/chat/model/conversation-model-measurements"
+import { useModelRetries } from "@/features/chat/model/use-model-retries"
+import { unrepresentedModelAttempts } from "@/features/chat/model/conversation-model-measurements"
 import { ConversationHeading, ConversationNavigation } from "@/app/dsh/conversation-header"
 import { useConversationViews } from "@/app/dsh/workbench-profile"
 import { DockActions } from "@/app/dsh/resource-actions"
@@ -1541,7 +1542,9 @@ export function GatewayChatSidebar({
     enabled: visible && isPageActive, measurementSeq: selectedRuntime?.measurementSeq ?? 0,
     currentRun: selectedRuntime?.currentRun ?? null, readRun: readStatisticsRun, observeRun: observeStatisticsRun,
   })
-  const modelAttempts = React.useMemo(() => indexModelAttempts(statistics?.recent_model_attempts), [statistics?.recent_model_attempts])
+  const { modelAttempts, acceptRetryEvents } = useModelRetries(
+    currentSessionId, currentConversationId, statistics?.recent_model_attempts, selectedRuntime?.currentRun ?? null
+  )
 
   React.useEffect(() => {
     if (!accessToken || !isPageActive || !selectedSandboxEnvironmentId) return
@@ -2023,6 +2026,7 @@ export function GatewayChatSidebar({
       accept: (response, olderEntries, next) => {
         notifyWorkspaceOutputMessages(response.messages, observedWorkspaceChanges)
         const prepend = () => {
+          acceptRetryEvents(currentConversationId, response.model_retry_events)
           setEntries(entries => ownsView() ? reduceCurrentTimeline(entries, {
             type: "prepend-history", entries: olderEntries,
           }) : entries)
@@ -2072,6 +2076,7 @@ export function GatewayChatSidebar({
     hasHiddenLoadedEntries,
     hasOlderEntries,
     olderMessagesCursor,
+    acceptRetryEvents,
     observedWorkspaceChanges,
     reportChatError,
     displayTurns.length,
@@ -2190,6 +2195,7 @@ export function GatewayChatSidebar({
           return handoffConfirmed
         }
         historyFailureNotifiedRef.current = null
+        acceptRetryEvents(conversationId, response.model_retry_events)
         const hydratedCapabilityExposure =
           conversationDetail?.capability_exposure_selection ?? null
         // A history refresh must not replace a newer optimistic draft.
@@ -2302,7 +2308,7 @@ export function GatewayChatSidebar({
         }
       }
     },
-    [accessToken, resetEarlierRead, setConversationLastSeq, reduceCurrentTimeline, latestPageLoader, reportChatError, observedWorkspaceChanges, acceptStatistics, requestStatistics]
+    [accessToken, resetEarlierRead, setConversationLastSeq, reduceCurrentTimeline, latestPageLoader, reportChatError, observedWorkspaceChanges, acceptStatistics, requestStatistics, acceptRetryEvents]
   )
 
   useSidebarReadReceipt(
@@ -2923,7 +2929,13 @@ export function GatewayChatSidebar({
       void syncLatestConversationMessagesPage(identity.conversationId, null, "coalesce").catch(() => {})
       return
     }
-    if (event.event === "model.attempt.settled") return
+    if (event.event === "model.attempt.settled" || event.event === "model.retry.scheduled" || event.event === "model.retry.started") {
+      const run = runtimeStoreRef.current.get(identity.conversationId).currentRun
+      if (run?.id === identity.runId && run.execution_epoch === event.metadata?.execution_epoch) {
+        acceptRetryEvents(identity.conversationId, [event])
+      }
+      return
+    }
     if (event.event === "input.accepted") {
       const receipt = objectValue(event.metadata?.input_progress)
       const progress = parseInputProgress(receipt)
