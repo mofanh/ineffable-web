@@ -9,6 +9,9 @@ type ModelFailureTranslationKey =
   | "transport"
   | "protocol"
   | "contextOverflow"
+  | "outputLimit"
+  | "contentFiltered"
+  | "quotaExhausted"
   | "providerError"
 
 const STANDARD_MODEL_FAILURES: Record<string, ModelFailureTranslationKey> = {
@@ -22,6 +25,9 @@ const STANDARD_MODEL_FAILURES: Record<string, ModelFailureTranslationKey> = {
   model_transport: "transport",
   model_protocol: "protocol",
   context_request_overflow: "contextOverflow",
+  model_output_limit: "outputLimit",
+  model_content_filtered: "contentFiltered",
+  model_quota_exhausted: "quotaExhausted",
   model_provider_error: "providerError",
 }
 

@@ -132,6 +132,10 @@ assert.deepEqual([...failedTurnRows([failedInput, partial, lastPartial])], [["b"
 assert.equal(failedTurnRows([failedInput, partial], undefined, { id: "r", status: "completed", execution_epoch: 3 }).size, 0)
 assert.deepEqual([...failedTurnRows([failedInput, partial], undefined, { id: "r", status: "failed", execution_epoch: 3 })],
   [["a", { code: null, input: undefined }]])
+const cappedInput = { ...failedInput, inputProgress: { ...failedInput.inputProgress, run_error_code: "model_output_limit" } }
+assert.deepEqual([...failedTurnRows([cappedInput, partial, lastPartial])],
+  [["b", { code: "model_output_limit", input: cappedInput }]])
+assert.equal(failedTurnRows([cappedInput, partial], undefined, { id: "r", status: "failed", execution_epoch: 3 }).get("a").code, null)
 for (const extra of [{ can_retry_input: false }, { can_retry_input: undefined }, { kind: "guided" }, { is_run_trigger: false }, { automation_source: {} }, { agent_report: {} }]) {
   const input = { ...failedInput, inputProgress: { ...failedInput.inputProgress, ...extra } }
   assert.equal(failedTurnRows([input, partial]).get("a").input, undefined)
