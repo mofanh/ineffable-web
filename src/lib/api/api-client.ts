@@ -1441,30 +1441,14 @@ export function getConversationMessages(
   if (options?.view) params.set("view", options.view)
   const owns = captureAuthSession(accessToken, options?.expectedSessionId)
   const session = getCurrentAuthSessionId()
-  const read = () => requestApiJson<ConversationMessagesResponse>(
+  return requestApiJson<ConversationMessagesResponse>(
     `/gateway/v1/conversations/messages?${params.toString()}`,
     {
       accessToken,
       expectedSessionId: options?.expectedSessionId,
       signal: options?.signal,
     }
-  )
-  return read().then(async page => {
-    // Retry facts have their own keyset. They never advance transcript/SSE coverage.
-    let cursor = page.model_retry_cursor
-    const seen = new Set<string>()
-    while (cursor) {
-      if (!owns() || options?.signal?.aborted) throw new DOMException("View changed", "AbortError")
-      if (seen.has(cursor)) throw new Error("Model retry cursor did not advance")
-      seen.add(cursor)
-      params.set("before", cursor)
-      const more = await read()
-      if (!owns() || options?.signal?.aborted) throw new DOMException("View changed", "AbortError")
-      ;(page.model_retry_events ??= []).push(...(more.model_retry_events ?? []))
-      cursor = more.model_retry_cursor
-    }
-    return page
-  }).catch(error => {
+  ).catch(error => {
     if (!options?.signal?.aborted && owns() && error instanceof ApiRequestError &&
         [401, 403, 404].includes(error.status ?? 0) && typeof window !== "undefined") {
       window.dispatchEvent(new CustomEvent("ineffable:conversation-denied", { detail: { session, conversation: conversationId } }))

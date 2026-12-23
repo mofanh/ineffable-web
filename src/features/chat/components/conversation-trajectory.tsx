@@ -17,7 +17,7 @@ import type { useRunObservationAccess } from "../use-run-observation-access"
 import { TrajectoryContextDetail } from "./trajectory-context-detail"
 import { ContextRecordRow } from "./context-record-row"
 import { RunNodeDetails } from "./run-node-details"
-import type { ModelAttemptsByAnchor, ModelAttemptsByStep } from "../model/conversation-model-measurements"
+import { unrepresentedModelAttempts, type ModelAttemptsByStep } from "../model/conversation-model-measurements"
 
 const emptyPane = createEmptyAgentPane()
 function FrozenSettings({token, conversation, run}:{token:string; conversation:string; run:string}) {
@@ -34,11 +34,10 @@ type Props = {
   accessToken: string | null; conversation: string | null; selectedRun?: string; inspection: ReturnType<typeof useRunObservationAccess>
   focus?: { row: string; call?: string }; selectRun(run?: string): void; returnTo(key: string, revealProcess?: boolean): void
   attempts: ModelAttemptsByStep
-  unrepresented: ModelAttemptsByAnchor
   interactingRows: ReadonlyMap<string, string>
 }
 
-export function ConversationTrajectory({ entries: source, hasOlder, loadOlder, loading, initialLoading, accessToken, conversation, selectedRun, focus, selectRun, inspection, returnTo, attempts, unrepresented, interactingRows }: Props) {
+export function ConversationTrajectory({ entries: source, hasOlder, loadOlder, loading, initialLoading, accessToken, conversation, selectedRun, focus, selectRun, inspection, returnTo, attempts, interactingRows }: Props) {
   const { t, i18n } = useTranslation()
   const [selection, setSelection] = useState<TraceRecord | null>(null)
   const [nodeRun, setNodeRun] = useState<string | null>(null)
@@ -50,6 +49,7 @@ export function ConversationTrajectory({ entries: source, hasOlder, loadOlder, l
     ? processRanges(target, new Set([selection.nodeId])) : [])
   const entries = useMemo(() => indexed.map(entry => entry === target && entry.role === "assistant"
     ? withProcessRows(entry, detail.rows) : entry), [indexed, target, detail.rows])
+  const unrepresented = useMemo(() => unrepresentedModelAttempts(entries, attempts), [entries, attempts])
   const turns = useMemo(() => trajectoryTurns(entries, n => t("workbench.trajectoryStep", { n }), status =>
     status === "incomplete_arguments" ? t("chat.agent.incompleteArguments") : t(`trajectory.statuses.${status}`, { defaultValue: status }), attempts, unrepresented,
     record => t(record.kind === "injection" ? "chat.contextRecords.injected" : record.data.changed === false ? "chat.contextRecords.noChange" : "chat.contextRecords.compacted"),

@@ -1637,6 +1637,7 @@ export const resources = {
           retryHint: "将使用当前模型和环境开始新一轮，保留原有内容。已执行的操作可能再次执行。",
           retryBlocked: "请先处理输入框中的草稿、附件或排队消息，再重新尝试。", cancelled: "已停止", awaiting_human: "等待你的回复", suspended: "已暂停" },
         modelAttempts: {
+          more: "查看更多模型重试记录", retryPage: "重试加载模型请求记录",
           waiting: "将在 {{seconds}} 秒后重试（{{index}}/{{limit}}）", sending: "正在重试（{{index}}/{{limit}}）",
           due: "等待重发（{{index}}/{{limit}}）", stopped: "自动重试已停止",
           timeout: "模型请求超时", unavailable: "模型服务暂时不可用", transport: "模型连接失败",
@@ -4654,6 +4655,7 @@ export const resources = {
           retryHint: "Start a new turn with the current model and environment. Previous output stays in the conversation. Actions may run again.",
           retryBlocked: "Finish your draft, attachments or pending messages before trying again.", cancelled: "Stopped", awaiting_human: "Waiting for your response", suspended: "Paused" },
         modelAttempts: {
+          more: "More model retry history", retryPage: "Reload model retry history",
           waiting: "Retrying in {{seconds}} s ({{index}}/{{limit}})", sending: "Retrying ({{index}}/{{limit}})",
           due: "Waiting to retry ({{index}}/{{limit}})", stopped: "Automatic retry stopped",
           timeout: "Model request timed out", unavailable: "Model service unavailable", transport: "Model connection failed",

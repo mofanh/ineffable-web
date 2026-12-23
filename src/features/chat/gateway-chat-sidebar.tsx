@@ -1544,8 +1544,8 @@ export function GatewayChatSidebar({
     enabled: visible && isPageActive, measurementSeq: selectedRuntime?.measurementSeq ?? 0,
     currentRun: selectedRuntime?.currentRun ?? null, readRun: readStatisticsRun, observeRun: observeStatisticsRun,
   })
-  const { modelAttempts, acceptRetryEvents } = useModelRetries(
-    currentSessionId, currentConversationId, statistics?.recent_model_attempts, selectedRuntime?.currentRun ?? null
+  const { modelAttempts, acceptRetryEvents, retryPage } = useModelRetries(
+    currentSessionId, currentConversationId, accessToken, statistics?.recent_model_attempts, selectedRuntime?.currentRun ?? null
   )
 
   React.useEffect(() => {
@@ -2036,7 +2036,7 @@ export function GatewayChatSidebar({
       accept: (response, olderEntries, next) => {
         notifyWorkspaceOutputMessages(response.messages, observedWorkspaceChanges)
         const prepend = () => {
-          acceptRetryEvents(currentConversationId, response.model_retry_events)
+          acceptRetryEvents(currentConversationId, response.model_retry_events, response.model_retry_cursor)
           setEntries(entries => ownsView() ? reduceCurrentTimeline(entries, {
             type: "prepend-history", entries: olderEntries,
           }) : entries)
@@ -2205,7 +2205,7 @@ export function GatewayChatSidebar({
           return handoffConfirmed
         }
         historyFailureNotifiedRef.current = null
-        acceptRetryEvents(conversationId, response.model_retry_events)
+        acceptRetryEvents(conversationId, response.model_retry_events, response.model_retry_cursor)
         const hydratedCapabilityExposure =
           conversationDetail?.capability_exposure_selection ?? null
         // A history refresh must not replace a newer optimistic draft.
@@ -5170,6 +5170,8 @@ export function GatewayChatSidebar({
         rename={accessToken ? renameConversation : undefined} />}
       {currentConversationId &&
         <ConversationTabs active={activeView} extras={extraViews} select={view => selectView(currentConversationId, view)} />}
+      {retryPage && <button type="button" className="py-1 text-xs text-muted-foreground hover:text-foreground"
+        onClick={retryPage.load}>{i18n.t(retryPage.failed ? "chat.modelAttempts.retryPage" : "chat.modelAttempts.more")}</button>}
       <div ref={setViewStack} className="relative min-h-0 flex-1" data-conversation-views>
         {currentConversationId && <div id="workbench-trajectory-view" role="tabpanel" aria-labelledby="workbench-trajectory-tab"
           hidden={!trajectoryOpen} className={trajectoryOpen ? "conversation-secondary-view" : "hidden"}>
@@ -5181,7 +5183,6 @@ export function GatewayChatSidebar({
             <React.Suspense fallback={<p role="status" className="p-5 text-sm text-muted-foreground">{i18n.t("common.loading")}</p>}>
               <ConversationTrajectory key={currentConversationId} initialLoading={isLoadingMessages && !renderedEntries.length}
                 attempts={modelAttempts}
-                unrepresented={unrepresentedAttempts}
                 interactingRows={interactingRows}
                 entries={renderedEntries} focus={selectedView?.focus} hasOlder={hasOlderEntries} loading={isLoadingOlderEntries}
                 loadOlder={() => {
