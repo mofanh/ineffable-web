@@ -5,7 +5,8 @@ import { trajectoryTurns } from "../src/features/chat/model/trajectory-records.t
 import { projectConversationOutputEvent, projectConversationUserInputNeed } from "../src/features/chat/runtime/conversation-event-projector.ts"
 import { mapConversationMessagesToEntries, reconcilePendingUserInput } from "../src/features/chat/model/chat-history.ts"
 import { reduceConversationTimeline } from "../src/features/chat/model/conversation-entry-reconciliation.ts"
-import { assistantCanonicalReply, hasAssistantReply } from "../src/features/chat/model/assistant-process.ts"
+import { indexModelAttempts } from "../src/features/chat/model/conversation-model-measurements.ts"
+import { assistantCanonicalReply, hasAssistantReply, projectAssistantProcessItems } from "../src/features/chat/model/assistant-process.ts"
 import { mergeAssistantDeltaEvents } from "../src/features/chat/runtime/assistant-event-coalescing.ts"
 const segment = turn => ({id:`run:1:${turn}`, turn, execution_epoch:1})
 let seq=0
@@ -111,6 +112,14 @@ const approvalResults = ["a","b"].map((id,index)=>({...record(190,"tool_result",
   tool_call_id:id,tool_name:"read_file",settlement_status:"not_started",
   ...(index === 0 ? {blocking_need:{kind:"approval",need_id:"batch",payload:{action:"read",batch_size:2}}} : {}),
 }),id:`result-${id}`}))
+const toolOnly = mapConversationMessagesToEntries([{ ...approvalBatch, content: "" }, ...approvalResults])
+const [approvalStep] = projectChatApprovals(toolOnly, new Map()).rows
+assert.equal(approvalStep.pane.blockOrder.length, 0)
+const recovered = [1, 2].map(attempt => ({ run_id: "run", epoch: 1, turn: 190, attempt,
+  status: attempt === 1 ? "failed" : "completed" }))
+const approvalItems = projectAssistantProcessItems(approvalStep, [], [], indexModelAttempts(recovered))
+assert.deepEqual(approvalItems.map(item => item.modelRetry), [recovered],
+  "a tool-only retry remains visible once above its approval card")
 const approvalRows = mapConversationMessagesToEntries([approvalBatch,...approvalResults])
 const withEarlierSegment = reduceConversationTimeline(approvalRows,{type:"prepend-history",
   entries:mapConversationMessagesToEntries([record(189,"output","Earlier step",41,{})])})

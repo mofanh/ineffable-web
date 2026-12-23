@@ -100,7 +100,11 @@ export function projectAssistantProcessItems(
     const steps = new Map<string, number>()
     for (const segment of Object.values(part.segments ?? { current: part })) {
       const step = assistantStepKey(segment)
-      const position = firstPosition(segment)
+      // A tool-only step can be fully owned by the following approval
+      // card. It still has a known step, just no remaining renderer.
+      const position = firstPosition(segment) ??
+        (part.approvalProcess && Object.values(segment.pane.tools).some(tool => tool.approval)
+          ? nextSectionStart : undefined)
       if (step && position !== undefined) {
         const earlier = steps.get(step)
         if (earlier === undefined || position < earlier) steps.set(step, position)
