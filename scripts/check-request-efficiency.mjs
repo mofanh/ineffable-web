@@ -69,7 +69,7 @@ assert.deepEqual({ messages, details }, { messages: 1, details: 1 })
 // A handoff barrier must own the snapshot used by later ordinary projections.
 const beforeTerminal = deferred(), afterTerminal = deferred()
 let pageReads = 0, visibleEntries = [{ id: "old" }]
-const hydratedRuns = []
+const hydratedRuns = [], retryPages = []
 const projectionScope = {
   ...scope, latestPageLoader: new ConversationPageLoader(),
   messageProjectionRequestRef: { current: 0 },
@@ -81,6 +81,7 @@ const projectionScope = {
   findLatestConversationRuntimeSelection: () => null,
   hasCanonicalAssistantHandoff: entries => entries.some(entry => entry.id === "canonical"),
   setConversationLastSeq() {},
+  acceptRetryEvents: (conversation, events, cursor) => retryPages.push({ conversation, events, cursor }),
   acceptStatistics: (_scope, data) => Boolean(data),
   requestStatistics() { throw new Error("unexpected statistics catch-up") },
   shouldApplyConversationProjection: ({ conversationId, selectedConversationId, requestId, latestRequestId }) => conversationId === selectedConversationId && requestId === latestRequestId,
@@ -104,6 +105,8 @@ const canonicalMessage = {id:"canonical", conversation_id:"a", role:"assistant",
 afterTerminal.resolve({ messages: [canonicalMessage], next_seq: 2 })
 assert.equal(await terminal, true); await ordinary
 assert.deepEqual(hydratedRuns, ["a/run/2"], "only the projected page supplies evidence for acknowledging its execution epoch")
+assert.deepEqual(retryPages, [{ conversation: "a", events: undefined, cursor: undefined }])
+retryPages.length = 0
 assert.deepEqual(visibleEntries, [{ ...canonicalMessage, eventCoverage: 2 }], "confirmed terminal data must reach the latest projection")
 
 const abandonedPage = deferred()
@@ -117,6 +120,7 @@ const selectionScope = {
   sendViewRef: { current: { session: "fixture", generation: 0 } },
   getConversationMessages: () => ++selectionReads === 1 ? abandonedPage.promise : Promise.resolve({
     messages: [{ id: "current" }], next_seq: 10,
+    model_retry_events: [{ seq: 9 }], model_retry_cursor: "current",
   }),
   getConversation: async () => ({ id: "a", statistics: { steps: selectionReads } }),
   setConversationLastSeq: (_conversation, seq) => { appliedWatermarks.push(seq) },
@@ -135,10 +139,13 @@ selectionScope.sendViewRef.current.generation++
 const selected = syncSelection("a", null, "coalesce")
 assert.equal(selectionReads, 2, "reselecting a conversation can load without waiting for its abandoned read")
 await selected
-abandonedPage.resolve({ messages: [{ id: "not-displayed" }], next_seq: 20 })
+abandonedPage.resolve({ messages: [{ id: "not-displayed" }], next_seq: 20,
+  model_retry_events: [{ seq: 19 }], model_retry_cursor: "stale" })
 await abandoned
 assert.deepEqual(visibleEntries, [{ id: "current" }])
 assert.deepEqual(appliedStatistics, [2])
+assert.deepEqual(retryPages, [{ conversation: "a", events: [{ seq: 9 }], cursor: "current" }],
+  "a discarded read cannot overwrite the selected retry events or cursor")
 assert.deepEqual(appliedWatermarks, [10], "a discarded read must not acknowledge events it never projected")
 
 // All explicit post-transition refreshes require a new snapshot, even without
