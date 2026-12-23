@@ -4,7 +4,7 @@ import type { WebNodeView } from "../web-node"
 import { DEFAULT_WEB_PLUGIN_ID } from "../web-node"
 import type { TextWebNodePayload, ToolWebNodePayload } from "../runtime/web-node-projection"
 import { contextRecordNodeId, type ContextRecord } from "./context-records"
-import { assistantStepKey, contextPositionsForSection } from "./conversation-model-measurements"
+import { assistantStepKey, contextPositionsForSection, hasModelRetry, type ModelAttemptGroup, type ModelAttemptsByStep } from "./conversation-model-measurements"
 import { getToolProcessActivity, type ToolProcessActivity } from "./tool-call-presentation"
 
 export function assistantAnswerText(entry: AssistantEntry) {
@@ -66,19 +66,22 @@ export type AssistantProcessLayout = {
 }
 
 type ProcessContext = { nodeId: string; contextRecord: ContextRecord }
-export type AssistantProcessItem = WebNodeView | ProcessContext
+type ProcessRetry = { nodeId: string; modelRetry: ModelAttemptGroup }
+export type AssistantProcessItem = WebNodeView | ProcessContext | ProcessRetry
 
-/** Position public context events before the corresponding model step when it
+/** Position context and retry events before the corresponding model step when it
  * is loaded. The record remains tied to its input even before that step renders. */
 export function projectAssistantProcessItems(
   entry: AssistantEntry,
   nodes: readonly WebNodeView[],
   contextRecords?: readonly ContextRecord[],
+  modelAttempts?: ModelAttemptsByStep,
 ): readonly AssistantProcessItem[] {
-  if (!contextRecords?.length) return nodes
+  if (!contextRecords?.length && !modelAttempts?.size) return nodes
 
   const positions = new Map(nodes.map((node, index) => [node.nodeId, index]))
-  const additions = new Map<number, ProcessContext[]>()
+  const additions = new Map<number, (ProcessContext | ProcessRetry)[]>()
+  const retries = new Set<string>()
   const parts = entry.reportTurn ?? [entry]
   let nextSectionStart = nodes.length
   for (let partIndex = parts.length - 1; partIndex >= 0; partIndex--) {
@@ -103,7 +106,16 @@ export function projectAssistantProcessItems(
         if (earlier === undefined || position < earlier) steps.set(step, position)
       }
     }
-    const contextPositions = contextPositionsForSection(contextRecords, part, steps, start ?? nextSectionStart, nextSectionStart)
+    for (const [step, position] of steps) {
+      const group = modelAttempts?.get(step)
+      if (!group || !hasModelRetry(group) || retries.has(step)) continue
+      retries.add(step)
+      const retry = { nodeId: `model-retry/${step}`, modelRetry: group }
+      const inserted = additions.get(position)
+      if (inserted) inserted.unshift(retry)
+      else additions.set(position, [retry])
+    }
+    const contextPositions = contextPositionsForSection(contextRecords ?? [], part, steps, start ?? nextSectionStart, nextSectionStart)
     for (const [position, records] of contextPositions) {
       const contextItems = records.map(record => ({ nodeId: contextRecordNodeId(record), contextRecord: record }))
       const inserted = additions.get(position)
@@ -184,7 +196,7 @@ function processActivities(items: readonly AssistantProcessItem[]): AssistantPro
   let hasReasoning = false
   let onlyContext = true
   for (const item of items) {
-    if ("contextRecord" in item) continue
+    if ("contextRecord" in item || "modelRetry" in item) continue
     onlyContext = false
     if (item.renderer === "reasoning") hasReasoning = true
     if (item.renderer === "tool" && !seen.has(item.nodeId)) {
@@ -282,6 +294,7 @@ export function projectAssistantProcessLayout(
   let boundaries: Map<string, string> | undefined
   let pending: AssistantProcessItem[] = []
   const commentary = new Set<string>()
+  const retryIds = new Set<string>()
   let hasFailures = stopped && entry.historyProcess?.metadata_json?.history_failures === true
   const flush = (boundary = "tail") => {
     if (pending.length === 0) return
@@ -295,6 +308,11 @@ export function projectAssistantProcessLayout(
     pending = []
   }
   for (const node of nodes) {
+    if ("modelRetry" in node) {
+      flush(`before:${node.nodeId}`)
+      retryIds.add(node.nodeId)
+      continue
+    }
     if ("contextRecord" in node) {
       // A stopped run can contain hundreds of automatic compactions without
       // a final answer. Reveal them in place with the rest of that run.
@@ -323,11 +341,11 @@ export function projectAssistantProcessLayout(
     }
   }
   flush()
-  const nodeIds = new Set(membership.keys())
+  const nodeIds = new Set([...membership.keys(), ...retryIds])
   includeToolCommentary(entry, nodeIds, commentary)
   if (progressive) {
     for (const node of nodes) {
-      if ("contextRecord" in node || textPayload(node)?.assistantPhase === "commentary") nodeIds.add(node.nodeId)
+      if ("contextRecord" in node || "modelRetry" in node || textPayload(node)?.assistantPhase === "commentary") nodeIds.add(node.nodeId)
     }
   }
   const turnGroup = progressive || nodeIds.size

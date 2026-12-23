@@ -1,6 +1,6 @@
 import type { ConversationModelAttempt, ConversationRunSummary } from "@/lib/api/api-client"
 import { chatEntryIdentity, type ChatEntry, type UserEntry } from "../gateway-chat-types"
-import type { ModelAttemptsByStep } from "./conversation-model-measurements"
+import { hasModelRetry, modelStepKey, unrepresentedModelAttempts, type ModelAttemptGroup, type ModelAttemptsByStep } from "./conversation-model-measurements"
 
 function nonNegativeInteger(value: number | null) {
   return value != null && Number.isSafeInteger(value) && value >= 0 ? value : undefined
@@ -16,6 +16,7 @@ function attemptDetails(attempt: ConversationModelAttempt) {
 }
 
 export type FailedTurn = {
+  retryStep?: string
   details?: ReturnType<typeof attemptDetails>
   code: string | null
   input?: UserEntry
@@ -36,7 +37,7 @@ export function failedTurnRows(rows: readonly ChatEntry[], steps?: ModelAttempts
   const inputs = new Map<string, UserEntry>()
   const visibleUsers = new Set<string>()
   const anchors = new Map<string, string>()
-  const attempts = new Map<string, ConversationModelAttempt>()
+  const attempts = new Map<string, { step: string; last: ConversationModelAttempt; group: ModelAttemptGroup }>()
   const failed = new Set<string>()
   for (const row of rows) {
     if (row.role === "assistant") {
@@ -54,13 +55,13 @@ export function failedTurnRows(rows: readonly ChatEntry[], steps?: ModelAttempts
     if (receipt.run_state === "failed") failed.add(receipt.run_id)
     if (receipt.is_run_trigger || !inputs.has(receipt.run_id)) inputs.set(receipt.run_id, row)
   }
-  for (const group of steps?.values() ?? []) {
+  for (const [step, group] of steps ?? []) {
     const last = group.at(-1)
     if (!last || last.run_status !== "failed" || last.epoch !== last.run_epoch ||
       last.status !== "failed") continue
     failed.add(last.run_id)
     const previous = attempts.get(last.run_id)
-    if (!previous || (previous.turn ?? 0) < (last.turn ?? 0)) attempts.set(last.run_id, last)
+    if (!previous || (previous.last.turn ?? 0) < (last.turn ?? 0)) attempts.set(last.run_id, { step, last, group })
   }
   if (current?.status === "failed") failed.add(current.id)
   for (const run of failed) {
@@ -70,7 +71,7 @@ export function failedTurnRows(rows: readonly ChatEntry[], steps?: ModelAttempts
     const receipt = input?.inputProgress
     const epoch = live?.execution_epoch ?? receipt?.execution_epoch
     const candidate = attempts.get(run)
-    const attempt = epoch == null || candidate?.epoch === epoch ? candidate : undefined
+    const attempt = epoch == null || candidate?.last.epoch === epoch ? candidate?.last : undefined
     const trigger = attempt?.trigger_message_id && `message:${attempt.trigger_message_id}`
     const key = anchors.get(run) ?? (input && chatEntryIdentity(input)) ??
       (trigger && visibleUsers.has(trigger) ? trigger : undefined)
@@ -80,9 +81,40 @@ export function failedTurnRows(rows: readonly ChatEntry[], steps?: ModelAttempts
     const code = live?.failure_code ?? (matches ? receipt?.run_error_code : null) ?? attempt?.error_code
     notices.set(key, {
       code: code ?? null,
-      ...(attempt && attempt.error_code === code ? { details: attemptDetails(attempt) } : {}),
+      ...(attempt && attempt.error_code === code ? {
+        details: attemptDetails(attempt),
+        ...(candidate && hasModelRetry(candidate.group) ? { retryStep: candidate.step } : {}),
+      } : {}),
       input: matches && input && retryableInput(input) && receipt?.run_state === "failed" ? input : undefined,
     })
   }
   return notices
+}
+
+// The terminal attempt belongs to the same row as its failure notice even if
+// that step has partial output or its process pages have not loaded yet.
+export function chatRetryLayout(rows: readonly ChatEntry[], steps: ModelAttemptsByStep | undefined, failures: ReadonlyMap<string, FailedTurn>) {
+  const process = new Map<string, ModelAttemptGroup>()
+  const tail = new Map<string, readonly ModelAttemptGroup[]>()
+  for (const [step, group] of steps ?? []) {
+    if (hasModelRetry(group) || group.at(-1)?.run_status === "cancelled") process.set(step, group)
+  }
+  for (const [anchor, failure] of failures) {
+    const step = failure.retryStep
+    if (!step) continue
+    const group = process.get(step)
+    if (group) {
+      tail.set(anchor, [group])
+      process.delete(step)
+    }
+  }
+  for (const [anchor, groups] of unrepresentedModelAttempts(rows, process)) {
+    tail.set(anchor, [...groups, ...(tail.get(anchor) ?? [])])
+    // A detail page can materialize a previously hidden step (e.g. a
+    // cancelled retry). Only one of these projections may render its group.
+    for (const [first] of groups) {
+      if (first?.turn != null) process.delete(modelStepKey(first.run_id, first.epoch, first.turn))
+    }
+  }
+  return { process: process.size ? process : undefined, tail }
 }

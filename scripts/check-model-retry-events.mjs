@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
+import { chatRetryLayout, failedTurnRows } from "../src/features/chat/model/failed-turns.ts"
 import { mergeRetryAttempts, reduceRetryEvents } from "../src/features/chat/model/model-retry-events.ts"
-import { indexModelAttempts, modelRetryGroups, unrepresentedModelAttempts } from "../src/features/chat/model/conversation-model-measurements.ts"
+import { assistantStepKey, hasModelRetry, indexModelAttempts, unrepresentedModelAttempts } from "../src/features/chat/model/conversation-model-measurements.ts"
 
 const running = { id: "run", execution_epoch: 1, status: "streaming" }
 function event(seq, name, fields, meta = {}) {
@@ -31,13 +32,30 @@ assert.equal(completed.length, 2)
 const segment = { role: "assistant", runId: "run", segmentIdentity: { turn: 7, execution_epoch: 1 } }
 const old = reduce([{ ...wait, metadata: { ...wait.metadata, run_epoch: 2, retry_result: { status: "completed", latency_ms: 200 } } }])
 const history = indexModelAttempts(attempts(old, { ...running, execution_epoch: 2 }))
-const groups = modelRetryGroups(segment, history)
-assert.equal(groups[0][0].retry.phase, "ended")
-assert.equal(groups[0][1].status, "completed")
+const group = history.get(assistantStepKey(segment))
+assert.ok(hasModelRetry(group))
+assert.equal(group[0].retry.phase, "ended")
+assert.equal(group[1].status, "completed")
 assert.equal(unrepresentedModelAttempts([segment], history).size, 0)
 assert.equal(unrepresentedModelAttempts([{ ...segment, id: "later", segmentIdentity: { turn: 8, execution_epoch: 1 } }], indexModelAttempts(completed)).size, 0)
 for (const source of [{ goal_source: { round: 2 } }, { agent_report: { task_id: "report" } }, {}]) {
   const input = { role: "user", id: "input", inputProgress: { ...source, is_run_trigger: true, run_id: "run" } }
-  assert.equal(unrepresentedModelAttempts([input], indexModelAttempts([prior])).get("input")?.length, 1)
+  const waiting = chatRetryLayout([input], indexModelAttempts([prior]), new Map())
+  assert.deepEqual(waiting.tail.get("input"), [[prior]])
+  assert.equal(waiting.process, undefined)
+  const failed = { ...running, status: "failed", failure_code: "model_request_timeout" }
+  const steps = indexModelAttempts(attempts(reduce([wait, start, first,
+    event(4, "model.attempt.settled", { status: "failed", failure_category: failed.failure_code, model_attempt: 2 }),
+  ]), failed))
+  const accepted = { ...input, content: "test", inputProgress: { ...input.inputProgress, phase: "accepted",
+    run_state: "failed", execution_epoch: 1 } }
+  for (const rows of [[accepted], [accepted, { ...segment, id: "partial", runStatus: "failed" }]]) {
+    const failures = failedTurnRows(rows, steps, failed)
+    const layout = chatRetryLayout(rows, steps, failures)
+    assert.equal(layout.tail.size, 1)
+    assert.equal(layout.tail.get(rows.at(-1).id)[0].length, 2)
+    assert.equal(layout.process, undefined)
+    assert.equal(failures.get(rows.at(-1).id).details.attempt, 2)
+  }
 }
 console.log("Model retry event ordering, history ownership and recovery checks passed")

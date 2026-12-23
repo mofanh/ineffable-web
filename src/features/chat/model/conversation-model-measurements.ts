@@ -85,11 +85,8 @@ function stepsForAssistant(entry: AssistantEntry) {
   return keys
 }
 
-export function modelRetryGroups(entry: AssistantEntry, steps: ModelAttemptsByStep) {
-  return [...stepsForAssistant(entry)].flatMap(key => {
-    const attempts = steps.get(key)
-    return attempts?.some(attempt => attempt.attempt > 1 || attempt.retry) ? [attempts] : []
-  })
+export function hasModelRetry(group: ModelAttemptGroup) {
+  return group.some(attempt => attempt.attempt > 1 || attempt.retry)
 }
 
 /** A failed request can be settled without adding an assistant message.

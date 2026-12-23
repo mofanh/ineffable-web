@@ -46,6 +46,7 @@ try {
     {...answer,id:turn===3?"marker":"result"+turn,role:"tool",message_type:"tool_result",canonical_seq:10+turn*2,content:detail?"Private result "+turn:"",
       metadata_json:{...step(turn),tool_call_id:"repeat",tool_name:"workspace.read",success:true,settlement_status:"succeeded"}},
   ])
+  const retryLog=[]
   const reads=[]
   let fail=false, denied=false
   await page.route("**/gateway/**",async route=>{
@@ -59,7 +60,7 @@ try {
       const before=params.get("before")
       if(!before){
         reads.push(params.get("view"))
-        body={messages:first,next_seq:5,page:{before:"history-v1:older",has_older:true}}
+        body={messages:first,next_seq:5,model_retry_events:retryLog,page:{before:"history-v1:older",has_older:true}}
       } else if(before==="history-v1:older"){
         reads.push("older")
         if(denied){denied=false;return route.fulfill({status:403,json:{error:{message:"denied"}}})}
@@ -125,6 +126,65 @@ try {
     assert.equal(await progress.count(),0,"denial clears the process index too")
     assert.deepEqual(errors,[])
     console.log(width, "progressive history requests", JSON.stringify(reads))
+  }
+
+  // The failed last step has no message. Its retries survive a collapsed
+  // process while a recovered step must wait for its own history page.
+  const cause="model_upstream_unavailable"
+  Object.assign(conversation.current_run,{status:"failed",failure_code:cause})
+  first.pop()
+  first[1].run_status=answer.run_status="failed"
+  first[0].metadata_json={input_progress:{
+    conversation_id:conversation.id,message_id:"u10",message_seq:10,kind:"ordinary",phase:"accepted",
+    run_id:"refresh-run",run_state:"failed",execution_epoch:1,run_version:2,
+    is_run_trigger:true,can_retry_input:false,run_error_code:cause,input_request_id:"req",
+    goal_source:{id:"goal",round:12,round_limit:18,revision:1}}}
+  function record(turn,event,attempt,data){
+    retryLog.push({event,seq:100+retryLog.length,ts_ms:Date.now(),scope:"run",stream:"agentic",run_id:"refresh-run",
+      metadata:{conversation_id:conversation.id,source_run_id:"refresh-run",execution_epoch:1,run_epoch:1,run_status:"failed",trigger_message_id:"u10",
+        agent_event_data:{model_request_id:`refresh-run:1:model:${turn}`,turn,model_attempt:attempt,...data}}})
+  }
+  for(const [turn,total] of [[3,2],[4,6]]){
+    for(let i=1;i<total;i++){
+      record(turn,"model.retry.scheduled",i,{max_retries:5,http_status:503,delay_ms:500*2**(i-1),failure_category:cause})
+      record(turn,"model.retry.started",i,{})
+      record(turn,"model.attempt.settled",i,{failure_category:cause,latency_ms:70,status:"failed"})
+    }
+    record(turn,"model.attempt.settled",total,turn===3?{latency_ms:80,status:"succeeded"}:{failure_category:cause,latency_ms:61,status:"failed"})
+  }
+  retryLog.reverse()
+  const failure=page.locator('[data-chat-turn-state="failed"]')
+  const tail=page.locator("[data-model-attempt-anchor]")
+  const retries=page.locator("[data-model-attempts]")
+  async function checkTail(count){
+    await tail.locator("summary").filter({hasText:"Model request retried (5)"}).waitFor()
+    assert.equal(await retries.count(),count)
+    assert.equal(await failure.count(),1)
+    assert.equal(await page.locator('[data-model-attempt-anchor] + [data-chat-turn-state="failed"]').count(),1)
+    assert.deepEqual(JSON.parse(await failure.locator("code").first().textContent()),{attempt:6,latency_ms:61})
+  }
+  for(const width of [1220,390]){
+    await page.setViewportSize({width,height:850})
+    reads.length=0
+    await page.reload()
+    await failure.waitFor()
+    await checkTail(1)
+    assert.deepEqual(reads,["turns"])
+    await tail.locator("summary").click()
+    assert.equal(await tail.locator("li").count(),6)
+    await tail.locator("summary").click()
+    await heading.click()
+    await progress.waitFor()
+    await checkTail(2)
+    assert.deepEqual(await page.locator("[data-process-group], [data-model-attempts] summary, [data-chat-process-row=content], [data-chat-turn-state=failed]").evaluateAll(nodes=>
+      nodes.map(n=>n.matches("summary")?n.textContent.match(/retried .(\d+)/)?.[1]:n.hasAttribute("data-process-group")?"group":n.hasAttribute("data-chat-turn-state")?"failed":"text")
+    ),["group","1","text","group","5","failed"])
+    await groups.first().click()
+    await tools.nth(1).waitFor()
+    await checkTail(2)
+    await heading.click()
+    await checkTail(1)
+    assert.deepEqual(errors,[])
   }
 } finally {
   await browser?.close()

@@ -1,7 +1,6 @@
 import * as React from "react"
 import { useTranslation } from "react-i18next"
-import { modelRetryGroups, type ModelAttemptsByStep } from "../model/conversation-model-measurements"
-import type { ConversationModelAttempt } from "@/lib/api/api-client"
+import type { ModelAttemptsByStep } from "../model/conversation-model-measurements"
 import type { AssistantEntry } from "../gateway-chat-types"
 import type { WebNodeView } from "../web-node"
 import { historyPosition, processRanges, withProcessRows } from "../model/history-process"
@@ -15,7 +14,7 @@ import { ContextRecordRow } from "./context-record-row"
 
 type Row = { key: string; node: AssistantProcessItem; detail: boolean } | { key: string; group: AssistantProcessGroup }
 const rowKey = (row: Row) => row.key
-const estimateRow = (row: Row) => "group" in row || "contextRecord" in row.node ? 32 : 120
+const estimateRow = (row: Row) => "group" in row || "contextRecord" in row.node || "modelRetry" in row.node ? 32 : 120
 const PROCESS_ROW_GAP = 4
 const GROUP_MEMBER_GAP = 8
 const RESPONSE_GAP = 12
@@ -33,7 +32,7 @@ function processRowGap(row: Row, previous?: Row) {
 
 /** One ordered window for nodes and their disclosure controls. Expanding keeps
  * original node identity/order and never remounts a second renderer hierarchy. */
-export function ChatProcessNodes({ entry: source, nodes: original, projectHistory, contextRecords, accessToken, eligible, forceOpen, duration, lastInRun, hasApprovalCard, retries, modelAttempts, pinnedKeys, activeNeedId, children }: {
+export function ChatProcessNodes({ entry: source, nodes: original, projectHistory, contextRecords, accessToken, eligible, forceOpen, duration, lastInRun, hasApprovalCard, modelAttempts, pinnedKeys, activeNeedId, children }: {
   entry: AssistantEntry
   projectHistory: (entry: AssistantEntry) => WebNodeView[]
   nodes: WebNodeView[]
@@ -45,7 +44,6 @@ export function ChatProcessNodes({ entry: source, nodes: original, projectHistor
   lastInRun: boolean
   hasApprovalCard: boolean
   modelAttempts?: ModelAttemptsByStep
-  retries?: readonly (readonly ConversationModelAttempt[])[]
   pinnedKeys: string[]
   activeNeedId?: string | null
   children: (node: WebNodeView) => React.ReactNode
@@ -59,7 +57,7 @@ export function ChatProcessNodes({ entry: source, nodes: original, projectHistor
   const index = useHistoryRows(accessToken, open ? ranges : [])
   const entry = React.useMemo(() => withProcessRows(source, index.rows, true), [source, index.rows])
   const nodes = React.useMemo(() => source === entry ? original : projectHistory(entry), [source, entry, original, projectHistory])
-  const items = React.useMemo(() => projectAssistantProcessItems(entry, nodes, contextRecords), [entry, nodes, contextRecords])
+  const items = React.useMemo(() => projectAssistantProcessItems(entry, nodes, contextRecords, modelAttempts), [entry, nodes, contextRecords, modelAttempts])
   const requested = React.useMemo(() => projectAssistantProcessLayout(entry, items, eligible, activeNeedId), [entry, items, eligible, activeNeedId])
   const rootRef = React.useRef<HTMLDivElement>(null)
   const consolidate = useProcessConsolidation(requested.consolidated, rootRef)
@@ -86,8 +84,8 @@ export function ChatProcessNodes({ entry: source, nodes: original, projectHistor
   const visibleItems = React.useMemo(() => {
     if (!details.rows.size) return items
     const full = withProcessRows(entry, details.rows, true)
-    return projectAssistantProcessItems(full, projectHistory(full), contextRecords)
-  }, [details.rows, entry, items, projectHistory, contextRecords])
+    return projectAssistantProcessItems(full, projectHistory(full), contextRecords, modelAttempts)
+  }, [details.rows, entry, items, projectHistory, contextRecords, modelAttempts])
   const [focusedRow, setFocusedRow] = React.useState<string | null>(null)
   const controls = React.useId()
   const inserted = new Set<string>()
@@ -99,27 +97,20 @@ export function ChatProcessNodes({ entry: source, nodes: original, projectHistor
       inserted.add(group.id)
       rows.push({ key: group.id, group })
     }
-    if (group && deferred && !("contextRecord" in node) && node.renderer === "tool" && !resolvedTools.has(node.nodeId)) continue
+    if (group && deferred && "renderer" in node && node.renderer === "tool" && !resolvedTools.has(node.nodeId)) continue
     if (!nested || !group || isExpanded(group)) rows.push({ key: node.nodeId, node,
       // Native process rows share a compact rhythm. Replies and resources
       // keep their own spacing and original renderer.
-      detail: "contextRecord" in node || Boolean(group) || (["reasoning", "update", "tool", "agent-report"].includes(node.renderer) && eligible(node)),
+      detail: "contextRecord" in node || "modelRetry" in node || Boolean(group) || (["reasoning", "update", "tool", "agent-report"].includes(node.renderer) && eligible(node)),
     })
   }
   const pinned = focusedRow ? [...pinnedKeys, focusedRow] : pinnedKeys
   const terminal = entry.runStatus ?? (entry.status === "error" ? "failed" : undefined)
   const explicitStatus = lastInRun && terminal && ["cancelled", "awaiting_human", "suspended"].includes(terminal)
-  const retryGroups = React.useMemo(() => {
-    const groups = modelAttempts ? modelRetryGroups(entry, modelAttempts) : []
-    const loaded = new Set(groups)
-    return [...groups, ...(retries ?? []).filter(group => !loaded.has(group))]
-  }, [entry, modelAttempts, retries])
-  const hasRetries = retryGroups.length > 0 && (!deferred || showGroups)
   const showStatus = !turnGroup && Boolean(explicitStatus) && !(terminal === "awaiting_human" && hasApprovalCard)
   const hasTurnHeading = requested.consolidated || showStatus
   const foldedPrefix = !showGroups && rows[0]?.key !== items[0]?.nodeId
-  const followsTurnHeading = hasTurnHeading && !hasRetries && !foldedPrefix
-  const hasLeadingContent = hasTurnHeading || hasRetries
+  const followsTurnHeading = hasTurnHeading && !foldedPrefix
   return <div ref={rootRef} className="text-sm"
     data-chat-process-mode={layout.consolidated ? entry.runStatus : "stages"}
     data-chat-process-expanded={turnGroup ? showGroups : undefined}
@@ -136,9 +127,6 @@ export function ChatProcessNodes({ entry: source, nodes: original, projectHistor
         duration={duration} onToggle={event => toggle(turnGroup, event.currentTarget, layout.groups)} />
     ) : !stopped && requested.consolidated && <ChatTurnSummary duration={duration} />}
     {showStatus && <div className="chat-turn-summary" data-chat-turn-state={terminal}>{t(`chat.turnState.${terminal}`)}</div>}
-    {hasRetries && <div style={{ paddingBlockStart: hasTurnHeading ? TURN_SUMMARY_GAP : undefined }}>
-      {retryGroups.map(attempts => <ModelAttempts key={JSON.stringify([attempts[0].epoch, attempts[0].request_id])} attempts={attempts} />)}
-    </div>}
     <div id={controls}>
       <HistoryReadStatus read={index} />
       <HistoryReadStatus read={details} />
@@ -150,11 +138,13 @@ export function ChatProcessNodes({ entry: source, nodes: original, projectHistor
           // Extra spacing stays in the measured row so its reading anchor
           // stays accurate when unfolding a virtualized group.
           const padding = index > 0 ? processRowGap(row, rows[index - 1]) - PROCESS_ROW_GAP
-            : followsTurnHeading ? TURN_SUMMARY_GAP : hasLeadingContent ? processRowGap(row) : 0
+            : followsTurnHeading ? TURN_SUMMARY_GAP : hasTurnHeading ? processRowGap(row) : 0
           return (
             <div className="min-w-0" style={{ paddingBlockStart: padding }}
               data-chat-process-row={"group" in row ? "disclosure" : row.detail ? "detail" : "content"}>
-              {"node" in row ? "contextRecord" in row.node ? <div data-chat-row-key={row.key}>
+              {"node" in row ? "modelRetry" in row.node ? <div data-chat-row-key={row.key}>
+                <ModelAttempts attempts={row.node.modelRetry} />
+              </div> : "contextRecord" in row.node ? <div data-chat-row-key={row.key}>
                 <ContextRecordRow record={row.node.contextRecord} accessToken={accessToken} />
               </div> : children(row.node) : (
                 <div data-chat-row-key={row.key} data-process-group={row.key}>
