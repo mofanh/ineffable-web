@@ -223,6 +223,9 @@ try {
     await retry.locator('[data-retry-phase="started"]').waitFor()
     assert.doesNotMatch(await retry.locator("summary").innerText(), /秒/)
     progress("model.attempt.settled", { status: "failed", failure_category: "model_request_timeout" })
+    // The adapter reports the previous failure before reading the first token.
+    await frames(5)
+    assert.equal(await retry.locator('[data-retry-phase="started"]').count(), 1)
     progress("model.attempt.settled", { status: "succeeded", model_attempt: 2, latency_ms: 700 })
     await retry.locator("summary").filter({ hasText: "已重试模型请求" }).waitFor()
     assert.equal(await retry.count(), 1)

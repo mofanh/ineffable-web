@@ -1,3 +1,4 @@
+import "./check-model-retry-events.mjs"
 import { buildToolView, getPaneBlocks, hasAgentPaneContent } from "../src/features/chat/chat-pane-state.ts"
 import { mapConversationMessagesToEntries } from "../src/features/chat/model/chat-history.ts"
 import assert from "node:assert/strict"

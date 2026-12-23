@@ -52,7 +52,7 @@ import type { ConversationRunSummary, ConversationTokenReading } from "@/lib/api
 import { AnswerDetails } from "./conversation-statistics"
 import { CopyAnswerButton, MessageTime, formatCompletionTime, useMessageDay } from "./chat-message-chrome"
 import { formatConversationDuration } from "../model/conversation-duration"
-import { modelRetryGroups, type ModelAttemptGroup, type ModelAttemptsByStep, type ModelAttemptsByAnchor } from "../model/conversation-model-measurements"
+import { type ModelAttemptGroup, type ModelAttemptsByStep, type ModelAttemptsByAnchor } from "../model/conversation-model-measurements"
 import { failedTurnRows, type FailedTurn } from "../model/failed-turns"
 import { FailedTurnNotice } from "./failed-turn-notice"
 import { ModelAttempts } from "./model-attempts"
@@ -436,8 +436,7 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
     contextRecords?: readonly ContextRecord[]
   }) {
   const { t } = useTranslation()
-  const retries = React.useMemo(() => entry.role === "assistant" && modelAttempts
-    ? [...modelRetryGroups(entry, modelAttempts), ...(missingAttempts ?? []).filter(showAttemptGroup)] : undefined, [entry, modelAttempts, missingAttempts])
+  const retries = React.useMemo(() => missingAttempts?.filter(showAttemptGroup), [missingAttempts])
           const showStreamingTail =
             entry.role === "assistant" &&
             entry.status === "streaming" &&
@@ -626,7 +625,7 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
                   sandboxDisplayNames={sandboxDisplayNames}
                   accessToken={accessToken} onImageReference={onImageReference}
                   pane={entry.pane}
-                  process={{ entry, retries, lastInRun, contextRecords, hasApprovalCard,
+                  process={{ entry, retries, modelAttempts, lastInRun, contextRecords, hasApprovalCard,
                     forceOpen: entry.status === "error" || ["failed", "awaiting_human", "suspended"].includes(entry.runStatus ?? "") || Boolean(activeHumanRunId && entry.runId === activeHumanRunId),
                     duration: lastInRun ? duration : null }}
                   isStreaming={showStreamingTail}

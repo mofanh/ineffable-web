@@ -117,9 +117,13 @@ export function unrepresentedModelAttempts(entries: readonly ChatEntry[], steps:
   for (const [step, attempts] of steps) {
     const last = attempts[attempts.length - 1]
     if (!last || represented.has(step) || last.run_epoch !== last.epoch) continue
-    const retry = attempts.some(a => a.retry || a.attempt > 1)
+    const retry = last.retry && last.retry.phase !== "ended"
+    // Deferred success rows are projected when their actual segments load.
+    // A run can span multiple user inputs, so never guess the owner of a
+    // hidden successful step from the last row of that run.
     const failed = (last.run_status === "failed" || last.run_status === "cancelled") && last.status !== "completed"
-    if (!retry && !failed) continue
+    const awaitingReply = last.run_status === "streaming" && last.status === "completed" && last.attempt > 1 && !runRows.has(last.run_id)
+    if (!retry && !failed && !awaitingReply) continue
     const trigger = last.trigger_message_id && `message:${last.trigger_message_id}`
     const anchor = runRows.get(last.run_id) ?? triggers.get(last.run_id) ?? (trigger && inputs.has(trigger) ? trigger : null)
     if (!anchor) continue

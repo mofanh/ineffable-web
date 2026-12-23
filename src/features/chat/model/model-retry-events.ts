@@ -21,7 +21,8 @@ export function reduceRetryEvents(
   current: RetryFacts, conversation: string, events: readonly GatewayChatStreamEvent[],
 ): RetryFacts {
   let updated: Map<string, Fact> | undefined
-  for (const event of events) {
+  const pending = [...events]
+  for (const event of pending) {
     const identity = getConversationEventIdentity(event)
     const meta = event.metadata
     const seq = number(event.seq)
@@ -42,11 +43,20 @@ export function reduceRetryEvents(
       run_id: identity.runId, epoch, run_epoch: epoch, turn, request_id: request, attempt: index,
       latency_ms: null, status: "failed", error_code: null, metrics: null, output_tokens: null,
     }
+    // The ledger can cover the follow-up even if process delivery stopped
+    // before its settlement. Reconcile through the same identity and reducer.
+    const result = meta.retry_result as Record<string, unknown> | undefined
+    if (phase === "scheduled" && result && ["completed", "failed", "cancelled"].includes(String(result.status))) {
+      pending.push({ ...event, event: "model.attempt.settled", metadata: { ...meta, retry_result: undefined,
+        agent_event_data: { ...result, model_request_id: request, turn, model_attempt: index + 1,
+          status: result.status === "completed" ? "succeeded" : result.status } } })
+    }
     const key = attemptKey(attempt)
     const old = (updated ?? current).get(key)
     const fact: Fact = { scheduled: old?.scheduled ?? 0, started: old?.started ?? 0, settled: old?.settled ?? 0,
       attempt: { ...attempt, ...old?.attempt } }
     const a = fact.attempt
+    a.run_epoch = Math.max(a.run_epoch ?? epoch, number(meta.run_epoch) ?? epoch)
     if (typeof meta.trigger_message_id === "string") a.trigger_message_id = meta.trigger_message_id
     if (typeof meta.run_status === "string" && (!a.run_status || a.run_status === "streaming")) a.run_status = meta.run_status
     if (seq > fact[phase]) {
@@ -65,8 +75,8 @@ export function reduceRetryEvents(
       if (typeof data.failure_category === "string" && modelFailureTranslationKey(data.failure_category)) a.error_code = data.failure_category
       a.latency_ms = number(data.latency_ms) ?? a.latency_ms
       fact[phase] = seq
-    } else if (a.run_status === old?.attempt.run_status && a.trigger_message_id === old?.attempt.trigger_message_id) continue
-    if (a.retry) a.retry = { ...a.retry, phase: fact.settled ? "ended" : fact.started ? "started" : "waiting" }
+    } else if (a.run_status === old?.attempt.run_status && a.trigger_message_id === old?.attempt.trigger_message_id && a.run_epoch === old?.attempt.run_epoch) continue
+    if (a.retry) a.retry = { ...a.retry, phase: fact.started ? "started" : "waiting" }
     updated ??= new Map(current)
     updated.set(key, fact)
   }
@@ -82,14 +92,19 @@ export function mergeRetryAttempts(
     const a = fact.attempt
     if (!fact.scheduled && !fact.settled) continue
     const live = run?.id === a.run_id ? run : undefined
-    if (live?.execution_epoch != null && live.execution_epoch !== a.epoch) continue
+    if (live?.execution_epoch != null && live.execution_epoch !== a.epoch &&
+        (a.run_epoch !== live.execution_epoch || a.epoch > live.execution_epoch)) continue
     const key = attemptKey(a)
     const saved = merged.get(key)
-    const runStatus = live?.status || (a.run_status !== "streaming" && a.run_status) || saved?.run_status || a.run_status
-    const pending = !saved && live?.status === "streaming" && live.execution_epoch === a.epoch
+    const runStatus = live?.status ?? (a.run_status === "streaming" ? saved?.run_status ?? a.run_status : a.run_status ?? saved?.run_status)
+    // The adapter settles N as soon as N+1 connects. Only a subsequent
+    // attempt or the actual run transition can retire its retry indicator.
+    const next = attemptKey({ ...a, attempt: a.attempt + 1 })
+    const pending = live?.status === "streaming" && live.execution_epoch === a.epoch &&
+      !facts.has(next) && !merged.has(next)
     merged.set(key, {
       ...a, ...saved, trigger_message_id: saved?.trigger_message_id ?? a.trigger_message_id,
-      run_status: runStatus, error_code: saved?.error_code ?? a.error_code,
+      run_status: runStatus, run_epoch: Math.max(a.run_epoch ?? a.epoch, saved?.run_epoch ?? 0), error_code: saved?.error_code ?? a.error_code,
       retry: a.retry && !pending ? { ...a.retry, phase: "ended" } : a.retry,
     })
   }

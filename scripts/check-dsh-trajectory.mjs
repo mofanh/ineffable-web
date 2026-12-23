@@ -128,9 +128,11 @@ try {
     return route.fulfill({ json: { ...conversation, statistics } })
   })
   let retryHistory = []
+  let failRetryPage = true
   await page.route(url => ["/workbench/v1/session/history","/gateway/v1/conversations/messages"].includes(url.pathname), route => {
     const requested = new URL(route.request().url()).searchParams.get("conversation_id")
     const before = new URL(route.request().url()).searchParams.get("before")
+    if (before === "earlier-model-retries" && failRetryPage) return route.fulfill({ status: 503, json: { error: "response unavailable" } })
     if (before === "earlier-model-retries") return route.fulfill({ json: { messages: [], model_retry_events: retryHistory.slice(2) } })
     return route.fulfill({ json: { messages: requested === other.id ? olderConversationMessages : messages, page: { has_older: false },
       ...(retryHistory.length && requested === id ? { model_retry_events: retryHistory.slice(0, 2), model_retry_cursor: "earlier-model-retries" } : {}) } })
@@ -778,6 +780,9 @@ try {
   await page.reload()
   await chatTab.click()
   await failedAssistant.locator("[data-model-attempts] summary").click()
+  await failedAssistant.getByText("Attempt 2", { exact: true }).waitFor()
+  failRetryPage = false
+  await page.getByRole("button", { name: "Reload model retry history" }).click()
   await failedAssistant.getByText(/HTTP 504.*Retry delay 500 ms/).waitFor()
   assert.equal(await failedAssistant.locator("[data-model-attempts] li").count(), 2)
   assert.equal(await page.locator("[data-retry-phase]").count(), 0)

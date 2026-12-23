@@ -1,5 +1,6 @@
 import * as React from "react"
 import { useTranslation } from "react-i18next"
+import { modelRetryGroups, type ModelAttemptsByStep } from "../model/conversation-model-measurements"
 import type { ConversationModelAttempt } from "@/lib/api/api-client"
 import type { AssistantEntry } from "../gateway-chat-types"
 import type { WebNodeView } from "../web-node"
@@ -32,7 +33,7 @@ function processRowGap(row: Row, previous?: Row) {
 
 /** One ordered window for nodes and their disclosure controls. Expanding keeps
  * original node identity/order and never remounts a second renderer hierarchy. */
-export function ChatProcessNodes({ entry: source, nodes: original, projectHistory, contextRecords, accessToken, eligible, forceOpen, duration, lastInRun, hasApprovalCard, retries, pinnedKeys, activeNeedId, children }: {
+export function ChatProcessNodes({ entry: source, nodes: original, projectHistory, contextRecords, accessToken, eligible, forceOpen, duration, lastInRun, hasApprovalCard, retries, modelAttempts, pinnedKeys, activeNeedId, children }: {
   entry: AssistantEntry
   projectHistory: (entry: AssistantEntry) => WebNodeView[]
   nodes: WebNodeView[]
@@ -43,6 +44,7 @@ export function ChatProcessNodes({ entry: source, nodes: original, projectHistor
   duration: string | null
   lastInRun: boolean
   hasApprovalCard: boolean
+  modelAttempts?: ModelAttemptsByStep
   retries?: readonly (readonly ConversationModelAttempt[])[]
   pinnedKeys: string[]
   activeNeedId?: string | null
@@ -107,7 +109,11 @@ export function ChatProcessNodes({ entry: source, nodes: original, projectHistor
   const pinned = focusedRow ? [...pinnedKeys, focusedRow] : pinnedKeys
   const terminal = entry.runStatus ?? (entry.status === "error" ? "failed" : undefined)
   const explicitStatus = lastInRun && terminal && ["cancelled", "awaiting_human", "suspended"].includes(terminal)
-  const retryGroups = retries?.filter(attempts => attempts.length > 0) ?? []
+  const retryGroups = React.useMemo(() => {
+    const groups = modelAttempts ? modelRetryGroups(entry, modelAttempts) : []
+    const loaded = new Set(groups)
+    return [...groups, ...(retries ?? []).filter(group => !loaded.has(group))]
+  }, [entry, modelAttempts, retries])
   const hasRetries = retryGroups.length > 0 && (!deferred || showGroups)
   const showStatus = !turnGroup && Boolean(explicitStatus) && !(terminal === "awaiting_human" && hasApprovalCard)
   const hasTurnHeading = requested.consolidated || showStatus
@@ -131,7 +137,7 @@ export function ChatProcessNodes({ entry: source, nodes: original, projectHistor
     ) : !stopped && requested.consolidated && <ChatTurnSummary duration={duration} />}
     {showStatus && <div className="chat-turn-summary" data-chat-turn-state={terminal}>{t(`chat.turnState.${terminal}`)}</div>}
     {hasRetries && <div style={{ paddingBlockStart: hasTurnHeading ? TURN_SUMMARY_GAP : undefined }}>
-      {retryGroups.map(attempts => <ModelAttempts key={attempts[0].request_id} attempts={attempts} />)}
+      {retryGroups.map(attempts => <ModelAttempts key={JSON.stringify([attempts[0].epoch, attempts[0].request_id])} attempts={attempts} />)}
     </div>}
     <div id={controls}>
       <HistoryReadStatus read={index} />
