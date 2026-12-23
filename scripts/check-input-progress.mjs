@@ -140,3 +140,17 @@ for (const extra of [{ can_retry_input: false }, { can_retry_input: undefined },
   const input = { ...failedInput, inputProgress: { ...failedInput.inputProgress, ...extra } }
   assert.equal(failedTurnRows([input, partial]).get("a").input, undefined)
 }
+
+const timedOut = { ...failedInput, inputProgress: { ...failedInput.inputProgress, run_error_code: "model_request_timeout" } }
+const timedAttempt = { run_id: "r", run_status: "failed", epoch: 2, run_epoch: 2, turn: 4, status: "failed",
+  error_code: "model_request_timeout", attempt: 3, latency_ms: 60000, output_tokens: 0,
+  request_id: "private-request", message: "private-message", headers: { authorization: "private" } }
+function failedNotice(attempt, current) {
+  return failedTurnRows([timedOut, partial], new Map([["step", [attempt]]]), current).get("a")
+}
+assert.deepEqual(failedNotice(timedAttempt).details, { attempt: 3, latency_ms: 60000, output_tokens: 0 })
+assert.equal(failedNotice({ ...timedAttempt, error_code: "model_provider_error" }).details, undefined)
+assert.equal(failedNotice({ ...timedAttempt, run_epoch: 3 }).details, undefined)
+assert.equal(failedNotice(timedAttempt, { id: "r", execution_epoch: 3, status: "failed", failure_code: "model_request_timeout" }).details, undefined)
+assert.equal(failedNotice({ ...timedAttempt, run_id: "another" }).details, undefined)
+assert.equal(JSON.stringify(failedNotice({ ...timedAttempt, attempt: -1, latency_ms: "private", output_tokens: NaN }).details), "{}")

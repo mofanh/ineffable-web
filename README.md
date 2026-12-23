@@ -85,6 +85,8 @@ not the user's login token. Preserve request headers through both proxy layers.
 
 ## 对话信息展示
 
+模型请求失败时，在原轮次直接显示失败原因和已识别的错误码。匹配同一 run、执行代次和错误码的末次失败请求时，行内 JSON 只列出已知的尝试序号、该次耗时和输出量。重试经过沿用模型请求折叠栏。达到输出上限时保留已有正文并提示继续，不自动重发。
+
 - 回答底栏保留常用操作和模型名；Sandbox、Agent 版本、能力和耗时等运行信息按需展开，窄屏不依赖横向滚动条。
 - 文件产物卡片默认显示文件类型和大小，完整 MIME 与版本在详情中保留。
 - 自动任务仅依据 Gateway `input_progress.automation_source` 折叠为名称、摘要与可展开的原始指令；普通用户文本不能通过文字前缀冒充任务来源。实时与历史共用输入进度投影。
