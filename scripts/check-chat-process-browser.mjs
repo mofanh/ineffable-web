@@ -124,7 +124,12 @@ try {
   for(const status of ["failed","cancelled","awaiting_human","suspended"]) {
     await scroller.evaluate(n=>n.scrollTop=0)
     await button(status).click()
-    assert.equal(await toggles.count(),0)
+    if (status === "cancelled") {
+      await expanded(false)
+      assert.equal(await toggles.count(),1)
+      assert.equal(await outer.getAttribute("data-chat-turn-state"),"cancelled")
+      assert.equal(await outer.innerText(),"已停止")
+    } else assert.equal(await toggles.count(),0)
     await scroller.evaluate(n=>n.scrollTop=n.scrollHeight)
     await page.getByText("STAGE ANSWER",{exact:true}).waitFor({state:"attached"})
     if(status==="awaiting_human") assert.equal(await page.getByText("Continue this task?",{exact:true}).isVisible(),true)

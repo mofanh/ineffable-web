@@ -1,4 +1,5 @@
 import { InspectToolCall, ToolTrajectoryLink } from "./tool-trajectory-link"
+import { AnswerFileSource, isAnswerFileLink, useAnswerFileLink } from "./answer-file-links"
 import { documentTarget } from "@/app/dsh/resource-address"
 import { OpenResource, DockActions } from "@/app/dsh/resource-actions"
 import { ChatProcessNodes } from "./chat-process-nodes"
@@ -12,7 +13,7 @@ import { copyTextToClipboard } from "@/lib/app/clipboard"
 import { ImageGallery } from "@/components/app/image-gallery"
 import type { ImageReference } from "@/lib/image-reference"
 import * as React from "react"
-import type { ConversationModelAttempt } from "@/lib/api/api-client"
+import type { ModelAttemptsByStep } from "../model/conversation-model-measurements"
 import { useTranslation } from "react-i18next"
 import MarkdownIt from "markdown-it"
 
@@ -263,6 +264,9 @@ markdownIt.renderer.rules.link_open = (tokens, index, options, _env, self) => {
     tokens[index].attrSet("href", sandboxPreviewLaunchPath(exposureId))
     tokens[index].attrSet("target", "_blank")
     tokens[index].attrSet("rel", "noopener noreferrer")
+  } else if (href && isAnswerFileLink(href)) {
+    tokens[index].attrSet("data-answer-file", href)
+    tokens[index].attrSet("href", "#")
   }
 
   return self.renderToken(tokens, index, options)
@@ -371,10 +375,17 @@ function ProjectedMarkdownContent({
     [content, projector, streaming]
   )
   const actions = React.useContext(DockActions)
+  const openFile = useAnswerFileLink()
   const handleMarkdownClick = React.useCallback(
     (event: React.MouseEvent<HTMLDivElement>) => {
       const target = event.target
       if (!(target instanceof Element)) return
+      const file = target.closest<HTMLElement>("[data-answer-file]")
+      if (file?.dataset.answerFile) {
+        event.preventDefault()
+        void openFile(file, file.dataset.answerFile)
+        return
+      }
       const preview = target.closest<HTMLElement>("[data-preview-exposure]")?.dataset.previewExposure
       if (actions && preview && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
         event.preventDefault()
@@ -387,7 +398,7 @@ function ProjectedMarkdownContent({
       if (!code?.textContent) return
       void copyTextToClipboard(code.textContent)
     },
-    [actions]
+    [actions, openFile]
   )
 
   return (
@@ -958,7 +969,12 @@ export const ToolCallCard = React.memo(function ToolCallCard({
       /> : presentation.webResult ? <>
         <ToolDetailSections details={presentation.details} />
         <WebToolResultDetails result={presentation.webResult} />
-      </> : presentation.skillCatalog ? (
+      </> : presentation.discoveryPreview ? (
+        <>
+          <ToolDetailSections details={[presentation.discoveryPreview]} />
+          <RawToolDetails details={rawDetails} />
+        </>
+      ) : presentation.skillCatalog ? (
         <ToolSkillCatalog skills={presentation.skillCatalog} rawDetails={rawDetails} nodeId={nodeId} />
       ) : presentation.terminalList ? (
         <>
@@ -1134,8 +1150,21 @@ const WebNodeItem = React.memo(function WebNodeItem({
   )
 })
 
+function AnswerFileScope({ source, names, children }: {
+  source: AssistantEntry | null
+  names?: Record<string, string>
+  children: React.ReactNode
+}) {
+  const id = source?.id
+  const environment = source?.sandboxEnvironmentId
+  const label = environment ? names?.[environment] : undefined
+  const value = React.useMemo(() => id ? { id, sandboxEnvironmentId: environment, label } : null,
+    [id, environment, label])
+  return <AnswerFileSource.Provider value={value}>{children}</AnswerFileSource.Provider>
+}
+
 export const WebNodeList = React.memo(function WebNodeList({
-  accessToken, onImageReference,
+  accessToken, onImageReference, sandboxDisplayNames,
   pane,
   isStreaming = false,
   prefersReducedMotion = false,
@@ -1150,6 +1179,7 @@ export const WebNodeList = React.memo(function WebNodeList({
   accessToken?: string | null
   onImageReference?: (image: ImageReference) => void
   pane: AgentPaneState
+  sandboxDisplayNames?: Record<string, string>
   isStreaming?: boolean
   prefersReducedMotion?: boolean
   canRespondToUserInput?: boolean
@@ -1163,7 +1193,8 @@ export const WebNodeList = React.memo(function WebNodeList({
     forceOpen: boolean
     duration: string | null
     lastInRun: boolean
-    retries?: readonly (readonly ConversationModelAttempt[])[]
+    hasApprovalCard: boolean
+    modelAttempts?: ModelAttemptsByStep
     contextRecords?: readonly ContextRecord[]
   }
 }) {
@@ -1199,10 +1230,15 @@ export const WebNodeList = React.memo(function WebNodeList({
   }).map(webNodeKey) : [], [activeHumanNeedId, nodes])
   const eligible = React.useCallback((node: (typeof nodes)[number]) =>
     !projectionCache.isDeclaredNode(pane, node) && DEFAULT_WEB_NODE_REGISTRY.resolve(node) !== null, [pane, projectionCache])
-  if (process) return <ChatProcessNodes entry={process.entry} nodes={nodes} contextRecords={process.contextRecords} accessToken={accessToken} eligible={eligible}
-    forceOpen={process.forceOpen} duration={process.duration} lastInRun={process.lastInRun} retries={process.retries}
+  const projectHistory = React.useCallback((entry: AssistantEntry) =>
+    projectionCache.project(entry.pane, { streaming: false, canRespondToUserInput: false, showWorkspaceArtifacts: artifactsVisible },
+      { order: entry.subagentOrder, records: entry.subagents }, entry.reportTurn), [projectionCache, artifactsVisible])
+  if (process) return <ChatProcessNodes projectHistory={projectHistory} entry={process.entry} nodes={nodes} contextRecords={process.contextRecords} accessToken={accessToken} eligible={eligible}
+    forceOpen={process.forceOpen} duration={process.duration} lastInRun={process.lastInRun} hasApprovalCard={process.hasApprovalCard} modelAttempts={process.modelAttempts}
     pinnedKeys={pinnedKeys} activeNeedId={activeHumanNeedId}>
-    {node => <WebNodeItem node={node} context={context} />}
+    {node => <AnswerFileScope source={projectionCache.answerSource(pane, node, process.entry)} names={sandboxDisplayNames}>
+      <WebNodeItem node={node} context={context} />
+    </AnswerFileScope>}
   </ChatProcessNodes>
   return <div className="text-sm"><ChatRowWindow nested items={nodes} getKey={webNodeKey} estimateSize={estimateWebNode} gap={12} pinnedKeys={pinnedKeys}>
     {node => <WebNodeItem node={node} context={context} />}

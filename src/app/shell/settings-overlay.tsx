@@ -10,6 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { useAuthSession } from "@/features/auth/app-session"
 import { normalizeLanguage } from "@/lib/i18n/i18n"
 import type { ServiceScope } from "@/features/models/api/model-services"
+import { NewConversationPermission } from "./new-conversation-permission"
 import "./settings-overlay.css"
 
 export type SettingsSection = "general" | ServiceScope
@@ -164,6 +165,7 @@ function GeneralPreferences() {
           <SelectContent><SelectItem value="zh-CN">{t("language.chinese")}</SelectItem><SelectItem value="en-US">{t("language.english")}</SelectItem></SelectContent>
         </Select>
       </div>
+      <NewConversationPermission />
     </div>
   )
 }

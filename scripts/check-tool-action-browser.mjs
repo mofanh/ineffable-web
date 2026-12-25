@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { existsSync } from "node:fs"
 import { chromium } from "playwright-core"
 import { createServer } from "vite"
+import { verifyToolReceipt } from "./package-tool-fixture.mjs"
 
 const executablePath = [process.env.CHROME_PATH, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/google-chrome", "/usr/bin/chromium"].find(path => path && existsSync(path))
 assert.ok(executablePath)
@@ -42,6 +43,7 @@ try {
   await row("list-unconfirmed").click()
   assert.match(await title("skill").innerText(), /加载技能\s+release-notes/)
   assert.match(await title("skill-via-tools").innerText(), /加载技能\s+verify-release/)
+  assert.match(await title("delegation-batch").innerText(), /文档核对 · 示例验证/)
   assert.match(await title("delegation").innerText(), /委派子智能体\s+Review the project/)
   assert.doesNotMatch(await title("delegation").innerText(), /three main modules/)
   assert.match(await title("subagent-send").innerText(), /向子智能体发送消息\s+review-agent/)
@@ -95,7 +97,7 @@ try {
   assert.match(await row("unconfirmed").innerText(), /命令状态待确认.*同一句柄/s)
   assert.doesNotMatch(await row("unconfirmed").innerText(), /成功/)
   assert.match(await row("list-unconfirmed").innerText(), /命令状态待确认/)
-  assert.equal(await page.locator("[data-tool-call-id]").count(), 34)
+  assert.equal(await page.locator("[data-tool-call-id]").count(), 36)
   assert.match(await row("skill-list").innerText(), /查看技能.*本页 3 项/s)
   await row("skill-list").click()
   const skills = shell("skill-list").locator("[data-tool-skill-catalog]")
@@ -106,6 +108,15 @@ try {
   await shell("skill-list").getByText("查看原始结果", { exact: true }).click()
   await shell("skill-list").locator("pre").filter({ hasText: "fixture-hash" }).waitFor()
   await row("skill-list").click()
+  for (const id of ["skill-page", "skill-page-via-tools"]) {
+    assert.match(await row(id).innerText(), /查看技能.*本页 1 项/s)
+    await row(id).click()
+    const list = shell(id).locator("[data-tool-skill-catalog]")
+    assert.equal(await list.locator("li").count(), 1)
+    assert.match(await list.innerText(), /release-notes.*Write release notes/s)
+    assert.doesNotMatch(await shell(id).innerText(), /opaque-cursor|fixture-hash/)
+    await row(id).click()
+  }
   await row("long-output").click()
   const longOutput = shell("long-output").getByLabel("输出", { exact: true })
   assert.deepEqual(await longOutput.evaluate(node => ({
@@ -178,7 +189,7 @@ try {
     ["skill-via-tools", /技能说明.*Verify the release/s, /skill_id/],
     ["delegation", /Report the three main modules.*Lane · 已接收/s, /已完成|agent_id/],
     ["subagent-send", /Check the assigned module first\./, /agent_id|timed_out/],
-    ["delegation-batch", /委派任务 1.*Only summarize and preserve references.*Review the docs.*委派任务 2.*Review the examples.*Use existing examples.*docs-agent · 运行中.*本次等待已结束.*第 2 项委派被拒绝 · Concurrency limit/s, /已完成|final_message/],
+    ["delegation-batch", /委派任务 1 · 文档核对.*Only summarize and preserve references.*Review the docs.*委派任务 2 · 示例验证.*Review the examples.*Use existing examples.*docs-agent · 运行中.*本次等待已结束.*第 2 项委派被拒绝 · Concurrency limit/s, /已完成|final_message/],
     ["delegation-filtered", /examples-agent · 已接收.*拒绝委派 · Concurrency limit/s, /第 \d+ 项委派被拒绝/],
     ["codex", /Read the README.*The project contains/s, /codex-session/],
   ]) {
@@ -259,5 +270,6 @@ try {
     await page.screenshot({ path: process.env.TOOL_ACTION_SCREENSHOT, fullPage: true })
   }
   assert.deepEqual(errors, [])
+  await verifyToolReceipt(browser, server.httpServer.address().port)
   console.log("tool action browser checks passed")
 } finally { await browser?.close(); await server.close() }

@@ -1,19 +1,20 @@
 import * as React from "react"
 import { defaultRangeExtractor, observeElementOffset, useVirtualizer, type Range } from "@tanstack/react-virtual"
 
-type RowAnchor = { key: string; top: number }
+type RowAnchor = { key: string; top: number; reveal?: boolean }
 type RestoreRow = (key: string, top: number) => boolean
-type NestedWindow = { root: React.RefObject<HTMLDivElement | null>; restore: RestoreRow }
+type NestedWindow = { root: React.RefObject<HTMLDivElement | null>; restore: RestoreRow; reveal?: (key: string) => void }
 const NestedWindows = React.createContext<Set<NestedWindow> | null>(null)
 export type ChatRowWindowHandle = { restoreAnchor: (key: string, top: number, child?: RowAnchor) => void }
 
 /** A measured window in the existing conversation scroller. Spacers stay in normal
  * flow, so nested tool content and canonical handoffs cannot overlap other entries. */
-export function ChatRowWindow<T>({ items, getKey, estimateSize, gap, pinnedKeys = [], children, windowRef, nested = false }: {
+export function ChatRowWindow<T>({ items, getKey, estimateSize, gap, pinnedKeys = [], children, windowRef, onRevealKey, nested = false }: {
   items: T[]
   getKey: (item: T) => string
   estimateSize: (item: T) => number
   nested?: boolean
+  onRevealKey?: (key: string) => void
   gap: number
   pinnedKeys?: string[]
   children: (item: T, index: number) => React.ReactNode
@@ -107,7 +108,11 @@ export function ChatRowWindow<T>({ items, getKey, estimateSize, gap, pinnedKeys 
       if (!root || !scroller || generation !== restoreGeneration.current) return
       if (child) {
         for (const window of nestedWindows) {
-          if (window.root.current?.closest("[data-chat-entry-role]")?.getAttribute("data-chat-row-key") === key && window.restore(child.key, child.top)) return
+          if (window.root.current?.closest("[data-chat-entry-role]")?.getAttribute("data-chat-row-key") !== key) continue
+          if (window.restore(child.key, child.top)) return
+          // Only explicit navigation may open a disclosure. Restoring a
+          // reading position after prepending a page respects manual folds.
+          if (child.reveal) window.reveal?.(child.key)
         }
       }
       const row = Array.from(root.children).find((element) => element.getAttribute("data-window-key") === key)
@@ -133,10 +138,10 @@ export function ChatRowWindow<T>({ items, getKey, estimateSize, gap, pinnedKeys 
     return true
   }, [keys, nestedWindows, virtualizer])
   React.useEffect(() => {
-    const registration = { root: rootRef, restore: restoreOwnAnchor }
+    const registration = { root: rootRef, restore: restoreOwnAnchor, reveal: onRevealKey }
     if (nested) nestedWindows.add(registration)
     return () => { nestedWindows.delete(registration) }
-  }, [nested, nestedWindows, restoreOwnAnchor])
+  }, [nested, nestedWindows, restoreOwnAnchor, onRevealKey])
   React.useEffect(() => {
     const scroller = rootRef.current?.closest<HTMLDivElement>("[data-chat-scroll-region]")
     const cancel = () => { restoreGeneration.current += 1 }

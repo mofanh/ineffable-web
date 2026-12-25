@@ -10,14 +10,23 @@ const executablePath = [process.env.CHROME_PATH, "/Applications/Google Chrome.ap
 assert.ok(executablePath, "Chrome/Chromium is required");
 // Optional negative control: load the old implementation without mutating the worktree.
 const baselineRef = process.env.INEFFABLE_CHAT_BASELINE_REF;
-const baselinePaths = ["src/features/chat/gateway-chat-sidebar.tsx", "src/features/chat/components/chat-message-list.tsx", "src/features/chat/components/agent-pane.tsx"];
+const baselinePaths = [
+  "src/features/chat/gateway-chat-sidebar.tsx",
+  "src/features/chat/model/use-composer-draft.ts",
+  "src/features/chat/components/chat-composer.tsx",
+  "src/features/chat/components/chat-message-list.tsx",
+  "src/features/chat/components/agent-pane.tsx",
+];
 const baselineSources = new Map(baselineRef ? baselinePaths.map(path => [root + "/" + path, execFileSync("git", ["show", `${baselineRef}:${path}`], {cwd: root, encoding: "utf8", maxBuffer: 8 * 1024 * 1024})]) : []);
 const wanted = process.argv.slice(2);
 const scenarios = wanted.length ? wanted : ["simple:1000", "simple:10000", "mixed:1000", "mixed:10000"];
 const results = { environment: { date: (/* @__PURE__ */ new Date()).toISOString(), node: process.version, mode: "Vite development / React development, headless Chrome, unthrottled", viewport: { width: 1280, height: 900 }, backend: "in-memory HTTP fixture; network/SQL excluded", cpu: cpus()[0]?.model, memoryBytes: totalmem(), head: execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim() }, scenarios: [] };
 results.environment.fixtureLayout = "100dvh wrapper / SidebarProvider height 100% minHeight 0";
 const sessionSource = `import { useSyncExternalStore } from 'react';
-let session={accessToken:'fixture',currentWorkspace:null,workspaces:[],workingDirectories:[],conversations:[{id:'a',title:'Baseline A',current_run:null},{id:'b',title:'Baseline B',current_run:null}],currentConversationId:'a',refreshConversations:async()=>{},getConversationSelectionIdentity:()=>({sessionId:undefined,version:0}),createConversation:async()=>({id:'a'}),selectConversation:()=>{},renameConversation:async()=>{}};
+const directoryMoves = new Map();
+let session={accessToken:'fixture',currentWorkspace:null,workspaces:[],workingDirectories:[],
+directoryMoves,directoryBlocked:id=>!!id && directoryMoves.has(id),
+conversations:[{id:'a',title:'Baseline A',current_run:null},{id:'b',title:'Baseline B',current_run:null}],currentConversationId:'a',refreshConversations:async()=>{},getConversationSelectionIdentity:()=>({sessionId:undefined,version:0}),createConversation:async()=>({id:'a'}),selectConversation:()=>{},renameConversation:async()=>{}};
 const listeners=new Set(); window.addEventListener('fixture:select',event=>{session={...session,currentConversationId:event.detail};listeners.forEach(l=>l())});
 export { useAppSession as useAuthSession, useAppSession as useConversationSession };
 export function useAppSession(){return useSyncExternalStore(l=>{listeners.add(l);return()=>listeners.delete(l)},()=>session)};`;
@@ -27,6 +36,11 @@ const server = await createServer({ root, logLevel: "error", plugins: [{ name: "
   if (id === "\0h08-session") return sessionSource;
   return baselineSources.get(id.split("?")[0]);
 }, transform(code, id) {
+  if (id.endsWith("/src/features/chat/components/chat-message-list.tsx")) {
+    const entry = "}: ChatMessageListProps) {";
+    assert.ok(code.includes(entry), "instrument the mounted message list");
+    return { code: code.replace(entry, entry + "\nwindow.__historyRenders = (window.__historyRenders ?? 0) + 1;"), map: null };
+  }
   if (id.endsWith("/scripts/live-refresh-fixture.tsx")) return { code: code.replace("import { createRoot }", 'import * as React from "react"\nimport { createRoot }').replace('<SidebarProvider style={{ height: "100dvh", minHeight: 0 }}>', '<React.Profiler id="sidebar" onRender={(_id,phase,actualDuration,baseDuration)=>{(window.__h08Commits??=[]).push({phase,actualDuration,baseDuration})}}><div style={{height:"100dvh",minHeight:0,overflow:"hidden"}}><SidebarProvider style={{height:"100%",minHeight:0}}>').replace("</SidebarProvider>", "</SidebarProvider></div></React.Profiler>"), map: null };
 } }], server: { host: "127.0.0.1", port: 0, watch: null, hmr: false } });
 let browser;
@@ -145,6 +159,18 @@ try {
     stats.firstScreenMs = performance.now() - reloadStart;
     stats.snapshots.push(await snapshot(page, cdp, "initial_40"));
     stats.initialInputNextFrameMs = await inputLatency(page);
+    // A synchronous burst excludes polling, delayed hydration and other unrelated renders.
+    const burst = await page.locator("textarea").first().evaluate(input => {
+      const before = window.__historyRenders;
+      const original = input.value;
+      input.focus();
+      input.setSelectionRange(original.length, original.length);
+      for (const text of ["连续", "输入", "中文"]) document.execCommand("insertText", false, text);
+      return { before, renders: window.__historyRenders - before, appended: input.value.slice(original.length) };
+    });
+    assert.ok(burst.before > 0);
+    assert.equal(burst.appended, "连续输入中文");
+    assert.equal(burst.renders, 0, "editing the composer must not re-render conversation history");
     const switchTimes = [];
     for (const id of ["b", "a", "b", "a"]) {
       const t = performance.now();

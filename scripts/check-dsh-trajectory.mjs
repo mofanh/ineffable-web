@@ -127,9 +127,15 @@ try {
     }
     return route.fulfill({ json: { ...conversation, statistics } })
   })
+  let retryHistory = []
+  let failRetryPage = true
   await page.route(url => ["/workbench/v1/session/history","/gateway/v1/conversations/messages"].includes(url.pathname), route => {
     const requested = new URL(route.request().url()).searchParams.get("conversation_id")
-    return route.fulfill({ json: { messages: requested === other.id ? olderConversationMessages : messages, page: { has_older: false } } })
+    const before = new URL(route.request().url()).searchParams.get("before")
+    if (before === "earlier-model-retries" && failRetryPage) return route.fulfill({ status: 503, json: { error: "response unavailable" } })
+    if (before === "earlier-model-retries") return route.fulfill({ json: { messages: [], model_retry_events: retryHistory.slice(2) } })
+    return route.fulfill({ json: { messages: requested === other.id ? olderConversationMessages : messages, page: { has_older: false },
+      ...(retryHistory.length && requested === id ? { model_retry_events: retryHistory.slice(0, 2), model_retry_cursor: "earlier-model-retries" } : {}) } })
   })
   await page.route("**/gateway/v1/conversations/run-observations/access*", route => route.fulfill({ json: { allowed: false } }))
   await page.route("**/gateway/v1/plugins/agent-evolution?*", route => route.fulfill({ json: { eligible: false, iteration_requested: false, candidates: [] } }))
@@ -209,9 +215,13 @@ try {
   assert.equal(await composer.inputValue(), "Keep this draft", "an abandoned read cannot discard the new draft")
   await page.locator('[data-chat-turn-summary]').filter({ hasText: /Completed in 4/ }).waitFor()
   const retry = page.locator("[data-model-attempts] summary")
+  const completedSummary = page.locator("button[data-chat-turn-summary]").filter({ hasText: /Completed in 4/ })
+  assert.equal(await retry.count(), 0, "recovered retries unfold with their model step")
+  await completedSummary.click()
   await retry.filter({ hasText: /Model request retried \(1\)/ }).click()
   await page.getByText("The model service is rate limited. Try again later.", { exact: true }).waitFor()
   await retry.click()
+  await completedSummary.click()
   assert.equal(await page.locator('[data-answer-run-usage]').count(), 1, "a completed run has one usage reading")
   await page.locator("[data-answer-run-usage]").click()
   const runUsage = page.getByRole("dialog", { name: "Run token usage", exact: true })
@@ -701,6 +711,14 @@ try {
   await anchored.locator("summary").filter({ hasText: "Model request retried (1)" }).waitFor()
   assert.equal(await anchored.count(), 1, "only the accepted run epoch appears at the authenticated input anchor")
   assert.equal(await anchored.locator('[data-chat-turn-state="failed"]').count(), 0, "retry details do not repeat the legacy failure heading")
+  const failureNotice = page.locator('[data-chat-turn-state="failed"]')
+  assert.equal(await failureNotice.count(), 1)
+  assert.equal(await page.locator('[data-model-attempt-anchor] + [data-chat-turn-state="failed"]').count(), 1,
+    "without a response the retry group precedes the trigger failure")
+  assert.match(await failureNotice.innerText(), /model service is temporarily unavailable/i)
+  await failureNotice.getByText("This turn failed", { exact: true }).waitFor()
+  await failureNotice.getByText("model_upstream_unavailable", { exact: true }).waitFor()
+  assert.deepEqual(JSON.parse(await failureNotice.locator("code").first().textContent()), { attempt: 2, latency_ms: 600 })
   await anchored.locator("summary").click()
   await anchored.getByText("Attempt 2", { exact: true }).waitFor()
   assert.equal(await page.locator('[data-chat-entry-role="assistant"]').count(), 0)
@@ -719,22 +737,63 @@ try {
   await chatTab.click()
   const failedAssistant = page.locator('[data-chat-entry-role="assistant"]').filter({ hasText: "Partial response before failure." })
   await failedAssistant.locator("[data-model-attempts] summary").filter({ hasText: "Model request retried (1)" }).waitFor()
-  assert.equal(await failedAssistant.locator('[data-chat-turn-state="failed"]').count(), 0, "an assistant response does not repeat the legacy failure heading")
+  assert.equal(await failureNotice.count(), 1, "the run has only one failure explanation")
+  await failedAssistant.locator('[data-chat-turn-state="failed"]').getByText(/model service is temporarily unavailable/i).waitFor()
   await failedAssistant.locator("[data-model-attempts] summary").click()
   await failedAssistant.getByText("Attempt 2", { exact: true }).waitFor()
+
+  statistics.recent_model_attempts = statistics.recent_model_attempts.map(attempt => ({
+    ...attempt, error_code: "model_request_timeout", latency_ms: 60000, output_tokens: 0, message: "private-provider-body",
+  }))
+  await page.reload()
+  await chatTab.click()
+  await failureNotice.getByText(/model service request timed out/i).waitFor()
+  await failureNotice.getByText("model_request_timeout", { exact: true }).waitFor()
+  assert.deepEqual(JSON.parse(await failureNotice.locator("code").first().textContent()),
+    { attempt: 2, latency_ms: 60000, output_tokens: 0 })
+  assert.ok(!(await failureNotice.innerText()).includes("private-provider-body"))
+  await page.setViewportSize({ width: 360, height: 844 })
+  assert.ok(await failureNotice.evaluate(el => el.scrollWidth <= el.clientWidth + 1), "inline JSON wraps on narrow screens")
+  await page.setViewportSize({ width: 1512, height: 914 })
 
   statistics.recent_model_attempts = statistics.recent_model_attempts.map(attempt => ({ ...attempt, run_epoch: 2 }))
   await page.reload()
   await chatTab.click()
-  await failedAssistant.getByRole("img", { name: "Run failed" }).waitFor()
+  await failedAssistant.getByText("Run failed. Check the trace for details.", { exact: true }).waitFor()
   assert.equal(await failedAssistant.locator('summary[data-chat-turn-state="failed"]').count(), 0,
     "a prior epoch's retries cannot take over the current failure status")
 
   statistics.recent_model_attempts = []
   await page.reload()
   await chatTab.click()
-  await failedAssistant.getByRole("img", { name: "Run failed" }).waitFor()
+  await failedAssistant.getByText("Run failed. Check the trace for details.", { exact: true }).waitFor()
   assert.equal(await failedAssistant.locator("[data-model-attempts]").count(), 0, "a failure without attempts keeps its status")
+
+  // The statistics tail has already moved past this step. Its scoped retry
+  // history crosses an event-page boundary, delivered newest first.
+  function retryEvent(seq, event, values) {
+    return { run_id: run, seq, stream: "agentic", scope: "run", event, ts_ms: Date.now(),
+      metadata: { conversation_id: id, source_run_id: run, execution_epoch: 1, run_status: "failed",
+        trigger_message_id: trigger, agent_event_data: { turn: 1, model_request_id: run + ":1:model:1", model_attempt: 1, ...values } } }
+  }
+  const cause = { failure_category: "model_request_timeout", latency_ms: 60000 }
+  retryHistory = [
+    retryEvent(4, "model.attempt.settled", { ...cause, status: "failed", model_attempt: 2, output_tokens: 0 }),
+    retryEvent(3, "model.attempt.settled", { ...cause, status: "failed" }),
+    retryEvent(2, "model.retry.started", {}),
+    retryEvent(1, "model.retry.scheduled", { ...cause, max_retries: 2, http_status: 504, delay_ms: 500 }),
+  ]
+  await page.reload()
+  await chatTab.click()
+  await failedAssistant.locator("[data-model-attempts] summary").click()
+  await failedAssistant.getByText("Attempt 2", { exact: true }).waitFor()
+  failRetryPage = false
+  await page.getByRole("button", { name: "Reload model retry history" }).click()
+  await failedAssistant.getByText(/HTTP 504.*Retry delay 500 ms/).waitFor()
+  assert.equal(await failedAssistant.locator("[data-model-attempts] li").count(), 2)
+  assert.equal(await page.locator("[data-retry-phase]").count(), 0)
+  assert.equal(await failureNotice.count(), 1)
+  retryHistory = []
 
   const commandCall = "inspect-command"
   const commandInput = { command: "pwd", description: "Check the report directory", cwd: "/reports", profile: "fixture-profile" }

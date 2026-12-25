@@ -1,8 +1,12 @@
 import assert from "node:assert/strict"
+import { projectChatApprovals } from "../src/features/chat/model/chat-approval-rows.ts"
+import { approvalNeedFromEvent, hasOriginalApprovalTarget } from "../src/features/chat/model/chat-parsing.ts"
+import { trajectoryTurns } from "../src/features/chat/model/trajectory-records.ts"
 import { projectConversationOutputEvent, projectConversationUserInputNeed } from "../src/features/chat/runtime/conversation-event-projector.ts"
 import { mapConversationMessagesToEntries, reconcilePendingUserInput } from "../src/features/chat/model/chat-history.ts"
 import { reduceConversationTimeline } from "../src/features/chat/model/conversation-entry-reconciliation.ts"
-import { assistantCanonicalReply, hasAssistantReply } from "../src/features/chat/model/assistant-process.ts"
+import { indexModelAttempts } from "../src/features/chat/model/conversation-model-measurements.ts"
+import { assistantCanonicalReply, hasAssistantReply, projectAssistantProcessItems } from "../src/features/chat/model/assistant-process.ts"
 import { mergeAssistantDeltaEvents } from "../src/features/chat/runtime/assistant-event-coalescing.ts"
 const segment = turn => ({id:`run:1:${turn}`, turn, execution_epoch:1})
 let seq=0
@@ -73,6 +77,23 @@ const fallbacks=reduceConversationTimeline(fallbackPage(2),{type:"prepend-histor
 assert.equal(Object.keys(fallbacks.pane.tools).length,2)
 assert.deepEqual(Object.values(fallbacks.pane.tools).map(t=>t.output),["result-1","result-2"])
 
+// A single run can have both raw fallback and segmented canonical pages.
+let mixedPages = mapConversationMessagesToEntries(canonical(3))
+for (const n of [2,1,1]) mixedPages = reduceConversationTimeline(mixedPages,{type:"prepend-history",entries:fallbackPage(n)})
+assert.deepEqual(Object.values(mixedPages[0].pane.tools).map(t=>t.output),["result-1","result-2","result-3"])
+assert.equal(body(mixedPages[0]),"canonical-1|canonical-2|canonical-3")
+assert.equal(mixedPages[0].canonicalMessageSeqEnd,8)
+
+// Refresh fetches just the original mixed tail without resetting the older cursor.
+const mixedTail = () => mapConversationMessagesToEntries([...fallbackPage(2)[0].historyMessages,...canonical(3)])
+let refreshed = reduceConversationTimeline(mixedTail(),{type:"prepend-history",entries:fallbackPage(1)})
+for (let i=0;i<2;i++) {
+  refreshed = reduceConversationTimeline(refreshed,{type:"canonical-patch",entries:mixedTail()})
+  assert.equal(body(refreshed[0]),body(mixedPages[0]))
+  assert.deepEqual(Object.values(refreshed[0].pane.tools).map(t=>t.output),["result-1","result-2","result-3"])
+  assert.equal(refreshed[0].canonicalMessageSeqEnd,8)
+}
+
 let needEntry=projectConversationOutputEvent(undefined,event(1,"tool.call.completed","",{tool_call_id:"ask",tool_name:"request_user_input",full_arguments:"{}"}),"run")
 const need={needId:"ask",runId:"run",sessionKey:null,questions:[]}
 needEntry=projectConversationUserInputNeed(needEntry,event(1,"tool.result","",{tool_call_id:"ask",tool_name:"request_user_input",status:"succeeded"}),need)
@@ -89,8 +110,16 @@ const approvalBatch = record(190,"tool_call","Requesting approval",42,{
   tool_calls:["a","b"].map(id=>({id,name:"read_file",input:{path:id}}))})
 const approvalResults = ["a","b"].map((id,index)=>({...record(190,"tool_result",`not started: ${id}`,43+index,{
   tool_call_id:id,tool_name:"read_file",settlement_status:"not_started",
-  ...(index === 0 ? {blocking_need:{kind:"approval",need_id:"batch",payload:{action:"read"}}} : {}),
+  ...(index === 0 ? {blocking_need:{kind:"approval",need_id:"batch",payload:{action:"read",batch_size:2}}} : {}),
 }),id:`result-${id}`}))
+const toolOnly = mapConversationMessagesToEntries([{ ...approvalBatch, content: "" }, ...approvalResults])
+const [approvalStep] = projectChatApprovals(toolOnly, new Map()).rows
+assert.equal(approvalStep.pane.blockOrder.length, 0)
+const recovered = [1, 2].map(attempt => ({ run_id: "run", epoch: 1, turn: 190, attempt,
+  status: attempt === 1 ? "failed" : "completed" }))
+const approvalItems = projectAssistantProcessItems(approvalStep, [], [], indexModelAttempts(recovered))
+assert.deepEqual(approvalItems.map(item => item.modelRetry), [recovered],
+  "a tool-only retry remains visible once above its approval card")
 const approvalRows = mapConversationMessagesToEntries([approvalBatch,...approvalResults])
 const withEarlierSegment = reduceConversationTimeline(approvalRows,{type:"prepend-history",
   entries:mapConversationMessagesToEntries([record(189,"output","Earlier step",41,{})])})
@@ -100,6 +129,68 @@ for (const entries of [approvalRows,withEarlierSegment]) {
   assert.equal(entries[1].needId,"batch")
 }
 assert.ok(withEarlierSegment[0].segments[segment(189).id])
+
+// Only the dialogue rolls the matching request, unstarted batch and user
+// receipt into one row. The anchor and trace still own all original records.
+const visibleToolIds = entry => entry.pane.blockOrder.map(id => entry.pane.blocks[id])
+  .filter(block => block.type === "tool").map(block => block.toolId)
+const receipt = { ...record(190, "input", "Approval receipt", 45, {
+  human_resolution: {kind:"approval", need_id:"batch", approved:true},
+}), role:"user", timeline_seq:45, timeline_unit_id:"message:approved" }
+const receiptPage = mapConversationMessagesToEntries([receipt])
+assert.equal(projectChatApprovals(receiptPage,new Map()).rows[0], receiptPage[0], "a receipt on its own page remains visible")
+const decisionRows = reduceConversationTimeline(receiptPage, {type:"prepend-history", entries:approvalRows})
+const owners = new Map()
+const decisions = projectChatApprovals(decisionRows, owners)
+assert.deepEqual(decisions.rows.map(entry => entry.role), ["assistant", "approval"])
+assert.equal(decisions.rows[1].status,"approved")
+assert.equal(owners.get("message:approved"),decisions.rows[1].id)
+assert.equal(decisions.toolsByApproval.get(decisions.rows[1].id).length,2)
+assert.equal(visibleToolIds(decisions.rows[0]).length,0)
+assert.equal(visibleToolIds(decisionRows[0]).length,2)
+assert.equal(decisionRows[2].humanInputResponse.needId,"batch")
+const traceCells = trajectoryTurns(decisionRows, String, String).flatMap(turn => turn.groups.flatMap(group => group.cells))
+assert.equal(traceCells.filter(cell => cell.status?.state === "not_started").length,2)
+assert.ok(traceCells.some(cell => cell.inputDetail === "Approval receipt"))
+for (const change of [{runId:"other"}, {needId:"other"}, {kind:"user_input"}, {approved:false}]) {
+  const response = { ...receiptPage[0], humanInputResponse:{...receiptPage[0].humanInputResponse,...change} }
+  assert.ok(projectChatApprovals([...decisions.rows, response],new Map()).rows.includes(response))
+}
+const refusal = {...receipt,metadata_json:{human_resolution:{kind:"approval",need_id:"batch",approved:false}}}
+const denied = projectChatApprovals(mapConversationMessagesToEntries([approvalBatch,...approvalResults,refusal]),new Map())
+assert.deepEqual(denied.rows.map(entry=>entry.role),["assistant","approval"])
+assert.equal(denied.rows[1].status,"rejected","the refusal is visible even without an execution result")
+const incomplete = projectChatApprovals(mapConversationMessagesToEntries([approvalBatch,approvalResults[0]]),new Map())
+assert.deepEqual(visibleToolIds(incomplete.rows[0]),[segment(190).id+":tool:b"],"the pending peer is not yet an approval result")
+const malformed = mapConversationMessagesToEntries([{...receipt,metadata_json:{human_resolution:{kind:"approval",need_id:"batch"}}}])
+assert.equal(malformed[0].humanInputResponse,undefined,"an incomplete decision cannot mark the request rejected")
+const planApproval = {...decisions.rows[1], action:"plan_review"}
+assert.equal(projectChatApprovals([planApproval,...receiptPage],new Map()).rows.length,2)
+const earlierTool = record(189,"tool_call","",40,{tool_calls:[{id:"a",name:"read_file",input:{path:"a"}}]})
+const earlierResult = record(189,"tool_result","not started: a",41,{tool_name:"read_file",tool_call_id:"a",settlement_status:"not_started"})
+const laterTool = record(191,"tool_call","",46,{tool_calls:earlierTool.metadata_json.tool_calls})
+const laterResult = record(191,"tool_result","Actual failure",47,{tool_name:"read_file",tool_call_id:"a",settlement_status:"failed"})
+const repeated = mapConversationMessagesToEntries([earlierTool,earlierResult,approvalBatch,...approvalResults,laterTool,laterResult])
+const repeatedView = projectChatApprovals(repeated,new Map()).rows[0]
+assert.deepEqual(visibleToolIds(repeatedView),[segment(189).id+":tool:a",segment(191).id+":tool:a"],
+  "unrelated unstarted and failed occurrences with the same protocol ID remain visible")
+const unproven = mapConversationMessagesToEntries([approvalBatch,...approvalResults.map(result=>({...result,
+  content:JSON.stringify({blocking_need:approvalResults[0].metadata_json.blocking_need}),
+  metadata_json:{...result.metadata_json,blocking_need:undefined}}))])
+assert.equal(visibleToolIds(projectChatApprovals(unproven,new Map()).rows[0]).length,2,"raw output is not an approval association")
+assert.ok(!unproven.some(entry=>entry.role==="approval"),"raw tool output cannot request approval")
+const exampleNeed = JSON.stringify({pending_need:approvalResults[0].metadata_json.blocking_need})
+assert.deepEqual(mapConversationMessagesToEntries([record(191,"output",exampleNeed,48)]).map(entry=>entry.role),["assistant"])
+for (const type of ["tool.result","assistant.delta"]) assert.equal(approvalNeedFromEvent(event(191,type,exampleNeed)),null)
+assert.equal(approvalNeedFromEvent(event(191,"run.awaiting_human",exampleNeed))?.needId,"batch")
+assert.equal(hasOriginalApprovalTarget("mcp_demo_ping","{}","{}"),true,"a direct zero-argument call has no routing envelope")
+for (const action of ["tools","capability.call_mcp_tool"]) assert.equal(hasOriginalApprovalTarget(action,"{}","{}"),false)
+for (const provider_id of ["","sandbox-mcp"]) {
+  const args = { provider_id, server_id:"demo", tool_name:"ping", arguments:{} }
+  const bridge = "capability.call_mcp_tool"
+  assert.equal(hasOriginalApprovalTarget(bridge,JSON.stringify(args),"{}"),!!provider_id)
+  assert.equal(hasOriginalApprovalTarget("tools",JSON.stringify({command:"call",name:bridge,arguments:args}),"{}"),!!provider_id)
+}
 
 // Expanded production canonical calls repeat metadata, not the assistant body.
 const parallel = ["a","b"].map((id,index)=>({...record(200,"tool_call","",401,{
@@ -200,14 +291,14 @@ assert.ok(body(continued).includes("still live"),"incomplete canonical draft can
 
 // Reproduce production lifecycle interleaving without private conversation data.
 const { processCompletionEvents } = await import("./process-completion-events.mjs")
-const { canAutoCollapseAssistantProcess, finalAssistantBlockIds } = await import("../src/features/chat/model/assistant-process.ts")
+const { hasCompletedAssistantReply, finalAssistantBlockIds } = await import("../src/features/chat/model/assistant-process.ts")
 const { finalizePane } = await import("../src/features/chat/chat-pane-state.ts")
 let completedLive
 for (const incoming of processCompletionEvents()) completedLive=projectConversationOutputEvent(completedLive,incoming,"refresh-run")
 completedLive={...completedLive,status:"done",runStatus:"completed",pane:finalizePane(completedLive.pane)}
 assert.equal(completedLive.segments.unattributed,undefined,"empty lifecycle events must not create an uncovered output segment")
 assert.equal(Object.keys(completedLive.segments).length,3)
-assert.equal(canAutoCollapseAssistantProcess(completedLive),true,"live canonical handoff can collapse without rebuilding from history")
+assert.equal(hasCompletedAssistantReply(completedLive),true,"live canonical handoff can collapse without rebuilding from history")
 assert.equal(finalAssistantBlockIds(completedLive).size,1)
 
 // No event-name whitelist: preserve real output and parser state even without
@@ -230,7 +321,7 @@ for (const incoming of [
 ]) {
  const retained=projectConversationOutputEvent(completedLive,incoming,"refresh-run")
  assert.ok(retained.segments.unattributed,`${incoming.event} has meaningful projection state`)
- assert.equal(canAutoCollapseAssistantProcess({...retained,status:"done"}),false,"real uncovered state must continue to block consolidation")
+ assert.equal(hasCompletedAssistantReply({...retained,status:"done"}),false,"real uncovered state must continue to block consolidation")
 }
 let tagged=projectConversationOutputEvent(completedLive,{...baseEvent,event:"model.text.delta",content:"<thi"},"refresh-run")
 assert.equal(tagged.segments.unattributed.pane.pendingTagBuffer,"<thi")

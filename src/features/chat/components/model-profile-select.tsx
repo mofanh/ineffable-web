@@ -12,13 +12,14 @@ const DEFAULT_EFFORT = "__default_effort__"
 const translatedEfforts = new Set(["off", "none", "minimal", "low", "medium", "high", "xhigh", "max"])
 
 export function ModelProfileSelect({
-  profiles, value, loaded, loading, error, onRefresh, unavailableLabel, onValueChange,
+  profiles, value, loaded, loading, disabled, error, onRefresh, unavailableLabel, onValueChange,
   reasoningEffort, onReasoningEffortChange, className, ref,
 }: {
   profiles: SelectableModelProfile[]
   value: string
   loaded: boolean
   loading?: boolean
+  disabled?: boolean
   error?: string | null
   onRefresh?: () => void
   unavailableLabel?: string
@@ -90,6 +91,7 @@ export function ModelProfileSelect({
   return <ComposerSingleSelect
     ref={ref}
     compact
+    disabled={disabled}
     value={value}
     options={options}
     icon={<BotIcon className="size-3.5 shrink-0 text-muted-foreground @[480px]/chat-composer:hidden" />}

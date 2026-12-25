@@ -1,7 +1,7 @@
 import { activeDockPaneId, getPane } from "@deepseek-ai/dsh-client-ui-dockkit"
 import { SidebarRightTabRegistry } from "@deepseek-ai/dsh-client-ui-sidebar-right/src/client/tab-registry.ts"
 import { createSidebarRightController } from "@deepseek-ai/dsh-client-ui-sidebar-right/src/client/service.ts"
-import { clearSidebarLayout, writeSidebarLayout } from "@deepseek-ai/dsh-client-ui-sidebar-right/src/client/persistence.ts"
+import { clearSidebarLayout, readSidebarLayout, writeSidebarLayout } from "@deepseek-ai/dsh-client-ui-sidebar-right/src/client/persistence.ts"
 import { canCloseTab, createSidebarRightStore } from "@deepseek-ai/dsh-client-ui-sidebar-right/src/client/stores.ts"
 import { openWithPaneFocus } from "@deepseek-ai/dsh-client-ui-sidebar-right/src/client/shell/close-focus.ts"
 import { GUIDE_KIND } from "@deepseek-ai/dsh-client-ui-sidebar-right/src/client/contract/seed.ts"
@@ -15,12 +15,13 @@ export function installWorkspaceTabs(ctx) {
   const start = () => i18n.t("resourceGuide.start")
   types.register(guideDefinition(start))
   types.register({ id: "ineffable.files", kind: "files", priority: "builtin", patterns: ["dsh-resource://files/**"], title: files })
-  for (const protocol of ["workspace-file", "sandbox-file", "terminal", "child", "preview", "automation", "compaction", "plan", "machine-changes"]) {
+  for (const protocol of ["workspace-file", "sandbox-file", "terminal", "child", "conversation", "preview", "automation", "compaction", "plan", "machine-changes"]) {
     types.register({ id: "ineffable." + protocol, kind: protocol, priority: "builtin", patterns: ["dsh-resource://" + protocol + "/**"], title: address => {
       const target = targetOf(address)
       if (target.kind === "compaction") return i18n.t("chat.contextRecords.summary")
       if (target.kind === "plan") return i18n.t("planning.review")
       if (target.kind === "machine-changes") return i18n.t("machineChanges.title")
+      if (target.kind === "conversation") return i18n.t("sessionPanel.conversationHistory")
       if (target.kind === "automation") return i18n.t("presentation.automation")
       if (target.kind === "preview") return i18n.t("sandboxPreview.card.title")
       if (target.kind === "terminal" || target.kind === "child") return i18n.t(target.kind === "terminal" ? "sessionPanel.terminal" : "sessionPanel.children")
@@ -37,7 +38,6 @@ export function installWorkspaceTabs(ctx) {
   const disposeService = ctx.reflect.provide("sidebarRight", right.controller)
   const listeners = new Set()
   let held, snapshot = null
-  const draftStores = new Map()
   const verifiedTitles = new Map()
   function publish() {
     const layout = held?.store.getSnapshot().bySession[held.key]?.layout
@@ -59,14 +59,13 @@ export function installWorkspaceTabs(ctx) {
     right.controller.tabDomain.dispose()
     held = undefined
   }
-  function select(key, draft) {
+  function select(key) {
     if (held?.key === key) return
     detach()
-    const store = draft ? draftStores.get(key) ?? handle.create() : handle.create(key)
-    if (draft) draftStores.set(key, store)
+    const store = handle.create(key)
     store.actions.open(key)
     const saved = store.getSnapshot().bySession[key]
-    if (!draft && saved && Object.values(saved.layout.tabs).some(tab => tab.kind === "workspace-file" && tab.title !== files())) {
+    if (saved && Object.values(saved.layout.tabs).some(tab => tab.kind === "workspace-file" && tab.title !== files())) {
       const tabs = Object.fromEntries(Object.entries(saved.layout.tabs).map(([id, tab]) =>
         [id, tab.kind === "workspace-file" ? { ...tab, title: files() } : tab]))
       const sanitized = { ...saved, layout: { ...saved.layout, tabs } }
@@ -115,7 +114,7 @@ export function installWorkspaceTabs(ctx) {
     action(name, ...args) { if (held) held.store.actions[name](held.key, ...args) },
     close(tabId, scope = held?.key, address) {
       if (!scope) return
-      const store = held?.key === scope ? held.store : draftStores.get(scope) ?? handle.create(scope)
+      const store = held?.key === scope ? held.store : handle.create(scope)
       const surface = store.getSnapshot().bySession[scope]
       const tab = surface?.layout.tabs[tabId]
       if (!tab || (address !== undefined && address !== tab.contentId) || !canCloseTab(surface, tabId)) return
@@ -148,19 +147,22 @@ export function installWorkspaceTabs(ctx) {
     activeDock() { return snapshot && activeDockPaneId(snapshot) },
     discard(key) {
       if (key === held?.key) { detach(); publish() }
-      draftStores.delete(key)
       clearSidebarLayout(key)
     },
     promote(from, to) {
-      const surface = draftStores.get(from)?.getSnapshot().bySession[from]
+      const surface = held?.key === from ? held.store.getSnapshot().bySession[from] : readSidebarLayout(from)
       if (!surface) return
-      draftStores.delete(from)
+      clearSidebarLayout(from)
       if (held?.key === to) {
         // Do not replace any file the user has opened since admission started.
         if (Object.keys(snapshot.tabs).length) return
         held.store.store.set({ bySession: { [to]: surface } })
-      } else writeSidebarLayout(to, surface)
+      } else {
+        const saved = readSidebarLayout(to)
+        if (saved && Object.keys(saved.layout.tabs).length) return
+      }
+      writeSidebarLayout(to, surface)
     },
-    dispose() { detach(); draftStores.clear(); listeners.clear(); void disposeService() },
+    dispose() { detach(); listeners.clear(); void disposeService() },
   }
 }

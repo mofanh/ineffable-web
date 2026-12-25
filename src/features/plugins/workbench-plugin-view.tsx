@@ -15,7 +15,7 @@ export function WorkbenchPluginDocument({ view, conversation, label, onChild, on
   conversation: string
   label: string
   onChild?: (id: string) => void
-  onRevoked: () => void
+  onRevoked?: () => void
 }) {
   const { t } = useTranslation()
   const { accessToken, currentSessionId } = useAuthSession()
@@ -35,7 +35,7 @@ export function WorkbenchPluginDocument({ view, conversation, label, onChild, on
   })
   const status = data.error?.status
   useEffect(() => {
-    if (status === 404) onRevoked()
+    if (status === 404) onRevoked?.()
   }, [onRevoked, status])
   useEffect(() => {
     if (!data.data || status === 404 || data.isRefreshing) return
@@ -43,6 +43,7 @@ export function WorkbenchPluginDocument({ view, conversation, label, onChild, on
     return () => clearTimeout(timer)
   }, [data.data, data.isRefreshing, data.reload, status])
 
+  if (status === 404) return null
   return <div className="mx-auto max-w-3xl space-y-4 px-4 py-4" data-workbench-plugin-view={view.key}>
     <h2 className="text-base font-medium">{label}</h2>
     <DataState state={data.state} error={data.error} onRetry={data.reload}>

@@ -25,7 +25,7 @@ export function ComposerCommandMenu({ id, commands, activeId, loading, textarea,
   commands: readonly ComposerCommand[]
   activeId?: string
   loading: boolean
-  textarea: React.RefObject<HTMLTextAreaElement | null>
+  textarea: React.RefObject<HTMLElement | null>
   onHighlight: (id: string) => void
   onSelect: (id: string) => void
 }) {
@@ -45,7 +45,7 @@ export function ComposerCommandMenu({ id, commands, activeId, loading, textarea,
     role="presentation"
     onOpenAutoFocus={event => event.preventDefault()}
     onCloseAutoFocus={event => event.preventDefault()}
-    onInteractOutside={event => { if (event.target === textarea.current) event.preventDefault() }}
+    onInteractOutside={event => { if (event.target instanceof Node && textarea.current?.contains(event.target)) event.preventDefault() }}
   >
     <MenuSurface className="chat-composer-commands">
       <div id={id} className="chat-command-viewport" role="listbox" aria-label={t("chat.composer.commands")}>

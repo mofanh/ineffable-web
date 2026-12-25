@@ -15,7 +15,7 @@ import { cn } from "@/lib/utils";
 import { invalidateModelCatalog } from "./api/invalidate-model-catalog";
 import { configureModelService, listModelServices, previewModelService, type ConfigureService, type ModelService, type PreviewModelService, type ServiceScope } from "./api/model-services";
 import { ModelProfileEditor, type ModelProfileRoute } from "./model-profile-editor";
-import { draftFor, editedModel, providerConnection, providerRoute, providerSelection, type ProviderDraft, type ProviderModelSelection } from "./model-provider-draft";
+import { draftFor, editedModel, mergeCatalogDetails, providerConnection, providerRoute, providerSelection, type ProviderDraft, type ProviderModelSelection } from "./model-provider-draft";
 import { ProviderEditor } from "./model-provider-editor";
 import { PlatformModelAccessDialog } from "./platform-model-access-dialog";
 import { MAX_ENABLED_MODELS } from "./provider-model-catalog";
@@ -240,15 +240,10 @@ function Manager({ scope, token, sessionId, requestedModelId, onBusyChange }: {
           const models = selection.candidates.map(model => {
             const original = defaults.get(model.id);
             if (!selection.models.has(model.id) || !original) return model;
-            const incoming = original.details;
             return {
               ...original,
               name: original.name ?? model.name,
-              details: incoming ? {
-                context_window_tokens: incoming.context_window_tokens ?? model.details?.context_window_tokens ?? null,
-                max_output_tokens: incoming.max_output_tokens ?? model.details?.max_output_tokens ?? null,
-                supports_vision: incoming.supports_vision ?? model.details?.supports_vision ?? null,
-              } : model.details,
+              details: mergeCatalogDetails(original, model),
               inherit_reasoning: Boolean(model.reasoning || model.inherit_reasoning),
             };
           });
@@ -262,7 +257,13 @@ function Manager({ scope, token, sessionId, requestedModelId, onBusyChange }: {
         // Keep selected IDs even when the provider stops advertising them.
         const catalog = new Map(selection.candidates.filter(model => selection.models.has(model.id)).map(model => [model.id, model]));
         for (const model of candidates) {
-          catalog.set(model.id, { ...model, ...previous.get(model.id), catalog_reasoning: model.catalog_reasoning });
+          const prior = previous.get(model.id);
+          catalog.set(model.id, {
+            ...model, ...prior,
+            details: prior ? mergeCatalogDetails(prior, model) : model.details,
+            catalog_reasoning: model.catalog_reasoning,
+            window_hint: model.window_hint,
+          });
         }
         const firstImport = !picker && selection.models.size === 0 && catalog.size <= MAX_ENABLED_MODELS;
         setPicker({

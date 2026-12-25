@@ -1,6 +1,5 @@
 import { bindOptimisticUserMessage } from "./pending-input.ts"
-import { mergeAssistantSegments } from "./assistant-segments"
-import { prependAssistantHistory } from "./chat-history.ts"
+import { patchAssistantHistory, prependAssistantHistory } from "./chat-history.ts"
 import { mergeInputProgress, type InputProgress } from "./input-progress.ts"
 import { reconcileHumanInputAnswers } from "./human-input-timeline.ts"
 import { isEarlierContextCursor, type ContextRecordCursor } from "./context-records"
@@ -107,7 +106,7 @@ export function hasCanonicalAssistantHandoff(
   return entries.some(
     (entry) =>
       entry.role === "assistant" &&
-      entry.runId === handoff.runId &&
+      !entry.historyProcess && entry.runId === handoff.runId &&
       (entry.canonicalMessageSeqEnd ?? -1) >= handoff.messageSeqEnd
   )
 }
@@ -268,19 +267,7 @@ export function reduceConversationTimeline(
         isLocalAssistantEntry(entry) && entry.runId === next.runId &&
         (!entry.timelineUnitId || entry.timelineUnitId === next.timelineUnitId))
       if (next.role !== "assistant" || previous?.role !== "assistant") continue
-      if (previous.segments || next.segments) {
-        incoming[index] = mergeAssistantSegments(previous, next)
-        continue
-      }
-      if (!next.historyMessages?.length) continue
-      const nextIds = new Set(next.historyMessages.map(message => message.id))
-      const overlap = previous.historyMessages?.findIndex(message => nextIds.has(message.id)) ?? -1
-      const firstSequence = Math.min(...next.historyMessages.map(message => message.canonical_seq ?? Infinity))
-      const prefix = overlap >= 0
-        ? previous.historyMessages!.slice(0, overlap)
-        : previous.historyMessages?.filter(message => message.canonical_seq != null &&
-            Number.isFinite(firstSequence) && message.canonical_seq < firstSequence) ?? []
-      incoming[index] = prependAssistantHistory(next, { ...previous, historyMessages: prefix })
+      incoming[index] = patchAssistantHistory(previous, next)
     }
   }
   const incomingIdentities = new Set(incoming.map(timelineIdentity))

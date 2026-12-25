@@ -44,25 +44,59 @@ try {
         return
       }
       const cursor = url.searchParams.get("cursor")
-      const current = { ...structuredClone(record), seq: cursor ? 2 : 1, request_id: run + ":main:model:" + (cursor ? 2 : 1) }
+      const turn = cursor ? 4 : 2
+      const current = { ...structuredClone(record), seq: turn, request_id: `${run}:main:model:${turn}` }
+      current.data.turn = turn
+      const previous = { ...record, seq: turn - 1, request_id: `${run}:main:model:${turn - 1}`, data: { turn: turn - 1, total_tools: 3, tool_exposure: [
+        { name: "tools", source: "core", bytes: 10, content_hash: "v1" },
+        { name: "web", source: "task_prefetched", bytes: 20, content_hash: "v1" },
+        { name: "skills", source: "task_prefetched", bytes: 12, content_hash: "v1" },
+      ] } }
+      current.data.total_tools = 3
+      current.data.tool_exposure = [
+        { name: "tools", source: "core", bytes: 10, content_hash: "v1" },
+        { name: "web", source: "task_prefetched", bytes: 20, content_hash: "v2" },
+        { name: "workspace__" + "d".repeat(64), source: "previously_activated", bytes: 138, content_hash: "v3" },
+      ]
+      const records = [current, previous]
+      if (cursor) {
+        previous.data.total_tools = 4
+        const prepared = (seq, scope, turn, epoch = 1) => ({
+          ...record, seq, execution_epoch: epoch, request_id: `${run}:${scope}:model:${turn}`,
+          data: { turn, total_tools: 3, tool_exposure: previous.data.tool_exposure },
+        })
+        records.push(
+          prepared(5, "main", 6), // turn 5 is missing
+          prepared(6, "main:model:child", 7), // same first prefix but different subject
+          prepared(7, "main", 7), // child in between must not hide the valid preceding turn
+          prepared(8, "main", 8, 2), // new execution epoch
+        )
+      }
       await route.fulfill({ status: failure || 200, json: failure ? {error: "observation_forbidden"} : {
         run_id: run, conversation_id: run === "run-b" ? "conversation-b" : "conversation-a", execution_epoch: 1, status: "completed", coverage, definition_fingerprint: "sha256:" + "c".repeat(64),
         workspace_rule_status: run === "run-b" ? "workspace_mismatch" : "selected",
         workspace_rule: run === "run-b" ? null : { workspace_id:"rule-workspace", object_id:"rule-object", version_id:"frozen-v1" },
-        model_attempt_count: 2, tool_count: 3, wall_time_ms: 1200, watermark: 2, records: coverage === "partial" ? [current] : [], next_cursor: coverage === "partial" && !cursor ? "page-two" : null,
+        model_attempt_count: 2, tool_count: 3, wall_time_ms: 1200, watermark: 8, records: coverage === "partial" ? records : [], next_cursor: coverage === "partial" && !cursor ? "page-two" : null,
       } })
     })
     const zh = language === "zh-CN"
     const refresh = () => page.getByRole("button", { name: zh ? "刷新记录" : "Refresh records", exact: true })
     await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/scripts/run-observation-fixture.html?language=${language}`)
-    await page.locator("[data-observation-seq='1']").waitFor()
+    await page.locator("[data-observation-seq='2']").waitFor()
     await page.locator('[data-run-rule-status="selected"]').waitFor()
     await page.getByText(zh ? "输入绑定版本：frozen-v1" : "Input-bound version: frozen-v1", {exact:true}).waitFor()
     await page.getByRole("button", { name: zh ? "打开编辑" : "Open editor", exact: true }).click()
     assert.deepEqual(await page.evaluate(() => window.openedResource), { kind: "document", workspace: "rule-workspace", object: "rule-object" })
     assert.equal(requests.length, 1, "StrictMode must share the initial in-flight read")
-    await page.locator("[data-observation-seq='1'] > summary").click()
+    await page.locator("[data-observation-seq='2'] > summary").click()
     await page.getByText(zh ? "与前次请求比较" : "Compared with previous request", { exact: true }).waitFor()
+    const tools = page.locator("[data-observation-seq='2'] [data-tool-exposure]")
+    await tools.locator("summary").click()
+    await tools.getByText(zh ? "任务匹配" : "Task match", { exact: true }).waitFor()
+    assert.match(await tools.locator("summary").innerText(), /168/)
+    assert.match(await tools.locator("li").filter({ hasText: "web" }).innerText(), /定义变化|Definition changed/)
+    assert.match(await tools.locator("li").filter({ hasText: "workspace" }).innerText(), /新增|Added/)
+    assert.match(await tools.locator("li").filter({ hasText: "skills" }).innerText(), /移除|Removed/)
     const bounds = await page.getByRole("dialog").evaluate(el => ({
       right: el.getBoundingClientRect().right, left: el.getBoundingClientRect().left,
       overflow: [...el.querySelectorAll("*")].filter(node => node.clientWidth > 0 && node.scrollWidth > node.clientWidth + 1 && getComputedStyle(node).overflowX === "visible").map(node => node.tagName),
@@ -93,21 +127,33 @@ try {
     await page.getByRole("button",{name:zh?"收起内容":"Hide content",exact:true}).click()
     if (language === "zh-CN") await page.screenshot({ path: `/tmp/trajectory-integrated-${width}.png` })
     await page.getByRole("button", { name: zh ? "下一页" : "Next page", exact: true }).click()
-    await page.locator("[data-observation-seq='2']").waitFor()
-    assert.equal(await page.locator("[data-observation-seq='1']").count(), 0)
+    for (const [seq, reason] of [[4, "truncated list"], [5, "missing turn"], [6, "different subject"], [8, "different epoch"]]) {
+      const entry = page.locator(`[data-observation-seq='${seq}']`)
+      await entry.locator(":scope > summary").click()
+      const exposure = entry.locator("[data-tool-exposure]")
+      await exposure.locator("summary").click()
+      await exposure.getByText(zh ? "本页缺少可比较的完整清单。" : "No complete pair of tool lists to compare on this page.", { exact: true }).waitFor()
+      assert.equal(await exposure.locator("li").count(), 3, reason + " cannot imply removals")
+      await entry.locator(":scope > summary").click()
+    }
+    const interleaved = page.locator("[data-observation-seq='7']")
+    await interleaved.locator(":scope > summary").click()
+    await interleaved.locator("[data-tool-exposure] summary").click()
+    await interleaved.getByText(zh ? "与本页同一智能体在本次执行中上一轮的工具清单比较。" : "Compared with the same agent’s previous turn on this page in the same execution epoch.", { exact: true }).waitFor()
+    assert.equal(await page.locator("[data-observation-seq='2']").count(), 0)
     await refresh().click()
-    await page.locator("[data-observation-seq='1']").waitFor()
+    await page.locator("[data-observation-seq='2']").waitFor()
     // A detail-only denial clears the whole panel, including already loaded bodies.
-    await page.locator("[data-observation-seq='1'] > summary").click()
+    await page.locator("[data-observation-seq='2'] > summary").click()
     failure = 403
     await page.getByRole("button", {name:zh?"查看内容":"View content",exact:true}).click()
     await page.getByRole("alert").waitFor()
     assert.equal(await page.locator("[data-observation-seq]").count(),0)
     failure = 0
     await page.getByRole("button", {name:zh?"重试":"Retry",exact:true}).click()
-    await page.locator("[data-observation-seq='1']").waitFor()
+    await page.locator("[data-observation-seq='2']").waitFor()
     // A delayed content page may finish after its section was unmounted.
-    await page.locator("[data-observation-seq='1'] > summary").click()
+    await page.locator("[data-observation-seq='2'] > summary").click()
     holdBody = true
     await page.getByRole("button", {name:zh?"查看内容":"View content",exact:true}).click()
     await page.waitForTimeout(100)
@@ -126,7 +172,7 @@ try {
     assert.equal(await page.locator("[data-observation-seq]").count(), 0, "revocation must clear previous records")
     failure = 0
     await page.getByRole("button", { name: zh ? "重试" : "Retry", exact: true }).click()
-    await page.locator("[data-observation-seq='1']").waitFor()
+    await page.locator("[data-observation-seq='2']").waitFor()
     await page.clock.resume()
     coverage = "expired"
     await refresh().click()
@@ -139,7 +185,7 @@ try {
     await refresh().click()
     await page.waitForTimeout(50)
     await page.evaluate(() => window.observationFixture.select("run-b"))
-    await page.locator('[data-run-observation-panel][data-run-id="run-b"] [data-observation-seq]').waitFor()
+    await page.locator('[data-run-observation-panel][data-run-id="run-b"] [data-observation-seq="2"]').waitFor()
     assert.ok(release)
     hold = false
     release()

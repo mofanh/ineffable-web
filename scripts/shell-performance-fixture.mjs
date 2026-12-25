@@ -12,6 +12,7 @@ export async function installShellFixture(page, open, { leftOpen = true, role = 
   page.on("request", request => requests.push({ path: new URL(request.url()).pathname, method: request.method(), auth: request.headers().authorization }))
   page.on("pageerror", error => errors.push(error.message))
   await page.addInitScript(({ open, leftOpen }) => {
+    if (window.top !== window) return
     if (typeof leftOpen === "boolean") {
       document.cookie = `sidebar_state=${leftOpen}; path=/`
       localStorage.setItem("ineffable.ui.navigation.user.open", String(leftOpen))
@@ -44,13 +45,15 @@ export async function installShellFixture(page, open, { leftOpen = true, role = 
     } else if (p.endsWith("/workspace-invitations/incoming")) body = { invitations: [] }
     else if (p.endsWith("/models/profiles")) body = { profiles: [{ id: "model", display_name: "Fixture model", input_modalities: ["text", "image"] }] }
     else if (p.endsWith("/sandbox/environments")) body = { providers: [], environments: [] }
+    else if (p.endsWith("/sandbox/tool-permissions")) body = { environments: [] }
     else if (p.endsWith("/conversations/capability-catalog")) body = { items: [] }
+    else if (p.endsWith("/plugins/packages")) body = { admin: false, available: [], installed: builtinPackages() }
     else if (p.endsWith("/plugins/workbench")) body = { available: [], installed: [] }
     else if (p.endsWith("/conversations/activity") && path.searchParams.get("group") === "active_commands") body = { items: [], total: 0, next: null }
     else if (p.endsWith("/capability-exposure/policy")) body = { selection: { mode: "smart" }, capability_exposure_policy: { policy: { allowed_modes: ["smart"], exposure_budget: { max_count: 24 } } } }
     else if (p.endsWith("/conversations/preferences")) body = { timezone: "UTC", version: 1, defaults_json: {} }
     else if (request.method() === "GET" && /^\/gateway\/v1\/conversations\/[^/]+\/goal$/.test(p)) body = null
-    else if (request.method() === "GET" && /^\/gateway\/v1\/conversations\/[^/]+\/tool-permissions$/.test(p)) body = { read_only: false, revision: 0 }
+    else if (request.method() === "GET" && /^\/gateway\/v1\/conversations\/[^/]+\/tool-permissions$/.test(p)) body = { read_only: false, revision: 0, sandbox_environment_id: null, full_access: null }
     else if (request.method() === "GET" && /^\/gateway\/v1\/conversations\/[^/]+\/planning$/.test(p)) {
       body = { mode: { revision: 0, active: false, pending: null, entered: false }, todo: null }
     } else if (p === "/gateway/v1/workspace-objects/" + imageId) body = { object, version: { id: version, object_id: imageId, version_no: 1, size_bytes: png.length, mime_type: "image/png" } }
@@ -121,4 +124,13 @@ export async function measureToggle(page) {
     return { renders: window.__shellRenders, focusReturnReads: window.__shellFocusReturnReads, firstFrameMs, frames: samples.length, p95: values[Math.ceil(values.length * .95) - 1], max: Math.max(...values), longTasks: window.__shellLongTasks,
       gap: document.querySelector("[data-rightbar-col]").previousElementSibling.getBoundingClientRect().left }
   })
+}
+
+export function builtinPackages() {
+  return ["subagents", "web", "long-task", "loop", "sandbox", "machine", "space"].map(builtin => ({
+    builtin, enabled: true, active: true, approved: true, config: {}, revision: "host-" + builtin,
+    manifest: { api_version: 1, id: "ineffable.builtin." + builtin, publisher: "ineffable",
+      name: builtin, version: "1.0.0", description: builtin, slots: ["detail"], actions: ["settings"],
+      permissions: [], dependencies: [] },
+  }))
 }

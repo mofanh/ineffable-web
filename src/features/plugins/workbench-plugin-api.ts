@@ -3,33 +3,25 @@ import { useAuthSession } from "@/features/auth/app-session"
 import { requestApiJson } from "@/lib/api/base-client"
 import { useApiResource } from "@/lib/app/use-api-resource"
 import { getApiResourceEntry, invalidateApiResourceCache } from "@/lib/app/api-resource-cache"
+import { usePackageHost } from "./packages/host"
+import { serviceOperations, type WorkbenchView } from "./packages/api"
 
 export const workbenchPluginsPath = "/gateway/v1/plugins/workbench"
 
-type ViewSource = "background_tasks" | "subagents" | "task_mailboxes"
-type ViewSpec = { id: string; name: string; source: ViewSource }
-export type WorkbenchManifest = {
-  schema_version: number
+type ExportedManifest = {
+  schema_version: 1
   id: string
   version: string
   name: string
   description: string
-  views: ViewSpec[]
+  views: WorkbenchView[]
 }
-export type WorkbenchInstallation = {
-  manifest: WorkbenchManifest
-  revision: string
-  digest: string
-  enabled: boolean
-  page_size: number
-}
-export type WorkbenchPluginView = ViewSpec & { key: string; pluginId: string; revision: string }
+export type WorkbenchPluginView = WorkbenchView & { key: string; pluginId: string; revision: string }
 export type WorkbenchSource = { source: "sandbox" | "workspace"; revision: string | null; enabled: boolean }
-type WorkbenchCatalog = { available: WorkbenchManifest[]; installed: WorkbenchInstallation[]; sources?: WorkbenchSource[] }
+type WorkbenchCatalog = { exports?: ExportedManifest[]; sources?: WorkbenchSource[] }
 const catalogKey = (session: string | null) => ["workbench-plugins", session]
 const catalogChannel = "ineffable-workbench-plugins"
 const catalogStaleTime = 30_000
-const conversationActivityId = "ineffable.conversation-activity"
 const catalogSubscribers = new Map<string, number>()
 let channel: BroadcastChannel | undefined
 
@@ -97,15 +89,34 @@ export function useSessionWorkbenchPluginCatalog(accessToken: string | null, cur
   })
 }
 
-export function workbenchPluginViews(catalog: WorkbenchCatalog | null): WorkbenchPluginView[] {
-  return (catalog?.installed ?? []).filter(item => item.enabled && item.manifest.id !== conversationActivityId).flatMap(({ manifest, revision }) =>
-    manifest.views.map(view => ({ ...view, key: `native:${manifest.id}/${view.id}`, pluginId: manifest.id, revision })))
+// This key invalidates conversation catalogs. Only the Gateway knows which
+// tools can be offered for a particular request, independently of Web loading.
+export function usePackageToolRevision() {
+  const host = usePackageHost()
+  return JSON.stringify((host?.active ?? []).flatMap(({ installation }) => {
+    const { manifest, revision, digest, binding } = installation
+    if (!serviceOperations(manifest).some(([, op]) => op.surfaces.includes("tool"))) return []
+    return [JSON.stringify([manifest.id, revision, digest, binding])]
+  }).sort())
 }
 
-export function workbenchActivityPageSize(catalog: WorkbenchCatalog | null) {
-  return catalog?.installed.find(item => item.enabled && item.manifest.id === conversationActivityId)?.page_size
-}
-
-export function pluginNameKey(pluginId: string) {
-  return pluginId === conversationActivityId ? "workbenchPlugins.activity" : undefined
+// The separate workbench request only supplies file preferences and export
+// data. A view lives and dies with its signed, mounted package revision.
+export function useWorkbenchContributions() {
+  const host = usePackageHost()
+  const views: WorkbenchPluginView[] = []
+  let pageSize: number | undefined
+  for (const { installation, module } of host?.active ?? []) {
+    const { manifest, revision, config } = installation
+    if (!module || !manifest.permissions.includes("workbench.views") || !manifest.workbench_views?.length) continue
+    if (manifest.slots.includes("activity")) {
+      const size = config.page_size
+      if (typeof size === "number" && Number.isInteger(size) && size >= 1 && size <= 25) pageSize = Math.min(pageSize ?? size, size)
+      continue
+    }
+    for (const view of manifest.workbench_views) {
+      views.push({ ...view, key: `native:${manifest.id}/${view.id}`, pluginId: manifest.id, revision })
+    }
+  }
+  return { views, pageSize, reload: host?.catalog.reload, loaded: !!host?.catalog.data }
 }

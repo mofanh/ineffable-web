@@ -43,10 +43,14 @@ function joinPanes(panes: AgentPaneState[]): AgentPaneState {
   return joined
 }
 
+type Step = Pick<TranscriptSegment, "turn" | "execution_epoch">
+
+export function compareTranscriptSteps(a?: Step, b?: Step) {
+  return (a?.turn ?? -1) - (b?.turn ?? -1) || (a?.execution_epoch ?? -1) - (b?.execution_epoch ?? -1)
+}
+
 export function orderedAssistantSegments(segments: Record<string, AssistantEntry>) {
-  return Object.values(segments).sort((a, b) =>
-    (a.segmentIdentity?.turn ?? -1) - (b.segmentIdentity?.turn ?? -1) ||
-    (a.segmentIdentity?.execution_epoch ?? -1) - (b.segmentIdentity?.execution_epoch ?? -1))
+  return Object.values(segments).sort((a, b) => compareTranscriptSteps(a.segmentIdentity, b.segmentIdentity))
 }
 
 export function mergeAssistantSegments(
@@ -69,8 +73,11 @@ export function mergeAssistantSegments(
     const occurrences = ordered.flatMap(segment => segment.subagents[id] ? [segment.subagents[id]] : [])
     return [id, { ...occurrences.at(-1)!, ...joinPanes(occurrences) }]
   }))
-  return { ...base, ...incoming, segments, pane: joinPanes(ordered.map(segment => segment.pane)),
-    subagentOrder, subagents, eventCoverage: Math.max(base.eventCoverage ?? 0, incoming.eventCoverage ?? 0) }
+  // An older page owns missing segments, not the status, final reply or
+  // coverage of the already displayed tail.
+  const tail = preferIncoming ? { ...base, ...incoming } : base
+  return { ...tail, segments, pane: joinPanes(ordered.map(segment => segment.pane)),
+    subagentOrder, subagents, eventCoverage: preferIncoming ? Math.max(base.eventCoverage ?? 0, incoming.eventCoverage ?? 0) : base.eventCoverage }
 }
 
 function replacePaneSegment(root: AgentPaneState, previous: AgentPaneState | undefined, next: AgentPaneState): AgentPaneState {
@@ -99,9 +106,7 @@ export function updateAssistantSegment(base: AssistantEntry, key: string, fragme
   const segments = base.segments ?? (base.pane.blockOrder.length || base.subagentOrder.length
     ? { legacy: { ...base, segments: undefined } } : {})
   if (!previous?.pane.blockOrder.length && fragment.pane.blockOrder.length && fragment.segmentIdentity &&
-      Object.values(segments).some(segment => segment.segmentIdentity &&
-        (segment.segmentIdentity.turn > fragment.segmentIdentity!.turn ||
-         (segment.segmentIdentity.turn === fragment.segmentIdentity!.turn && segment.segmentIdentity.execution_epoch > fragment.segmentIdentity!.execution_epoch)))) {
+      Object.values(segments).some(segment => compareTranscriptSteps(segment.segmentIdentity, fragment.segmentIdentity) > 0)) {
     return mergeAssistantSegments(base, { ...base, segments: { [key]: fragment } })
   }
   const subagents = { ...base.subagents }

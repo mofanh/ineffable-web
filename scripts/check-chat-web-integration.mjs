@@ -580,6 +580,8 @@ assert.deepEqual(getToolCallPresentation(fileRead).action, {
 })
 for (const [facts, expected] of [
   [{status:"failed",settlementStatus:"not_started"}, i18n.t("trajectory.statuses.not_started")],
+  [{status:"failed",settlementStatus:"denied"}, i18n.t("trajectory.statuses.denied")],
+  [{status:"failed",settlementStatus:"timed_out"}, i18n.t("trajectory.statuses.timed_out")],
   [{settlementStatus:"outcome_unknown"}, i18n.t("trajectory.statuses.outcome_unknown")],
   [{operation:{status:"save_pending",executionIdentity:"operation",replayable:false}}, i18n.t("chat.agent.storagePending")],
 ]) {
@@ -590,6 +592,13 @@ for (const [facts, expected] of [
   assert.notEqual(label.props.className,"sr-only","unsettled operations require visible status")
   await act(async()=>shell.unmount())
 }
+const discovered = { ...fileRead, name: "tools", input: JSON.stringify({ command: "search", query: "docs" }) }
+const match = { name: "workspace.search", provider_id: "gw", description: "Find docs." }
+const found = { ...discovered, output: JSON.stringify({ matches: [match], working_set: { hidden: true } }) }
+assert.equal(getToolCallPresentation(found).discoveryPreview.content, "workspace.search · gw\nFind docs.")
+assert.equal(getToolCallPresentation({ ...found, status: "failed" }).discoveryPreview, null)
+assert.equal(getToolCallPresentation({ ...found, output: '{"matches":[null]}' }).discoveryPreview, null)
+assert.equal(getToolCallPresentation({ ...found, output: '{"matches":[]}' }).discoveryPreview.content, i18n.t("chat.agent.toolResults.noMatches"))
 assert.equal(
   getToolCallSummary(fileRead),
   `${i18n.t("chat.agent.lineRange")} 1–100`

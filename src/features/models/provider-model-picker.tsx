@@ -87,7 +87,9 @@ export function ProviderModelPicker({
         {bulkExceedsLimit && <p className="text-xs text-muted-foreground">{t("modelServices.selectionLimit", { count: limit })}</p>}
         {matches.length > 0 ? (
           <ul role="list" className="max-h-[min(270px,36dvh)] min-w-0 divide-y overflow-y-auto overscroll-contain rounded-lg border">
-            {matches.map(({ id, name }) => {
+            {matches.map(({ id, name, details, window_hint: hint }) => {
+              const tokens = details?.context_window_tokens ?? hint?.tokens;
+              const estimated = !details?.context_window_tokens && hint?.source === "estimated";
               const checked = models.has(id);
               return (
                 <li key={id}>
@@ -103,6 +105,12 @@ export function ProviderModelPicker({
                       {name || id}
                       {name && name !== id && <span className="block text-xs text-muted-foreground">{id}</span>}
                     </span>
+                    {tokens && (
+                      <span className="ml-auto shrink-0 text-xs text-muted-foreground tabular-nums"
+                        title={t("modelCenter.contextWindow")}>
+                        {estimated ? t("modelCenter.estimatedWindow", { tokens }) : tokens}
+                      </span>
+                    )}
                   </label>
                 </li>
               );

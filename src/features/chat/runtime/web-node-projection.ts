@@ -75,8 +75,38 @@ type CachedProjection = {
   node: WebNodeView
 }
 
+// A returned call is a point-in-time observation. Only a later receipt for
+// that exact operation in this pane can settle its earlier running rows.
+// Keep the recorded output and call status intact for details and trajectory.
+function reconcileOperationObservations(nodes: WebNodeView[], pane: AgentPaneState) {
+  const outcomes = new Map<string, string>()
+  for (let i = nodes.length - 1; i >= 0; i--) {
+    const node = nodes[i]
+    if (node.renderer !== "tool" || pane.blocks[node.nodeId]?.type !== "tool") continue
+    const payload = node.payload as ToolWebNodePayload | null
+    const tool = payload?.tool
+    const operation = tool?.operation
+    const id = operation?.executionIdentity
+    if (!payload || !tool || !operation || !id?.trim() || !tool.runId) continue
+    const key = JSON.stringify([tool.runId, id])
+    if (tool.settlementStatus === "outcome_unknown" || !["succeeded", "failed", "cancelled"].includes(tool.status)) continue
+    if (["completed", "failed", "timed_out", "cancelled"].includes(operation.status)) {
+      if (!outcomes.has(key)) outcomes.set(key, operation.status)
+      continue
+    }
+    const status = outcomes.get(key)
+    if (!status || (operation.status !== "running" && operation.status !== "queued")) continue
+    nodes[i] = { ...node, payload: { ...payload, tool: { ...tool, operation: { ...operation, status } } } }
+  }
+}
+
 export class WebNodeProjectionCache {
   private readonly previousSections = new WeakMap<AssistantEntry, { first: boolean; canRespond: boolean; showArtifacts: boolean; nodes: WebNodeView[] }>()
+  private readonly sectionSource = new WeakMap<WebNodeView, AssistantEntry>()
+  answerSource(pane: AgentPaneState, node: WebNodeView, entry: AssistantEntry) {
+    return this.isDeclaredNode(pane, node) ? null : this.sectionSource.get(node) ?? entry
+  }
+
   private readonly sectionDeclaration = new WeakMap<WebNodeView, boolean>()
 
   isDeclaredNode(pane: AgentPaneState, node: WebNodeView) {
@@ -130,6 +160,7 @@ export class WebNodeProjectionCache {
       return [node]
     })
 
+    reconcileOperationObservations(nodes, pane)
     for (const nodeId of this.cache.keys()) {
       if (!liveNodeIds.has(nodeId)) this.cache.delete(nodeId)
     }
@@ -211,6 +242,7 @@ export class WebNodeProjectionCache {
         // keys only; protocol IDs and active human need identities stay intact.
         const nodeId = reportSectionNodeId(part, index, node.nodeId)
         const scoped = nodeId === node.nodeId ? node : { ...node, nodeId }
+        this.sectionSource.set(scoped, part)
         this.sectionDeclaration.set(scoped, part.pane.blocks[node.nodeId]?.type === "plugin")
         return scoped
       })

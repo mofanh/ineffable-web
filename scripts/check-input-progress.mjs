@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs"
 import assert from "node:assert/strict"
+import { failedTurnRows } from "../src/features/chat/model/failed-turns.ts"
 import { inputProgressLabel, mergeInputProgress, parseInputProgress } from "../src/features/chat/model/input-progress.ts"
 import { reduceConversationTimeline } from "../src/features/chat/model/conversation-entry-reconciliation.ts"
 
@@ -119,3 +120,45 @@ assert.equal(reduceConversationTimeline([],{type:"hydrate",entries:[queuedA]},he
 assert.equal(reduceConversationTimeline([idleHead],{type:"input-progress",progress:accepted}).length,1,"real acceptance takes over the same bubble")
 
 assert.equal(inputProgressLabel(reduceConversationTimeline([],{type:"hydrate",entries:[queuedA]},headIdentity)[0].inputProgress),"inputProgress.received","placement and label use the same pending snapshot")
+
+
+const failedInput = { ...user, inputProgress: parseInputProgress({ ...accepted, kind: "ordinary", run_state: "failed",
+  is_run_trigger: true, can_retry_input: true, run_error_code: "model_protocol" }) }
+const partial = { id: "a", role: "assistant", runStatus: "failed", runId: "r" }
+const lastPartial = { ...partial, id: "b" }
+const failure = { code: "model_protocol", input: failedInput }
+assert.deepEqual([...failedTurnRows([failedInput])], [["message:m", failure]])
+assert.deepEqual([...failedTurnRows([failedInput, partial, lastPartial])], [["b", failure]])
+assert.equal(failedTurnRows([failedInput, partial], undefined, { id: "r", status: "completed", execution_epoch: 3 }).size, 0)
+assert.deepEqual([...failedTurnRows([failedInput, partial], undefined, { id: "r", status: "failed", execution_epoch: 3 })],
+  [["a", { code: null, input: undefined }]])
+const hint = { code: "model_cooldown", reset_seconds: 184718, reset_time: "51h18m37s" }
+const limited = { ...failedInput, inputProgress: parseInputProgress({ ...failedInput.inputProgress,
+  run_error_code: "model_rate_limited", model_limit: { ...hint, message: "private" } }) }
+assert.deepEqual(failedTurnRows([limited, partial]).get("a").limit, hint)
+assert.equal(failedTurnRows([limited, partial], undefined,
+  { id: "r", status: "failed", execution_epoch: 3, failure_code: "model_rate_limited" }).get("a").limit, undefined)
+assert.equal(failedTurnRows([limited, partial], undefined,
+  { id: "r", status: "failed", execution_epoch: 2, failure_code: "model_quota_exhausted" }).get("a").limit, undefined)
+const cappedInput = { ...failedInput, inputProgress: { ...failedInput.inputProgress, run_error_code: "model_output_limit" } }
+assert.deepEqual([...failedTurnRows([cappedInput, partial, lastPartial])],
+  [["b", { code: "model_output_limit", input: cappedInput }]])
+assert.equal(failedTurnRows([cappedInput, partial], undefined, { id: "r", status: "failed", execution_epoch: 3 }).get("a").code, null)
+for (const extra of [{ can_retry_input: false }, { can_retry_input: undefined }, { kind: "guided" }, { is_run_trigger: false }, { automation_source: {} }, { agent_report: {} }]) {
+  const input = { ...failedInput, inputProgress: { ...failedInput.inputProgress, ...extra } }
+  assert.equal(failedTurnRows([input, partial]).get("a").input, undefined)
+}
+
+const timedOut = { ...failedInput, inputProgress: { ...failedInput.inputProgress, run_error_code: "model_request_timeout" } }
+const timedAttempt = { run_id: "r", run_status: "failed", epoch: 2, run_epoch: 2, turn: 4, status: "failed",
+  error_code: "model_request_timeout", attempt: 3, latency_ms: 60000, output_tokens: 0,
+  request_id: "private-request", message: "private-message", headers: { authorization: "private" } }
+function failedNotice(attempt, current) {
+  return failedTurnRows([timedOut, partial], new Map([["step", [attempt]]]), current).get("a")
+}
+assert.deepEqual(failedNotice(timedAttempt).details, { attempt: 3, latency_ms: 60000, output_tokens: 0 })
+assert.equal(failedNotice({ ...timedAttempt, error_code: "model_provider_error" }).details, undefined)
+assert.equal(failedNotice({ ...timedAttempt, run_epoch: 3 }).details, undefined)
+assert.equal(failedNotice(timedAttempt, { id: "r", execution_epoch: 3, status: "failed", failure_code: "model_request_timeout" }).details, undefined)
+assert.equal(failedNotice({ ...timedAttempt, run_id: "another" }).details, undefined)
+assert.equal(JSON.stringify(failedNotice({ ...timedAttempt, attempt: -1, latency_ms: "private", output_tokens: NaN }).details), "{}")

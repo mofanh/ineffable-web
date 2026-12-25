@@ -26,8 +26,10 @@ const refresh = async () => {
   session = { ...session, conversations: applyReceipts(items) }
   publish()
 }
+const directoryMoves = new Map<string, { target: string | null; phase: "moving" | "unconfirmed" }>()
 let session = {
   accessToken: "fixture", currentWorkspace: null, workspaces: [], workingDirectories: [], conversations: [conversation],
+  directoryMoves, directoryBlocked: (id: string | null) => !!id && directoryMoves.has(id),
   currentConversationId: conversation.id as string | null, refreshConversations: refresh,
   getConversationSelectionIdentity: () => ({sessionId: undefined, version: 0}),
   updateSidebar, createConversation: async () => conversation, selectConversation: select, renameConversation: async () => {},

@@ -5,6 +5,8 @@ import { TooltipProvider } from "../src/components/ui/tooltip"
 import { DockActions } from "../src/app/dsh/resource-actions"
 import type { FileTarget } from "../src/app/dsh/resource-address"
 import { WebNodeList } from "../src/features/chat/components/agent-pane"
+import { AppSessionProvider } from "../src/features/auth/app-session"
+import { PackageHost } from "../src/features/plugins/packages/host"
 import { projectConversationOutputEvent } from "../src/features/chat/runtime/conversation-event-projector"
 import { mapConversationMessagesToEntries } from "../src/features/chat/model/chat-history"
 import type { AssistantEntry } from "../src/features/chat/gateway-chat-types"
@@ -15,6 +17,7 @@ const workspaceId = "10000000-0000-4000-8000-000000000001"
 const objectId = "20000000-0000-4000-8000-000000000002"
 const versionId = "30000000-0000-4000-8000-000000000003"
 const currentVersionId = "40000000-0000-4000-8000-000000000004"
+const showReceipts = new URLSearchParams(window.location.search).has("receipts")
 const editPath = "notes/very-long-file-name-that-should-stay-inside-the-mobile-tool-row.md"
 const committedEdit = { workspace_id: workspaceId, object_id: objectId, version_id: versionId, path: editPath, action: "write_file" }
 
@@ -42,6 +45,12 @@ const samples = [
     { name: "release-notes", description: "Write release notes.", content_hash: "fixture-remote-release-hash", provider_id: "remote-sandbox", source: "remote" },
     { name: "directory-overview", description: "Summarize the directory.", content_hash: "fixture-remote-hash", provider_id: "remote-sandbox" },
   ] },
+  { id: "skill-page", name: "skills", args: { command: "list" }, result: {
+    matches: [{ name: "release-notes", description: "Write release notes.", content_hash: "fixture-hash", provider_id: "local-skills", source: "local" }],
+    total: 2, limit: 1, next_cursor: "opaque-cursor",
+  } },
+  { id: "skill-page-via-tools", name: "tools", args: { command: "call", name: "__capability_discovery::skills.list", arguments: {} },
+    result: { name: "skills.list", result: { matches: [{ name: "release-notes", description: "Write release notes.", content_hash: "fixture-hash", provider_id: "local-skills", source: "local" }], total: 1, next_cursor: null } } },
   { id: "long-output", name: "plugin.report", args: {}, result: "long diagnostic line\n".repeat(160) + "END_OF_RECORDED_OUTPUT" },
   { id: "skill-via-tools", name: "tools", args: { command: "call", name: "__capability_discovery::skills.read", arguments: { provider_id: "local-skills", skill_id: "verify-release" } }, result: { name: "skills.read", result: { name: "verify-release", skill_id: "verify-release", content: "Verify the release artifacts." } } },
   { id: "delegation", name: "spawn_agent", args: { message: "Review the project\nReport the three main modules." }, result: { agent_id: "review-agent", nickname: "Lane", status: "accepted" } },
@@ -49,7 +58,7 @@ const samples = [
   { id: "subagent-wait-ready", name: "wait_agent", args: {}, result: { timed_out: false } },
   { id: "subagent-wait-timeout", name: "wait_agent", args: { timeout_ms: 250 }, result: { timed_out: true } },
   { id: "subagent-wait-history", name: "wait_agent", args: { ids: ["review-agent"] }, result: { statuses: [{ agent_id: "review-agent", status: "completed" }], timed_out: false } },
-  { id: "delegation-batch", name: "spawn_agent", args: { message: "Only summarize and preserve references.", items: ["Use existing examples"], requests: [{ items: [{ text: "Review the docs" }] }, { message: "Review the examples" }] }, result: { spawned: [{ agent_id: "docs-agent", status: "running", timed_out: true }], rejected: [{ index: 1, reason: "Concurrency limit" }], queued: 0 } },
+  { id: "delegation-batch", name: "spawn_agent", args: { message: "Only summarize and preserve references.", items: ["Use existing examples"], requests: [{ title: "文档核对", items: [{ text: "Review the docs" }] }, { title: "示例验证", message: "Review the examples" }] }, result: { spawned: [{ agent_id: "docs-agent", status: "running", timed_out: true }], rejected: [{ index: 1, reason: "Concurrency limit" }], queued: 0 } },
   { id: "delegation-filtered", name: "spawn_agent", args: { requests: [{ message: "Conflicting request", task: "Duplicate input" }, { message: "Review the docs" }, { message: "Review the examples", priority: 1 }] }, result: { spawned: [{ agent_id: "examples-agent", status: "accepted" }], rejected: [{ index: 0, reason: "Concurrency limit" }], queued: 0 } },
   { id: "codex", name: "subagent_codex", args: { description: "只读概览项目", prompt: "Read the README and summarize the structure.", cwd: "/project" }, result: { execution_session_id: "codex-session", status: "succeeded", outcome: { status: "completed", answer: "The project contains a frontend and a backend." } } },
   {
@@ -81,6 +90,12 @@ const samples = [
 
 function settlement(sample: typeof samples[number]) {
   const status = sample.failed ? "failed" : "succeeded"
+  if (showReceipts && ["unknown", "long-output"].includes(sample.id)) {
+    const identity = "package-receipt:" + currentVersionId + (sample.id === "unknown" ? "" : "?other")
+    return { status, settlement_status: status, tool_operation: {
+      status: "completed", execution_identity: identity, replayable: false,
+    } }
+  }
   return { status, settlement_status: status, workspace_changes: sample.changes }
 }
 
@@ -133,4 +148,7 @@ function Fixture() {
     <DockActions.Provider value={dock}><WebNodeList pane={entry.pane} isStreaming={mode === "running"} /></DockActions.Provider>
   </div>
 }
-createRoot(document.getElementById("root")!).render(<MemoryRouter><TooltipProvider><Fixture /></TooltipProvider></MemoryRouter>)
+const content = <TooltipProvider><Fixture /></TooltipProvider>
+createRoot(document.getElementById("root")!).render(<MemoryRouter>
+  {showReceipts ? <AppSessionProvider><PackageHost>{content}</PackageHost></AppSessionProvider> : content}
+</MemoryRouter>)

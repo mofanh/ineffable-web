@@ -11,6 +11,61 @@ function nearestMessage(node: Node | null) {
   return (node instanceof Element ? node : node?.parentElement)?.closest(messageRow)
 }
 
+const ignored = "button:not([data-message-link]), summary, svg, [aria-hidden=true], .chat-code-header, [hidden]"
+const source = "[data-user-message-text] p, .chat-markdown:not([data-streaming])"
+
+function sourceElement(node: Node) {
+  return node instanceof Element ? node : node.parentElement
+}
+
+function sourceOf(node: Node) {
+  const element = sourceElement(node)
+  return element && !element.closest(ignored) ? element.closest(source) : null
+}
+
+// A browser selection can span highlighted tokens, Markdown fragments, a
+// code toolbar or several table cells. Read only the selected body nodes.
+function quoteText(range: Range) {
+  const body = sourceOf(range.startContainer)
+  if (!body || body !== sourceOf(range.endContainer)) return ""
+  if (sourceElement(range.startContainer)?.closest("pre")?.contains(range.endContainer)) {
+    return range.toString().replace(/^\n+|\n+$/g, "")
+  }
+  const parts: string[] = []
+  function newline() {
+    if (parts.length && !parts.at(-1)?.endsWith("\n")) parts.push("\n")
+  }
+  function append(node: Node) {
+    if (node.nodeType === Node.TEXT_NODE) {
+      const value = node.textContent
+      if (value && !(value === "\n" && parts.at(-1)?.endsWith("\n") && node.parentElement?.closest("pre") == null)) parts.push(value)
+      return
+    }
+    if (!(node instanceof Element) || node.matches(ignored)) return
+    if (node.matches("br")) { parts.push("\n"); return }
+    if (node.matches("pre")) {
+      newline()
+      parts.push(node.textContent ?? "")
+      newline()
+      return
+    }
+    const block = node.matches("p, li, h1, h2, h3, h4, h5, h6, tr, div, blockquote")
+    if (block) newline()
+    if (node.matches("th, td") && node.previousElementSibling) parts.push("\t")
+    for (const child of node.childNodes) append(child)
+    if (block) newline()
+  }
+  const fragment = range.cloneContents()
+  // Markdown renderers insert formatting whitespace between table elements.
+  for (const element of fragment.querySelectorAll("table, thead, tbody, tr, ul, ol")) {
+    for (const child of Array.from(element.childNodes)) {
+      if (child.nodeType === Node.TEXT_NODE && !child.textContent?.trim()) child.remove()
+    }
+  }
+  for (const node of fragment.childNodes) append(node)
+  return parts.join("").replace(/\r\n?/g, "\n").replace(/^\n+|\n+$/g, "")
+}
+
 function readMessageSelection(viewport: HTMLDivElement | null) {
   const selection = viewport?.ownerDocument.getSelection()
   if (!viewport || !selection?.rangeCount || selection.isCollapsed) return
@@ -25,7 +80,7 @@ function sameRange(previous: Range | undefined, current: Range) {
 
 export function SelectedMessageQuote({ viewport, onQuote }: {
   viewport: RefObject<HTMLDivElement | null>
-  onQuote(text: string): void
+  onQuote(text: string): boolean
 }) {
   const { t } = useTranslation()
   const [selected, setSelected] = useState<SelectedText>()
@@ -37,6 +92,7 @@ export function SelectedMessageQuote({ viewport, onQuote }: {
     const { signal } = listeners
     const capture = { capture: true, signal }
     let frame = 0
+    let extending = false
     let selectingPointer: number | null = null
     let dismissedRange: Range | undefined
 
@@ -54,9 +110,9 @@ export function SelectedMessageQuote({ viewport, onQuote }: {
         const range = selection?.getRangeAt(0)
         if (range && sameRange(dismissedRange, range)) return
         dismissedRange = undefined
-        if (!selection || !range || selectingPointer !== null) { setSelected(undefined); return }
-        const text = selection.toString().trim()
-        if (!text || text.length > 16000) { setSelected(undefined); return }
+        if (!selection || !range || extending || selectingPointer !== null) { setSelected(undefined); return }
+        const text = quoteText(range)
+        if (!text.trim()) { setSelected(undefined); return }
         const rect = range.getBoundingClientRect()
         const bounds = scroll.getBoundingClientRect()
         if (!rect.width || !rect.height || rect.bottom <= bounds.top || rect.top >= bounds.bottom) {
@@ -66,8 +122,8 @@ export function SelectedMessageQuote({ viewport, onQuote }: {
         setSelected({
           text,
           range: range.cloneRange(),
-          top: Math.max(bounds.top + 4, rect.top - 34),
-          left: Math.max(6, Math.min(rect.left, window.innerWidth - 140)),
+          top: rect.top >= bounds.top + 36 ? rect.top - 34 : Math.min(bounds.bottom - 36, rect.bottom + 4),
+          left: Math.max(6, Math.min(rect.left, window.innerWidth - (text.length > 16000 ? 340 : 190))),
         })
       })
     }
@@ -86,6 +142,7 @@ export function SelectedMessageQuote({ viewport, onQuote }: {
       update()
     }
     function cancel() {
+      extending = false
       selectingPointer = null
       dismiss()
     }
@@ -100,7 +157,16 @@ export function SelectedMessageQuote({ viewport, onQuote }: {
       if (selectingPointer === null && event.target instanceof Node &&
         (scroll.contains(event.target) || event.target.contains(scroll))) dismiss()
     }, capture)
-    document.addEventListener("keydown", event => { if (event.key === "Escape") cancel() }, capture)
+    document.addEventListener("keydown", event => {
+      if (event.key === "Escape") cancel()
+      if (event.shiftKey && /^(Arrow|Home|End|Page)/.test(event.key)) {
+        extending = true
+        setSelected(undefined)
+      }
+    }, capture)
+    document.addEventListener("keyup", event => {
+      if (extending && !event.shiftKey) { extending = false; update() }
+    }, capture)
     window.addEventListener("resize", dismiss, { signal })
     window.addEventListener("blur", cancel, { signal })
     return () => {
@@ -109,14 +175,14 @@ export function SelectedMessageQuote({ viewport, onQuote }: {
     }
   }, [viewport])
   if (!selected) return null
-  return createPortal(<Button ref={button} type="button" size="sm" variant="outline"
+  const tooLong = selected.text.length > 16000
+  return createPortal(<Button disabled={tooLong} ref={button} type="button" size="sm" variant="outline"
     className="fixed z-30 h-8 gap-1.5 shadow-sm transition-colors" style={{ top: selected.top, left: selected.left }}
     onPointerDown={event => event.preventDefault()}
     onClick={() => {
       setSelected(undefined)
       const selection = readMessageSelection(viewport.current)
-      if (!selection || !sameRange(selected.range, selection.getRangeAt(0)) || selection.toString().trim() !== selected.text) return
-      selection.removeAllRanges()
-      onQuote(selected.text)
-    }}><QuoteIcon size={14} aria-hidden="true" />{t("chatSelection.quote")}</Button>, document.body)
+      if (!selection || !sameRange(selected.range, selection.getRangeAt(0)) || tooLong || quoteText(selection.getRangeAt(0)) !== selected.text) return
+      if (onQuote(selected.text)) selection.removeAllRanges()
+    }}><QuoteIcon size={14} aria-hidden="true" />{t(tooLong ? "chatSelection.tooLong" : "chatSelection.quote")}</Button>, document.body)
 }

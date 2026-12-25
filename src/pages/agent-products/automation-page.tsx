@@ -1,5 +1,7 @@
 import * as React from "react"
-import { Plus, RotateCw } from "lucide-react"
+import { useNavigate } from "react-router-dom"
+import { draftPath } from "@/routes/conversation-path"
+import { MessageSquarePlus, Plus, RotateCw } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { AppListToolbar, AppPage, AppSearchBar, DataState, EmptyState, ErrorState, Notice } from "@/components/app"
 import { Button } from "@/components/ui/button"
@@ -36,6 +38,7 @@ function useAccessToken() {
 }
 
 export function AutomationPage() {
+  const navigate = useNavigate()
   const { t } = useTranslation()
   const accessToken = useAccessToken()
   const { currentSessionId } = useAuthSession()
@@ -265,6 +268,11 @@ export function AutomationPage() {
             search={
               <AppSearchBar value={query} onChange={setQuery} placeholder={t("automation.page.searchPlaceholder")} />
             }
+            actions={<Button variant="outline" size="sm" disabled={!currentSessionId}
+              onClick={() => void navigate(draftPath, { state: { showCompactChat: true, automationDraftSession: currentSessionId } })}>
+              <MessageSquarePlus aria-hidden="true" />
+              {t("automation.fromConversation")}
+            </Button>}
             filters={
               <div role="group" aria-label={t("automation.page.statusFilter")} className="flex flex-wrap gap-1">
                 {statusFilters.map((status) => (

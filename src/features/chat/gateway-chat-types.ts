@@ -45,8 +45,12 @@ export type ApprovalEntryStatus =
 export type ApprovalEntry = {
   id: string
   role: "approval"
+  historyBatch?: import("./model/history-process").ProcessRange
   needId: string
   action: string
+  pluginInstall?: import("./model/personal-plugin-install").PersonalPluginInstall | null
+  packageTarget?: { id: string; digest: string }
+  operations?: { callId: string; action: string; name: string; input: string; providerId?: string; capabilityId?: string }[]
   planReview?: import("./api/conversation-planning").PlanReview
   approvalId?: string | null
   executionSessionId?: string | null
@@ -82,11 +86,15 @@ export type CapabilityExposureSummary = {
 
 export type AssistantEntry = {
   canonicalReplyTo?: { id: string; seq: number }
+  /** Dialogue only. An approval boundary exists even before its answer is loaded. */
+  approvalProcess?: { answeredToolIds: ReadonlySet<string> }
   reportTurn?: readonly (AssistantEntry | { role: "agent-report"; id: string; report: AgentReport })[]
   processContextRecords?: readonly import("./model/context-records").ContextRecord[]
   segmentIdentity?: import("./model/assistant-segments").TranscriptSegment
   segments?: Record<string, AssistantEntry>
   canonicalDraft?: AssistantEntry
+  historyReceipts?: UserEntry[]
+  historyProcess?: import("./api/chat-api").ConversationMessageRecord
   historyMessages?: import("./api/chat-api").ConversationMessageRecord[]
   eventCoverage?: number
   humanInputBoundarySeq?: number

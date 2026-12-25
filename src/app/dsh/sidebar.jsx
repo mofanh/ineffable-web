@@ -13,16 +13,19 @@ import "@deepseek-ai/dsh-client-ui-theme/src/styles/design-platform.css"
 import "@deepseek-ai/dsh-client-ui-theme/src/styles/gradient-shadow-text.css"
 import { IneffableLogo } from "@/components/ineffable-logo"
 import { SidebarAccountMenu } from "./sidebar-account-menu"
+import { Bot } from "lucide-react"
+import { imPackage } from "@/features/channels/adapters"
+import { usePackageLinks } from "@/features/plugins/packages/host"
 import { useAuthSession } from "@/features/auth/app-session"
 import { viewLocale } from "./view-locale"
 import styles from "./sidebar.module.css"
 import { matchSidebarShortcut, sidebarShortcut } from "./sidebar-shortcuts"
 
 const noAction = () => {}
-const paths = { plugins: "/plugins", schedules: "/automation" }
 const panelIcon = (name, { id, size }) => {
   if (name !== "sidebar.panel.icon") return null
-  const Icon = id === "plugins" ? IconPluginPinwheelOutlineRegular : IconClockOutlineRegular
+  if (id === "package:" + imPackage) return <Bot size={size} aria-hidden="true" />
+  const Icon = id === "schedules" ? IconClockOutlineRegular : IconPluginPinwheelOutlineRegular
   return <Icon size={size} />
 }
 
@@ -43,8 +46,13 @@ export function DshSidebar({ onNavigationSeat, collapsed, drawer, width, startSe
   const shortcutTimer = useRef(null)
   const pins = useMemo(createPanelPins, [currentSessionId])
   const unpinned = useSyncExternalStore(pins.unpinned.subscribe, pins.unpinned.getSnapshot)
-  const panels = [{ id: "plugins", label: t("builtin.title") }, { id: "schedules", label: t("sidebar.navigation.automation") }]
-  const activePanelId = panels.find(panel => pathname.startsWith(paths[panel.id]))?.id
+  const links = usePackageLinks("sidebar")
+  const panels = [
+    { id: "plugins", label: t("builtin.title"), path: "/plugins" },
+    { id: "schedules", label: t("sidebar.navigation.automation"), path: "/automation" },
+    ...links,
+  ]
+  const activePanelId = (links.find(panel => pathname + search === panel.path) ?? panels.find(panel => pathname === panel.path))?.id
   const labels = viewLocale(i18n.language, zh, en)
   function requestNavigation(command) {
     if (collapsed) toggleSidebar()
@@ -69,11 +77,12 @@ export function DshSidebar({ onNavigationSeat, collapsed, drawer, width, startSe
   }, [])
   useEffect(() => () => clearTimeout(shortcutTimer.current), [currentSessionId])
   const selectPanel = id => {
-    if (!paths[id]) return
+    const path = panels.find(panel => panel.id === id)?.path
+    if (!path) return
     const closingDrawer = drawer && !collapsed
     if (closingDrawer) toggleSidebar()
-    if (pathname !== paths[id] || search || hash) {
-      navigate(paths[id], closingDrawer ? { state: { focusPageNavigation: true } } : undefined)
+    if (pathname + search !== path || hash) {
+      navigate(path, closingDrawer ? { state: { focusPageNavigation: true } } : undefined)
     }
   }
   function renderSlot(name, props, options) {

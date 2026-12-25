@@ -626,9 +626,19 @@ try {
   await grouped.route("**/gateway/v1/conversations/events*", route => route.fulfill({ json: { events: [], next_seq: 0 } }))
   await grouped.route("**/gateway/v1/conversations/*/pending-inputs*", route => route.fulfill({ json: { pending_inputs: [] } }))
   const paths = new Map()
+  let createCount = 0
+  let creationChecks = 0
+  let rootHasProject = false
   await grouped.route("**/gateway/v1/sandbox/execution-requests/file", route => {
-    const { environment_id, operation } = route.request().postDataJSON()
+    const { environment_id, operation, replay_semantics, idempotency_key } = route.request().postDataJSON()
     assert.equal(environment_id, "machine")
+    if (operation.operation === "create_dir") {
+      createCount++
+      assert.equal(idempotency_key.length > 0, true)
+      assert.equal(replay_semantics, "no_replay")
+      assert.equal(operation.path, "src/docs/demo")
+      return route.fulfill({ json: { environment_id, execution_session_id: "folder-create" } })
+    }
     assert.equal(operation.operation, "list_dir")
     const execution_session_id = "folder-" + paths.size
     paths.set(execution_session_id, operation.path)
@@ -636,8 +646,20 @@ try {
   })
   await grouped.route("**/gateway/v1/sandbox/execution-sessions/folder-*", route => {
     const execution_session_id = new URL(route.request().url()).pathname.split("/").at(-1)
+    if (execution_session_id === "folder-create") {
+      return route.fulfill({ json: {
+        environment_id: "machine", execution_session_id,
+        status: ++creationChecks === 1 ? "recoverable_disconnected" : "completed",
+        metadata_json: { result: { kind: "create_dir", path: "src/docs/demo" } },
+      } })
+    }
     const path = paths.get(execution_session_id)
-    const entries = path === "." ? [{ path: "/home/fixture/src", name: "src", is_dir: true, size_bytes: 0 }] : []
+    const entries = path === "." ? [{ path: "/home/fixture/.home", name: ".home", is_dir: true, size_bytes: 0 }] : []
+    if (rootHasProject && path === ".") entries.push(
+      { path: "/home/fixture/src", name: "src", is_dir: true, size_bytes: 0 },
+      { path: "/home/fixture/other", name: "other", is_dir: true, size_bytes: 0 },
+      { path: "/home/fixture/notes.txt", name: "notes.txt", is_dir: false, size_bytes: 1 },
+    )
     return route.fulfill({ json: {
       environment_id: "machine", execution_session_id, status: "completed",
       metadata_json: { result: { kind: "list_dir", entries } },
@@ -723,14 +745,86 @@ try {
   await grouped.waitForFunction(manualOrder)
   await groups.getByRole("button", { name: "Add working directory", exact: true }).click()
   const picker = grouped.getByRole("dialog", { name: "Add working directory" })
-  await picker.getByRole("button", { name: "src", exact: true }).click({ timeout: 10000 }).catch(async error => {
+  const address = picker.getByRole("textbox", { name: "Directory path" })
+  const hiddenFolder = picker.getByRole("button", { name: ".home", exact: true })
+  await picker.getByRole("button", { name: "Show hidden folders in this directory" }).waitFor()
+  assert.equal(await hiddenFolder.count(), 0, "a hidden-only root has an explicit disclosure")
+  const initialReads = paths.size
+  await picker.getByRole("button", { name: "Show hidden folders", exact: true }).click()
+  await hiddenFolder.waitFor()
+  await picker.getByRole("button", { name: "Hide hidden folders", exact: true }).click()
+  await hiddenFolder.waitFor({ state: "hidden" })
+  assert.equal(paths.size, initialReads, "showing hidden directories uses the current authorized page")
+  const edit = picker.getByRole("button", { name: "Enter path", exact: true })
+  const trail = picker.getByRole("navigation", { name: "Directory path" })
+  const crumb = name => trail.getByRole("button", { name, exact: true })
+  const column = dir => picker.locator(`[data-directory-column="${dir}"]`)
+  await edit.click()
+  await address.fill("../")
+  await address.press("Enter")
+  await picker.getByText("Already at the top of this location.").waitFor()
+  assert.equal(paths.size, initialReads, "going up at the root does not issue an invalid request")
+  await edit.click()
+  await address.fill(".home")
+  await address.press("Enter")
+  await picker.getByRole("button", { name: "Parent directory" }).waitFor()
+  await picker.getByText("No subdirectories. Select this directory or create a folder.").waitFor()
+  rootHasProject = true
+  await picker.getByRole("button", { name: "Parent directory" }).click()
+  const folderFilter = picker.getByRole("searchbox", { name: "Filter this folder" })
+  await column(".").getByText("notes.txt").waitFor()
+  assert.equal(await column(".").getByRole("button", { name: "notes.txt" }).count(), 0)
+  await folderFilter.fill("SrC")
+  assert.equal(await column(".").getByRole("button", { name: "other" }).count(), 0)
+  await column(".").getByRole("button", { name: "src", exact: true }).click({ timeout: 10000 }).catch(async error => {
     throw new Error(JSON.stringify({
       picker: await picker.count() ? await picker.innerText() : await grouped.locator("body").innerText(),
       requests: directoryFixture.requests.slice(-12).map(request => request.path),
       errors: directoryFixture.errors,
     }), { cause: error })
   })
-  await picker.getByRole("button", { name: "Add current directory" }).click()
+  const acceptDirectory = picker.getByRole("button", { name: "Open", exact: true })
+  const emptyListing = dir => column(dir).getByText("No subdirectories. Select this directory or create a folder.")
+  await emptyListing("src").waitFor()
+  assert.equal(await crumb("src").getAttribute("aria-current"), "page")
+  assert.equal(await folderFilter.inputValue(), "")
+  await column(".").getByRole("button", { name: "other" }).click()
+  await emptyListing("other").waitFor()
+  await picker.getByRole("button", { name: "Back", exact: true }).click()
+  await emptyListing("src").waitFor()
+  await picker.getByRole("button", { name: "Forward", exact: true }).click()
+  await emptyListing("other").waitFor()
+  await column(".").getByRole("button", { name: "src" }).click()
+  await emptyListing("src").waitFor()
+  const previousReads = paths.size
+  await edit.click()
+  await address.fill("../other")
+  await address.press("Enter")
+  await picker.getByRole("alert").filter({ hasText: "relative path" }).waitFor()
+  assert.equal(await acceptDirectory.isDisabled(), true, "typed paths must be opened before selection")
+  assert.equal(paths.size, previousReads, "invalid paths stay local")
+  await address.fill("./src/docs/")
+  await address.press("Enter")
+  await crumb("docs").waitFor()
+  await emptyListing("src/docs").waitFor()
+  assert.equal(await picker.locator("[data-directory-column]").count(), 3)
+  await picker.getByRole("button", { name: "New folder" }).click()
+  const name = picker.getByRole("textbox", { name: "Folder name" })
+  await name.fill("demo")
+  await name.press("Enter")
+  await picker.getByRole("button", { name: "Check creation status" }).click()
+  await crumb("demo").waitFor()
+  await emptyListing("src/docs/demo").waitFor()
+  assert.equal(createCount, 1, "recovery observes the same pending create exactly once")
+  assert.equal(await picker.locator("[data-directory-column]").count(), 3, "deep paths keep only three columns")
+  assert.equal(await column(".").count(), 0)
+  await edit.click()
+  assert.equal(await address.inputValue(), "src/docs/demo")
+  await address.press("Escape")
+  await crumb("src").click()
+  await emptyListing("src").waitFor()
+  assert.equal(await crumb("src").getAttribute("aria-current"), "page")
+  await acceptDirectory.click()
   await picker.waitFor({ state: "hidden" })
   await folder("src").waitFor()
   await folder("src").click({ button: "right" })

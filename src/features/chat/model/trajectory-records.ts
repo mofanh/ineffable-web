@@ -13,6 +13,7 @@ export type TraceRecord = {
   index: number; recordId: string; row: string; callId?: string; protocolId?: string; nodeId?: string; toolName?: string
   kind: "user" | "context" | "message" | "tool" | "subtool"; text: string
   timeSeconds: number | null; sourceSeq?: number; startedAt?: number; opensTurn?: boolean; modelStep?: string
+  contextInjection?: boolean
   status?: { state: RecordState; label: string }
   previewMarkdown?: string; inputDetail?: string; outputDetail?: string; thinkingDetail?: string
   result?: string; resultPreviewMarkdown?: string; sourceBlocks?: SourceBlock[]; outputBlocks?: SourceBlock[]
@@ -75,28 +76,39 @@ export function trajectoryTurns(entries: ChatEntry[], stepLabel: (step: number) 
     for (const record of records ?? []) {
       const identity = contextRecordIdentity(record)
       const cell = textCell(identity, identity, "context", contextLabel?.(record) ?? "")
+      if (record.kind === "injection") cell.contextInjection = true
       cell.sourceSeq = record.anchor_message_seq
       target.groups.push({ title: record.data.turn == null ? "" : stepLabel(record.data.turn), cells: [cell] })
     }
   }
-  const toolCell = (row: string, callId: string, nodeId: string, tool: ToolCallView): TraceRecord => {
-    const settled = !!tool.settlementStatus || ["succeeded", "failed", "cancelled"].includes(tool.status)
-    const result = tool.settlementStatus ?? tool.status
+  const toolCell = (row: string, callId: string, nodeId: string, tool: ToolCallView, activityEnded: boolean): TraceRecord => {
+    const settled = ["succeeded", "failed", "cancelled"].includes(tool.status)
+    // A stopped run changes the activity label, never the tool's settlement.
+    const result = tool.settlementStatus ?? (settled ? tool.status : undefined)
     const notStarted = result === "not_started"
+    const incomplete = activityEnded && tool.status === "preparing"
+    const unconfirmed = activityEnded && (tool.status === "pending" || tool.status === "running")
+    const status: TraceRecord["status"] = notStarted ? { state: "not_started", label: statusLabel(result) }
+      : incomplete ? { state: "waiting", label: statusLabel("incomplete_arguments") }
+      : unconfirmed ? { state: "waiting", label: statusLabel("outcome_unknown") }
+      : !settled ? { state: tool.status === "running" ? "running" : "waiting", label: statusLabel(tool.status) } : undefined
     return { index: ++index, recordId: callId, row, kind: "tool", toolName: tool.name, text: tool.name,
       callId, protocolId: tool.protocolId || tool.id, nodeId, inputDetail: tool.input, result, resultPreviewMarkdown: tool.output || undefined,
-      outputDetail: settled ? tool.output : undefined, outputBlocks: [{ type: "text", content: tool.output }, ...images(tool.images)],
-      status: notStarted ? { state: "not_started", label: statusLabel(result) } : undefined,
-      isError: settled && !notStarted && result !== "succeeded",
+      outputDetail: settled ? tool.output : undefined,
+      outputBlocks: settled || tool.output || tool.images?.length ? [{ type: "text", content: tool.output }, ...images(tool.images)] : undefined,
+      status, previewMarkdown: !settled && !tool.output ? status?.label : undefined,
+      isError: settled && !notStarted && tool.status !== "succeeded",
       timeSeconds: !notStarted && tool.durationMs != null ? tool.durationMs / 1000 : null }
   }
   const appendUnrepresented = (target: TraceTurn, row: string) => {
     for (const group of unrepresented?.get(row) ?? []) {
       const last = group[group.length - 1]
       if (!last || last.turn == null) continue
-      const state = last.status === "cancelled" ? "cancelled" : "error"
+      const active = last.retry && last.retry.phase !== "ended"
+      const stopped = last.status === "cancelled" || last.run_status === "cancelled"
+      const state = active ? "running" : stopped ? "cancelled" : last.status === "completed" ? "complete" : "error"
       const duration = modelAttemptsDuration(group)
-      const label = statusLabel(last.status)
+      const label = statusLabel(active ? "running" : stopped ? "cancelled" : last.status)
       target.groups.push({ title: stepLabel(last.turn), cells: [{
         index: ++index, recordId: JSON.stringify(["model", last.request_id]), row, kind: "message",
         text: label, status: { state, label }, isError: state === "error",
@@ -119,12 +131,14 @@ export function trajectoryTurns(entries: ChatEntry[], stepLabel: (step: number) 
       const context = entry.role === "system" ? entry.contextRecord : undefined
       const body = context ? contextLabel?.(context) ?? "" : report?.content ?? (entry.role === "approval" ? entry.action : entry.content)
       const cell = textCell(row, row, entry.role === "user" && !report ? "user" : "context", body, entry.role === "user" ? entry.images : undefined)
+      if (context?.kind === "injection") cell.contextInjection = true
       cell.opensTurn = starts
       cell.sourceSeq = entry.timelineSeq ?? undefined
       exchange.groups.push({ title: context?.data.turn ? stepLabel(context.data.turn) : report?.name ?? "", cells: [cell] })
       appendUnrepresented(exchange, row)
       continue
     }
+    const activityEnded = entry.status === "error" || ["completed", "failed", "cancelled", "suspended"].includes(entry.runStatus ?? "")
     const sections = entry.reportTurn ?? [entry]
     let lastAssistant = sections.length - 1
     while (lastAssistant >= 0 && sections[lastAssistant].role !== "assistant") lastAssistant--
@@ -176,7 +190,7 @@ export function trajectoryTurns(entries: ChatEntry[], stepLabel: (step: number) 
             completedTime: end ?? null, usageProvided: output !== null, outputTokens: output,
           } } : {}) }]
         for (const [callId, { tool, nodeId }] of calls) {
-          cells.push(toolCell(row, callId, nodeId, tool))
+          cells.push(toolCell(row, callId, nodeId, tool, activityEnded))
         }
         exchange.groups.push({ title: segment.segmentIdentity ? stepLabel(segment.segmentIdentity.turn) : "", cells })
       }
@@ -191,7 +205,7 @@ export function trajectoryTurns(entries: ChatEntry[], stepLabel: (step: number) 
           const tool = subagent.tools[block.toolId]
           if (!tool) continue
           const nodeId = subagentToolNodeId(parentId, block.id)
-          cells.push(toolCell(row, JSON.stringify([sourceRow, "subagent-tool", nodeId]), nodeId, tool))
+          cells.push(toolCell(row, JSON.stringify([sourceRow, "subagent-tool", nodeId]), nodeId, tool, activityEnded))
         }
         if (cells.length) exchange.groups.push({ title: subagent.name, cells })
       }

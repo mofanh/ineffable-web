@@ -55,8 +55,15 @@ try {
   await page.route("**/gateway/v1/conversations/*/pending-inputs*", route => route.fulfill({ json: { pending_inputs: [] } }))
   await page.route("**/gateway/v1/sandbox/environments*", route => route.fulfill({
     json: {
-      providers: [{ provider_id: "machine", display_name: "Fixture machine", status: "online" }],
-      environments: [{ provider_id: "machine", environment_id: environment, status: "ready", environment_type: "local" }],
+      providers: [
+        { provider_id: "machine", display_name: "Fixture machine", status: "online" },
+        { provider_id: "viewer", display_name: "Viewer machine", status: "online" },
+      ],
+      environments: [
+        { provider_id: "machine", environment_id: environment, status: "ready", environment_type: "local" },
+        { provider_id: "viewer", environment_id: uuid(91), status: "ready", environment_type: "local" },
+      ],
+      execution_availability: { [environment]: "ready", [uuid(91)]: "unavailable" },
     },
   }))
 
@@ -234,6 +241,8 @@ try {
   const see = text => terminal.locator(".xterm-rows").getByText(text, { exact: true }).waitFor()
   const create = async () => {
     await dock.locator('[data-sidebar-right-guide-entry="terminal"]').click()
+    await page.getByRole("menuitem", { name: "Fixture machine", exact: true }).waitFor()
+    assert.equal(await page.getByRole("menuitem", { name: "Viewer machine" }).count(), 0)
     await page.getByRole("menuitem", { name: "Fixture machine", exact: true }).click()
   }
 

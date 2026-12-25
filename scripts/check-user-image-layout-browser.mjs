@@ -40,6 +40,7 @@ try {
     await footer.getByRole("button",{name:"Actual size",exact:true}).click()
     await footer.getByRole("button",{name:"Fit",exact:true}).click()
     await footer.getByRole("button", { name: "Open in workspace", exact: true }).click()
+    await dialog.waitFor({state:"hidden"})
     assert.deepEqual(JSON.parse(await page.locator("[data-opened-resource]").textContent()), {
       kind: "document", workspace: "00000000-0000-0000-0000-000000000001",
       object: "00000000-0000-0000-0000-000000000002", version: "00000000-0000-0000-0000-000000000003",

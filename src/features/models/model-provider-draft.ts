@@ -1,7 +1,7 @@
 import { protocols, type ModelCandidate, type ModelService, type Protocol, type ProviderConnection } from "./api/model-services";
 
 export const providerPresets = {
-  openai: { name: "OpenAI", protocol: "openai_compatible", base: protocols.openai_compatible[1] },
+  openai: { name: "OpenAI", protocol: "openai_responses", base: protocols.openai_responses[1] },
   deepseek: { name: "DeepSeek", protocol: "openai_compatible", base: "https://api.deepseek.com" },
   anthropic: { name: "Anthropic", protocol: "anthropic_messages", base: protocols.anthropic_messages[1] },
   gemini: { name: "Google Gemini", protocol: "gemini_api", base: protocols.gemini_api[1] },
@@ -49,6 +49,18 @@ export function providerSelection(draft: ProviderDraft): ProviderModelSelection 
   const candidates = new Map<string, ModelCandidate>(service?.models.map(id => [id, { id }]));
   for (const candidate of service?.candidates ?? []) candidates.set(candidate.id, candidate);
   return { candidates: [...candidates.values()], models: new Set(service?.models), planId: null, confirmed: false };
+}
+
+// Refresh fills missing provider facts. Explicit restore reverses precedence.
+export function mergeCatalogDetails(preferred: ModelCandidate, fallback?: ModelCandidate) {
+  const first = preferred.details;
+  const second = fallback?.details;
+  if (!first || !second) return first ?? second;
+  return {
+    context_window_tokens: first.context_window_tokens ?? second.context_window_tokens,
+    max_output_tokens: first.max_output_tokens ?? second.max_output_tokens,
+    supports_vision: first.supports_vision ?? second.supports_vision,
+  };
 }
 
 export function editedModel(candidate: ModelCandidate, saved?: ModelCandidate): ModelCandidate {

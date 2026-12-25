@@ -36,6 +36,9 @@ try {
     assert.equal(await model.isEnabled(), true)
     assert.equal(await sandbox.isVisible(), true, "Sandbox is directly available before opening settings")
     assert.equal(await settings.isEnabled(), true)
+    assert.equal(await settings.getAttribute("aria-description"), t.chat.composer.capabilityMode.smart)
+    assert.equal(await settings.getByText(t.chat.composer.capabilityMode.smart).isVisible(), width >= 480,
+      "current tool mode is visible on desktop and collapses to the settings icon on narrow screens")
     const opacity = await input.evaluate(node => getComputedStyle(node.closest('[data-slot="input-group"]')).opacity)
     assert.equal(opacity, "1", "a disabled Send must not dim the composer")
     assert.equal(await page.locator("[data-disabled-control-fixture]").evaluate(node => getComputedStyle(node).opacity), "0.5", "an actually disabled input keeps its disabled group treatment")
@@ -108,11 +111,34 @@ try {
     await model.filter({ hasText: "Short model" }).waitFor()
     assert.equal(await input.inputValue(), "KEEP_MY_DRAFT")
     await sandbox.focus(); await page.keyboard.press("Enter")
-    await page.getByRole("option", { name: /Remote B/ }).click()
+    const remoteB = page.getByRole("option", { name: /Remote B/ })
+    await remoteB.waitFor()
+    const rowHeight = await remoteB.evaluate(node => node.offsetHeight)
+    assert.ok(rowHeight <= 40, "a short machine name and its status share a row")
+    await remoteB.getByText(t.chat.composer.sandboxStatus.ready).waitFor()
+    await remoteB.click()
+    await remoteB.waitFor({ state: "hidden" })
     assert.equal(await dialog.isVisible(), false, "Sandbox selection requires no settings surface")
     await sandbox.filter({ hasText: "Remote B" }).waitFor()
+    const directory = page.getByRole("button", { name: new RegExp(`^${t.chat.composer.workingDirectory}:`) })
+    assert.equal(await directory.count(), 0, "the working directory has no permanent row above the composer")
     await sandbox.click()
     await page.getByRole("listbox").waitFor()
+    await directory.filter({ hasText: t.sidebarDirectory.default }).click()
+    const directoryList = page.getByRole("listbox", { name: t.chat.composer.workingDirectory, exact: true })
+    await directoryList.getByRole("option", { name: t.sidebarDirectory.default, exact: true, selected: true }).waitFor()
+    await page.keyboard.press("Escape")
+    await directory.waitFor()
+    assert.equal(await directory.evaluate(node => node === document.activeElement), true, "Escape goes back to the directory button")
+    await page.keyboard.press("Enter")
+    await page.getByRole("searchbox", { name: t.chat.composer.searchWorkingDirectories }).fill("projects/research")
+    assert.equal(await directoryList.getByRole("option").count(), 1)
+    await directoryList.getByRole("option", { name: /Research.*Remote B.*projects\/Research/ }).click()
+    await page.getByRole("listbox").waitFor({ state: "hidden" })
+    assert.equal(await sandbox.getAttribute("aria-description"), `${t.chat.composer.workingDirectory}: Research`)
+    assert.equal(await input.inputValue(), "KEEP_MY_DRAFT")
+    await sandbox.click()
+    await directory.filter({ hasText: "Research" }).waitFor()
     await page.keyboard.press("Escape")
     await page.getByRole("listbox").waitFor({ state: "hidden" })
     assert.equal(await sandbox.evaluate(node => node === document.activeElement), true, "Sandbox Escape restores focus to its direct trigger")
@@ -141,8 +167,15 @@ try {
     assert.ok(settingsGeometry.left >= -1 && settingsGeometry.right <= width + 1 && settingsGeometry.overflow <= 1 && settingsGeometry.fields.every(overflow => overflow <= 1), `settings fit viewport: ${JSON.stringify(settingsGeometry)}`)
     const capability = page.getByRole("button", { name: new RegExp(`^${t.chat.composer.capabilityModeLabel}:`) })
     await capability.click()
+    for (const mode of ["smart", "clean", "full", "custom"]) {
+      const item = page.getByRole("menuitemradio", { name: t.chat.composer.capabilityMode[mode], exact: true })
+      await item.getByText(t.chat.composer.capabilityModeDescription[mode], { exact: true }).waitFor()
+      assert.equal(await item.evaluate(el => el.scrollWidth <= el.clientWidth + 1), true, "mode descriptions wrap")
+    }
     await page.getByRole("menuitemradio", { name: t.chat.composer.capabilityMode.full, exact: true }).click()
     await capability.filter({ hasText: t.chat.composer.capabilityMode.full }).waitFor()
+    assert.equal(await settings.getAttribute("aria-description"), t.chat.composer.capabilityMode.full)
+    assert.equal(await input.inputValue(), "KEEP_MY_DRAFT")
     assert.equal(await dialog.isVisible(), true, "nested capability selection keeps settings open")
     const iteration = page.getByRole("switch", { name: new RegExp(`^${t.chat.composer.nodeIteration}`) })
     if (width <= 390) await iteration.tap(); else await iteration.click()
@@ -192,6 +225,15 @@ try {
     const policy = { allowed_modes: ["smart", "full"], exposure_budget: { max_count: 12 } }
     await page.route("**/gateway/v1/conversations/capability-exposure/policy*", route => route.fulfill({ json: { selection: { mode: "smart" }, capability_exposure_policy: { policy } } }))
     await page.route("**/gateway/v1/sandbox/environments*", route => route.fulfill({ json: { providers: [{ provider_id: "remote-b", display_name: "Remote B", status: "online" }], environments: [{ environment_id: "b", provider_id: "remote-b", status: "ready" }] } }))
+    let delegationReads = 0
+    await page.route("**/gateway/v1/plugins/delegation", route => {
+      if (route.request().method() !== "GET") return route.fallback()
+      delegationReads++
+      return route.fulfill({ json: {
+        targets: [{ provider_id: "remote-b", display_name: "Remote B", online: true, supported: true }],
+        plugins: [],
+      } })
+    })
     let skillsGate
     if (variant === "attachments") await page.route("**/gateway/v1/conversations/capability-catalog*", async route => {
       await skillsGate
@@ -200,7 +242,21 @@ try {
       } })
     })
     const origin = `http://127.0.0.1:${server.httpServer.address().port}`
+    const permissionWrites = []
     if (variant === "session-actions") {
+      let permission = { revision: 2, read_only: false, full_access: null, sandbox_environment_id: null }
+      await page.route("**/gateway/v1/sandbox/tool-permissions", route => route.fulfill({ json: {
+        environments: [{ environment_id: "b", full_access: true, revision: 4 }],
+      } }))
+      await page.route("**/gateway/v1/conversations/header-fixture/tool-permissions", route => {
+        if (route.request().method() === "GET") return route.fulfill({ json: permission })
+        assert.equal(route.request().method(), "PUT")
+        const write = route.request().postDataJSON()
+        permissionWrites.push(write)
+        if (permissionWrites.length === 1) return route.fulfill({ json: { read_only: false, revision: 3 } })
+        permission = { ...write, revision: write.revision + 1 }
+        return route.fulfill({ json: permission })
+      })
       const session = { id: "header-fixture", title: "Review the workbench", status: "active", current_run: null,
         capability_exposure_policy: { policy }, capability_exposure_selection: { mode: "smart" } }
       await page.route("**/gateway/v1/conversations/list*", route => route.fulfill({ json: { conversations: [session] } }))
@@ -254,7 +310,66 @@ try {
     await page.getByRole("option", { name: /Fixture model/ }).tap()
     if (!switchDuringFocusRestore) await sandbox.tap()
     await page.getByRole("option", { name: /Remote B/ }).tap()
+    const permissions = page.getByRole("combobox", { name: "Permissions for future runs", exact: true })
+    const currentPermission = variant === "session-actions" ? "Full access" : "Standard"
+    await permissions.filter({ hasText: currentPermission }).waitFor()
+    assert.match(await permissions.getAttribute("aria-description"), new RegExp(`^${currentPermission}`))
+    const toolbar = page.locator("[data-composer-primary-actions]")
+    for (const viewport of width === 320 && variant === "session-actions" ? [300, 390, 320] : [width]) {
+      if (viewport !== page.viewportSize().width) await page.setViewportSize({ width: viewport, height: 900 })
+      const layout = await toolbar.evaluate(row => {
+        const card = row.closest(".chat-composer-card").getBoundingClientRect()
+        const buttons = [...row.querySelectorAll("button")].map(button => button.getBoundingClientRect())
+        return {
+          width: row.closest('[class*="@container/chat-composer"]').clientWidth,
+          overflow: row.scrollWidth - row.clientWidth,
+          inside: buttons.every((rect, i) => rect.width >= 24 && rect.left >= card.left && rect.right <= card.right &&
+            rect.top >= card.top && rect.bottom <= card.bottom && (!i || rect.left >= buttons[i - 1].right - 1) &&
+            Math.abs(rect.top + rect.height / 2 - buttons[0].top - buttons[0].height / 2) < 2),
+        }
+      })
+      assert.ok(layout.overflow <= 1 && layout.inside, `${viewport}px: all toolbar controls fit one row without overlap`)
+      const position = await permissions.boundingBox()
+      assert.equal(await permissions.locator('[data-slot="select-value"]').isVisible(), layout.width >= 660,
+        "permission names remain visible on desktop and accessible by description on phones")
+      if (viewport <= 390) {
+        assert.ok(position.width >= 36 && position.height >= 36 && position.width <= 40, "compact touch target")
+        assert.equal(await permissions.locator(variant === "session-actions" ? ".lucide-shield-alert" : ".lucide-shield-check").isVisible(), true)
+      }
+    }
+    if (variant === "session-actions") {
+      const choose = async name => {
+        await permissions.tap()
+        await page.getByRole("option", { name, exact: true }).tap()
+      }
+      await choose("Standard")
+      await page.waitForFunction(() => window.__shellNotifications.some(item =>
+        item.tone === "error" && item.description.includes("Could not verify permissions")))
+      await permissions.filter({ hasText: "Full access" }).waitFor()
+      await choose("Standard")
+      await permissions.filter({ hasText: "Standard" }).waitFor()
+      assert.deepEqual(permissionWrites.at(-1), { revision: 2, full_access: false, sandbox_environment_id: "b", read_only: false })
+      await choose("Use Sandbox default (Full access)")
+      const dialog = page.getByRole("alertdialog", { name: "Enable full access?" })
+      await dialog.getByText(/Remote B/).waitFor()
+      await dialog.getByRole("button", { name: "Enable full access" }).tap()
+      await permissions.filter({ hasText: "Full access" }).waitFor()
+      assert.deepEqual(permissionWrites.at(-1), { revision: 3, full_access: null, sandbox_environment_id: null, read_only: false })
+      await choose("Read-only")
+      await permissions.filter({ hasText: "Read-only" }).waitFor()
+      assert.equal(await permissions.locator(".lucide-lock-keyhole").isVisible(), true)
+      assert.match(await permissions.getAttribute("aria-description"), /^Read-only/)
+      assert.deepEqual(permissionWrites.at(-1), { revision: 4, full_access: null, sandbox_environment_id: null, read_only: true })
+      await choose("Full access")
+      await dialog.getByRole("button", { name: "Enable full access" }).tap()
+      await permissions.filter({ hasText: "Full access" }).waitFor()
+      assert.deepEqual(permissionWrites.at(-1), { revision: 5, full_access: true, sandbox_environment_id: "b", read_only: false })
+    }
+    assert.equal(delegationReads, 0, "choosing a sandbox alone does not load managed plugins")
+    const pluginList = page.waitForResponse(r => r.url().endsWith("/plugins/delegation") && r.ok())
     await settings.tap()
+    await pluginList
+    assert.equal(await settingsDialog.locator("[data-delegation-availability]").count(), 0, "an empty supported target adds no plugin controls")
     await capability.tap()
     await page.getByRole("menuitemradio", { name: "All tools", exact: true }).tap()
     await page.getByRole("menu").waitFor({ state: "hidden" })
@@ -388,6 +503,16 @@ try {
       await input.press("Delete")
       assert.equal(await input.inputValue(), "project-review ", "removing the slash leaves ordinary text")
       assert.equal(await skillText.count(), 0)
+      await input.fill("/permission")
+      await layer.getByRole("option", { name: "Permissions for future runs", exact: true }).waitFor()
+      await input.press("Enter")
+      const fullAccess = page.getByRole("option", { name: "Full access", exact: true })
+      await fullAccess.waitFor()
+      assert.equal(await fullAccess.isDisabled(), true, "a visible machine alone does not authorize full access")
+      assert.equal(await settingsDialog.count(), 0)
+      await page.keyboard.press("Escape")
+      await fullAccess.waitFor({ state: "hidden" })
+      assert.equal(await input.inputValue(), "")
       await input.fill("/goal Review the workbench")
       const goalToken = card.locator('[data-chat-composer-command="goal"]')
       await goalToken.waitFor()

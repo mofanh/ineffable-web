@@ -52,6 +52,9 @@ try {
       if (path.endsWith("auth/me")) body = { user: { id: "owner", status: "active", role: "user" }, workspaces: [{ id: "personal", name: "Personal", workspace_type: "personal" }] }
       else if (path.endsWith("conversations/list")) body = { conversations: [conversation("first"), conversation("other")] }
       else if (path.endsWith("conversations/preferences")) body = { timezone: "Asia/Shanghai", version: 0, defaults_json: {} }
+      else if (path.endsWith("/conversations/created/tool-permissions")) {
+        body = { read_only: false, revision: 0, sandbox_environment_id: null, full_access: null }
+      }
       else if (path.endsWith("conversations/create")) {
         created.push(route.request().postDataJSON())
         if (scenario === "create-failure" && initializers.length === 0) { initializers.push(route); return }

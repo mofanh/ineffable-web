@@ -4,9 +4,11 @@ import { noteFreshRun, releaseFreshRun, trackTelemetry } from "../telemetry/even
 import {
   normalizeGatewayEnvelope,
   type GatewayChatStreamEnvelope,
+  type GatewayChatStreamEvent,
 } from "@/lib/api/chat/gateway-events"
 import { parseSseStream } from "@/lib/api/chat/sse-stream"
-import type { AuthTokenSet } from "@/lib/api/auth-session-runtime"
+import { ApiRequestError } from "@/lib/app/api-errors"
+import { captureAuthSession, getCurrentAuthSessionId, type AuthTokenSet } from "@/lib/api/auth-session-runtime"
 import {
   createApiError,
   createIdempotencyKey,
@@ -157,6 +159,14 @@ export type ConversationInputEstimate = {
 }
 
 export type ConversationModelAttempt = {
+  retry?: {
+    phase: "waiting" | "started" | "ended"
+    scheduledAt: number
+    delayMs: number
+    limit: number
+    httpStatus?: number
+  }
+  elapsed_ms?: number
   run_id: string
   trigger_message_id?: string | null
   run_epoch?: number
@@ -205,6 +215,7 @@ export type ConversationUsageStatistics = ConversationTokenReading & {
 }
 
 export type Conversation = {
+  subagent_activity?: { running: number; queued: number; attention: number } | null
   subagent_parent_id?: string | null
   subagent_root_id?: string | null
   working_directory_id?: string | null
@@ -314,7 +325,7 @@ export type CapabilityExposureDraft = {
 export type AutomationRuntimeConfig = {
   model_profile_id: string
   workspace_id: string | null
-  sandbox: { environment_id: string } | null
+  sandbox: { environment_id: string; required?: boolean } | null
   capability_exposure: CapabilityExposureSelection
 }
 
@@ -352,7 +363,20 @@ export type AutomationRun = {
   error?: string | null
 }
 
+export type ModelLimit = {
+  code?: string
+  http_code?: string
+  type?: string
+  limit_window_minutes?: number
+  resets_at?: number
+  resets_in_seconds?: number
+  reset_seconds?: number
+  reset_time?: string
+}
+
 export type ConversationRunSummary = {
+  model_limit?: ModelLimit
+  failure_code?: string | null
   id: string
   status: string
   version?: number
@@ -399,6 +423,8 @@ export type ConversationEventsResponse = {
 }
 
 export type ConversationMessagesResponse = {
+  model_retry_events?: GatewayChatStreamEvent[]
+  model_retry_cursor?: string | null
   latest_input_runtime_preference?: {
     canonical_seq: number
     model_profile_id: string
@@ -413,6 +439,8 @@ export type ConversationMessagesResponse = {
   page?: {
     before?: string | null
     has_older: boolean
+    payload_bytes?: number
+    oversized_unit?: boolean
   }
 }
 
@@ -428,6 +456,7 @@ export type ModelProfile = {
   id: string
   display_name: string
   context_window_tokens?: number | null
+  context_window_source?: "profile" | "catalog" | "estimated" | null
   max_output_tokens?: number | null
   supports_tool_calls: boolean
   supports_reasoning: boolean
@@ -566,10 +595,13 @@ export type SandboxProjectEnvironmentSummary = {
   recommended: SandboxEnvironmentSelection
 }
 
+export type SandboxAvailability = "ready" | "offline" | "unavailable"
+
 export type SandboxWorkspaceEnvironmentListResponse = {
   workspace_id?: string | null
   providers: SandboxProviderStatusView[]
   environments: SandboxEnvironmentView[]
+  execution_availability?: Record<string, SandboxAvailability>
 }
 
 export type SandboxPathGrant = {
@@ -592,6 +624,7 @@ export type SandboxFileOperation =
   | { operation:"terminal_stop"; session_id:string }
   | { operation:"terminal_control"; session_id:string; controller:string; action:TerminalControlAction }
   | { operation: "list_dir"; path: string; cursor?: string; limit?: number }
+  | { operation: "create_dir"; path: string }
   | { operation: "read_file"; path: string; offset?: number; line_byte_offset?: number; limit?: number }
   | { operation: "write_file"; path: string; content: string }
 
@@ -1277,9 +1310,12 @@ export function tickDueAutomations(accessToken: string) {
   })
 }
 
+export type PermissionDefault = { permission_default_version: number; sandbox_environment_id?: string }
+export type SandboxPermissionOverride = { sandbox_environment_id: string; full_access: boolean }
+
 export function createConversation(
   accessToken: string,
-  payload: { title: string; working_directory_id?: string; read_only?: boolean }
+  payload: { title: string; working_directory_id?: string; read_only?: boolean } & Partial<SandboxPermissionOverride & PermissionDefault>
 ) {
   return requestApiJson<Conversation>("/gateway/v1/conversations/create", {
     method: "POST",
@@ -1333,7 +1369,7 @@ export function listConversations(
 export function getConversation(
   accessToken: string,
   conversationId: string,
-  options?: { includeStatistics?: boolean; signal?: AbortSignal },
+  options?: { includeStatistics?: boolean; signal?: AbortSignal; cache?: RequestCache },
 ) {
   const params = new URLSearchParams({
     conversation_id: conversationId,
@@ -1344,6 +1380,7 @@ export function getConversation(
     `/gateway/v1/conversations/get?${params.toString()}`,
     {
       accessToken,
+      cache: options?.cache,
       signal: options?.signal,
     }
   )
@@ -1396,6 +1433,7 @@ export function getConversationMessages(
   accessToken: string,
   conversationId: string,
   options?: {
+    view?: "turns"
     limit?: number
     before?: string | null
     expectedSessionId?: string
@@ -1412,6 +1450,9 @@ export function getConversationMessages(
     params.set("before", options.before)
   }
 
+  if (options?.view) params.set("view", options.view)
+  const owns = captureAuthSession(accessToken, options?.expectedSessionId)
+  const session = getCurrentAuthSessionId()
   return requestApiJson<ConversationMessagesResponse>(
     `/gateway/v1/conversations/messages?${params.toString()}`,
     {
@@ -1419,7 +1460,13 @@ export function getConversationMessages(
       expectedSessionId: options?.expectedSessionId,
       signal: options?.signal,
     }
-  )
+  ).catch(error => {
+    if (!options?.signal?.aborted && owns() && error instanceof ApiRequestError &&
+        [401, 403, 404].includes(error.status ?? 0) && typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("ineffable:conversation-denied", { detail: { session, conversation: conversationId } }))
+    }
+    throw error
+  })
 }
 
 function isResponseRecord(value: unknown): value is Record<string, unknown> {
@@ -2054,6 +2101,8 @@ export function createSandboxFileExecutionRequest(
     environment_id?: string
     project_id?: string
     operation: SandboxFileOperation
+    idempotency_key?: string
+    replay_semantics?: "no_replay"
     metadata_json?: Record<string, unknown>
   },
   signal?: AbortSignal,
@@ -2362,6 +2411,7 @@ export async function streamConversationSend(
     model_profile_id?: string
     sandbox?: {
       environment_id?: string
+      required?: boolean
     }
     agent_iteration_requested?: boolean
     runtime_overrides?: {
@@ -2373,6 +2423,7 @@ export async function streamConversationSend(
   options: {
     signal?: AbortSignal
     idempotencyKey?: string
+    expectedSessionId?: string
     onEnvelope: (envelope: GatewayChatStreamEnvelope) => void
   }
 ) {
@@ -2391,11 +2442,12 @@ export async function streamConversationSend(
   const response = await requestApi("/gateway/v1/conversations/send", {
     method: "POST",
     accessToken,
+    expectedSessionId: options.expectedSessionId,
     headers: {
       Accept: "text/event-stream, application/json",
       "Content-Type": "application/json",
       "Idempotency-Key":
-        options.idempotencyKey ?? createIdempotencyKey("conversation-send"),
+        options.idempotencyKey ?? payload.input_request_id ?? createIdempotencyKey("conversation-send"),
     },
     body: JSON.stringify(payload),
     signal: options.signal,
@@ -2796,7 +2848,8 @@ export type PendingInputItem = {
 export function getPendingInputs(
   accessToken: string,
   conversationId: string,
-  messageIds: string[] = []
+  messageIds: string[] = [],
+  options?: { expectedSessionId?: string; signal?: AbortSignal }
 ) {
   if (messageIds.length > 128) throw new Error("At most 128 message IDs are allowed")
   const query = messageIds.length ? `?message_ids=${encodeURIComponent(messageIds.join(","))}` : ""
@@ -2813,6 +2866,7 @@ export function getPendingInputs(
     `/gateway/v1/conversations/${conversationId}/pending-inputs${query}`,
     {
       accessToken,
+      ...options,
     }
   )
 }
@@ -2904,6 +2958,7 @@ export type RunObservation = {
     tools?: string[]
     total_tools?: number
     tool_schema_hashes?: string[]
+    tool_exposure?: { name: string; source: string; bytes: number; content_hash: string }[]
     diff?: { available: boolean; added?: number; removed?: number; changed?: number; unchanged?: number }
     record?: {
       status: string
@@ -2935,17 +2990,22 @@ export type RunObservationPage = {
   records: RunObservation[]
   next_cursor: string | null
 }
-const runObservationRequests = new Map<string, Promise<RunObservationPage>>()
-export function getRunObservations(accessToken: string, conversationId: string, runId: string, cursor?: string, summary = false) {
+// A revocation changes the scope even if the token and URL stay identical.
+// Older in-flight responses must never transfer to a reopened inspector.
+const defaultObservationScope = {}
+const runObservationRequests = new WeakMap<object, Map<string, Promise<RunObservationPage>>>()
+export function getRunObservations(accessToken: string, conversationId: string, runId: string, cursor?: string, summary = false, scope: object = defaultObservationScope) {
+  const pending = runObservationRequests.get(scope) ?? new Map<string, Promise<RunObservationPage>>()
+  runObservationRequests.set(scope, pending)
   const query = new URLSearchParams({ conversation_id: conversationId, run_id: runId, limit: "40" })
   if (summary) query.set("summary", "true")
   if (cursor) query.set("cursor", cursor)
   const key = JSON.stringify([accessToken, query.toString()])
-  const existing = runObservationRequests.get(key)
+  const existing = pending.get(key)
   if (existing) return existing
   const promise = requestApiJson<RunObservationPage>(`/gateway/v1/conversations/run-observations?${query}`, { accessToken })
-    .finally(() => { if (runObservationRequests.get(key) === promise) runObservationRequests.delete(key) })
-  runObservationRequests.set(key, promise)
+    .finally(() => { if (pending.get(key) === promise) pending.delete(key) })
+  pending.set(key, promise)
   return promise
 }
 
@@ -2990,6 +3050,12 @@ export function getRunObservationAccess(accessToken: string, conversationId: str
   if (existing) return existing
   const query=new URLSearchParams({conversation_id:conversationId})
   const promise=requestApiJson<{conversation_id: string; allowed: boolean}>(`/gateway/v1/conversations/run-observations/access?${query}`,{accessToken,cache:"no-store"})
+    .then(access => {
+      if (access?.conversation_id !== conversationId || typeof access.allowed !== "boolean") {
+        throw new Error("observation_access_scope_mismatch")
+      }
+      return access
+    })
     .finally(()=>{if(observationAccessRequests.get(key)===promise) observationAccessRequests.delete(key)})
   observationAccessRequests.set(key,promise)
   return promise
@@ -3000,14 +3066,14 @@ export type WorkspaceRuleSelection = { workspace_id: string; object_id: string }
 export type ConversationPreferences = {
   timezone: string
   version: number
-  defaults_json: Partial<AutomationRuntimeConfig> & { workspace_rule?: WorkspaceRuleSelection | null; workspace_notes_path?: string | null }
+  defaults_json: Partial<AutomationRuntimeConfig> & { new_conversation_permission?: "standard" | "read_only" | "full"; workspace_rule?: WorkspaceRuleSelection | null; workspace_notes_path?: string | null }
 }
 export function prepareDefaultWorkspaceRule(accessToken: string) {
   return requestApiJson<{ object: WorkspaceObject }>("/gateway/v1/conversations/preferences/default-rule", { accessToken, method: "POST" })
 }
-export function getConversationPreferences(accessToken: string) {
-  return requestApiJson<ConversationPreferences>("/gateway/v1/conversations/preferences", { accessToken })
+export function getConversationPreferences(accessToken: string, expectedSessionId?: string) {
+  return requestApiJson<ConversationPreferences>("/gateway/v1/conversations/preferences", { expectedSessionId, accessToken })
 }
-export function saveConversationPreferences(accessToken: string, body: ConversationPreferences) {
-  return requestApiJson<ConversationPreferences>("/gateway/v1/conversations/preferences", { accessToken, method: "PUT", body })
+export function saveConversationPreferences(accessToken: string, body: ConversationPreferences, expectedSessionId?: string) {
+  return requestApiJson<ConversationPreferences>("/gateway/v1/conversations/preferences", { expectedSessionId, accessToken, method: "PUT", body })
 }

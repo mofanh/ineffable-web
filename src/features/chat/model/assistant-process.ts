@@ -3,8 +3,8 @@ import { reportSectionNodeId } from "./agent-report-turns"
 import type { WebNodeView } from "../web-node"
 import { DEFAULT_WEB_PLUGIN_ID } from "../web-node"
 import type { TextWebNodePayload, ToolWebNodePayload } from "../runtime/web-node-projection"
-import type { ContextRecord } from "./context-records"
-import { assistantStepKey, contextPositionsForSection } from "./conversation-model-measurements"
+import { contextRecordNodeId, type ContextRecord } from "./context-records"
+import { assistantStepKey, contextPositionsForSection, hasModelRetry, type ModelAttemptGroup, type ModelAttemptsByStep } from "./conversation-model-measurements"
 import { getToolProcessActivity, type ToolProcessActivity } from "./tool-call-presentation"
 
 export function assistantAnswerText(entry: AssistantEntry) {
@@ -40,11 +40,15 @@ export function assistantCanonicalReply(entry: AssistantEntry) {
   return { messageSeq: tail.canonicalReplyMessageSeq, createdAt: tail.createdAt }
 }
 
-export function canAutoCollapseAssistantProcess(entry: AssistantEntry) {
-  if (entry.runStatus !== "completed" || entry.status !== "done") return false
-  if (entry.reportTurn && (entry.reportTurn.at(-1)?.role !== "assistant" ||
-      !entry.reportTurn.every(part => part.role !== "assistant" || hasCanonicalCoverage(part)))) return false
-  return hasCanonicalCoverage(entry) &&
+export function hasSettledProcess(entry: AssistantEntry) {
+  if (entry.status !== "done" || !hasCanonicalCoverage(entry)) return false
+  return !entry.reportTurn || (entry.reportTurn.at(-1)?.role === "assistant" &&
+    entry.reportTurn.every(part => part.role !== "assistant" || hasCanonicalCoverage(part)))
+}
+
+// Only successful answers qualify for final text selection and usage.
+export function hasCompletedAssistantReply(entry: AssistantEntry) {
+  return entry.runStatus === "completed" && hasSettledProcess(entry) &&
     Object.values(entry.pane.blocks).some(block => block.type === "text" && (block.images?.length || (block.assistantPhase !== "commentary" && block.content.trim())))
 }
 
@@ -58,23 +62,26 @@ export type AssistantProcessLayout = {
   groups: AssistantProcessGroup[]
   membership: ReadonlyMap<string, AssistantProcessGroup>
   consolidated: boolean
-  completedGroup?: AssistantProcessGroup
+  turnGroup?: AssistantProcessGroup & { hasFailures: boolean }
 }
 
 type ProcessContext = { nodeId: string; contextRecord: ContextRecord }
-export type AssistantProcessItem = WebNodeView | ProcessContext
+type ProcessRetry = { nodeId: string; modelRetry: ModelAttemptGroup }
+export type AssistantProcessItem = WebNodeView | ProcessContext | ProcessRetry
 
-/** Position public context events before the corresponding model step when it
+/** Position context and retry events before the corresponding model step when it
  * is loaded. The record remains tied to its input even before that step renders. */
 export function projectAssistantProcessItems(
   entry: AssistantEntry,
   nodes: readonly WebNodeView[],
   contextRecords?: readonly ContextRecord[],
+  modelAttempts?: ModelAttemptsByStep,
 ): readonly AssistantProcessItem[] {
-  if (!contextRecords?.length) return nodes
+  if (!contextRecords?.length && !modelAttempts?.size) return nodes
 
   const positions = new Map(nodes.map((node, index) => [node.nodeId, index]))
-  const additions = new Map<number, ProcessContext[]>()
+  const additions = new Map<number, (ProcessContext | ProcessRetry)[]>()
+  const retries = new Set<string>()
   const parts = entry.reportTurn ?? [entry]
   let nextSectionStart = nodes.length
   for (let partIndex = parts.length - 1; partIndex >= 0; partIndex--) {
@@ -93,15 +100,28 @@ export function projectAssistantProcessItems(
     const steps = new Map<string, number>()
     for (const segment of Object.values(part.segments ?? { current: part })) {
       const step = assistantStepKey(segment)
-      const position = firstPosition(segment)
+      // A tool-only step can be fully owned by the following approval
+      // card. It still has a known step, just no remaining renderer.
+      const position = firstPosition(segment) ??
+        (part.approvalProcess && Object.values(segment.pane.tools).some(tool => tool.approval)
+          ? nextSectionStart : undefined)
       if (step && position !== undefined) {
         const earlier = steps.get(step)
         if (earlier === undefined || position < earlier) steps.set(step, position)
       }
     }
-    const contextPositions = contextPositionsForSection(contextRecords, part, steps, start ?? nextSectionStart, nextSectionStart)
+    for (const [step, position] of steps) {
+      const group = modelAttempts?.get(step)
+      if (!group || !hasModelRetry(group) || retries.has(step)) continue
+      retries.add(step)
+      const retry = { nodeId: `model-retry/${step}`, modelRetry: group }
+      const inserted = additions.get(position)
+      if (inserted) inserted.unshift(retry)
+      else additions.set(position, [retry])
+    }
+    const contextPositions = contextPositionsForSection(contextRecords ?? [], part, steps, start ?? nextSectionStart, nextSectionStart)
     for (const [position, records] of contextPositions) {
-      const contextItems = records.map(record => ({ nodeId: `context-record/${record.id}`, contextRecord: record }))
+      const contextItems = records.map(record => ({ nodeId: contextRecordNodeId(record), contextRecord: record }))
       const inserted = additions.get(position)
       if (inserted) inserted.unshift(...contextItems)
       else additions.set(position, contextItems)
@@ -129,7 +149,7 @@ function blockOwners(entry: AssistantEntry) {
 /** A complete answer can contain several Markdown blocks. Position alone is
  * never evidence of finality; terminal state and canonical coverage are required. */
 export function finalAssistantBlockIds(entry: AssistantEntry): ReadonlySet<string> {
-  if (!canAutoCollapseAssistantProcess(entry)) return new Set()
+  if (!hasCompletedAssistantReply(entry)) return new Set()
   const texts = entry.pane.blockOrder.flatMap(id => {
     const block = entry.pane.blocks[id]
     return block?.type === "text" && block.content.trim() ? [block] : []
@@ -157,7 +177,9 @@ function canFoldProcessNode(node: WebNodeView, activeNeedId?: string | null) {
   if (node.pluginId !== DEFAULT_WEB_PLUGIN_ID || node.status === "waiting") return false
   if (node.renderer === "tool") {
     const tool = (node.payload as Partial<ToolWebNodePayload> | null)?.tool
-    if (!tool || tool.images?.length || tool.operation?.status === "save_pending" || tool.settlementStatus === "outcome_unknown") return false
+    if (!tool || tool.images?.length || tool.settlementStatus === "outcome_unknown") return false
+    // A successful observation can still refer to a running or uncertain operation.
+    if (tool.operation && !["completed", "failed", "timed_out", "cancelled", "no_operation"].includes(tool.operation.status)) return false
     if (activeNeedId && (tool.needId ?? tool.protocolId) === activeNeedId) return false
     return ["succeeded", "failed", "cancelled"].includes(tool.status)
   }
@@ -177,12 +199,8 @@ function processActivities(items: readonly AssistantProcessItem[]): AssistantPro
   const seen = new Set<string>()
   let hasReasoning = false
   let onlyContext = true
-  let hasCompaction = false
   for (const item of items) {
-    if ("contextRecord" in item) {
-      hasCompaction ||= item.contextRecord.kind === "compaction"
-      continue
-    }
+    if ("contextRecord" in item || "modelRetry" in item) continue
     onlyContext = false
     if (item.renderer === "reasoning") hasReasoning = true
     if (item.renderer === "tool" && !seen.has(item.nodeId)) {
@@ -195,8 +213,64 @@ function processActivities(items: readonly AssistantProcessItem[]): AssistantPro
     // Stable sorting retains first appearance when call counts tie.
     return [...counts].sort((left, right) => right[1] - left[1]).map(([activity]) => activity)
   }
-  if (onlyContext && !hasCompaction) return ["context"]
+  if (onlyContext) return ["context"]
   return hasReasoning ? ["analysis"] : undefined
+}
+
+// Only the leading edge of a stage can change on prepend. Key the other
+// edge by the model segment owning the next prose, never a generated DOM id.
+// Multiple prose blocks within one segment are distinguished from its end.
+function processTextBoundaries(entry: AssistantEntry) {
+  const boundaries = new Map<string, string>()
+  const sections = entry.reportTurn ?? [entry]
+  sections.forEach((part, partIndex) => {
+    if (part.role !== "assistant") return
+    for (const segment of Object.values(part.segments ?? { current: part })) {
+      const owner = segment.segmentIdentity?.id ?? part.timelineUnitId ?? part.id
+      let text = 0
+      const { blockOrder, blocks } = segment.pane
+      for (let index = blockOrder.length - 1; index >= 0; index--) {
+        const id = blockOrder[index]
+        if (blocks[id]?.type === "text") boundaries.set(reportSectionNodeId(part, partIndex, id), `${owner}:${text++}`)
+      }
+    }
+  })
+  return boundaries
+}
+
+// Keep standalone prose and partial answers visible. Commentary accompanying
+// a settled tool batch belongs inside the turn, above its individual groups.
+function includeToolCommentary(entry: AssistantEntry, ids: Set<string>, candidates: ReadonlySet<string>) {
+  if (!candidates.size || (!entry.approvalProcess?.answeredToolIds.size && !finalAssistantBlockIds(entry).size)) return
+  const parts = entry.reportTurn ?? [entry]
+  parts.forEach((part, index) => {
+    if (part.role !== "assistant") return
+    for (const segment of Object.values(part.segments ?? { current: part })) {
+      if (!segment.segmentIdentity) continue
+      const { blockOrder, blocks } = segment.pane
+      const tools = blockOrder.filter(id => blocks[id]?.type === "tool")
+      if (!tools.length || !tools.every(id => {
+        const block = blocks[id]
+        return ids.has(reportSectionNodeId(part, index, id)) ||
+          (block.type === "tool" && entry.approvalProcess?.answeredToolIds.has(block.toolId))
+      })) continue
+      for (const id of blockOrder) {
+        const key = reportSectionNodeId(part, index, id)
+        if (candidates.has(key)) ids.add(key)
+      }
+    }
+  })
+}
+
+function processScope(entry: AssistantEntry) {
+  const tail = entry.reportTurn?.at(-1)
+  const section = tail?.role === "assistant" ? tail : entry
+  const scope = section.timelineUnitId ?? `${section.runId ?? "local"}:${section.humanInputBoundarySeq ?? section.id}`
+  return scope
+}
+
+export function turnDisclosureId(entry: AssistantEntry) {
+  return `${processScope(entry)}:${entry.runStatus === "cancelled" ? "cancelled" : "completed"}-process`
 }
 
 /** Pure presentation over the existing ordered nodes. Payloads, lifecycle and
@@ -208,42 +282,78 @@ export function projectAssistantProcessLayout(
   activeNeedId?: string | null,
   allowConsolidation = true
 ): AssistantProcessLayout {
-  const consolidated = allowConsolidation && canAutoCollapseAssistantProcess(entry)
+  const stopped = entry.runStatus === "cancelled"
+  // A tool request may include unphased prose or a partial answer. Only the
+  // response to its approval can confirm completion across this boundary.
+  const hasReply = !entry.approvalProcess && hasCompletedAssistantReply(entry)
+  const continued = entry.runStatus === "completed" && !!entry.approvalProcess?.answeredToolIds.size
+  const progressive = (entry.reportTurn ?? [entry]).some(part => part.role === "assistant" && part.historyProcess)
+  const nested = !stopped || progressive
+  const consolidated = allowConsolidation && (progressive || hasReply || ((stopped || continued) && hasSettledProcess(entry)))
   const groups: AssistantProcessGroup[] = []
   const membership = new Map<string, AssistantProcessGroup>()
   if (!consolidated) return { groups, membership, consolidated }
 
-  const scope = entry.timelineUnitId ?? `${entry.runId ?? "local"}:${entry.humanInputBoundarySeq ?? entry.id}`
-  let stageId = `${scope}:process`
+  const scope = processScope(entry)
+  let boundaries: Map<string, string> | undefined
   let pending: AssistantProcessItem[] = []
-  const flush = () => {
+  const commentary = new Set<string>()
+  const retryIds = new Set<string>()
+  let hasFailures = stopped && entry.historyProcess?.metadata_json?.history_failures === true
+  const flush = (boundary = "tail") => {
     if (pending.length === 0) return
     const group: AssistantProcessGroup = {
-      id: stageId,
+      id: `${scope}:process:${boundary}`,
       nodeIds: new Set(pending.map(node => node.nodeId)),
-      activities: processActivities(pending),
+      activities: nested ? processActivities(pending) : undefined,
     }
     groups.push(group)
     for (const id of group.nodeIds) membership.set(id, group)
     pending = []
   }
   for (const node of nodes) {
+    if ("modelRetry" in node) {
+      flush(`before:${node.nodeId}`)
+      retryIds.add(node.nodeId)
+      continue
+    }
     if ("contextRecord" in node) {
-      pending.push(node)
+      // A stopped run can contain hundreds of automatic compactions without
+      // a final answer. Reveal them in place with the rest of that run.
+      if (nested && node.contextRecord.kind === "compaction") {
+        flush(`before:${node.nodeId}`)
+      } else pending.push(node)
       continue
     }
     if (!eligible(node)) continue
     const text = textPayload(node)
     if (text && (text.content.trim() || text.images?.length)) {
-      flush()
-      stageId = `${scope}:process:after:${node.nodeId}`
-    } else if (canFoldProcessNode(node, activeNeedId)) {
+      if (nested && text.assistantPhase === "commentary" && !text.images?.length && node.status === "settled") {
+        commentary.add(node.nodeId)
+      }
+      if (nested && pending.length) {
+        boundaries ??= processTextBoundaries(entry)
+        flush(`before:text:${boundaries.get(node.nodeId) ?? node.nodeId}`)
+      }
+    } else if (canFoldProcessNode(node, activeNeedId) || (progressive && node.renderer === "tool")) {
+      if (stopped && node.renderer === "tool") {
+        const { tool } = node.payload as ToolWebNodePayload
+        if ((tool.status === "failed" && tool.settlementStatus !== "not_started") ||
+            tool.operation?.status === "failed" || tool.operation?.status === "timed_out") hasFailures = true
+      }
       pending.push(node)
     }
   }
   flush()
-  const completedGroup = groups.length
-    ? { id: `${scope}:completed-process`, nodeIds: new Set(membership.keys()) }
+  const nodeIds = new Set([...membership.keys(), ...retryIds])
+  includeToolCommentary(entry, nodeIds, commentary)
+  if (progressive) {
+    for (const node of nodes) {
+      if ("contextRecord" in node || "modelRetry" in node || textPayload(node)?.assistantPhase === "commentary") nodeIds.add(node.nodeId)
+    }
+  }
+  const turnGroup = progressive || nodeIds.size
+    ? { id: turnDisclosureId(entry), nodeIds, hasFailures }
     : undefined
-  return { groups, membership, consolidated, completedGroup }
+  return { groups, membership, consolidated: hasReply || !!turnGroup, turnGroup }
 }

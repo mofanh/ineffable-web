@@ -116,7 +116,15 @@ try {
       metadata:{conversation_id:"refresh-conversation",execution_epoch:1,run_version:2,canonical_message_seq_end:2,resume_mode:mode}}
     for (const stream of streams) stream.write(`data: ${JSON.stringify({type:"event",event})}\n\n`)
     await page.locator(`[data-chat-turn-state="${outcome}"]`).waitFor()
-    assert.equal(await allToggles.count(),0)
+    if (outcome === "cancelled") {
+      // The initial page already confirmed this segment (canonical_seq=2).
+      // Its commentary remains visible, and the reasoning is still reachable.
+      assert.equal(await allToggles.count(),1)
+      assert.equal(await toggle.getAttribute("aria-expanded"),"false")
+      assert.equal(await page.getByText("LIVE THINKING",{exact:true}).count(),0)
+      assert.equal(await page.getByText("LIVE PROCESS CONTENT",{exact:true}).isVisible(),true)
+      await toggle.click()
+    } else assert.equal(await allToggles.count(),0)
     await activity.waitFor({state:"hidden"})
     assert.equal(await page.getByText("LIVE PROCESS CONTENT",{exact:true}).isVisible(),true)
     assert.equal(await page.getByText("LIVE THINKING",{exact:true}).isVisible(),true)
@@ -416,12 +424,33 @@ try {
   const frozenCall = { ...draftCall, full_arguments: JSON.stringify({ description: "Inspect build output", prompt: "Read the README" }) }
   frame("tool.call.completed", "", frozenCall)
   await page.locator('[data-tool-call-id$=":tool:restored"][data-tool-status="pending"]').waitFor()
+  const quickCall = { ...draftCall, tool_call_id: "quick", tool_name: "tools" }
+  frame("tool.call.completed", "", { ...quickCall, full_arguments: JSON.stringify({command:"search",query:"docs"}) })
   frame("tool.call.dispatched", "", draftCall)
+  frame("tool.call.dispatched", "", quickCall)
   await restoredTool.getByText("Dispatched", { exact: true }).waitFor()
+  // A faster peer settles first. It must update its own row before the whole batch returns.
+  const quick = page.locator('[data-tool-call-id$=":tool:quick"]')
+  await quick.getByText("Dispatched", { exact: true }).waitFor()
+  const quickNode = await quick.elementHandle()
+  frame("tool.result", JSON.stringify({
+    matches:[{ name:"workspace.search", provider_id:"gateway-workspace", description:"Search workspace documents." }],
+    next_cursor:"opaque-next-cursor",
+  }), { ...quickCall, settlement_status: "succeeded" })
+  await page.locator('[data-tool-call-id$=":tool:quick"][data-tool-status="succeeded"]').waitFor()
+  assert.equal(await restoredTool.getAttribute("data-tool-status"), "running")
+  await quick.click()
+  const quickShell = quick.locator("..")
+  await quickShell.getByText(/Search workspace documents/).waitFor()
+  assert.doesNotMatch(await quickShell.innerText(), /opaque-next-cursor/)
+  await quick.click()
   frame("tool.result", "Ready", { ...draftCall, settlement_status: "succeeded" })
   await page.locator('[data-tool-call-id$=":tool:restored"][data-tool-status="succeeded"]').waitFor()
   assert.ok(await restoredNode.evaluate(node => node.isConnected), "all restored updates use one tool row")
   assert.equal(await restoredTool.count(), 1)
+  assert.equal(await quick.count(), 1)
+  assert.ok(await quickNode.evaluate(node => node.isConnected), "later peer must not recreate the quick result")
+  assert.ok(await restoredTool.evaluate((node, peer) => Boolean(node.compareDocumentPosition(peer) & Node.DOCUMENT_POSITION_FOLLOWING), quickNode), "tool rows retain call order")
 
   // Finalizer commits partial prose in the same segment as unfinished arguments.
   // First exercise the live handoff while terminal history is unavailable.
@@ -458,6 +487,47 @@ try {
   assert.equal(await interruptedTool.getAttribute("data-tool-status"), "preparing")
   assert.equal(await partialReply.count(), 1)
   assert.equal(await page.locator('[data-tool-status="failed"]').count(), 0)
+  await page.getByRole("tab", { name: "Trajectory", exact: true }).click()
+  const ledger = page.locator("[data-slot=conversation-trajectory]")
+  const draftRow = ledger.locator('tr[data-kind="tool"]')
+  await draftRow.getByText(/Argument generation incomplete/).first().waitFor()
+  assert.notEqual(await draftRow.getAttribute("data-running"), "true")
+  await draftRow.click()
+  await ledger.getByRole("tab", { name: "Summary", exact: true }).click()
+  await ledger.getByRole("tabpanel").getByText("Argument generation incomplete", { exact: true }).waitFor()
+  assert.notEqual(await draftRow.getAttribute("data-error"), "true", "a cancelled draft has no failed tool receipt")
+  // A live canonical settlement owns both the unstarted occurrence and its
+  // approval card. No history response in this scenario contains the batch.
+  status = "streaming"
+  draftSnapshot = undefined
+  const approvalStream = page.waitForResponse(response => new URL(response.url()).pathname.endsWith("/subscribe"))
+  await page.goto(url)
+  await approvalStream
+  await page.getByText("Lifecycle task", { exact: true }).waitFor()
+  const request = { id: "reuse", name: "exec_command", input: { command: "echo approval-fixture" } }
+  const requestedCall = { tool_call_id: request.id, tool_name: request.name, full_arguments: JSON.stringify(request.input) }
+  const approvalSegment = { ...section(1,1,"commentary"), ...requestedCall }
+  frame("tool.call.completed", "", approvalSegment)
+  frame("tool.result", "Before decision", { ...approvalSegment, settlement_status: "not_started" })
+  const placeholder = page.locator('[data-tool-call-id="refresh-run:1:1:tool:reuse"]')
+  await placeholder.waitFor()
+  frame("tool.call.completed", "", { ...approvalSegment, canonical_reconciliation:true, canonical_message_seq:2,
+    canonical_message:{content:"",tool_calls:[request]} })
+  frame("tool.result", "Before decision", { ...approvalSegment, canonical_reconciliation:true, canonical_message_seq:3,
+    transcript_segment_complete:true, settlement_status:"not_started",
+    blocking_need:{kind:"approval",need_id:"shell",action:request.name,payload:{batch_size:1}} })
+  const approvalCard = page.locator('[data-chat-entry-role="approval"]')
+  await approvalCard.locator("pre").filter({hasText:request.input.command}).waitFor()
+  assert.equal(await placeholder.count(),0,"only the approval owns this unstarted tool in dialogue")
+  assert.equal(await approvalCard.count(),1)
+  assert.equal(await approvalCard.getByRole("button",{name:"Approve",exact:true}).isDisabled(),true,
+    "a tool settlement alone cannot authorize a response")
+  const laterCall = { ...section(2,1,"commentary"), ...requestedCall }
+  frame("tool.call.completed", "", laterCall)
+  frame("tool.result", "Command failed after review", { ...laterCall, settlement_status:"failed" })
+  await page.locator('[data-tool-call-id="refresh-run:1:2:tool:reuse"][data-tool-status="failed"]').waitFor()
+  assert.equal(await page.locator("[data-tool-call-id]").count(),1,"later independent settlement keeps its own row")
+  assert.equal(await approvalCard.count(),1,"later tool output cannot duplicate an approval")
   assert.deepEqual(errors,[])
   console.log("real Sidebar covers retries, canonical handoff, live statistics, and interrupted tool argument recovery")
 } finally {

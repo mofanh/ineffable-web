@@ -26,6 +26,9 @@ export type ComposerSingleSelectOption = {
   group?: { id: string; label: string }
   disabled?: boolean
   searchText?: string
+  searchOnly?: boolean
+  description?: string
+  trailingContent?: React.ReactNode
   supportingContent?: React.ReactNode
 }
 
@@ -36,6 +39,13 @@ type SecondaryChoice = {
   value: string
   options: ComposerSingleSelectOption[]
   onValueChange: (value: string) => void
+  inline?: {
+    icon: React.ReactNode
+    placeholder: string
+    searchPlaceholder: string
+    emptyLabel: string
+    disabled?: boolean
+  }
 }
 
 type ComposerSingleSelectProps = {
@@ -85,13 +95,13 @@ export function ComposerSingleSelect({
   icon,
   label: primaryLabel,
   placeholder,
-  emptyLabel,
+  emptyLabel: primaryEmptyLabel,
   searchPlaceholder: primarySearchPlaceholder,
   clearSearchLabel,
   compact = false,
   loading = false,
   loadingLabel,
-  disabled,
+  disabled: pickerDisabled,
   error,
   onRetry,
   retryLabel,
@@ -115,24 +125,32 @@ export function ComposerSingleSelect({
   const summaryFocus = React.useRef<"primary" | "secondary">("primary")
   const focusOnPaneChange = React.useRef(false)
   const listboxId = React.useId()
-  const hasSummary = Boolean(summaryLabel || secondaryChoice)
-  const activePane = !hasSummary ? "primary" : pane === "secondary" && !secondaryChoice ? "summary" : pane
-  const secondary = activePane === "secondary" ? secondaryChoice : undefined
+  const inline = secondaryChoice?.inline
+  const hasSummary = Boolean(summaryLabel || (secondaryChoice && !inline))
+  const secondary = pane === "secondary" ? secondaryChoice : undefined
+  const activePane = secondary ? "secondary" : hasSummary && pane !== "primary" ? "summary" : "primary"
+  const disabled = pickerDisabled || secondary?.inline?.disabled
   const options = secondary?.options ?? primaryOptions
   const selectedValue = secondary?.value ?? value
   const label = secondary?.label ?? primaryLabel
-  const searchPlaceholder = activePane === "primary" ? primarySearchPlaceholder : undefined
+  const searchPlaceholder = activePane === "primary" ? primarySearchPlaceholder : secondary?.inline?.searchPlaceholder
+  const emptyLabel = secondary?.inline?.emptyLabel ?? primaryEmptyLabel
   const selectedOption = primaryOptions.find((option) => option.value === value)
   const selectedLabel = selectedOption?.label ?? placeholder
   const selectedDetail = selectedOption?.detailLabel ?? selectedLabel
-  const secondaryLabel = secondaryChoice?.options.find(option => option.value === secondaryChoice.value)?.label
-  const triggerDetail = secondaryLabel ? `${selectedDetail} · ${secondaryChoice?.label} ${secondaryLabel}` : selectedDetail
-  const showSearch = Boolean(searchPlaceholder && options.filter(option => !option.disabled).length > 4)
+  const secondaryLabel = secondaryChoice?.options.find(option => option.value === secondaryChoice.value)?.label ?? inline?.placeholder
+  const inlineDescription = inline && secondaryLabel ? `${secondaryChoice?.label}: ${secondaryLabel}` : undefined
+  const triggerDetail = !inline && secondaryLabel ? `${selectedDetail} · ${secondaryChoice?.label} ${secondaryLabel}` : selectedDetail
+  const showSearch = Boolean(searchPlaceholder && (
+    options.some(option => option.searchOnly && option.value !== selectedValue) ||
+    options.filter(option => !option.disabled).length > 4
+  ))
   const normalizedQuery = showSearch ? query.trim().toLocaleLowerCase() : ""
   const compactSearch = compact && showSearch
   const groups = React.useMemo(() => {
     const byGroup = new Map<string | undefined, { label?: string; items: Array<{ option: ComposerSingleSelectOption; rank: number }> }>()
     for (const option of options) {
+      if (showSearch && !normalizedQuery && option.searchOnly && option.value !== selectedValue) continue
       const key = option.group?.id
       let group = byGroup.get(key)
       if (!group) {
@@ -147,7 +165,7 @@ export function ComposerSingleSelect({
       label: group.label,
       options: group.items.sort((first, second) => first.rank - second.rank).map(item => item.option),
     })).filter(group => group.options.length)
-  }, [options, normalizedQuery, compact])
+  }, [options, normalizedQuery, compact, showSearch, selectedValue])
   const enabledOptions = React.useMemo(() => groups.flatMap(group => group.options.filter(option => !option.disabled)), [groups])
   const activeOption = enabledOptions.find(option => option.value === highlightedValue) ??
     ((!compactSearch || !normalizedQuery) ? enabledOptions.find(option => option.value === selectedValue) : undefined) ??
@@ -167,7 +185,11 @@ export function ComposerSingleSelect({
       target?.focus()
       return
     }
-    const option = activeValue ? optionRefs.current.get(activeValue) : undefined
+    if (inline && activePane === "primary" && summaryFocus.current === "secondary" && !inline.disabled) {
+      secondaryButton.current?.focus()
+      return
+    }
+    const option = activeValue !== undefined ? optionRefs.current.get(activeValue) : undefined
     if (compactSearch && searchInputRef.current && !window.matchMedia("(pointer: coarse)").matches) {
       searchInputRef.current.focus({ preventScroll: true })
       option?.scrollIntoView({ block: "nearest" })
@@ -201,7 +223,7 @@ export function ComposerSingleSelect({
   }
 
   function showPane(next: typeof pane) {
-    if (next !== "summary") summaryFocus.current = next
+    if (next !== "summary" && !(inline && next === "primary")) summaryFocus.current = next
     changeQuery("")
     focusOnPaneChange.current = true
     setPane(next)
@@ -209,7 +231,7 @@ export function ComposerSingleSelect({
 
   React.useImperativeHandle(ref, () => ({
     openOptions() {
-      if (disabled) return
+      if (pickerDisabled) return
       if (hasSummary) showPane("primary")
       changeOpen(true)
     },
@@ -280,20 +302,21 @@ export function ComposerSingleSelect({
             className
           )}
           aria-label={`${primaryLabel}: ${triggerDetail}`}
-          title={triggerDetail}
+          aria-description={inlineDescription}
+          title={inlineDescription ? `${triggerDetail} · ${inlineDescription}` : triggerDetail}
           aria-busy={loading}
-          disabled={disabled}
+          disabled={pickerDisabled}
         >
           {icon}
           <span className="sr-only">{primaryLabel}: </span>
           <span className="min-w-0 flex-1 truncate text-left">
             {selectedLabel}
           </span>
-          {secondaryLabel && <span className="max-w-[45%] shrink-0 truncate text-muted-foreground @max-[360px]/chat-composer:sr-only">{secondaryLabel}</span>}
-          {loading ? (
+          {!inline && secondaryLabel && <span className="max-w-[45%] shrink-0 truncate text-muted-foreground @max-[360px]/chat-composer:sr-only">{secondaryLabel}</span>}
+          {loading && (open || !selectedOption) ? (
             <LoaderCircleIcon className="size-3 shrink-0 animate-spin" />
           ) : (
-            <ChevronDownIcon className={cn("size-3 shrink-0 opacity-65", compact && "motion-safe:transition-transform", compact && open && "rotate-180")} />
+            <ChevronDownIcon className={cn("size-3 shrink-0 opacity-65 motion-safe:transition-transform", open && "rotate-180")} />
           )}
         </Button>
       </FormControl></PopoverTrigger>
@@ -306,16 +329,17 @@ export function ComposerSingleSelect({
         aria-label={label}
         className={cn("flex flex-col overflow-hidden rounded-xl p-1",
           compact ? "max-h-[min(22rem,var(--radix-popover-content-available-height))] w-64 max-w-[calc(100vw-1.5rem)]" :
-            "max-h-(--radix-popover-content-available-height) w-60 max-w-[calc(100vw-2rem)]")}
+            "max-h-(--radix-popover-content-available-height) w-60 max-w-[calc(100vw-2rem)]",
+          options.some(option => option.trailingContent) && "w-72")}
         onOpenAutoFocus={(event) => {
           event.preventDefault()
           focusOnPaneChange.current = false
           focusPane()
         }}
         onEscapeKeyDown={event => {
-          if (hasSummary && activePane !== "summary") {
+          if ((hasSummary || secondary) && activePane !== "summary") {
             event.preventDefault()
-            showPane("summary")
+            showPane(hasSummary ? "summary" : "primary")
           }
         }}
       >
@@ -347,14 +371,14 @@ export function ComposerSingleSelect({
             </Button>}
           </div>
         ) : <>
-        {hasSummary && (
-          <Button type="button" variant="ghost" size="sm" onClick={() => showPane("summary")}
+        {(hasSummary || secondary) && (
+          <Button type="button" variant="ghost" size="sm" onClick={() => showPane(hasSummary ? "summary" : "primary")}
             aria-label={backLabel} title={backLabel} className="mb-0.5 h-7 shrink-0 justify-start gap-1 rounded-lg px-1.5 text-xs font-medium text-muted-foreground">
             <ChevronLeftIcon aria-hidden="true" className="size-3.5" />
             {label}
           </Button>
         )}
-        {!compact && <div className="px-2.5 py-1 text-[11px] font-normal text-muted-foreground">
+        {!compact && !showSearch && !secondary && <div className="px-2.5 py-1 text-[11px] font-normal text-muted-foreground">
           {label}
         </div>}
         {showSearch ? (
@@ -431,14 +455,15 @@ export function ComposerSingleSelect({
                   role="option"
                   id={optionId(option.value)}
                   aria-label={option.detailLabel}
+                  aria-description={option.description}
                   aria-selected={option.value === selectedValue}
                   disabled={disabled || option.disabled}
                   tabIndex={option.value === activeValue ? 0 : -1}
-                  title={compact ? option.detailLabel ?? option.label : undefined}
+                  title={compact ? option.detailLabel ?? option.label : option.description}
                   data-highlighted={compactSearch && option.value === activeValue ? "" : undefined}
                   className={cn("focus:bg-accent focus:text-accent-foreground relative flex w-full cursor-default gap-1.5 rounded-lg px-2.5 pr-7 text-left outline-none select-none disabled:text-muted-foreground",
                     compact ? "min-h-8 items-center py-1 enabled:hover:bg-accent data-highlighted:bg-accent [@media(pointer:coarse)]:min-h-10" :
-                      "min-h-9 items-start py-1.5")}
+                      "min-h-9 items-center py-1.5 enabled:hover:bg-accent [@media(pointer:coarse)]:min-h-10")}
                   onKeyDown={event => handleOptionKeyDown(event, option)}
                   onFocus={compactSearch ? () => setHighlightedValue(option.value) : undefined}
                   onClick={() => choose(option)}
@@ -453,8 +478,9 @@ export function ComposerSingleSelect({
                       </span>
                     ) : null}
                   </span>
+                  {option.trailingContent}
                   {option.value === selectedValue && (
-                    <CheckIcon aria-hidden="true" className={cn("absolute right-2 size-3.5", compact ? "top-1/2 -translate-y-1/2 text-primary" : "top-2.5")} />
+                    <CheckIcon aria-hidden="true" className="absolute right-2 top-1/2 size-3.5 -translate-y-1/2 text-primary" />
                   )}
                 </button>
               ))}
@@ -470,6 +496,16 @@ export function ComposerSingleSelect({
             {emptyLabel}
           </div>
         ) : null}
+        {inline && !secondary && <div className="mt-1 shrink-0 border-t pt-1">
+          <Button ref={secondaryButton} type="button" variant="ghost" disabled={disabled || inline.disabled}
+            aria-label={inlineDescription} onClick={() => showPane("secondary")}
+            className="h-9 w-full justify-start gap-2 rounded-lg px-2.5 text-[13px] font-normal [@media(pointer:coarse)]:min-h-10">
+            {inline.icon}
+            <span className="shrink-0">{secondaryChoice?.label}</span>
+            <span className="ms-auto min-w-0 truncate text-muted-foreground" title={secondaryLabel}>{secondaryLabel}</span>
+            <ChevronRightIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+          </Button>
+        </div>}
         </>}
       </PopoverContent>
     </Popover>

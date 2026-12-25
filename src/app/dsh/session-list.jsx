@@ -16,7 +16,7 @@ import { useAuthSession, useConversationSession } from "@/features/auth/app-sess
 import { ConversationTitleEditor } from "@/features/chat/components/conversation-title-editor"
 import { useSidebarSearch } from "@/features/chat/model/use-sidebar-search"
 import { getConversation } from "@/lib/api/api-client"
-import { addConversationDirectory, removeConversationDirectory, renameConversationDirectory } from "@/features/chat/api/conversation-sidebar"
+import { removeConversationDirectory, renameConversationDirectory } from "@/features/chat/api/conversation-sidebar"
 import { getConversationRuntimeStatus } from "@/features/chat/model/conversation-runtime-status"
 import { captureAuthSession } from "@/lib/api/auth-session-runtime"
 import { copyTextToClipboard } from "@/lib/app/clipboard"
@@ -32,7 +32,7 @@ import { SessionSearchHeader } from "./session-search-header"
 import { SessionRows } from "./session-rows"
 import { WorkingDirectoryGroups } from "./working-directory-groups"
 import { WorkingDirectoryPicker } from "./working-directory-picker"
-import { DockActions } from "./resource-actions"
+import { ConversationDrag, DockActions } from "./resource-actions"
 import { useSidebarOrder } from "./sidebar-order"
 import { matchSidebarShortcut, sidebarShortcut } from "./sidebar-shortcuts"
 
@@ -57,9 +57,10 @@ function SessionList({ items, selected, onSelect, onStartDirectory, token, sessi
   const { t, i18n } = useTranslation()
   const { key: locationKey, pathname } = useLocation()
   const labels = viewLocale(i18n.language, zh, en)
-  const { renameConversation, forkConversation, updateSidebar, archiveDirectory, workingDirectories, refreshConversations, hasMoreActiveConversations,
+  const { renameConversation, forkConversation, updateSidebar, archiveDirectory, workingDirectories, directoryMoves, registerDirectory, refreshConversations, hasMoreActiveConversations,
     loadMoreActiveConversations, getConversationSelectionIdentity, currentConversationId, selectionVersion } = useConversationSession()
   const dock = useContext(DockActions)
+  const dockDrag = useContext(ConversationDrag)
   const [query, setQuery] = useState("")
   const [searching, setSearching] = useState(false)
   const [focusRequest, setFocusRequest] = useState(0)
@@ -121,11 +122,13 @@ function SessionList({ items, selected, onSelect, onStartDirectory, token, sessi
     return grouped ? directoryIds.has(item.workingDirectoryId) ? item.workingDirectoryId : "default" : "flat"
   }
   function rowDrag(item) {
-    if (preferences.mode !== "manual" || item.archived || term) return undefined
+    if (item.archived || term) return undefined
+    const reorder = preferences.mode === "manual"
+    if (!reorder && !dockDrag?.enabled) return undefined
     const key = orderKey(item)
-    const active = drag !== null && drag.key === key && drag.pinned === !!item.pinned
+    const active = reorder && drag !== null && drag.key === key && drag.pinned === !!item.pinned
     return {
-      start: () => setDrag({ id: item.id, key, pinned: !!item.pinned }),
+      start: () => { if (reorder) setDrag({ id: item.id, key, pinned: !!item.pinned }) },
       active,
       marker: active && drag.over === item.id ? drag.half : null,
       hover: half => setDrag(current => current && { ...current, over: item.id, half }),
@@ -184,7 +187,7 @@ function SessionList({ items, selected, onSelect, onStartDirectory, token, sessi
     void getConversation(token, item.id).then(detail => {
       if (!owns()) return
       setMenu(current => current !== opening ? current : { ...current, item: { ...item,
-        pinned: detail.sidebar_pinned, archived: detail.status === "archived", runtimeStatus: getConversationRuntimeStatus(detail),
+        pinned: detail.sidebar_pinned, archived: detail.status === "archived", runtimeStatus: getConversationRuntimeStatus(detail), subagentActivity: detail.subagent_activity,
         runId: detail.current_run?.id, epoch: detail.current_run?.execution_epoch,
         runStatus: detail.current_run?.status,
         hasHistory: !!detail.last_message_at,
@@ -236,7 +239,7 @@ function SessionList({ items, selected, onSelect, onStartDirectory, token, sessi
       (readToggle === "read" ? { id: "read", label: labels("menu.markRead"), icon: <IconMailReadOutlineRegular />, shortcut: sidebarShortcut("session.toggleRead") }
         : { id: "unread", label: labels("menu.markUnread"), icon: <IconMailUnreadOutlineRegular />, shortcut: sidebarShortcut("session.toggleRead") }),
     target.hasHistory && { id: "fork", label: labels("menu.fork"), icon: <IconBranchOutlineRegular />, shortcut: sidebarShortcut("session.fork") },
-    workingDirectories.length > 0 && { id: "move", label: t("sidebarDirectory.move"), icon: <IconFolderOpenRegular />,
+    workingDirectories.length > 0 && { id: "move", disabled: directoryMoves.has(target.id), label: t("sidebarDirectory.move"), icon: <IconFolderOpenRegular />,
       submenu: [{ id: "move:", label: defaultDirectory, disabled: !target.workingDirectoryId },
         ...workingDirectories.map(group => ({ id: "move:" + group.id, label: group.title, disabled: group.id === target.workingDirectoryId }))] },
     { id: "copy", label: labels("menu.sessionId"), icon: <IconCopyOutlineRegular /> },
@@ -313,9 +316,7 @@ function SessionList({ items, selected, onSelect, onStartDirectory, token, sessi
     const owns = captureAuthSession(token, session)
     const ownsNavigation = captureConversationNavigation()
     const selection = getConversationSelectionIdentity()
-    const saved = await addConversationDirectory(token, candidate)
-    if (!owns()) return
-    await refreshConversations()
+    const saved = await registerDirectory(candidate)
     if (!owns()) return
     if (view === "flat") changeGrouping("directory")
     setPicker(false)
@@ -375,21 +376,40 @@ function SessionList({ items, selected, onSelect, onStartDirectory, token, sessi
   }
   function renderRow(item) {
     const state = item.runtimeStatus
+    const { running = 0, queued = 0, attention = 0 } = item.subagentActivity ?? {}
+    const childLabels = [
+      running > 0 && t("sessionPanel.childrenRunning", { count: running }),
+      queued > 0 && t("sessionPanel.childrenQueued", { count: queued }),
+      attention > 0 && t("sessionPanel.childrenAttention", { count: attention }),
+    ].filter(Boolean).join(" · ")
     const date = Date.parse(item.updatedAt ?? "")
     const node = { id: item.id, title: item.title, blank: false, pinned: item.pinned, archived: item.archived,
-      updatedAt: Number.isFinite(date) ? date : now, running: state === "running", runningSubagentCount: 0,
+      updatedAt: Number.isFinite(date) ? date : now, running: state === "running", runningSubagentCount: running,
       completed: state === "completed_unread" || state === "failed", failed: state === "failed",
       pendingInteraction: state === "awaiting_human" ? (item.pendingNeed === "plan_review" ? "plan-review" : item.pendingNeed === "approval" ? "approval" : "question") : undefined }
     return conversationRow(item, <SessionNodeItem node={node} currentId={selected} now={now} onOpen={() => openItem(item)}
       drag={rowDrag(item)}
-      useContextMenu={() => ({ getTriggerProps: (_target, handlers) => ({ ...contextHandlers(item, handlers), onClick: event => clickRow(item, event) }) })}
+      useContextMenu={() => ({ getTriggerProps: (_target, handlers) => ({ ...contextHandlers(item, handlers), onClick: event => clickRow(item, event),
+        onDragStartCapture: event => {
+          if (!event.currentTarget.draggable || item.archived) return
+          cancelTitleClick()
+          dockDrag?.start(item.id, event)
+        },
+        onDragEndCapture: () => dockDrag?.end(),
+      }) })}
       useContextMenuTarget={select => select(menu?.item ? { kind: "session", value: { sessionId: menu.item.id } } : null)}
       useSessionAccess={(_id, action) => !item.archived &&
-        (action === "session/rename" || (action === "workspace/insertSessionBefore" && preferences.mode === "manual" && !term))}
+        (action === "session/rename" || (action === "workspace/insertSessionBefore" && !term && (preferences.mode === "manual" || dockDrag?.enabled)))}
       onRenameRequest={() => renameFromTitle(item)}
       renderFactorySlot={(name, props) => name === "contextMenu.button" && menuButton(item, props.className, props.label)}
       renderSlot={name => {
-        if (name === "sidebar.session.row.trailing" && state === "suspended") return t("chat.header.status.suspended")
+        if (name === "sidebar.session.row.trailing") return <>
+          {state === "suspended" && t("chat.header.status.suspended")}
+          {childLabels && <span data-subagent-activity={item.id} aria-label={childLabels} title={childLabels}
+            className={attention ? "text-amber-700 dark:text-amber-400" : "text-muted-foreground"}>
+            {attention ? "!" : "↳"} {running + queued + attention}
+          </span>}
+        </>
         if (name !== "sidebar.workspaces.session.row.action") return null
         return <>
           <Tooltip label={labels(item.archived ? "actions.unarchive" : "actions.archive")} side="bottom" align="end" delayMs={500} portal>

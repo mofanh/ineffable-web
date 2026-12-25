@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { readEarlierMessages } from "../src/features/chat/runtime/earlier-messages.ts"
 import { trajectoryTurns } from "../src/features/chat/model/trajectory-records.ts"
 import { chatEntryIdentity } from "../src/features/chat/gateway-chat-types.ts"
 import { mapConversationMessagesToEntries } from "../src/features/chat/model/chat-history.ts"
@@ -76,8 +77,9 @@ assert.deepEqual(joinedItems.map(item=>item.contextRecord?.id ?? item.renderer),
   ["text", "agent-report", autoCompaction.contextRecord.id, followupInjection.contextRecord.id, "text"])
 const joinedLayout = projectAssistantProcessLayout(joinedAnswer, joinedItems, ()=>true)
 assert.equal(joinedLayout.consolidated,true)
-assert.equal(joinedLayout.membership.get(`context-record/${autoCompaction.contextRecord.id}`).activities,undefined,
-  "a mixed context group uses the neutral process disclosure")
+assert.ok(!joinedLayout.membership.has(`context-record/${autoCompaction.contextRecord.id}`),
+  "folding a report turn keeps the compaction summary accessible")
+assert.deepEqual(joinedLayout.membership.get(`context-record/${followupInjection.contextRecord.id}`).activities, ["context"])
 const [observedTrace] = trajectoryTurns(observedTurn.rows, String, String, undefined, undefined,
   record => record.id)
 const traceCells = observedTrace.groups.flatMap(group=>group.cells)
@@ -91,9 +93,57 @@ assert.equal(focused.at(-1),observedRows.at(-1))
 const manualCompaction = contextRow(13,"r",2,6,"compaction",{manual:true})
 const manual = projectChatContext(projectAgentReportTurns(appendContext(observedRows,manualCompaction))).rows
 assert.ok(manual.includes(manualCompaction),"manual compaction remains a separate conversation action")
-const standaloneCompaction = contextRow(14,"r",1,4,"compaction")
-assert.ok(projectChatContext([human,standaloneCompaction,observedRows[1]]).rows.includes(standaloneCompaction),
-  "compaction outside a joined report retains its separate row")
+const legacyCompaction = contextRow(14,"r",1,undefined,"compaction")
+assert.ok(projectChatContext([human,legacyCompaction,observedRows[1]]).rows.includes(legacyCompaction),
+  "a compaction without a known step remains a separate action")
+
+// The input anchor is shared by all steps of an ordinary multi-step reply.
+const compact = contextRow(20,"r",1,7,"compaction")
+const prepared = contextRow(21,"r",1,7)
+function checkOrdinarySteps(messages, expected) {
+  const entries = [prepared,compact,firstInjection,compact].reduce(appendContext,page([question,...messages]))
+  const { rows, recordsByRow, owners } = projectChatContext(entries)
+  assert.deepEqual(rows.map(entry=>entry.role),["user","assistant"])
+  const answer = rows[1]
+  assert.equal(owners.get(compact.id),chatEntryIdentity(answer))
+  const nodes = new WebNodeProjectionCache().project(answer.pane,{streaming:false,canRespondToUserInput:false})
+  const items = projectAssistantProcessItems(answer,nodes,recordsByRow.get(chatEntryIdentity(answer)))
+  const order = [firstInjection.contextRecord.id,"answer 4",...expected]
+  assert.deepEqual(items.map(item=>item.contextRecord?.id ?? item.payload.content),order)
+  const [trace] = trajectoryTurns(entries,String,String,undefined,undefined,record=>record.id)
+  assert.deepEqual(trace.groups.flatMap(group=>group.cells.map(cell=>cell.previewMarkdown)),[envelope,...order])
+  return projectAssistantProcessLayout(answer,items,()=>true)
+}
+const markers = [compact.contextRecord.id, prepared.contextRecord.id]
+const ordinary = checkOrdinarySteps([prefix,output(6,1,"commentary"),output(7,1,"final_answer")],
+  ["answer 6",...markers,"answer 7"])
+assert.ok(!ordinary.membership.has(`context-record/${compact.contextRecord.id}`))
+assert.notEqual(ordinary.membership.get(`context-record/${firstInjection.contextRecord.id}`).id,
+  ordinary.membership.get(`context-record/${prepared.contextRecord.id}`).id, "folding groups cannot span a compaction")
+checkOrdinarySteps([prefix,output(8,1,"final_answer")],[...markers,"answer 8"])
+for (const run_status of ["streaming","failed","cancelled","awaiting_human"]) {
+  checkOrdinarySteps([{...prefix,run_status}],markers)
+}
+checkOrdinarySteps([prefix,output(7,1,"commentary","r",0),output(8,1,"final_answer")],
+  ["answer 7",...markers,"answer 8"])
+// A tool-only step can have multiple results. The next step starts after all of them.
+function toolStep(turn, names) {
+  const base = output(turn,1,"commentary")
+  const calls = names.map(name=>({id:name,name,input:{}}))
+  const { transcript_segment } = base.metadata_json
+  return [{...base,canonical_seq:turn*10,content:"",message_type:"tool_call",metadata_json:{transcript_segment,tool_calls:calls}},
+    ...calls.map((call,index)=>({...base,id:call.id,role:"tool",message_type:"tool_result",canonical_seq:turn*10+index+1,
+      content:"ok",metadata_json:{transcript_segment,tool_name:call.name,tool_call_id:call.id,settlement_status:"succeeded"}}))]
+}
+const tools = projectChatContext([prepared,compact].reduce(appendContext,
+  page([question,...toolStep(6,["a","b"]),...toolStep(7,["c"])])))
+const toolsRow = tools.rows[1]
+const toolNodes = new WebNodeProjectionCache().project(toolsRow.pane,{streaming:false,canRespondToUserInput:false})
+assert.deepEqual(projectAssistantProcessItems(toolsRow,toolNodes,tools.recordsByRow.get(chatEntryIdentity(toolsRow)))
+  .map(item=>item.contextRecord?.id ?? item.payload.tool.name),["a","b",...markers,"c"])
+for (const record of [contextRow(22,"other",1,7,"compaction"),contextRow(23,"r",3,7,"compaction")]) {
+  assert.ok(projectChatContext([human,record,observedRows[1]]).rows.includes(record),"never borrow a different run or input")
+}
 
 const secondPrefix = output(5,1,"commentary")
 const secondInjection = contextRow(15,"r",1,5)
@@ -128,7 +178,7 @@ assert.deepEqual(nodes.map(n=>n.payload.content),["answer 4","report 2","answer 
 assert.deepEqual(Object.keys(turn.pane.tools),[],"report receipt must not fabricate a tool call or settlement")
 const layout = projectAssistantProcessLayout(turn,nodes,()=>true)
 assert.equal(layout.consolidated,true)
-assert.deepEqual([...layout.completedGroup.nodeIds],nodes.filter(node=>node.renderer==="agent-report").map(n=>n.nodeId))
+assert.deepEqual([...layout.turnGroup.nodeIds],nodes.filter(node=>node.renderer==="agent-report").map(n=>n.nodeId))
 
 const late = page([question,prefix,input(2,true,"pre_input","later"),output(6,2,"final_answer","later")])
 assert.deepEqual(projectAgentReportTurns(late).map(e=>e.runId ?? e.role),["user","r","later"])
@@ -169,4 +219,34 @@ for (const expected of [inputRow.inputProgress.agent_report, null]) {
 }
 const paged = reduceConversationTimeline(rows.slice(2),{type:"prepend-history",entries:rows.slice(0,2)})
 assert.deepEqual(projectAgentReportTurns(paged).at(-1).reportTurn.map(p=>p.id),turn.reportTurn.map(p=>p.id))
+// Display rows can acquire a new leading report on prepend. A stopped
+// disclosure stays anchored at the original tail reply throughout.
+const interrupted = { ...mid, run_status:"cancelled", metadata_json:{ ...mid.metadata_json, reasoning_content:"Working" } }
+const keyFor = history => {
+  const entry = projectAgentReportTurns(history).at(-1)
+  const items = cache.project(entry.pane,{streaming:false,canRespondToUserInput:false},undefined,entry.reportTurn)
+  return projectAssistantProcessLayout(entry,items,()=>true).turnGroup.id
+}
+const tailHistory = page([interrupted])
+const reportHistory = reduceConversationTimeline(tailHistory,{type:"prepend-history",entries:page([receipt])})
+const allHistory = reduceConversationTimeline(reportHistory,{type:"prepend-history",entries:page([question,{...prefix,run_status:"cancelled"}])})
+assert.equal(keyFor(reportHistory),keyFor(tailHistory))
+assert.equal(keyFor(allHistory),keyFor(tailHistory))
+let reading = tailHistory
+const cursors = [], revealed = []
+await readEarlierMessages({
+  before:"receipt",current:()=>true,progress:()=>{},reveal:key=>revealed.push(key),
+  snapshot:()=>{
+    const rows = projectAgentReportTurns(reading)
+    return {rows,folded:new Map([[chatEntryIdentity(rows.at(-1)),0]])}
+  },
+  read:async before=>{
+    cursors.push(before)
+    return before === "receipt" ? {messages:[receipt],page:{has_older:true,before:"input"}} :
+      {messages:[question,{...prefix,run_status:"cancelled"}],page:{has_older:false}}
+  },
+  accept:(_,entries)=>{reading=reduceConversationTimeline(reading,{type:"prepend-history",entries})},
+})
+assert.deepEqual(cursors,["receipt","input"],"a new leading receipt does not interrupt earlier navigation")
+assert.deepEqual(revealed,[question.timeline_unit_id],"navigate to an actual input, not a merged receipt")
 console.log("Agent mailbox reports preserve source, order, epoch, paging, canonical coverage and human input boundaries")

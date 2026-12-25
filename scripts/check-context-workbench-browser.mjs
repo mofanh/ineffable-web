@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { checkStoppedHistory } from "./stopped-history-browser.mjs"
 import { existsSync, mkdtempSync, rmSync } from "node:fs"
 import { chromium } from "playwright-core"
 import { createServer } from "vite"
@@ -51,6 +52,8 @@ const adjacentBody = "Adjacent observation item"
 const date = "2026-11-30T08:00:00Z"
 const responseToInput = { response_to_message_seq: 1, response_to_message_id: "fixture-input",
   transcript_segment: { id: `${run}:1:1`, turn: 1, execution_epoch: 1 } }
+const afterCompaction = { ...responseToInput, transcript_segment: { id: `${run}:1:2`, turn: 2, execution_epoch: 1 } }
+const progressText = "Checked the project structure."
 const reasoning = "Inspect the workspace using its configured tools."
 const streams = new Set()
 const eventLog = []
@@ -117,6 +120,8 @@ try {
   const bodyReads = []
   let bodyMode = "ready"
   let observationAllowed = true
+  let denyManifest = false
+  let manifestGate
   let bodyHold
   function holdBody() {
     let release
@@ -155,13 +160,15 @@ try {
       created_at: date, updated_at: date, message_seq: 1, canonical_seq: 1,
       timeline_seq: 1, timeline_unit_id: "message:fixture-input", metadata_json: {},
     }
-    const answer = { ...message, id: "fixture-output", role: "assistant", message_type: "output",
-      content: "Task complete", run_id: run, run_status: "completed", run_duration_ms: 11000, message_seq: 2, canonical_seq: 2,
+    const progress = { ...message, id: "fixture-progress", role: "assistant", message_type: "output",
+      content: progressText, run_id: run, run_status: "completed", run_duration_ms: 11000, message_seq: 2, canonical_seq: 2,
       timeline_seq: 2, timeline_unit_id: `run:${run}:anchor:2`,
-      metadata_json: { ...responseToInput, assistant_phase: "final_answer", reasoning_content: reasoning },
+      metadata_json: { ...responseToInput, assistant_phase: "commentary", reasoning_content: reasoning },
     }
+    const answer = { ...progress, id: "fixture-output", content: "Task complete", message_seq: 3, canonical_seq: 3,
+      metadata_json: { ...afterCompaction, assistant_phase: "final_answer" } }
     return route.fulfill({ json: {
-      messages: id === conversation && completed ? [message, answer] : [message],
+      messages: id === conversation && completed ? [message, progress, answer] : [message],
       context_records: id === conversation ? records : [],
       context_record_cursor: id === conversation && includeEarlier
         ? { from_anchor: 0, until_anchor: null, through_seq: seq, before_anchor: 1, before_seq: records[0].seq }
@@ -203,6 +210,27 @@ try {
     assert.equal(route.request().headers().authorization, "Bearer fixture-token")
     assert.equal(query.conversation_id, conversation)
     assert.equal(query.run_id, run)
+    if (!query.section) {
+      if (manifestGate) {
+        const gate = manifestGate
+        manifestGate = null
+        await gate
+        return route.fulfill({ status: 403, json: { error: "observation_forbidden" } })
+      }
+      if (denyManifest) return route.fulfill({ status: 403, json: { error: "observation_forbidden" } })
+      if (bodyMode === "catalog" && !query.cursor) return route.fulfill({ json: {
+        conversation_id: conversation, run_id: run, next_cursor: "matching-request",
+        records: [{ seq: 1, execution_epoch: 0, request_id: requestId, stage: "prepared", attempt: 0,
+          data: { tool_exposure: [{ name: "wrong-epoch", bytes: 100, source: "core" }] } }],
+      } })
+      if (bodyMode === "catalog") assert.equal(query.cursor, "matching-request")
+      return route.fulfill({ json: {
+        run_id: run, conversation_id: conversation, execution_epoch: 1, status: "completed", coverage: "partial",
+        records: [[0, requestId, "wrong-epoch"], [1, "other-request", "wrong-request"], [1, requestId, "tools"]]
+          .map(([epoch, id, name], index) => ({ seq: index + 1, execution_epoch: epoch, request_id: id, stage: "prepared", attempt: 0,
+            data: { total_tools: 1, tool_exposure: [{ name, bytes: 512, source: "core", content_hash: "hash" }] } })),
+      } })
+    }
     assert.equal(query.request_id, requestId)
     assert.equal(query.execution_epoch, "1")
     assert.equal(query.section, "input")
@@ -217,8 +245,8 @@ try {
       await gate
     }
     const items = [
-      { id: systemItem, body: actualBody, redacted: true, truncated: true, comparable: true },
-      { id: "dynamic_tail:sha256:neighbor", body: adjacentBody, comparable: true },
+      { id: systemItem, kind: "SystemPolicy", body: actualBody, redacted: true, truncated: true, comparable: true },
+      { id: "dynamic_tail:sha256:neighbor", kind: "ToolCatalog", body: adjacentBody, comparable: true },
       { id: ruleItem, body: "Workspace rule snapshot", comparable: true },
       { id: sandboxRuleItem, body: sandboxRuleBody, comparable: true },
       { id: "prompt_history:0", body: "Old snapshot", kind: "RuntimePromptUpdate", comparable: false },
@@ -226,6 +254,7 @@ try {
       { id: runtimeItem, kind: "RuntimePromptUpdate", comparable: false, body: runtimeBody, truncated: true,
         context_update: { after_message_count: 0, sections: runtimeSections, removed_ids: [removedSection], truncated: false } },
     ]
+    if (mode === "catalog") items[1] = { id: toolItem, kind: "ToolCatalog", body: "Redacted", redacted: true, comparable: true }
     try {
       await route.fulfill({ json: { request_id: requestId, execution_epoch: 1, section: "input",
         coverage: mode === "expired" ? "expired" : "partial", items: items.slice(offset, offset + 2), next_item_offset: null } })
@@ -251,7 +280,7 @@ try {
     assert.equal(params.get("conversation_id"), conversation)
     assert.equal(params.get("run_id"), run)
     return route.fulfill({ json: { nodes: [
-      { seq: 8, execution_epoch: 1, id: "auto_compact_execute", turn: 1, stage: "before_model", duration_ms: 4, outcome: "succeeded" },
+      { seq: 8, execution_epoch: 1, id: "auto_compact_execute", turn: 2, stage: "before_model", duration_ms: 4, outcome: "succeeded" },
     ], next_seq: null } })
   })
   await page.route("**/gateway/v1/conversations/compact", route => {
@@ -260,14 +289,15 @@ try {
     const body = route.request().postDataJSON()
     assert.equal(body.conversation_id, conversation)
     assert.match(body.request_id, /^[0-9a-f-]{36}$/)
-    assert.deepEqual(Object.keys(body).sort(), ["conversation_id", "request_id"])
+    assert.equal(body.model_profile_id, "model")
+    assert.deepEqual(Object.keys(body).sort(), ["conversation_id", "model_profile_id", "request_id"])
     requestedCompactions.push(body)
     if (manualRecord) {
       assert.equal(body.request_id, requestedCompactions[0].request_id)
       return route.fulfill({ json: manualRecord })
     }
     manualRecord = {
-      id: manual, conversation_id: conversation, run_id: null, seq: ++seq, anchor_message_seq: 2,
+      id: manual, conversation_id: conversation, run_id: null, seq: ++seq, anchor_message_seq: 3,
       kind: "compaction", data: { manual: true, changed: true, tokens_before: 5000, tokens_after: 1000 },
       summary_available: false,
     }
@@ -337,26 +367,46 @@ try {
   await page.evaluate(() => window.getSelection().removeAllRanges())
   await assistant.locator(injected).waitFor()
   assert.equal(await injected.count(), 1, "the live injection moves into its assistant process")
-  publish(compaction, "compaction", { turn: 1, tokens_before: 24500, tokens_after: 13000 }, true)
+  emit("model.text.delta", { ...responseToInput, assistant_phase: "commentary" }, progressText)
+  const progressRow = assistant.getByText(progressText, { exact: true })
+  await progressRow.waitFor()
+  publish(compaction, "compaction", { turn: 2, tokens_before: 24500, tokens_after: 13000 }, true)
   const summaryLink = compacted.getByRole("button", { name: /Context compacted.*Open summary/ })
+  async function checkCompactionPosition(completed) {
+    await summaryLink.waitFor()
+    const start = await progressRow.boundingBox()
+    const marker = await compacted.boundingBox()
+    assert.ok(start && marker && start.y + start.height <= marker.y, "compaction follows the previous step")
+    if (completed) {
+      const answer = await assistant.getByText("Task complete", { exact: true }).boundingBox()
+      assert.ok(answer && marker.y + marker.height <= answer.y, "compaction precedes the response it prepared")
+    }
+  }
+  await checkCompactionPosition(false)
   await summaryLink.click()
   const summary = page.locator('[data-slot="resource-dock"] [data-compaction-preview="' + compaction + '"]')
   await summary.getByRole("heading", { name: "Preserved decision" }).waitFor()
   await summary.getByText("This preview shows the beginning of a longer summary.").waitFor()
   assert.equal(summaries, 1)
   assert.equal(new URL(page.url()).pathname, "/chat/" + conversation)
+  // Leaving focus in the process deliberately defers automatic folding.
+  await composer.focus()
 
   completed = true
-  emit("assistant.snapshot", { ...responseToInput, assistant_phase: "final_answer", reasoning_content: reasoning,
-    canonical_reconciliation: true, canonical_message_seq: 2, transcript_segment_complete: true }, "Task complete")
-  emit("run.completed", { run_version: 2, run_state: "completed", canonical_message_seq_end: 2, canonical_reconcile_message_seq_end: 2 })
+  emit("assistant.snapshot", { ...responseToInput, assistant_phase: "commentary", reasoning_content: reasoning,
+    canonical_reconciliation: true, canonical_message_seq: 2, transcript_segment_complete: true }, progressText)
+  emit("assistant.snapshot", { ...afterCompaction, assistant_phase: "final_answer",
+    canonical_reconciliation: true, canonical_message_seq: 3, transcript_segment_complete: true }, "Task complete")
+  emit("run.completed", { run_version: 2, run_state: "completed", canonical_message_seq_end: 3, canonical_reconcile_message_seq_end: 3 })
   await page.getByText("Task complete", { exact: true }).waitFor()
   await completedFold.waitFor()
   assert.equal(await completedFold.getAttribute("aria-expanded"), "false")
   assert.equal(await injected.count(), 0, "completed context is folded with the rest of the process")
   assert.equal(await compacted.count(), 1, "canonical handoff does not duplicate the live compaction")
+  await checkCompactionPosition(true)
   await page.reload()
   await completedFold.getByText(/Completed in/).waitFor()
+  await checkCompactionPosition(true)
   assert.equal(await injected.count(), 0, "history restores the same default presentation")
   await completedFold.click()
   await injectionGroup.click()
@@ -458,15 +508,126 @@ try {
   assert.equal(await injected.count(), 0)
   assert.equal(await page.getByText("Task complete", { exact: true }).isVisible(), true, "the final answer remains readable")
   assert.equal(await compacted.count(), 1)
+  await summaryLink.click()
+  await summary.getByRole("heading", { name: "Preserved decision" }).waitFor()
+  assert.equal(await completedFold.getAttribute("aria-expanded"), "false", "opening the summary keeps the process folded")
   await page.getByRole("tab", { name: "Trajectory", exact: true }).click()
   const trajectory = page.locator('[data-slot="conversation-trajectory"]')
+  const beforeSelection = bodyReads.length
   await trajectory.getByText("Context injected", { exact: true }).first().click()
-  const trajectoryInjection = trajectory.locator(injected)
-  await trajectoryInjection.locator("summary").click()
+  const panel = trajectory.locator("#trajectory-detail-panel")
+  const trajectoryInjection = panel.locator(injected)
+  await trajectoryInjection.getByText("Context sources · 5", { exact: true }).waitFor()
+  await trajectoryInjection.getByText(workdirText, { exact: true }).waitFor()
+  assert.deepEqual(bodyReads.slice(beforeSelection), [runtimeOffset], "one click reveals the current update without loading all sources")
   await trajectoryInjection.getByRole("button", { name: "Context injection · System instructions" }).click()
   await trajectoryInjection.getByText(actualBody, { exact: true }).waitFor()
+  assert.equal(await trajectory.locator(injected).count(), 1, "no duplicate disclosure below the ledger")
+  await trajectoryInjection.getByRole("button", { name: "Context injection · Tool catalog" }).click()
+  await trajectoryInjection.getByText("No injection content is available.", { exact: true }).waitFor()
+  assert.equal(await trajectoryInjection.getByText(adjacentBody, { exact: true }).count(), 0)
+  bodyMode = "catalog"
+  await trajectoryInjection.getByRole("button", { name: "Context injection · System instructions" }).click()
+  await trajectoryInjection.getByRole("button", { name: "Context injection · Tool catalog" }).click()
+  const exposure = trajectoryInjection.locator("[data-tool-exposure]")
+  await trajectoryInjection.getByRole("button", { name: /Next/ }).click()
+  await exposure.getByText("tools", { exact: true }).waitFor()
+  assert.equal(await exposure.getByText(/wrong-epoch|wrong-request/).count(), 0)
+  bodyMode = "ready"
   await trajectoryInjection.getByRole("button", { name: "Context injection · Runtime context", exact: true }).click()
   await trajectoryInjection.locator('[data-context-section="working-directory:current"]').getByText(workdirText, { exact: true }).waitFor()
+  assert.equal(bodyReads.at(-1), runtimeOffset)
+  await trajectory.locator("#trajectory-detail-raw").click()
+  await trajectoryInjection.getByText(runtimeBody, { exact: true }).waitFor()
+  await trajectoryInjection.getByRole("button", { name: "View model input" }).click()
+  await trajectoryInjection.locator('[data-observation-detail="input"]').getByText(actualBody, { exact: true }).waitFor()
+  assert.equal(bodyReads.at(-1), 0, "the preview starts with the pinned request, not the selected source offset")
+  await trajectory.locator("#trajectory-detail-overview").click()
+  await trajectoryInjection.locator("[data-runtime-context-update]").waitFor()
+  const calls = trajectory.getByRole("button", { name: "Model calls", exact: true })
+  await calls.click()
+  const model = trajectory.locator("[data-run-observation-panel]")
+  const prepared = model.locator('[data-observation-seq="3"]')
+  await prepared.locator("summary").first().click()
+  await prepared.locator("[data-tool-exposure] summary").click()
+  await prepared.locator("[data-tool-exposure] code").filter({ hasText: /^tools$/ }).waitFor()
+  await calls.click()
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 830 })
+    await trajectoryInjection.getByText(workdirText, { exact: true }).waitFor()
+    assert.ok(await panel.evaluate(el => el.clientWidth > 0 && el.scrollWidth <= el.clientWidth + 1),
+      "source list and recorded update fit the mobile inspector")
+  }
+  await page.setViewportSize({ width: 1500, height: 900 })
+  bodyMode = "expired"
+  await trajectoryInjection.getByRole("button", { name: "Context injection · System instructions" }).click()
+  await trajectoryInjection.getByText("The injection content has expired.", { exact: true }).waitFor()
+  bodyMode = "ready"
+  await calls.click()
+  await prepared.locator("summary").first().click()
+  await prepared.locator("[data-tool-exposure] summary").click()
+  await prepared.locator("[data-tool-exposure] code").waitFor()
+  bodyMode = "denied"
+  await trajectoryInjection.getByRole("button", { name: "View model input" }).click()
+  await trajectoryInjection.getByText("You don't have access to this injection content.", { exact: true }).waitFor()
+  await trajectory.locator("[data-observation-revoked]").waitFor()
+  assert.equal(await trajectory.locator("[data-tool-exposure]").count(), 0, "denied preview clears the open model panel")
+  await calls.click()
+  const reselectInjection = async () => {
+    await trajectory.getByText("Context compacted", { exact: true }).first().click()
+    await trajectoryInjection.waitFor({ state: "hidden" })
+    await trajectory.getByText("Context injected", { exact: true }).first().click()
+    await trajectoryInjection.getByText(workdirText, { exact: true }).waitFor()
+    assert.equal(await trajectory.locator("#trajectory-detail-overview").getAttribute("aria-selected"), "true")
+  }
+  bodyMode = "ready"
+  await reselectInjection()
+  const oldPreview = holdBody()
+  await trajectoryInjection.getByRole("button", { name: "View model input" }).click()
+  const oldPreviewRequest = await oldPreview.received
+  const aborted = page.waitForEvent("requestfailed", { predicate: request => request === oldPreviewRequest })
+  denyManifest = true
+  await calls.click()
+  await trajectory.locator("[data-observation-revoked]").waitFor()
+  await trajectoryInjection.getByText("You don't have access to this injection content.", { exact: true }).waitFor()
+  await aborted
+  await calls.click()
+  bodyMode = "ready"
+  denyManifest = false
+  await reselectInjection()
+  bodyMode = "expired"
+  await trajectoryInjection.getByRole("button", { name: "View model input" }).click()
+  await trajectoryInjection.locator("[data-observation-detail]").getByText("Records have expired", { exact: true }).waitFor()
+  oldPreview.release()
+  assert.equal(await trajectoryInjection.getByText(actualBody, { exact: true }).count(), 0)
+  bodyMode = "ready"
+
+  // Reopening after revocation must not join a pending list from the previous access revision.
+  await trajectory.locator("#trajectory-detail-overview").click()
+  await trajectoryInjection.getByText(workdirText, { exact: true }).waitFor()
+  let releaseManifest
+  manifestGate = new Promise(resolve => { releaseManifest = resolve })
+  const pendingList = page.waitForRequest(request => {
+    const url = new URL(request.url())
+    return url.pathname.endsWith("/run-observations") && !url.searchParams.has("section")
+  })
+  await calls.click()
+  const oldList = await pendingList
+  bodyMode = "denied"
+  await trajectoryInjection.getByRole("button", { name: "View model input" }).click()
+  await trajectory.locator("[data-observation-revoked]").waitFor()
+  await calls.click()
+  bodyMode = "ready"
+  await reselectInjection()
+  await calls.click()
+  await prepared.waitFor()
+  const finishedList = page.waitForEvent("requestfinished", { predicate: request => request === oldList })
+  releaseManifest()
+  await finishedList
+  await prepared.locator("summary").first().click()
+  await prepared.locator("[data-tool-exposure] summary").click()
+  await prepared.locator("[data-tool-exposure] code").waitFor()
+  await calls.click()
   await trajectory.getByRole("button", { name: "Chat", exact: true }).click()
   await completedFold.waitFor()
   await page.getByRole("tab", { name: "Trajectory", exact: true }).click()
@@ -475,7 +636,23 @@ try {
   await trajectory.getByText("auto_compact_execute", { exact: true }).waitFor()
   await trajectory.getByText("4 ms", { exact: true }).waitFor()
 
-  await page.getByRole("tab", { name: "Chat", exact: true }).click()
+  // Make the preceding and following text each taller than the scroller.
+  // Neither the beginning of this reply nor its tail shows the marker.
+  const longReply = await page.addStyleTag({ content: '[data-chat-entry-role="assistant"] [data-web-node-row] { min-height: 120vh }' })
+  await trajectory.getByRole("button", { name: "Chat", exact: true }).click()
+  await compacted.waitFor()
+  await page.waitForFunction(id => {
+    const marker = document.querySelector('[data-context-record="' + id + '"]')
+    const scroller = marker?.closest("[data-chat-scroll-region]")
+    if (!scroller) return false
+    const bounds = marker.getBoundingClientRect(), view = scroller.getBoundingClientRect()
+    return bounds.height > 0 && bounds.top >= view.top - 1 && bounds.bottom <= view.bottom + 1
+  }, compaction, { timeout: 5_000 })
+  await longReply.evaluate(node => node.remove())
+  await page.getByRole("button", { name: /Choose a model:/ }).click()
+  await page.getByRole("button", { name: /^Model / }).click()
+  await page.getByRole("option", { name: /^Fixture model/ }).click()
+  await page.keyboard.press("Escape")
   await page.evaluate(() => Object.defineProperty(window.crypto, "randomUUID", { value: undefined, configurable: true }))
   await composer.fill("/compact")
   assert.equal(await compactOption.getAttribute("aria-disabled"), "false")
@@ -526,6 +703,21 @@ try {
   assert.equal(await summary.isVisible(), false, "the preview belongs to its source conversation")
   assert.equal(await compacted.isVisible(), false)
   assert.equal(await earlierRow.isVisible(), false)
+  // A malformed successful response is retryable and cannot disclose another conversation's snapshot.
+  const accessRoute = "**/gateway/v1/conversations/run-observations/access?*"
+  await page.route(accessRoute, route => route.fulfill({ json: { conversation_id: other, allowed: true } }))
+  bodyMode = "ready"
+  const readsBeforeRetry = bodyReads.length
+  await page.goto(origin + "/chat/" + conversation)
+  await completedFold.waitFor()
+  await page.getByRole("tab", { name: "Trajectory", exact: true }).click()
+  await trajectory.getByText("Context injected", { exact: true }).first().click()
+  await trajectoryInjection.getByRole("status").filter({ hasText: "Could not load the injection content." }).waitFor()
+  assert.equal(bodyReads.length, readsBeforeRetry)
+  await page.route(accessRoute, route => route.fulfill({ json: { conversation_id: conversation, allowed: true } }))
+  await trajectoryInjection.getByRole("button", { name: "Retry", exact: true }).click()
+  await trajectoryInjection.getByText(workdirText, { exact: true }).waitFor()
+  await checkStoppedHistory(page, { origin, conversation, run, date })
   assert.deepEqual(fixture.errors, [])
   console.log("injection snapshot disclosure, authorization, live handoff, exact rule version, paged recovery, trajectory, and compaction passed")
 } finally {

@@ -79,6 +79,11 @@ try {
   ]
   const catalogLevels = { efforts: ["low", "medium", "high"], default_effort: null }
   const catalogDetails = { context_window_tokens: 64000, max_output_tokens: 4096, supports_vision: false }
+  const { mergeCatalogDetails, editedModel } = await server.ssrLoadModule("/src/features/models/model-provider-draft.ts")
+  const previous = { id: "chat", details: { context_window_tokens: null, max_output_tokens: 2048, supports_vision: true } }
+  const imported = { ...previous, details: mergeCatalogDetails(previous, { ...previous, details: catalogDetails }) }
+  assert.deepEqual(editedModel(imported, previous).details, { ...previous.details, context_window_tokens: 64000 })
+  assert.equal(editedModel({ ...previous, window_hint: { tokens: 1000000, source: "estimated" } }, previous).details, undefined)
   let partialPlatformCatalog = false
   const platformModel = {
     ...candidates[0],
@@ -142,7 +147,7 @@ try {
         if (personal) await personalPreviewGate
         return route.fulfill({ json: {
           candidates: [
-            { ...candidates[0], catalog_reasoning: catalogLevels, details: personal ? undefined
+            { ...candidates[0], catalog_reasoning: catalogLevels, window_hint: { tokens: 1000000, source: "estimated" }, details: personal ? undefined
               : partialPlatformCatalog ? { ...catalogDetails, max_output_tokens: null, supports_vision: null }
               : catalogDetails },
             candidates[1],
@@ -394,6 +399,7 @@ try {
       finishPersonalPreview()
     }
     await modelDialog.waitFor()
+    await modelDialog.getByText(scope === "personal" ? "Estimated 1000000" : "64000", { exact: true }).waitFor()
     assert.equal(scopes[scope], null)
     assert.ok(await modelDialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1 && el.getBoundingClientRect().right <= innerWidth))
     assert.ok(await modelDialog.evaluate(el => {
@@ -469,7 +475,11 @@ try {
       await row.getByRole("button", { name: "Remove long level", exact: true }).click()
       await row.getByRole("combobox", { name: "Default level", exact: true }).click()
       await page.getByRole("option", { name: "High", exact: true }).click()
-      await row.getByRole("spinbutton", { name: "Context window" }).fill("128000")
+      const capacity = row.getByRole("spinbutton", { name: "Context window" })
+      assert.equal(await capacity.inputValue(), "64000")
+      await capacity.fill("")
+      assert.equal(await capacity.getAttribute("placeholder"), "Estimated 1000000")
+      await capacity.fill("128000")
       await row.getByRole("spinbutton", { name: "Maximum output tokens" }).fill("8192")
       await row.getByRole("checkbox", { name: "Images" }).check()
       const refreshed = page.waitForResponse(response => response.url().endsWith("/admin/model-services/preview"))
@@ -753,6 +763,11 @@ try {
   const presetKey = presetEditor.getByLabel("API key", { exact: true })
   assert.equal(await presetMode.getAttribute("aria-pressed"), "true")
   assert.equal(await presetEditor.getByLabel("Base URL").count(), 0)
+  assert.equal(await provider.textContent(), "OpenAI")
+  const presetDetails = presetEditor.getByRole("button", { name: "Custom settings", exact: true })
+  await presetDetails.click()
+  assert.equal(await presetEditor.getByRole("combobox", { name: "API protocol" }).textContent(), "OpenAI Responses")
+  await presetDetails.click()
   await presetKey.fill("discard-on-provider-change")
   await provider.click()
   await page.getByRole("option", { name: "Google Gemini", exact: true }).click()

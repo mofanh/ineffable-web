@@ -75,17 +75,20 @@ function nativeTaskParts(input: JsonObject | null) {
 }
 
 function delegationTasks(key: string, input: JsonObject | null) {
-  if (key === "subagent_codex") return [stringValue(input?.prompt)].filter(value => value.trim())
+  if (key === "subagent_codex") return [{ content: stringValue(input?.prompt), title: "" }]
   let requests: unknown = input?.requests
   if (typeof requests === "string") {
     try { requests = JSON.parse(requests) } catch { requests = null }
   }
   const defaults = nativeTaskParts(input)
-  const parts = Array.isArray(requests) && requests.length
-    ? requests.map(request => nativeTaskParts(objectValue(request)))
-    : [defaults]
-  return parts.map(({ message, items }) => [message || defaults.message, ...(items.length ? items : defaults.items)]
-    .filter(Boolean).join("\n"))
+  const rows = Array.isArray(requests) && requests.length ? requests.map(objectValue) : [input]
+  return rows.map(row => {
+    const { message, items } = nativeTaskParts(row)
+    return {
+      title: stringValue(row?.title).trim(),
+      content: [message || defaults.message, ...(items.length ? items : defaults.items)].filter(Boolean).join("\n"),
+    }
+  })
 }
 
 const delegationStatuses = {
@@ -115,11 +118,11 @@ function delegationReceipt(result: JsonObject | null) {
     .filter(Boolean).join("\n")
 }
 
-function delegationDetails(key: string, tasks: string[], result: JsonObject | null, text: string, error: string): ToolDetail[] {
-  const details = tasks.flatMap((content, index) => content ? [{
-    label: tasks.length > 1
+function delegationDetails(key: string, tasks: ReturnType<typeof delegationTasks>, result: JsonObject | null, text: string, error: string): ToolDetail[] {
+  const details = tasks.flatMap(({ content, title }, index) => content ? [{
+    label: [tasks.length > 1
       ? i18n.t("chat.agent.toolResults.delegationTaskNumbered", { number: index + 1 })
-      : i18n.t("chat.agent.toolResults.delegationTask"),
+      : i18n.t("chat.agent.toolResults.delegationTask"), title].filter(Boolean).join(" · "),
     content,
   }] : [])
   if (error) return [...details, { label: i18n.t("chat.agent.output"), content: error }]
@@ -369,11 +372,12 @@ function resultSummary(kind: ResultKind | undefined, result: JsonObject | null, 
     const exitCode = integer(result?.exit_code)
     const status = stringValue(result?.status)
     if (status === "running") parts.push(i18n.t("chat.agent.terminalRunning"))
+    else if (status === "completed" && exitCode === null) parts.push(i18n.t("chat.agent.terminalCompleted"))
     else if (exitCode !== null) parts.push(`${i18n.t("chat.agent.exitCode")} ${exitCode}`)
     else if (status === "exited") parts.push(i18n.t("chat.agent.toolResults.missingExitCode"))
     if (status === "failed") parts.push(i18n.t("chat.agent.failed"))
     if (status === "timed_out") parts.push(i18n.t("chat.agent.terminalTimedOut"))
-    if (status === "interrupted") parts.push(i18n.t("chat.agent.terminalInterrupted"))
+    if (status === "interrupted" || status === "cancelled") parts.push(i18n.t("chat.agent.terminalInterrupted"))
     if (status === "unknown") parts.push(i18n.t("chat.agent.toolResults.observationPending"))
     if (result?.recovery_action === "observe") parts.push(i18n.t("chat.agent.toolResults.observeAgain"))
     const failure = firstString(result, ["failure_reason", "error"])
@@ -456,10 +460,34 @@ function fileToolDetails(key: string, input: JsonObject | null, result: JsonObje
   }
 }
 
+function discoveryPreview(key: string, result: JsonObject | null): ToolDetail | null {
+  if (key === "tools.help") {
+    const description = stringValue(result?.description).trim()
+    return description ? { label: i18n.t("chat.agent.toolTitles.toolHelp"), content: description } : null
+  }
+  if (!["tools.search", "tools.list", "tools.providers"].includes(key) ||
+      !Array.isArray(result?.matches) || result.matches.length > 32) return null
+  const rows: string[] = []
+  for (const match of result.matches) {
+    const item = objectValue(match)
+    const name = stringValue(item?.name).trim()
+    if (!name) return null
+    const provider = stringValue(item?.provider_id).trim()
+    const description = stringValue(item?.description).trim()
+    const title = provider && provider !== name ? `${name} · ${provider}` : name
+    rows.push(description ? `${title}\n${description}` : title)
+  }
+  return {
+    label: i18n.t("chat.agent.toolResults.matches"),
+    content: rows.join("\n\n") || i18n.t("chat.agent.toolResults.noMatches"),
+  }
+}
+
 function skillCatalog(result: unknown): ToolSkillEntry[] | null {
-  if (!Array.isArray(result)) return null
+  const rows = Array.isArray(result) ? result : objectValue(result)?.matches
+  if (!Array.isArray(rows)) return null
   const skills: ToolSkillEntry[] = []
-  for (const item of result) {
+  for (const item of rows) {
     const skill = objectValue(item)
     const name = stringValue(skill?.name).trim()
     if (!name || typeof skill?.description !== "string") return null
@@ -472,7 +500,11 @@ export function getToolCallPresentation(tool: ToolCallView) {
   const { name, key, input, payload } = invocation(tool, true)
   const operation = operationFor(key, input)
   const { result: rawResult, text } = invocationResult(key, payload, Boolean(operation?.title))
-  const result = objectValue(rawResult)
+  const observation = objectValue(rawResult)
+  const state = tool.operation?.status
+  const result = operation?.resultKind === "terminal" && observation?.status === "running" && state &&
+    ["completed", "failed", "timed_out", "cancelled"].includes(state)
+    ? { ...observation, status: state } : observation
   const settled = ["succeeded", "failed", "cancelled"].includes(tool.status)
   const failed = tool.status === "failed" || tool.status === "cancelled"
   const confirmed = tool.status === "succeeded" && tool.settlementStatus !== "outcome_unknown" && tool.operation?.status !== "save_pending"
@@ -490,7 +522,8 @@ export function getToolCallPresentation(tool: ToolCallView) {
   const isDelegation = action?.title === "delegateAgent"
   const isSkill = key === "skills.read"
   const tasks = isDelegation ? delegationTasks(key, input) : []
-  const description = inlineSummary(stringValue(input?.description))
+  const taskLabels = tasks.map(task => task.title).filter(Boolean)
+  const description = inlineSummary(taskLabels.join(" · ") || stringValue(input?.description))
   const isTerminalCommand = action?.resultKind === "terminal"
   const isTerminalList = key === "terminal.list"
   const terminalList = isTerminalList && Array.isArray(result?.sessions) ? result : null
@@ -500,7 +533,7 @@ export function getToolCallPresentation(tool: ToolCallView) {
     ? firstString(key === "exec_command" ? input : null, ["command"]) || stringValue(result?.command)
     : ""
   const loadedSkill = isSkill && confirmed ? stringValue(result?.name) : ""
-  const target = inlineSummary(isTerminalCommand ? command : isDelegation ? firstLine(tasks.find(Boolean) ?? "") : loadedSkill || action?.target || "")
+  const target = inlineSummary(isTerminalCommand ? command : isDelegation ? firstLine(tasks.find(task => task.content)?.content ?? "") : loadedSkill || action?.target || "")
   const preferPurpose = isTerminalCommand || isDelegation || Boolean(webKind)
   const displayTarget = preferPurpose ? description ?? target : target ?? description
   const label = action?.title ? i18n.t(`chat.agent.toolTitles.${action.title}`) : name
@@ -532,7 +565,7 @@ export function getToolCallPresentation(tool: ToolCallView) {
   const extraDescription = description === displayTarget ? null : description
   const summary = inlineSummary([extraDescription ?? fallback, inlineSummary(error) || outcome].filter(Boolean).join(" · "))
   const commandFailed = isTerminalCommand && settled && (
-    ["failed", "timed_out", "interrupted"].includes(stringValue(result?.status)) ||
+    ["failed", "timed_out", "interrupted", "cancelled"].includes(stringValue(result?.status)) ||
     (integer(result?.exit_code) !== null && result?.exit_code !== 0)
   )
   let details = confirmed ? fileToolDetails(key, input, result, text) : []
@@ -562,6 +595,7 @@ export function getToolCallPresentation(tool: ToolCallView) {
     } satisfies ToolCallAction : null,
     summary,
     details,
+    discoveryPreview: confirmed ? discoveryPreview(key, result) : null,
     skillCatalog: key === "skills.list" && confirmed ? skillCatalog(rawResult) : null,
     workspaceFile,
     publishedFile: confirmed && key === "publish_sandbox_file" ? workspaceResultReference(tool) : null,

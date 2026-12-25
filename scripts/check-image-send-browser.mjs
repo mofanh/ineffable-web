@@ -13,9 +13,9 @@ const remoteImage = {workspace_id:personal,object_id:"00000000-0000-0000-0001-00
 try {
   await server.listen()
   browser=await chromium.launch({executablePath,headless:true})
-  for (const scenario of ["normal", "image-only", "new-draft", "navigate", "session-helper", "remount", "late-ack", "logout-ack", "session-ack", "workspace-draft", "human-none", "attachment", "sandbox-attachments"]) {
+  for (const scenario of ["normal", "image-only", "lost-ack", "new-draft", "navigate", "session-helper", "remount", "late-ack", "logout-ack", "session-ack", "workspace-draft", "human-none", "attachment", "sandbox-attachments"]) {
     console.log(`image send scenario: ${scenario}`)
-    const idleInput = ["normal", "image-only", "attachment", "sandbox-attachments"].includes(scenario)
+    const idleInput = ["normal", "image-only", "lost-ack", "attachment", "sandbox-attachments"].includes(scenario)
     const page=await browser.newPage({viewport:{width:1200,height:900},locale:"en-US"})
     const errors=[];page.on("pageerror",e=>errors.push(e.message))
     await page.addInitScript(()=>{
@@ -28,6 +28,7 @@ try {
     let releaseCreate;let releaseSend;let holdRefresh=false;let created=false;let releaseRefresh;let uploads=0;const sends=[]
     let finishAttachment
     let listedPath
+    let machineStatus = "online"
     let browserFileUploads = 0
     const copies = new Map()
     let releaseCopy
@@ -43,14 +44,15 @@ try {
       let body={items:[],profiles:[],environments:[],pending_inputs:[],events:[],next_seq:0}
       if(path.endsWith("auth/me")) { if(holdRefresh) await new Promise(resolve=>{releaseRefresh=resolve});body={user:{id:"user",role:"user",status:"active"},workspaces:[{id:"00000000-0000-0000-0000-000000000001",name:"Workspace",workspace_type:"personal"},...(scenario === "workspace-draft" ? [{id:"00000000-0000-0000-0000-000000000002",name:"Workspace B",workspace_type:"team"}] : [])],current_workspace_id:"00000000-0000-0000-0000-000000000001"}}
       else if(path.endsWith("conversations/list"))body={conversations:[...(created?[conversation("created")]:[]),...(["workspace-draft","human-none"].includes(scenario) ? [conversation("first")] : []),conversation("other")]}
+      else if(path.endsWith("conversations/preferences")) body={timezone:"UTC",version:0,defaults_json:{}}
       else if(path.endsWith("conversations/create")) {await new Promise(resolve=>{releaseCreate=resolve});created=true;body=conversation("created")}
       else if(path.endsWith("conversations/get"))body=conversation(url.searchParams.get("conversation_id"))
       else if(path.endsWith("/directory"))body={objects:scenario==="normal"?[
         {id:remoteImage.object_id,workspace_id:personal,kind:"file",name:"saved.png",path:"saved.png",current_version_id:remoteImage.version_id,mime_type:remoteImage.mime_type},
       ]:[],next_cursor:null}
-      else if(path.endsWith("/messages"))body={messages: scenario === "human-none" ? [{id:"canonical-wait",conversation_id:"first",run_id:"existing-run",role:"assistant",message_type:"text",content:"Waiting for your answer",timeline_seq:1,timeline_unit_id:"canonical-wait",canonical_seq:1,metadata_json:{},created_at:"2026-09-29T00:00:00Z",updated_at:"2026-09-29T00:00:00Z"}] : idleInput && sends.length && url.searchParams.get("conversation_id")==="created" ? [{id:"message",conversation_id:"created",role:"user",message_type:"input",content:sends[0].content,timeline_seq:1,timeline_unit_id:"message:message",canonical_seq:1,metadata_json:{images:sends[0].images,input_progress:{message_id:"message",conversation_id:"created",kind:"pre_input",phase:"queued",queued_in_timeline:true}},created_at:"2026-10-28T00:00:00Z"}] : [],next_seq:0,page:{has_older:false,before:null}}
+      else if(path.endsWith("/messages"))body={messages: scenario === "human-none" ? [{id:"canonical-wait",conversation_id:"first",run_id:"existing-run",role:"assistant",message_type:"text",content:"Waiting for your answer",timeline_seq:1,timeline_unit_id:"canonical-wait",canonical_seq:1,metadata_json:{},created_at:"2026-09-29T00:00:00Z",updated_at:"2026-09-29T00:00:00Z"}] : idleInput && sends.length && url.searchParams.get("conversation_id")==="created" ? [{id:"message",conversation_id:"created",role:"user",message_type:"input",content:sends[0].content,timeline_seq:1,timeline_unit_id:"message:message",canonical_seq:1,metadata_json:{images:sends[0].images,input_request_id:sends[0].input_request_id,input_progress:{message_id:"message",conversation_id:"created",kind:"pre_input",phase:"queued",queued_in_timeline:true}},created_at:"2026-10-28T00:00:00Z"}] : [],next_seq:0,page:{has_older:false,before:null}}
       else if(path.endsWith("models/profiles"))body={profiles:[{id:"vision",display_name:"Vision",supports_vision:true,is_default:true,enabled:true},{id:"vision-b",display_name:"Vision B",supports_vision:true,enabled:true}]}
-      else if(path.endsWith("sandbox/environments"))body={providers:[{provider_id:"a",display_name:"Sandbox A",status:"online"},{provider_id:"b",display_name:"Sandbox B",status:"online"}],environments:[{environment_id:"sandbox-a",provider_id:"a",status:"ready"},{environment_id:"sandbox-b",provider_id:"b",status:"ready"}]}
+      else if(path.endsWith("sandbox/environments"))body={providers:[{provider_id:"a",display_name:"Sandbox A",status:"online"},{provider_id:"b",display_name:"Sandbox B",status:machineStatus}],environments:[{environment_id:"sandbox-a",provider_id:"a",status:"ready"},{environment_id:"sandbox-b",provider_id:"b",status:"ready"}]}
       else if(path.endsWith("/images")){uploads++;body={image:{workspace_id:"00000000-0000-0000-0000-000000000001",object_id:`00000000-0000-0000-0001-00000000000${uploads}`,version_id:`00000000-0000-0000-0002-00000000000${uploads}`,mime_type:"image/png",width:1,height:1,size_bytes:png.length}}}
       else if(path.endsWith("/plugins/workbench")) body={available:[],installed:[],sources:[{source:"sandbox",enabled:true},{source:"workspace",enabled:true}]}
       else if(path.endsWith("/sandbox/execution-requests/file")) {
@@ -100,6 +102,7 @@ try {
       } else if(path.endsWith("/send")) {
         sends.push(route.request().postDataJSON())
         assert.deepEqual(sends.at(-1).runtime_overrides, { workspace: { mode: "disabled" } }, "ordinary chat clears any old default workspace binding")
+        if (scenario === "lost-ack") return route.abort()
         if(["late-ack","logout-ack","session-ack"].includes(scenario)) await new Promise(resolve=>{releaseSend=resolve})
         body={status:"queued",queued_in_timeline:idleInput,queue_len:1,pending_id:1,message_id:"message",conversation_id:sends.at(-1).conversation_id,input_request_id:sends.at(-1).input_request_id}
       }
@@ -173,7 +176,7 @@ try {
         window.getSelection().addRange(range)
       })
       await page.getByRole("button", { name: "Quote in composer", exact: true }).click()
-      assert.match(await composer.inputValue(), /^> Please review shipping/)
+      assert.equal(await page.locator("[data-composer-quote] [data-quote-preview-text]").textContent(), "Please review shipping")
       assert.deepEqual(errors, [])
       await page.close(); continue
     }
@@ -183,9 +186,26 @@ try {
       await page.getByRole("option", {name:/Sandbox B/}).click()
       await page.evaluate(() => Object.defineProperty(crypto, "randomUUID", { configurable: true, value: undefined }))
       const dialog=page.getByRole("dialog", {name:"Add attachments"})
-      const openAttachments=async () => {
+      const showAttachments=async () => {
         await page.getByRole("button", {name:"Add attachments or run commands",exact:true}).click()
         await page.getByRole("listbox", {name:"Conversation commands"}).getByRole("option", {name:"Add attachments",exact:true}).click()
+      }
+      machineStatus = "offline"
+      await page.getByRole("button", {name:/Choose a Sandbox environment: Sandbox B/}).click()
+      await page.getByRole("option", {name:/Sandbox B.*Offline/}).waitFor()
+      await page.keyboard.press("Escape")
+      await showAttachments()
+      const picker = dialog.getByRole("combobox", {name:"Choose Sandbox"})
+      await picker.waitFor()
+      assert.doesNotMatch(await picker.innerText(), /Sandbox A/, "an offline choice cannot select the last remaining machine instead")
+      assert.equal(listedPath, undefined)
+      await page.keyboard.press("Escape")
+      machineStatus = "online"
+      await page.getByRole("button", {name:/Choose a Sandbox environment: Sandbox B/}).click()
+      await page.getByRole("option", {name:/Sandbox B.*Ready/}).waitFor()
+      await page.keyboard.press("Escape")
+      const openAttachments=async () => {
+        await showAttachments()
         await dialog.getByRole("option", {name:"reports",exact:true}).click()
         assert.match(await dialog.getByRole("combobox", {name:"Choose Sandbox"}).innerText(), /Sandbox B/)
       }
@@ -326,6 +346,8 @@ try {
       assert.equal(sends[0].images[0].version_id,"00000000-0000-0000-0002-000000000001")
       if(scenario==="late-ack") {
         await page.waitForFunction(()=>localStorage.getItem("ineffable.chat.model.created")==="vision")
+      } else if (scenario === "lost-ack") {
+        await page.waitForFunction(() => document.querySelector("[data-selection]")?.textContent === "created")
       } else await page.waitForTimeout(150)
       assert.equal(await composer.inputValue(),idleInput?"":"NEW_DRAFT")
       assert.equal(await page.getByRole("button",{name:"Remove attachment",exact:true}).count(),idleInput?0:1,"new image draft must survive old acknowledgement")

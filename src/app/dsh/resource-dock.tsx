@@ -25,6 +25,7 @@ import { useWorkbenchPluginCatalog } from "@/features/plugins/workbench-plugin-a
 const AutomationDocument = lazy(async () => ({ default: (await import("@/features/automations/automation-document")).AutomationDocument }))
 const TerminalDocument = lazy(async () => ({default:(await import("@/features/workspace/components/sandbox-terminal")).SandboxTerminal}))
 const ChildDocument = lazy(async () => ({default:(await import("@/features/chat/components/session-panel")).ChildDocument}))
+const ConversationDocument = lazy(async () => ({default:(await import("@/features/chat/components/conversation-document")).ConversationDocument}))
 const MachineWorkspaceChangesDocument = lazy(async () => ({default:(await import("@/features/chat/components/machine-workspace-changes-document")).MachineWorkspaceChangesDocument}))
 const CompactionDocument = lazy(async () => ({default:(await import("@/features/chat/components/compaction-document")).CompactionDocument}))
 const PlanReviewDocument = lazy(async () => ({default:(await import("@/features/chat/components/plan-review-document")).PlanReviewDocument}))
@@ -221,6 +222,7 @@ function DocumentPane({ tab, scope, navigationAnchor, consumeAnchor, registerRea
   else if (target.kind === "terminal") body = <TerminalPane id={tab.id} environment={target.environment} session={target.session} />
   else if (target.kind === "automation") body = <AutomationDocument key={tab.contentId} id={target.id} />
   else if (target.kind === "preview") body = <PreviewDocument key={tab.contentId} exposure={target.exposure} />
+  else if (target.kind === "conversation") body = <ConversationDocument key={tab.contentId} conversation={target.conversation} />
   else if (target.kind === "child") body = <ChildDocument key={tab.contentId} conversation={target.conversation} agent={target.agent} />
   else if (target.kind === "machine-changes") body = scope.endsWith(".conversation." + target.conversation)
     ? <MachineWorkspaceChangesDocument key={tab.contentId} conversation={target.conversation} execution={target.execution} />
@@ -288,7 +290,15 @@ export function ResourceDock({ navigation, chrome, visible }: { navigation: Reso
   }, [scope])
   const closeOne = useCallback((id: string, key?: string) => {
     if (liveScope.current !== scope || (key && book.resource(key)?.snapshot.saving)) return
+    const tab = tabs.getSnapshot(scope)?.tabs[id as TabRecord["id"]]
+    const target = tab ? targetOf(tab.contentId) : null
     tabs.close(id)
+    if (target?.kind === "conversation") {
+      const row = document.querySelector<HTMLElement>(`[data-row-key="session:${CSS.escape(target.conversation)}"]`)
+      const opener = document.querySelector<HTMLElement>("[data-resource-opener]")
+      const focus = row ?? opener
+      focus?.focus({ preventScroll: true })
+    }
     if (key) book.close(key)
     setClosing(null)
   }, [scope, tabs, book])

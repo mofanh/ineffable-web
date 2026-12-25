@@ -1,7 +1,7 @@
 import { FormControl } from "@/components/app/form"
 import * as React from "react"
 import { useTranslation } from "react-i18next"
-import { LoaderCircleIcon, SearchIcon, SparklesIcon } from "lucide-react"
+import { ChevronDownIcon, LoaderCircleIcon, SearchIcon, SparklesIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
@@ -11,6 +11,7 @@ import { cn } from "@/lib/utils"
 
 type Props = {
   className?: string
+  menuLabel?: string
   capabilityExposureSelection: CapabilityExposureSelection | null
   capabilityExposurePolicy: CapabilityExposurePolicy | null
   capabilityExposureDraftStatus: "idle" | "loading" | "ready" | "error"
@@ -23,8 +24,9 @@ type Props = {
   onCapabilityExposureDraftRefresh: () => void
 }
 
-export function CapabilityExposurePicker({className, capabilityExposureSelection, capabilityExposurePolicy, capabilityExposureDraftStatus, capabilityCatalog, capabilitySkills = [], onCatalogOpenChange, capabilityCatalogStatus, onCapabilityCatalogRefresh, onCapabilityExposureChange, onCapabilityExposureDraftRefresh}: Props) {
+export function CapabilityExposurePicker({className, menuLabel, capabilityExposureSelection, capabilityExposurePolicy, capabilityExposureDraftStatus, capabilityCatalog, capabilitySkills = [], onCatalogOpenChange, capabilityCatalogStatus, onCapabilityCatalogRefresh, onCapabilityExposureChange, onCapabilityExposureDraftRefresh}: Props) {
   const { t } = useTranslation()
+  const menuId = React.useId()
   const [capabilitySearch, setCapabilitySearch] = React.useState("")
   const allowedCapabilityModes = capabilityExposurePolicy?.allowed_modes ?? []
   const selectableCapabilityFamilies = React.useMemo(
@@ -128,14 +130,14 @@ export function CapabilityExposurePicker({className, capabilityExposureSelection
                     }}
                   >
                     <SparklesIcon className="size-3.5 shrink-0" />
-                    <span className="truncate">
-                      {selectionLabel}
-                    </span>
+                    {menuLabel && <span>{menuLabel}</span>}
+                    <span className={cn("truncate", menuLabel && "ms-auto text-muted-foreground")}>{selectionLabel}</span>
+                    {menuLabel && <ChevronDownIcon className="size-3.5 text-muted-foreground" />}
                   </Button>
                 </FormControl></DropdownMenuTrigger>
-                <DropdownMenuContent align="start" side="top" sideOffset={8} className={capabilityExposureSelection?.mode === "custom" ? "w-72 max-w-[calc(100vw-2rem)] rounded-xl p-1" : "w-60 max-w-[calc(100vw-2rem)] rounded-xl p-1"}>
-                  <DropdownMenuLabel className="px-2.5 py-1 text-[11px] font-normal text-muted-foreground">
-                    {t("chat.composer.capabilityModeLabel")}
+                <DropdownMenuContent align="start" side="top" sideOffset={8} className="w-72 max-w-[calc(100vw-2rem)] rounded-xl p-1">
+                  <DropdownMenuLabel className="px-2 py-1.5 text-xs font-normal whitespace-normal text-muted-foreground">
+                    {t("chat.composer.capabilityModeHint")}
                   </DropdownMenuLabel>
                   <DropdownMenuRadioGroup
                     value={capabilityExposureSelection?.mode ?? ""}
@@ -144,9 +146,18 @@ export function CapabilityExposurePicker({className, capabilityExposureSelection
                     }
                   >
                     {allowedCapabilityModes.map((mode) => (
-                      <DropdownMenuRadioItem key={mode} value={mode} className="min-h-9 rounded-lg py-2 text-[13px] font-normal">
-                        <span>
+                      <DropdownMenuRadioItem
+                        key={mode}
+                        value={mode}
+                        aria-label={t(`chat.composer.capabilityMode.${mode}`)}
+                        aria-describedby={`${menuId}-${mode}`}
+                        className="min-h-9 rounded-lg py-1.5 pl-2 text-[13px] font-normal"
+                      >
+                        <span className="min-w-0">
                           {t(`chat.composer.capabilityMode.${mode}`)}
+                          <span id={`${menuId}-${mode}`} className="mt-0.5 block text-xs leading-4 whitespace-normal text-muted-foreground">
+                            {t(`chat.composer.capabilityModeDescription.${mode}`)}
+                          </span>
                         </span>
                       </DropdownMenuRadioItem>
                     ))}

@@ -35,6 +35,7 @@ try {
   if(path.endsWith('auth/me'))body={user:{id:'owner',status:'active',role:'user'},workspaces:[]}
   else if(path.endsWith('conversations/list'))body={conversations:[conversation(),other]}
   else if(path.endsWith('conversations/preferences'))body={timezone:'Asia/Shanghai',version:0,defaults_json:{}}
+  else if(/^\/gateway\/v1\/conversations\/[^/]+\/tool-permissions$/.test(path))body={read_only:false,revision:0,sandbox_environment_id:null,full_access:null}
   else if(path.endsWith('conversations/get'))body=u.searchParams.get('conversation_id')==='other'?other:conversation()
   else if(path.endsWith('capability-exposure/policy'))body={selection:{mode:'smart'},capability_exposure_policy:{policy}}
   else if(path.endsWith('models/profiles'))body={profiles:[{id:'model',display_name:'Model',enabled:true}]}

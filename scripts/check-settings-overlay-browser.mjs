@@ -24,6 +24,18 @@ try {
   for (const language of ["en-US", "zh-CN"]) for (const theme of ["light", "dark"]) {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" })
     const fixture = await installShellFixture(page, false)
+    const testPermissions = language === "en-US" && theme === "light"
+    let prefs = { timezone: "UTC", version: 7, defaults_json: { workspace_notes_path: "notes" } }
+    const writes = []
+    if (testPermissions) await page.route("**/gateway/v1/conversations/preferences", route => {
+      if (route.request().method() === "PUT") {
+        const data = route.request().postDataJSON()
+        writes.push(data)
+        if (data.version !== prefs.version) return route.fulfill({ status: 409, json: { error: "Conflict" } })
+        prefs = { ...data, version: data.version + 1 }
+      }
+      return route.fulfill({ json: prefs })
+    })
     const admin = language === "zh-CN" && theme === "dark"
     const serviceRows = [
       { id: "deepseek", name: "DeepSeek", protocol: "openai_compatible", base_url: "https://api.deepseek.com", revision: 1, has_key: true, models: ["chat"], candidates: [] },
@@ -69,6 +81,35 @@ try {
     assert.equal(await settingsNav.locator('a[href^="/system/"]').count(), admin ? 2 : 0, "only plans and users are top-level admin entries")
     assert.equal(await settingsNav.locator('a[href="/system/models"],a[href="/system/secrets"]').count(), 0)
     for (const to of ["/account", "/channels", "/agent-nodes"]) assert.equal(await overlay.locator(`a[href="${to}"]`).count(), 1)
+    if (testPermissions) {
+      const permission = overlay.getByRole("combobox", { name: "New chat permissions", exact: true })
+      const choose = async name => {
+        await permission.click()
+        await page.getByRole("option", { name, exact: true }).click()
+      }
+      const full = page.getByRole("alertdialog", { name: "Enable full access?" })
+      await permission.filter({ hasText: "Use device settings" }).waitFor()
+      await choose("Full access")
+      await full.getByRole("button", { name: "Cancel" }).click()
+      assert.equal(writes.length, 0)
+      await choose("Full access")
+      await full.getByRole("button", { name: "Enable full access" }).click()
+      await permission.filter({ hasText: "Full access" }).waitFor()
+      assert.deepEqual(writes, [{ timezone: "UTC", version: 7, defaults_json: {
+        workspace_notes_path: "notes", new_conversation_permission: "full",
+      } }])
+      prefs = { ...prefs, version: 9, defaults_json: { ...prefs.defaults_json, new_conversation_permission: "read_only" } }
+      await choose("Standard")
+      await permission.filter({ hasText: "Read-only" }).waitFor()
+      assert.equal(writes[1].version, 8, "stale saves must not silently replace a newer preference")
+      await choose("Use device settings")
+      await permission.filter({ hasText: "Use device settings" }).waitFor()
+      assert.deepEqual(prefs.defaults_json, { workspace_notes_path: "notes" })
+      // An active Radix toast consumes Escape before the settings dialog.
+      const notifications = page.locator('[data-slot="toast"]')
+      await notifications.filter({ hasText: "Default approval mode saved" }).first().waitFor()
+      await notifications.first().waitFor({ state: "detached" })
+    }
     const appearance = overlay.getByRole("combobox", { name: labels.appearance, exact: true })
     await appearance.click()
     await page.keyboard.press("Escape")
@@ -223,7 +264,10 @@ try {
     await overlay.waitFor({ state: "hidden" })
     await page.goForward()
     await overlay.waitFor()
-    assert.equal(apiRequests(fixture.requests).filter(request => request.method !== "GET").length, 0, "settings/navigation never write, send or stop")
+    const changes = apiRequests(fixture.requests).filter(request => request.method !== "GET")
+    assert.deepEqual(changes.map(({ method, path }) => [method, path]),
+      testPermissions ? Array(3).fill(["PUT", "/gateway/v1/conversations/preferences"]) : [],
+      "only the three explicit preference edits can write; navigation never writes, sends or stops")
     assert.deepEqual(fixture.errors, [])
     assert.deepEqual(fixture.unexpected, [])
     await page.close()

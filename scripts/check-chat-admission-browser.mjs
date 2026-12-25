@@ -174,6 +174,104 @@ try {
   await composer.evaluate(node => node.form.requestSubmit())
   assert.equal(await composer.inputValue(), "/stop", "a command that lost eligibility retains its input")
   assert.equal(sends.length, 1, "observing and resuming never resends the original input")
+  // A previously accepted request failed after generating text. It stays intact
+  // across a fresh load, cancellation and a new, explicitly confirmed request.
+  run = { ...run, id: "failed-run", status: "failed", lifecycle_seq: seq + 2 }
+  const failedInput = { ...inputMessage(), id: "original", timeline_unit_id: "message:original",
+    content: "Inspect the directory", metadata_json: { input_progress: {
+      conversation_id: "first", message_id: "original", message_seq: 1, kind: "ordinary", phase: "accepted",
+      run_id: run.id, run_state: run.status, execution_epoch: 1, run_version: 2,
+      is_run_trigger: true, can_retry_input: true, run_error_code: "model_protocol", input_request_id: "original-request",
+    } } }
+  messages = [failedInput, { ...messages[0], run_id: run.id, run_status: "failed", message_seq: 2,
+    timeline_unit_id: "run:failed-run:anchor:1", timeline_seq: 2, content: "PARTIAL_REPLY" }]
+  await composer.fill("")
+  await page.reload()
+  await page.getByRole("button", { name: "Select first", exact: true }).click()
+  const failure = page.locator('[data-chat-turn-state="failed"]')
+  await failure.getByText(/model returned an invalid response/).waitFor()
+  assert.equal(await failure.count(), 1)
+  const retry = failure.getByRole("button", { name: "Try again" })
+  const partialHistory = messages
+  for (const [run_error_code, expected] of [
+    ["model_rate_limited", { code: "model_cooldown", reset_seconds: 184718, reset_time: "51h18m37s" }],
+    ["model_rate_limited", { type: "usage_limit_reached", limit_window_minutes: 10080, resets_at: 1798343460, resets_in_seconds: 212455 }],
+    ["model_quota_exhausted", { code: "insufficient_quota" }],
+  ]) {
+    messages = [{ ...failedInput, metadata_json: { input_progress: {
+      ...failedInput.metadata_json.input_progress, run_error_code,
+      model_limit: { ...expected, message: "private-limit", last_upstream_error: "private-limit" },
+    } } }, partialHistory[1]]
+    await page.reload()
+    await page.getByRole("button", { name: "Select first", exact: true }).click()
+    assert.deepEqual(JSON.parse(await failure.locator("code").textContent()), expected)
+    assert.doesNotMatch(await failure.innerText(), /private-limit|no quota left|cooling down|7-day usage|estimated retry|model_rate_limited/)
+    assert.equal(await retry.count(), 1)
+    assert.equal(sends.length, 1)
+  }
+  messages = [{ ...failedInput, metadata_json: { input_progress: {
+    ...failedInput.metadata_json.input_progress, run_error_code: "model_output_limit",
+  } } }, partialHistory[1]]
+  await page.reload()
+  await page.getByRole("button", { name: "Select first", exact: true }).click()
+  await failure.getByText("Output token limit reached", { exact: true }).waitFor()
+  await failure.getByText(/reply was cut off/).waitFor()
+  assert.equal(await failure.locator("code").count(), 0)
+  assert.equal(await failure.count(), 1)
+  assert.equal(await retry.count(), 1)
+  assert.equal(sends.length, 1, "a length stop must not replay the input")
+  messages = [{ ...failedInput, metadata_json: { input_progress: {
+    ...failedInput.metadata_json.input_progress, run_error_code: "definition_fingerprint_mismatch",
+  } } }]
+  await page.reload()
+  await page.getByRole("button", { name: "Select first", exact: true }).click()
+  await failure.getByText(/The agent changed/).waitFor()
+  assert.equal(await failure.count(), 1)
+  assert.equal(await retry.count(), 1)
+  messages = [{ ...failedInput, metadata_json: { input_progress: {
+    ...failedInput.metadata_json.input_progress, run_error_code: "run_lease_expired",
+  } } }]
+  await page.reload()
+  await page.getByRole("button", { name: "Select first", exact: true }).click()
+  await failure.getByText(/This run was interrupted. Check which actions completed/).waitFor()
+  assert.equal(await failure.count(), 1)
+  await retry.click()
+  const interruptedRetry = page.getByRole("alertdialog")
+  await interruptedRetry.getByText(/Actions may run again/).waitFor()
+  await interruptedRetry.getByRole("button", { name: "Cancel" }).click()
+  assert.equal(sends.length, 1, "recovery and cancelling retry never replay the original operation")
+  for (const source of [{ goal_source: { id: "g", round: 1, round_limit: 3, revision: 1 } },
+    { agent_report: { task_id: "child", name: "Child", content: "Completed" } }, {}]) {
+    messages = [{ ...failedInput, metadata_json: { input_progress: {
+      ...failedInput.metadata_json.input_progress, can_retry_input: false, ...source,
+    } } }]
+    await page.reload()
+    await page.getByRole("button", { name: "Select first", exact: true }).click()
+    await failure.getByText(/model returned an invalid response/).waitFor()
+    assert.equal(await failure.count(), 1)
+    assert.equal(await retry.count(), 0, "non-Web triggers cannot be replayed from the conversation")
+  }
+  messages = partialHistory
+  await page.reload()
+  await page.getByRole("button", { name: "Select first", exact: true }).click()
+  await retry.waitFor()
+  await composer.fill("unsent draft")
+  await retry.click()
+  assert.equal(await composer.inputValue(), "unsent draft")
+  assert.equal(await page.getByRole("alertdialog").count(), 0)
+  await composer.fill("")
+  await retry.click()
+  const dialog = page.getByRole("alertdialog")
+  await dialog.getByRole("button", { name: "Cancel" }).click()
+  assert.equal(sends.length, 1)
+  await retry.click()
+  const sent = page.waitForResponse(response => response.url().endsWith("/send"))
+  await dialog.getByRole("button", { name: "Try again" }).click()
+  await sent
+  assert.equal(sends.length, 2)
+  assert.equal(sends[1].content, failedInput.content)
+  assert.ok(sends[1].input_request_id && sends[1].input_request_id !== "original-request")
+  assert.equal(await page.getByText("PARTIAL_REPLY", { exact: true }).count(), 1)
   assert.deepEqual(errors, [])
   console.log("durable admission, NULL-run Stop/resume, stale queue GET and canonical SSE handoff checks passed")
 } finally { releaseQueue?.(); for (const stream of streams) stream.end(); await browser?.close(); await server.close() }

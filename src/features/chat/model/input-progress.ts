@@ -1,6 +1,8 @@
+import type { ModelLimit } from "@/lib/api/api-client"
+import { parseModelLimit } from "./model-failure-presentation.ts"
 import { imageReferences, type ImageReference } from "@/lib/image-reference"
 
-export type AgentReport = { task_id: string; name: string; content: string; delivery_epoch: number | null }
+export type AgentReport = { task_id: string; child_conversation_id?: string; name: string; content: string; delivery_epoch: number | null }
 
 export type InputProgress = {
   agent_report?: AgentReport | null
@@ -17,6 +19,10 @@ export type InputProgress = {
   kind: string
   run_id: string | null
   run_state: string | null
+  can_retry_input?: boolean
+  is_run_trigger?: boolean
+  run_error_code?: string | null
+  model_limit?: ModelLimit
   execution_epoch: number | null
   run_version: number | null
 }
@@ -34,6 +40,7 @@ export function parseInputProgress(value: unknown): InputProgress | undefined {
     agent_report: report && typeof report.task_id === "string" && report.task_id.length > 0 &&
       typeof report.name === "string" && typeof report.content === "string"
       ? { task_id: report.task_id, name: report.name, content: report.content,
+          ...(report.child_conversation_id === report.task_id ? { child_conversation_id: report.task_id } : {}),
           delivery_epoch: Number.isSafeInteger(report.delivery_epoch) ? report.delivery_epoch! : null }
       : item.agent_report === null ? null : undefined,
     automation_source: automation && typeof automation.automation_id === "string" && typeof automation.occurrence_id === "string"
@@ -53,6 +60,10 @@ export function parseInputProgress(value: unknown): InputProgress | undefined {
     message_id: item.message_id, conversation_id: item.conversation_id,
     phase: item.phase as InputProgress["phase"], kind: typeof item.kind === "string" ? item.kind : "ordinary",
     run_id: typeof item.run_id === "string" ? item.run_id : null,
+    can_retry_input: item.can_retry_input === true,
+    is_run_trigger: item.is_run_trigger === true,
+    model_limit: item.run_state === "failed" ? parseModelLimit(item.model_limit, item.run_error_code) : undefined,
+    run_error_code: typeof item.run_error_code === "string" ? item.run_error_code : null,
     run_state: typeof item.run_state === "string" ? item.run_state : null,
     execution_epoch: typeof item.execution_epoch === "number" ? item.execution_epoch : null,
     run_version: typeof item.run_version === "number" ? item.run_version : null,

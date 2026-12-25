@@ -1,12 +1,16 @@
 import { ToolTrajectoryLink } from "./tool-trajectory-link"
+import type { ToolCallView } from "../chat-pane-state"
+import { projectChatApprovals } from "../model/chat-approval-rows"
+import { ToolApprovalCard } from "./tool-approval-card"
 import { PlanReviewCard } from "./plan-review-card"
-import { assistantAnswerText, assistantCanonicalReply, canAutoCollapseAssistantProcess, hasAssistantReply } from "../model/assistant-process"
+import { assistantAnswerText, assistantCanonicalReply, hasCompletedAssistantReply, hasAssistantReply } from "../model/assistant-process"
 import { ChatProcessDisclosureProvider } from "./chat-process"
 import { splitChatInput } from "../model/chat-input-references"
 import { ConversationReferenceText } from "./conversation-references"
 import { OpenResource } from "@/app/dsh/resource-actions"
 import { isWorkspaceResourceId } from "@/lib/workspace-file-reference"
 import { WorkspaceFileTags } from "./workspace-file-tags"
+import { QuotedText } from "./quote-preview"
 import { SkillReferenceText } from "./skill-reference-text"
 import { copyTextToClipboard } from "@/lib/app/clipboard"
 import { ImageGallery } from "@/components/app/image-gallery"
@@ -24,7 +28,6 @@ import { chatEntryIdentity as entryKey, type AssistantEntry, type ChatEntry } fr
 import {
   ListCollapseIcon,
   TargetIcon,
-  CircleAlertIcon,
   CircleHelpIcon,
   PauseIcon,
   MessageCircleQuestionIcon,
@@ -34,7 +37,6 @@ import {
   Clock3Icon,
   CopyIcon,
   Loader2Icon,
-  ShieldAlertIcon,
   SparklesIcon,
   ThumbsDownIcon,
   ThumbsUpIcon,
@@ -50,10 +52,12 @@ import type { ConversationRunSummary, ConversationTokenReading } from "@/lib/api
 import { AnswerDetails } from "./conversation-statistics"
 import { CopyAnswerButton, MessageTime, formatCompletionTime, useMessageDay } from "./chat-message-chrome"
 import { formatConversationDuration } from "../model/conversation-duration"
-import { modelRetryGroups, type ModelAttemptGroup, type ModelAttemptsByStep, type ModelAttemptsByAnchor } from "../model/conversation-model-measurements"
+import { type ModelAttemptGroup, type ModelAttemptsByStep } from "../model/conversation-model-measurements"
+import { chatRetryLayout, failedTurnRows, type FailedTurn } from "../model/failed-turns"
+import { FailedTurnNotice } from "./failed-turn-notice"
 import { ModelAttempts } from "./model-attempts"
 import { ContextRecordPageRow, ContextRecordRow } from "./context-record-row"
-import { projectChatContext, type ContextRecord } from "../model/context-records"
+import { contextRecordIdentity, contextRecordNodeId, projectChatContext, type ContextRecord } from "../model/context-records"
 
 const EMPTY_DISPLAY_NAMES: Record<string, string> = {}
 const EMPTY_INTERACTING_ROWS: ReadonlyMap<string, string> = new Map()
@@ -66,7 +70,6 @@ const inputStatusIcons = {
   "inputProgress.resuming": Loader2Icon,
   "inputProgress.processing": Loader2Icon,
   "inputProgress.finished": CheckIcon,
-  "inputProgress.acceptedFailed": CircleAlertIcon,
   "inputProgress.acceptedCancelled": XIcon,
   "inputProgress.acceptedAwaiting": MessageCircleQuestionIcon,
   "inputProgress.acceptedSuspended": PauseIcon,
@@ -87,7 +90,6 @@ function InputStatusIcon({ label, phase }: { label: string; phase?: string }) {
             aria-label={t(label)}
             className={cn(
               "inline-flex size-6 items-center justify-center rounded-md text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-              label === "inputProgress.acceptedFailed" && "text-destructive",
               ["inputProgress.blocked", "inputProgress.acceptedAwaiting", "inputProgress.acceptedSuspended"].includes(label) && "text-amber-600 dark:text-amber-400"
             )}
           >
@@ -100,9 +102,13 @@ function InputStatusIcon({ label, phase }: { label: string; phase?: string }) {
   )
 }
 
+export type ChatMessageListHandle = ChatRowWindowHandle & { rows: ChatEntry[] }
+
 type ChatMessageListProps = {
+  currentRun?: ConversationRunSummary | null
+  onRetryTurn?: (input: import("../gateway-chat-types").UserEntry) => void
   planningConversationId?: string | null
-  rowWindowRef?: React.Ref<ChatRowWindowHandle>
+  rowWindowRef?: React.Ref<ChatMessageListHandle>
   onOpenConversation?: (conversationId: string) => void
   compactingRunId?: string | null
   accessToken?: string | null
@@ -115,11 +121,12 @@ type ChatMessageListProps = {
   interactingRows?: ReadonlyMap<string, string>
   runUsage?: Readonly<Record<string, ConversationTokenReading>>
   modelAttempts?: ModelAttemptsByStep
-  unrepresentedAttempts?: ModelAttemptsByAnchor
   modelDisplayNames?: Record<string, string>
   sandboxDisplayNames?: Record<string, string>
   hasOlderEntries: boolean
   isLoadingOlderEntries: boolean
+  olderReadCount?: number
+  onStopOlderRead?: () => void
   olderEntriesError: string | null
   runningRun?: Pick<ConversationRunSummary, "id" | "started_at"> | null
   runClockPaused?: boolean
@@ -133,7 +140,7 @@ type ChatMessageListProps = {
   activeHumanRunId: string | null
   activeHumanNeedId?: string | null
   activeHumanNeedKind?: string | null
-  onSubmitUserInput: (response: AgentUserInputResponse) => Promise<void>
+  onSubmitUserInput?: (response: AgentUserInputResponse) => Promise<void>
   trialVerdict?: {
     entryId: string
     busyAction: "accept" | "rollback" | null
@@ -202,6 +209,7 @@ function usePrefersReducedMotion() {
 
 export const ChatMessageList = React.memo(function ChatMessageList({
   planningConversationId,
+  currentRun, onRetryTurn,
   rowWindowRef,
   onOpenConversation,
   compactingRunId,
@@ -210,11 +218,12 @@ export const ChatMessageList = React.memo(function ChatMessageList({
   interactingRows = EMPTY_INTERACTING_ROWS,
   runUsage,
   modelAttempts,
-  unrepresentedAttempts,
   modelDisplayNames = EMPTY_DISPLAY_NAMES,
   sandboxDisplayNames = EMPTY_DISPLAY_NAMES,
   hasOlderEntries,
   isLoadingOlderEntries,
+  olderReadCount = 0,
+  onStopOlderRead,
   olderEntriesError,
   runningRun,
   runClockPaused = false,
@@ -240,21 +249,31 @@ export const ChatMessageList = React.memo(function ChatMessageList({
   const today = useMessageDay()
   const messageContentRef = React.useRef<HTMLDivElement | null>(null)
   const messageWindow = React.useRef<ChatRowWindowHandle>(null)
-  const { rows, recordsByRow, owners } = React.useMemo(() => {
+  const { rows, recordsByRow, owners, toolsByApproval } = React.useMemo(() => {
     const reviews = new Set(entries.flatMap(entry => entry.role === "approval" && entry.planReview ? [entry.planReview.id] : []))
     const projected = reviews.size || activePlanReviewId ? entries.filter(entry => {
       if ((entry.role !== "system" && entry.role !== "approval") || !entry.planReview) return true
       if (entry.planReview.id === activePlanReviewId) return false
       return entry.role !== "system" || !reviews.has(entry.planReview.id)
     }) : entries
-    return projectChatContext(projected, interactingRows)
+    const context = projectChatContext(projected, interactingRows)
+    return { ...context, ...projectChatApprovals(context.rows, context.owners) }
   }, [activePlanReviewId, entries, interactingRows])
   React.useImperativeHandle(rowWindowRef, () => ({
+    rows,
     restoreAnchor(key, top, child) {
-      messageWindow.current?.restoreAnchor(owners.get(key) ?? key, top, child)
+      const owner = owners.get(key)
+      // Target the marker inside its owner. A folded process reveals it on demand.
+      const marker = owner && !child && recordsByRow.get(owner)?.find(record =>
+        record.kind === "compaction" && contextRecordIdentity(record) === key)
+      messageWindow.current?.restoreAnchor(owner ?? key, top, marker ? { key: contextRecordNodeId(marker), top, reveal: true } : child)
     },
-  }), [owners])
+  }), [owners, recordsByRow, rows])
   const hasEntries = rows.length > 0
+  const activeApprovalRun = activeHumanNeedKind === "approval" && activeHumanRunId && activeHumanNeedId &&
+    rows.some(entry => entry.role === "approval" && !entry.planReview &&
+      entry.runId === activeHumanRunId && entry.needId === activeHumanNeedId)
+    ? activeHumanRunId : null
   const pinnedRows = React.useMemo(() => {
     const pinned = activeHumanRunId ? rows.filter(entry => entry.role === "assistant" && entry.runId === activeHumanRunId &&
       Object.values(entry.pane.tools).some(tool => (tool.needId ?? tool.protocolId) === activeHumanNeedId)).map(entryKey) : []
@@ -274,6 +293,8 @@ export const ChatMessageList = React.memo(function ChatMessageList({
     }
     return { runRows: rows, latestAnswer: answer }
   }, [entries])
+  const failures = React.useMemo(() => failedTurnRows(rows, modelAttempts, currentRun), [rows, modelAttempts, currentRun])
+  const retries = React.useMemo(() => chatRetryLayout(rows, modelAttempts, failures), [rows, modelAttempts, failures])
   const hasRunningRun = Boolean(runningRun)
 
   React.useLayoutEffect(() => {
@@ -340,8 +361,15 @@ export const ChatMessageList = React.memo(function ChatMessageList({
               ) : null}
               {olderEntriesError
                 ? t("chat.messages.retryOlder")
-                : t("chat.messages.older")}
+                : olderReadCount > 0
+                  ? t(isLoadingOlderEntries ? "chat.messages.readingEarlier" : "chat.messages.continueEarlier", { count: olderReadCount })
+                  : t("chat.messages.older")}
             </Button>
+            {isLoadingOlderEntries && olderReadCount > 0 && onStopOlderRead && (
+              <Button type="button" variant="ghost" size="sm" onClick={onStopOlderRead}>
+                {t("chat.messages.stopReading")}
+              </Button>
+            )}
             {olderEntriesError ? (
               <p className="ml-2 max-w-[220px] truncate text-xs text-destructive">
                 {olderEntriesError}
@@ -353,14 +381,18 @@ export const ChatMessageList = React.memo(function ChatMessageList({
         <ChatProcessDisclosureProvider>
         <ChatRowWindow items={rows} getKey={entryKey} estimateSize={estimateEntry} gap={28} windowRef={messageWindow} pinnedKeys={pinnedRows}>
           {(entry, index) => <ChatMessageRow entry={entry} isLast={index === rows.length - 1}
+            failure={failures.get(entryKey(entry))}
+            onRetryTurn={failures.has(entryKey(entry)) ? onRetryTurn : undefined}
             planningConversationId={planningConversationId}
-            latestAnswer={entry === latestAnswer} today={today}
+            approvalTools={entry.role === "approval" ? toolsByApproval.get(entry.id) : undefined}
+            latestAnswer={!!latestAnswer && entryKey(entry) === entryKey(latestAnswer)} today={today}
             contextRecords={recordsByRow.get(entryKey(entry))}
+            hasApprovalCard={entry.role === "assistant" && !!activeApprovalRun && entry.runId === activeApprovalRun}
             lastInRun={entry.role === "assistant" && (!entry.runId || runRows.get(entry.runId) === entryKey(entry))}
             usage={entry.role === "assistant" && entry.runId && runRows.get(entry.runId) === entryKey(entry) &&
-              canAutoCollapseAssistantProcess(entry) ? runUsage?.[entry.runId] : undefined}
-            modelAttempts={modelAttempts}
-            missingAttempts={unrepresentedAttempts?.get(entryKey(entry))}
+              hasCompletedAssistantReply(entry) ? runUsage?.[entry.runId] : undefined}
+            modelAttempts={retries.process}
+            trailingAttempts={retries.tail.get(entryKey(entry))}
             trialVerdict={trialVerdict} accessToken={accessToken}
             onImageReference={onImageReference} modelDisplayNames={modelDisplayNames} sandboxDisplayNames={sandboxDisplayNames}
             onOpenConversation={onOpenConversation} onInspectRun={onInspectRun} onApproveApproval={onApproveApproval}
@@ -379,25 +411,26 @@ export const ChatMessageList = React.memo(function ChatMessageList({
 
 const estimateEntry = (entry: ChatEntry) => entry.role === "assistant" ? 320 : 88
 const ChatMessageRow = React.memo(function ChatMessageRow({
-  planningConversationId,
-  entry, isLast, lastInRun, latestAnswer, today, usage, modelAttempts, missingAttempts, trialVerdict, accessToken, onImageReference,
+  planningConversationId, approvalTools, hasApprovalCard,
+  entry, isLast, lastInRun, failure, onRetryTurn, latestAnswer, today, usage, modelAttempts, trailingAttempts, trialVerdict, accessToken, onImageReference,
   contextRecords,
   modelDisplayNames = EMPTY_DISPLAY_NAMES, sandboxDisplayNames = EMPTY_DISPLAY_NAMES, onOpenConversation, onInspectRun,
   onForkReply, forkingReplySeq, onLoadOlderContextRecords, onReplyFeedback,
   onApproveApproval, onRejectApproval, activeHumanRunId, activeHumanNeedId, activeHumanNeedKind,
   onSubmitUserInput, prefersReducedMotion,
-}: Pick<ChatMessageListProps, "planningConversationId" | "trialVerdict" | "accessToken" | "onImageReference" |
+}: Pick<ChatMessageListProps, "onRetryTurn" | "planningConversationId" | "trialVerdict" | "accessToken" | "onImageReference" |
   "modelDisplayNames" | "sandboxDisplayNames" | "onOpenConversation" | "onInspectRun" |
   "onForkReply" | "forkingReplySeq" | "onLoadOlderContextRecords" | "onReplyFeedback" |
   "onApproveApproval" | "onRejectApproval" | "activeHumanRunId" | "activeHumanNeedId" | "activeHumanNeedKind" | "onSubmitUserInput"> & {
+    failure?: FailedTurn
+    hasApprovalCard: boolean
+    approvalTools?: ToolCallView[]
     entry: ChatEntry; isLast: boolean; lastInRun: boolean; latestAnswer: boolean; today: number; prefersReducedMotion: boolean; usage?: ConversationTokenReading
     modelAttempts?: ModelAttemptsByStep
-    missingAttempts?: readonly ModelAttemptGroup[]
+    trailingAttempts?: readonly ModelAttemptGroup[]
     contextRecords?: readonly ContextRecord[]
   }) {
   const { t } = useTranslation()
-  const retries = React.useMemo(() => entry.role === "assistant" && modelAttempts
-    ? [...modelRetryGroups(entry, modelAttempts), ...(missingAttempts ?? [])] : undefined, [entry, modelAttempts, missingAttempts])
           const showStreamingTail =
             entry.role === "assistant" &&
             entry.status === "streaming" &&
@@ -416,23 +449,35 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
           const duration = entry.role === "assistant" ? formatConversationDuration(entry.runDurationMs) : null
 
           if (needsReportSource(entry)) return null
+          const retryRows = trailingAttempts?.map(attempts => {
+            const attempt = attempts[attempts.length - 1]
+            return <div key={JSON.stringify([attempt.epoch, attempt.request_id])} className="mt-3" data-model-attempt-anchor>
+              {entry.role === "user" && attempt.run_status === "cancelled" && <div className="chat-turn-summary" data-chat-turn-state={attempt.run_status}>{t(`chat.turnState.${attempt.run_status}`)}</div>}
+              <ModelAttempts attempts={attempts} />
+            </div>
+          })
           if (isAgentReportInput(entry)) {
             return <div data-chat-row-key={entryKey(entry)} data-chat-entry-role="agent-report">
               <AgentReportStep report={entry.inputProgress.agent_report} />
+              {retryRows}
+              <FailedTurnNotice failure={failure} />
             </div>
           }
           if (entry.role === "user" && entry.inputProgress?.goal_source) {
-            return <div data-chat-row-key={entryKey(entry)} data-chat-entry-role="goal"
-              className="flex items-center gap-1.5 text-sm text-muted-foreground">
-              <TargetIcon aria-hidden="true" className="size-4 shrink-0" />
-              {t("goal.roundMarker", { round: entry.inputProgress.goal_source.round })}
+            return <div data-chat-row-key={entryKey(entry)} data-chat-entry-role="goal">
+              <div className="flex items-center gap-1.5 text-sm text-muted-foreground">
+                <TargetIcon aria-hidden="true" className="size-4 shrink-0" />
+                {t("goal.roundMarker", { round: entry.inputProgress.goal_source.round })}
+              </div>
+              {retryRows}
+              <FailedTurnNotice failure={failure} />
             </div>
           }
           if (entry.role === "user") {
             const { text, fileReferences, skillReferences } = splitChatInput(entry.content, t("chat.composer.skillReference"))
             const visibleFiles = fileReferences.filter(ref => !entry.images?.some(image => image.version_id === ref.versionId))
             const messageBody = <SkillReferenceText text={text} references={skillReferences}
-              renderText={value => <ConversationReferenceText text={value} open={onOpenConversation} />} />
+              renderText={value => <QuotedText text={value} render={part => <ConversationReferenceText text={part} open={onOpenConversation} />} />} />
             const progressLabel = inputProgressLabel(entry.inputProgress, entry.deliveryStatus)
             return (
               <div
@@ -467,19 +512,14 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
                   </div>
                   <div className="chat-answer-footer flex items-center gap-1.5 pt-1">
                     <MessageTime value={entry.createdAt} today={today} />
-                    {progressLabel && <InputStatusIcon label={progressLabel} phase={entry.inputProgress?.phase ?? entry.deliveryStatus} />}
+                    {progressLabel && progressLabel !== "inputProgress.acceptedFailed" && <InputStatusIcon label={progressLabel} phase={entry.inputProgress?.phase ?? entry.deliveryStatus} />}
                     {entry.content.trim() && <Button type="button" variant="ghost" size="icon-xs"
                       aria-label={t("presentation.copyMessage")} title={t("presentation.copyMessage")}
                       onClick={() => { void copyTextToClipboard(entry.content) }}><CopyIcon aria-hidden="true" className="size-3.5" /></Button>}
                   </div>
                 </div>
-                {missingAttempts?.map(attempts => {
-                  const attempt = attempts[attempts.length - 1]
-                  return <div key={attempt.request_id} className="mt-3" data-model-attempt-anchor>
-                    {attempt.run_status !== "failed" && <div className="chat-turn-summary" data-chat-turn-state={attempt.run_status}>{t(`chat.turnState.${attempt.run_status}`)}</div>}
-                    <ModelAttempts attempts={attempts} />
-                  </div>
-                })}
+                {retryRows}
+                <FailedTurnNotice failure={failure} onRetry={onRetryTurn} />
               </div>
             )
           }
@@ -546,10 +586,6 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
 
           if (entry.role === "approval") {
             const canRespond = activeHumanNeedKind === "approval" && entry.runId === activeHumanRunId && entry.needId === activeHumanNeedId
-            const isBusy =
-              entry.status === "approving" || entry.status === "rejecting"
-            const isResolved =
-              entry.status === "approved" || entry.status === "rejected" || entry.status === "dismissed"
             if (entry.planReview && planningConversationId) {
               const status = entry.status === "approved" ? t("planning.approved")
                 : entry.status === "rejected" ? t("planning.revisionRequested")
@@ -558,70 +594,8 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
                 <PlanReviewCard plan={entry.planReview} conversation={planningConversationId} status={status} />
               </div>
             }
-            const approvalTitle = entry.status === "approved"
-              ? "chat.messages.approvedContinuing"
-              : entry.status === "rejected" ? "chat.messages.rejected" : "chat.messages.approvalWaiting"
-
-            return (
-              <div
-                key={entryKey(entry)}
-                data-chat-row-key={entryKey(entry)}
-                data-chat-entry-role="approval"
-                className="flex justify-start gap-3"
-              >
-                <div className="min-w-0 flex-1 rounded-xl border border-border bg-muted/20 px-4 py-3 text-sm text-foreground">
-                  <div className="space-y-1.5">
-                    <p className={cn("flex items-center gap-2 text-xs font-medium", isResolved ? "text-muted-foreground" : "text-amber-700 dark:text-amber-400")}>
-                      <ShieldAlertIcon aria-hidden="true" className="size-4 shrink-0" />
-                      {t(approvalTitle)}
-                    </p>
-                    <p className="whitespace-pre-wrap break-words leading-6">
-                      {entry.action}
-                    </p>
-                    {entry.executionSessionId ? (
-                      <p className="break-all font-mono text-[11px] text-muted-foreground">
-                        session {entry.executionSessionId}
-                      </p>
-                    ) : null}
-                    {entry.error ? (
-                      <p className="text-xs text-destructive">{entry.error}</p>
-                    ) : null}
-                  </div>
-
-                  <div className="mt-3 flex flex-wrap items-center gap-2">
-                    <Button
-                      type="button"
-                      size="sm"
-                      className="h-8 rounded-md px-3 text-xs"
-                      disabled={isBusy || isResolved || !canRespond}
-                      onClick={() => onApproveApproval(entry.id)}
-                    >
-                      {entry.status === "approving" ? (
-                        <Loader2Icon className="size-3.5 animate-spin" />
-                      ) : (
-                        <CheckIcon className="size-3.5" />
-                      )}
-                      {t("chat.messages.approve")}
-                    </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      className="h-8 rounded-md px-3 text-xs"
-                      disabled={isBusy || isResolved || !canRespond}
-                      onClick={() => onRejectApproval(entry.id)}
-                    >
-                      {entry.status === "rejecting" ? (
-                        <Loader2Icon className="size-3.5 animate-spin" />
-                      ) : (
-                        <XIcon className="size-3.5" />
-                      )}
-                      {t("chat.messages.reject")}
-                    </Button>
-                  </div>
-                </div>
-              </div>
-            )
+            return <ToolApprovalCard accessToken={accessToken} entry={entry} tools={approvalTools} canRespond={canRespond}
+              onApprove={onApproveApproval} onReject={onRejectApproval} />
           }
 
           const completedAt = showAnswerFooter ? formatCompletionTime(entry.runCompletedAt) : null
@@ -642,10 +616,11 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
               <div className="w-full min-w-0 space-y-3 pb-1 text-foreground">
                 <ToolTrajectoryLink.Provider value={entry.runId && onInspectRun ? (id) => onInspectRun(entry.runId!, entryKey(entry), id) : null}>
                 <WebNodeList
-                      accessToken={accessToken} onImageReference={onImageReference}
+                  sandboxDisplayNames={sandboxDisplayNames}
+                  accessToken={accessToken} onImageReference={onImageReference}
                   pane={entry.pane}
-                  process={{ entry, retries, lastInRun, contextRecords,
-                    forceOpen: entry.status === "error" || ["failed", "cancelled", "awaiting_human", "suspended"].includes(entry.runStatus ?? "") || Boolean(activeHumanRunId && entry.runId === activeHumanRunId),
+                  process={{ entry, modelAttempts, lastInRun, contextRecords, hasApprovalCard,
+                    forceOpen: entry.status === "error" || ["failed", "awaiting_human", "suspended"].includes(entry.runStatus ?? "") || Boolean(activeHumanRunId && entry.runId === activeHumanRunId),
                     duration: lastInRun ? duration : null }}
                   isStreaming={showStreamingTail}
                   prefersReducedMotion={prefersReducedMotion}
@@ -657,6 +632,8 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
                   subagentOrder={entry.subagentOrder}
                   subagents={entry.subagents}
                 /></ToolTrajectoryLink.Provider>
+                {retryRows}
+                <FailedTurnNotice failure={failure} onRetry={onRetryTurn} />
 
 
                 {showAnswerFooter ? (

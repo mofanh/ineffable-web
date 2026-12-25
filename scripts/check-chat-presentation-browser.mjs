@@ -120,10 +120,10 @@ try {
   await answerDetails.click()
   await page.getByRole("dialog",{name:"Answer details",exact:true}).getByText("fixture-model",{exact:true}).waitFor()
   await page.keyboard.press("Escape")
-  // Same legacy approval renderer; presentation must not change its need/run/kind fence.
+  // Resolved rows retain their decision and details without stale controls. Pending buttons stay scoped to the active need.
   for (const language of ["en-US", "zh-CN"]) for (const dark of [false, true]) {
     await page.setViewportSize({width:320,height:900})
-    for (const [status, scope] of [["pending", "active"], ["error", "active"], ["approving", "active"], ["rejecting", "active"], ["approved", "active"], ["rejected", "active"], ["pending", "run"], ["pending", "need"], ["pending", "kind"]]) {
+    for (const [status, scope] of [["pending", "active"], ["error", "active"], ["approving", "active"], ["rejecting", "active"], ["approved", "active"], ["rejected", "active"], ["dismissed", "active"], ["pending", "run"], ["pending", "need"], ["pending", "kind"]]) {
       await page.goto(fixtureUrl + `?approval=${status}&scope=${scope}`)
       const card = page.locator('[data-chat-entry-role="approval"]')
       await card.waitFor()
@@ -132,10 +132,21 @@ try {
         await i18n.changeLanguage(language)
         document.documentElement.classList.toggle('dark', dark)
         await document.fonts.ready
-        return Object.fromEntries(['approve','reject','approvalWaiting'].map(key=>[key,i18n.t(`chat.messages.${key}`)]))
+        return Object.fromEntries(['approve','reject','approvalWaiting','approvalAccepted','rejected','approvalDismissed'].map(key=>[key,i18n.t(`chat.messages.${key}`)]))
       }, {language,dark})
+      const decision = { approved: labels.approvalAccepted, rejected: labels.rejected, dismissed: labels.approvalDismissed }[status]
+      if (decision) {
+        const summary = card.locator("summary")
+        await summary.getByText(decision, {exact:true}).waitFor()
+        assert.equal(await card.locator("button").count(),0,"a decision cannot be submitted again")
+        assert.equal(await card.getByText(labels.approvalWaiting,{exact:true}).count(),0)
+        assert.equal(await card.locator("details").evaluate(node=>node.open), false)
+        assert.ok((await card.boundingBox()).height < 40,"collapsed decision is one line")
+        await summary.press("Enter")
+        await card.getByText(/^session session-/).waitFor()
+      }
       const enabled = scope === 'active' && ['pending','error'].includes(status)
-      for (const action of ['approve','reject']) {
+      if (!decision) for (const action of ['approve','reject']) {
         const button = card.getByRole('button',{name:labels[action],exact:true})
         assert.equal(await button.isEnabled(), enabled, `${status}/${scope}: ${action}`)
         if (enabled) {
@@ -143,7 +154,6 @@ try {
           assert.deepEqual((await page.evaluate(()=>window.approvalActions)).at(-1), {action,id:'approval-entry'})
         }
       }
-      if (['approved','rejected'].includes(status)) assert.ok(!(await card.locator('p').first().innerText()).includes(labels.approvalWaiting), 'resolved approval never says it is waiting')
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth + 1), `${status}/${scope}: narrow card must wrap action/session`)
       if(status==='error') assert.ok(await card.getByText('Explicit approval failure',{exact:true}).isVisible())
     }

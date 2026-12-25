@@ -1,4 +1,5 @@
 // Primitives used by the pinned DSH workbench components.
+export { QuotePreview } from "@deepseek-ai/dsh-client-ui-primitives/src/QuotePreview.tsx"
 export { MenuSurface } from "@deepseek-ai/dsh-client-ui-primitives/src/MenuSurface.tsx"
 export { Tooltip } from "@deepseek-ai/dsh-client-ui-primitives/src/Tooltip.tsx"
 export { observeComposition } from "@deepseek-ai/dsh-client-ui-primitives/src/keyboard-composition.ts"

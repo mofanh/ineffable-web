@@ -10,7 +10,7 @@ import type { WorkspaceFileReference } from "@/lib/workspace-file-reference"
 import { WORKSPACE_OBJECTS_CHANGED_EVENT, type WorkspaceObjectsChangedEvent } from "@/lib/workspace-events"
 
 type Entry = Pick<WorkspaceObject, "id" | "workspace_id" | "path" | "name" | "kind" | "current_version_id" | "mime_type">
-export type FileMenuHandle = { keyDown: (event: React.KeyboardEvent<HTMLTextAreaElement>) => boolean }
+export type FileMenuHandle = { keyDown: (event: React.KeyboardEvent<HTMLElement>) => boolean }
 // In-flight reads only; no stale directory cache and no full-workspace scan.
 const flights = new Map<string, Promise<{ objects: Entry[]; next_cursor: string | null }>>()
 let activeReads = 0

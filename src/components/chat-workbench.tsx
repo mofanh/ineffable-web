@@ -7,10 +7,11 @@ const chatModule = createDeferredModule(() => import("@/features/chat/gateway-ch
 
 type ChatWorkbenchProps = {
   visible: boolean
+  presetDraft?: string | null
   headerTarget: HTMLElement | null
   navigationTarget: HTMLElement | null
   onReveal: (id?: string | null) => void
-  onNewChat: () => false | void | Promise<false | void>
+  onNewChat: (directoryDraft?: string) => false | void | Promise<false | void>
 }
 
 // Keep the deferred runtime at one stable tree position for the entire auth session.

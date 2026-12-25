@@ -303,6 +303,7 @@ try {
   await openVersion(page, team, objectId, delivered)
   await dock.getByRole("heading", { name: "Delivered report" }).waitFor()
   const reader = dock.locator("[data-resource-scroll]").filter({ visible: true })
+  await pathbar.getByText("Differs from current version", { exact: true }).waitFor()
   const deliveredTab = dock.locator("[data-dockkit-tab]").getByText("weekly.md · v1", { exact: true })
   const position = 640
   const assertReadingPosition = async offset => page.waitForFunction(expected =>

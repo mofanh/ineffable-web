@@ -1,44 +1,61 @@
 import * as React from "react"
+import { Link } from "react-router-dom"
 import { useTranslation } from "react-i18next"
-import { SlidersHorizontalIcon } from "lucide-react"
+import { ChevronDownIcon, WorkflowIcon, SlidersHorizontalIcon } from "lucide-react"
 
-import { FormField, ToggleField } from "@/components/app/form"
+import type { AgentIterationMode } from "@/lib/api/api-client"
+import { Switch } from "@/components/ui/switch"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { DelegationAvailability, type DelegationScope } from "./delegation-availability"
 import { CapabilityExposurePicker } from "./capability-exposure-picker"
 
 export type ComposerRunSettingsHandle = { open: () => void }
 
 type ComposerRunSettingsProps = React.ComponentProps<typeof CapabilityExposurePicker> & {
   ref?: React.Ref<ComposerRunSettingsHandle>
+  pluginHint?: "readOnlyDraft" | "needMachine"
+  delegationScope?: DelegationScope
   agentIterationRequested: boolean
-  agentIterationMode: "disabled" | "declarative_only" | "artifact_allowed" | "runtime_lab_allowed"
+  agentIterationMode?: AgentIterationMode
   isAgentIterationLoading: boolean
   agentIterationUnavailableReason?: string | null
   onAgentIterationChange: (requested: boolean) => void
-  conversationPermissions?: React.ReactNode
 }
 
 export function ComposerRunSettings({
   ref,
+  pluginHint,
+  delegationScope,
+  onCatalogOpenChange,
   agentIterationRequested,
   agentIterationMode,
   isAgentIterationLoading,
   agentIterationUnavailableReason,
   onAgentIterationChange,
-  conversationPermissions,
   ...capabilityProps
 }: ComposerRunSettingsProps) {
   const { t } = useTranslation()
+  const mode = capabilityProps.capabilityExposureSelection?.mode
+  const summary = mode && capabilityProps.capabilityExposureDraftStatus !== "error"
+    ? t(`chat.composer.capabilityMode.${mode}`) : undefined
+  const label = t("chat.composer.runSettings")
   const [open, setOpen] = React.useState(false)
-  React.useImperativeHandle(ref, () => ({ open: () => setOpen(true) }), [])
+  const showSettings = (value: boolean) => {
+    setOpen(value)
+    if (delegationScope || !value) onCatalogOpenChange?.(value)
+  }
+  React.useImperativeHandle(ref, () => ({ open: () => showSettings(true) }))
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover open={open} onOpenChange={showSettings}>
       <PopoverTrigger asChild>
-        <Button type="button" variant="ghost" size="sm" className="size-8 shrink-0 gap-1.5 rounded-full px-0 text-xs text-foreground @[480px]/chat-composer:w-auto @[480px]/chat-composer:px-2" aria-label={t("chat.composer.runSettings")} title={t("chat.composer.runSettings")}>
-          <SlidersHorizontalIcon className="size-3.5" />
-          <span className="hidden @[480px]/chat-composer:inline">{t("chat.composer.runSettings")}</span>
+        <Button type="button" variant="ghost" size="sm"
+          className="chat-composer-choice size-8 shrink-0 gap-1 px-0 @[480px]/chat-composer:w-auto @[480px]/chat-composer:px-2"
+          aria-label={label} aria-description={summary} title={summary ? `${label} · ${summary}` : label}>
+          <SlidersHorizontalIcon className="size-4" />
+          <span className="hidden @[480px]/chat-composer:inline">{summary ?? label}</span>
+          <ChevronDownIcon className={`hidden size-3 opacity-65 motion-safe:transition-transform @[480px]/chat-composer:block ${open ? "rotate-180" : ""}`} />
         </Button>
       </PopoverTrigger>
       <PopoverContent
@@ -46,24 +63,29 @@ export function ComposerRunSettings({
         align="start"
         sideOffset={8}
         collisionPadding={12}
-        aria-label={t("chat.composer.runSettings")}
-        className="max-h-(--radix-popover-content-available-height) w-80 max-w-[calc(100vw-1.5rem)] space-y-4 overflow-y-auto rounded-xl p-4"
+        aria-label={label}
+        className="max-h-(--radix-popover-content-available-height) w-64 max-w-[calc(100vw-1.5rem)] space-y-0.5 overflow-y-auto rounded-xl p-1.5"
       >
-        {open && conversationPermissions}
-        <FormField label={t("chat.composer.capabilityModeLabel")}>
-          <CapabilityExposurePicker {...capabilityProps} className="h-auto min-h-10 w-full max-w-none justify-start rounded-lg border border-input px-3 text-sm text-foreground" />
-        </FormField>
-        <div className="space-y-1.5">
-          <ToggleField
-            label={`${t("chat.composer.nodeIteration")} · ${t(`chat.composer.iterationMode.${agentIterationMode}`)}`}
-            checked={agentIterationRequested}
-            disabled={isAgentIterationLoading}
-            onCheckedChange={onAgentIterationChange}
-          />
-          <p className="text-xs leading-5 text-muted-foreground">
-            {agentIterationUnavailableReason ?? t("chat.composer.nodeIterationHint")}
-          </p>
-        </div>
+        <CapabilityExposurePicker {...capabilityProps} menuLabel={t("chat.composer.tools")}
+          onCatalogOpenChange={delegationScope ? undefined : onCatalogOpenChange}
+          className="chat-run-option" />
+        <label className="chat-run-option" title={t("chat.composer.nodeIterationHint")}>
+          <WorkflowIcon aria-hidden="true" />
+          <span>{t("chat.composer.nodeIteration")}</span>
+          {agentIterationRequested && !isAgentIterationLoading && agentIterationMode &&
+            <span className="ms-auto truncate text-xs text-muted-foreground">{t(`chat.composer.iterationMode.${agentIterationMode}`)}</span>}
+          <Switch className="ms-auto" size="sm" checked={agentIterationRequested} disabled={isAgentIterationLoading}
+            aria-description={t("chat.composer.nodeIterationHint")} onCheckedChange={onAgentIterationChange} />
+        </label>
+        {agentIterationRequested && !isAgentIterationLoading && agentIterationMode === "disabled" && agentIterationUnavailableReason &&
+          <p role="status" className="px-2.5 pb-1 text-xs text-muted-foreground">{t("chat.composer.iterationUnavailable")}</p>}
+        {open && pluginHint && <p className="border-t px-2.5 py-1.5 text-xs leading-5 text-muted-foreground">
+          {t(pluginHint === "readOnlyDraft" ? "pluginHub.readOnlyDraft" : "pluginHub.needMachine")} <Link to="/plugins" className="text-primary hover:underline">
+            {t("delegationPlugins.manage")}
+          </Link>
+        </p>}
+        {open && !pluginHint && delegationScope && <DelegationAvailability scope={delegationScope}
+          catalog={capabilityProps.capabilityCatalog} status={capabilityProps.capabilityCatalogStatus} />}
       </PopoverContent>
     </Popover>
   )

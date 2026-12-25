@@ -42,9 +42,9 @@ export function getCompactionSummary(accessToken: string, conversation: string, 
   )
 }
 
-export function compactConversation(accessToken: string, conversationId: string, requestId: string, sessionId: string) {
+export function compactConversation(accessToken: string, conversationId: string, requestId: string, sessionId: string, modelProfileId: string) {
   return requestApiJson<ContextRecord>(path + "compact", {
     accessToken, expectedSessionId: sessionId, method: "POST",
-    body: { conversation_id: conversationId, request_id: requestId },
+    body: { conversation_id: conversationId, request_id: requestId, model_profile_id: modelProfileId || undefined },
   })
 }

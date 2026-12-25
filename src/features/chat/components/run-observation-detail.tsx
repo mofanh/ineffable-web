@@ -7,15 +7,29 @@ import { Notice } from "@/components/app/notice"
 import { getRunObservationDetail } from "@/features/chat/api/chat-api"
 import { useApiResource } from "@/lib/app/use-api-resource"
 import type { AppError } from "@/lib/app/api-errors"
+import { isObservationAccessLost } from "./context-injection-access"
 import { RunObservationBody } from "./run-observation-body"
 
 type Props = {accessToken:string; conversationId:string; runId:string; requestId:string; epoch:number; attempt:number; onAccessDenied:(error:AppError)=>void}
 function DetailPage(props:Props & {section:string; offset:number; onOffset:(offset:number)=>void}) {
   const {t}=useTranslation()
   const {accessToken,conversationId,runId,requestId,epoch,attempt,section,offset,onAccessDenied}=props
-  const load=React.useCallback(()=>getRunObservationDetail(accessToken,conversationId,runId,{request_id:requestId,execution_epoch:epoch,section,attempt:section==="wire"?attempt:0,item_offset:offset}),[accessToken,conversationId,runId,requestId,epoch,section,attempt,offset])
+  const inFlight = React.useRef<AbortController | null>(null)
+  const load=React.useCallback(async () => {
+    inFlight.current?.abort()
+    const controller = new AbortController()
+    inFlight.current = controller
+    const expectedAttempt = section === "wire" ? attempt : 0
+    const result = await getRunObservationDetail(accessToken, conversationId, runId, {
+      request_id: requestId, execution_epoch: epoch, section, attempt: expectedAttempt, item_offset: offset,
+    }, controller.signal)
+    if (result.request_id !== requestId || result.execution_epoch !== epoch || result.section !== section ||
+      (result.attempt ?? 0) !== expectedAttempt) throw new Error("observation_detail_mismatch")
+    return result
+  }, [accessToken, conversationId, runId, requestId, epoch, section, attempt, offset])
+  React.useLayoutEffect(() => () => { inFlight.current?.abort() }, [load])
   const resource=useApiResource({load,errorMessage:t("trajectory.unavailable")})
-  React.useEffect(()=>{if(resource.error?.status===403 || resource.error?.status===404) onAccessDenied(resource.error)},[resource.error,onAccessDenied])
+  React.useEffect(()=>{if(resource.error && isObservationAccessLost(resource.error.status)) onAccessDenied(resource.error)},[resource.error,onAccessDenied])
   const page=resource.data
   const busy=resource.isLoading || resource.isRefreshing
   return <div className="space-y-3" data-observation-detail={section}>

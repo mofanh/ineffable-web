@@ -1,5 +1,5 @@
 import * as React from "react"
-import { CheckIcon, PauseIcon, PencilIcon, PlayIcon, TargetIcon, Trash2Icon, XIcon } from "lucide-react"
+import { CheckIcon, ChevronDownIcon, PauseIcon, PencilIcon, PlayIcon, TargetIcon, Trash2Icon, XIcon } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -7,8 +7,10 @@ import { Textarea } from "@/components/ui/textarea"
 import { normalizeAppError } from "@/lib/app/api-errors"
 import type { ImageReference } from "@/lib/api/images"
 import { notify } from "@/lib/app/notifications"
-import { getGoal, getGoalCommandReceipt, updateGoal, type ConversationGoal, type GoalChange, type GoalReference, type GoalRuntime } from "../api/conversation-goal"
+import { getCurrentLocale } from "@/lib/i18n/i18n"
+import { getGoal, getGoalCommandReceipt, updateGoal, type ConversationGoal, type GoalChange, type GoalPlan, type GoalReference, type GoalRuntime } from "../api/conversation-goal"
 import { MAX_GOAL_ROUNDS, type GoalCommand } from "../model/goal-command"
+import { useChatScrollBoundary } from "./chat-scroll-boundary"
 
 export type ConversationGoalHandle = {
   command: (command: GoalCommand, submission: GoalSubmission) => Promise<void>
@@ -53,6 +55,39 @@ function displayGoalState(goal: ConversationGoal) {
   return goal.state === "active" && !goal.armed ? "suspended" : goal.state
 }
 
+function isOlderGoal(previous: ConversationGoal, next: ConversationGoal) {
+  // Replacing a goal advances the conversation's revision even though the ID changes.
+  if (previous.revision !== next.revision) return next.revision < previous.revision
+  if (previous.id !== next.id) return true
+  // Agent plan writes advance their own version without invalidating the Goal editor.
+  if (previous.plan?.version !== next.plan?.version) return (next.plan?.version ?? -1) < (previous.plan?.version ?? -1)
+  if (!previous.updated_at || !next.updated_at) return false
+  return Date.parse(next.updated_at) < Date.parse(previous.updated_at)
+}
+
+function GoalMilestones({ steps }: { steps: GoalPlan["steps"] }) {
+  const { t } = useTranslation()
+  const scrollRef = useChatScrollBoundary<HTMLOListElement>()
+  return (
+    <ol data-chat-scroll-region ref={scrollRef}
+      className="my-1 grid max-h-[min(24dvh,180px)] grid-cols-[max-content_minmax(0,1fr)] gap-x-3 gap-y-2 overflow-y-auto overscroll-contain pe-2 text-xs leading-5">
+      {steps.map((step, index) => (
+        <li key={`${index}:${step.title}`} className="col-span-full grid grid-cols-subgrid">
+          <span className={step.status === "in_progress" ? "font-medium text-primary" : "text-muted-foreground"}>
+            {t(`planning.todo.status.${step.status}`)}
+          </span>
+          <div className="whitespace-pre-wrap [overflow-wrap:anywhere]">
+            {step.title}
+            {step.evidence && <p className="text-muted-foreground">
+              <span className="me-1 font-medium">{t("goal.evidence")}</span>{step.evidence}
+            </p>}
+          </div>
+        </li>
+      ))}
+    </ol>
+  )
+}
+
 function sameGoalImages(previous: ImageReference[] = [], current: ImageReference[] = []) {
   return previous.length === current.length && previous.every((image, index) =>
     image.workspace_id === current[index].workspace_id &&
@@ -67,6 +102,7 @@ export const ConversationGoalControls = React.forwardRef<ConversationGoalHandle,
   const [goal, setGoal] = React.useState<ConversationGoal | null>(null)
   const latest = React.useRef<ConversationGoal | null>(null)
   const [editor, setEditor] = React.useState<GoalEdit | null>(null)
+  const [expandedGoalId, setExpandedGoalId] = React.useState<string | null>(null)
   const [busy, setBusy] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
   const mutation = React.useRef(false)
@@ -75,6 +111,7 @@ export const ConversationGoalControls = React.forwardRef<ConversationGoalHandle,
   function accept(snapshot: ConversationGoal | null, target: string) {
     if (snapshot && snapshot.conversation_id !== target) throw new Error(t("goal.updateFailed"))
     const previous = latest.current
+    if (previous && snapshot && isOlderGoal(previous, snapshot)) return
     latest.current = snapshot
     setGoal(snapshot)
     if ((previous?.active_run_id ?? null) !== (snapshot?.active_run_id ?? null) ||
@@ -259,7 +296,10 @@ export const ConversationGoalControls = React.forwardRef<ConversationGoalHandle,
 
   React.useImperativeHandle(handle, () => ({ command: (input, submission) => command(input, { submission }) }))
 
-  if (!goal || goal.state === "completed") return null
+  if (!goal) return null
+  const completed = goal.state === "completed"
+  const steps = goal.plan?.steps
+  if (completed && !steps?.length) return null
   const running = goal.state === "active" && goal.armed
   const status = t(`goal.state.${displayGoalState(goal)}`)
   const progress = t("goal.progress", { count: goal.rounds_started, limit: goal.round_limit })
@@ -274,7 +314,7 @@ export const ConversationGoalControls = React.forwardRef<ConversationGoalHandle,
       agentLimit: agentLimit && agentLimit > snapshot.round_limit ? String(agentLimit) : "", snapshot })
   }
 
-  if (editor && editor.snapshot.id === goal.id) {
+  if (!completed && editor && editor.snapshot.id === goal.id) {
     return <form data-conversation-goal className="conversation-goal-dock p-2"
       onSubmit={event => {
         event.preventDefault()
@@ -326,33 +366,51 @@ export const ConversationGoalControls = React.forwardRef<ConversationGoalHandle,
       {error && <p role="alert" className="pt-1 text-xs text-destructive">{error}</p>}
     </form>
   }
+  const expanded = expandedGoalId === goal.id
+  const planToggle = steps?.length ? (
+    <Button type="button" size="xs" variant="ghost" aria-expanded={expanded}
+      className="px-1 font-normal text-muted-foreground tabular-nums"
+      onClick={() => setExpandedGoalId(expanded ? null : goal.id)}>
+      {t("goal.planProgress", {
+        completed: steps.filter(step => step.status === "completed").length.toLocaleString(getCurrentLocale()),
+        total: steps.length.toLocaleString(getCurrentLocale()),
+      })}
+      <ChevronDownIcon aria-hidden className={expanded ? "rotate-180" : undefined} />
+    </Button>
+  ) : null
   return (
-    <section data-conversation-goal aria-label={t("goal.title")} className="conversation-goal-dock py-1 ps-3 pe-1">
-      <div className="flex min-w-0 items-center gap-1 sm:gap-2">
-        <div className="flex min-w-0 flex-1 items-center gap-2 text-[13px] leading-5">
+    <section data-conversation-goal aria-label={t("goal.title")} className="conversation-goal-dock @container py-1 ps-3 pe-1">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-1 sm:gap-x-2">
+        <div className="flex min-w-0 flex-1 items-center gap-2 text-[13px] leading-5 @max-[18rem]:basis-full">
           <TargetIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
           <span className="shrink-0 font-medium">{t("goal.title")}</span>
           <span className="truncate" title={goal.objective}>{goal.objective}</span>
         </div>
-        <span className="shrink-0 text-xs text-muted-foreground tabular-nums" role="status">
+        <span className="ms-auto shrink-0 text-xs text-muted-foreground tabular-nums" role="status">
           {running ? progress : status}
         </span>
-        <Button type="button" size="icon-xs" variant="ghost" disabled={busy || (!running && limitReached)}
-          aria-label={t(running ? "goal.pause" : "goal.resume")} title={t(running ? "goal.pause" : "goal.resume")}
-          onClick={() => void command({ action: running ? "pause" : "resume" }, { shownGoal: goal })}>
-          {running ? <PauseIcon aria-hidden="true" /> : <PlayIcon aria-hidden="true" />}
-        </Button>
-        <Button type="button" size="icon-xs" variant="ghost" disabled={busy}
-          aria-label={t("goal.edit")} title={t("goal.edit")} onClick={() => editGoal(goal)}>
-          <PencilIcon aria-hidden="true" />
-        </Button>
+        {completed ? planToggle : <>
+          <Button type="button" size="icon-xs" variant="ghost" disabled={busy || (!running && limitReached)}
+            aria-label={t(running ? "goal.pause" : "goal.resume")} title={t(running ? "goal.pause" : "goal.resume")}
+            onClick={() => void command({ action: running ? "pause" : "resume" }, { shownGoal: goal })}>
+            {running ? <PauseIcon aria-hidden="true" /> : <PlayIcon aria-hidden="true" />}
+          </Button>
+          <Button type="button" size="icon-xs" variant="ghost" disabled={busy}
+            aria-label={t("goal.edit")} title={t("goal.edit")} onClick={() => editGoal(goal)}>
+            <PencilIcon aria-hidden="true" />
+          </Button>
+        </>}
         <Button type="button" size="icon-xs" variant="ghost" disabled={busy}
           aria-label={t("goal.clear")} title={t("goal.clear")} onClick={() => void command({ action: "clear" }, { shownGoal: goal })}>
           <Trash2Icon aria-hidden="true" />
         </Button>
       </div>
-      {detail && <p className="truncate ps-6 text-xs leading-5 text-muted-foreground"
-        title={reason || [goal.continuation?.focus, detail].filter(Boolean).join("\n")}>{detail}</p>}
+      {!completed && (planToggle || detail) && <div className="flex items-center gap-2 ps-6">
+        {detail && <p className="truncate text-xs leading-5 text-muted-foreground"
+          title={reason || [goal.continuation?.focus, detail].filter(Boolean).join("\n")}>{detail}</p>}
+        {planToggle}
+      </div>}
+      {expanded && steps?.length ? <GoalMilestones steps={steps} /> : null}
     </section>
   )
 })

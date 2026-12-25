@@ -114,7 +114,12 @@ export function useChatProcessDisclosures(forceOpen: boolean) {
     rememberChoice(choices, group.id, expanded)
     rerender()
   }
-  return { isExpanded, toggle }
+  const reveal = (group: AssistantProcessGroup) => {
+    if (isExpanded(group)) return
+    rememberChoice(choices, group.id, true)
+    rerender()
+  }
+  return { isExpanded, toggle, reveal }
 }
 
 export function ChatTurnSummary({ duration }: { duration: string | null }) {
@@ -135,10 +140,10 @@ function processGroupTitle(t: TFunction, activities?: AssistantProcessGroup["act
   return activities.length > 3 ? t("presentation.processActivityMore", { title }) : title
 }
 
-export function ChatProcessButton({ expanded, disabled, completed, duration, activities, controls, onToggle }: {
+export function ChatProcessButton({ expanded, disabled, summary, duration, activities, controls, onToggle }: {
   expanded: boolean
   disabled: boolean
-  completed: boolean
+  summary?: "failed" | "completed" | "beforeApproval" | "cancelled" | "cancelledWithFailures"
   duration?: string | null
   activities?: AssistantProcessGroup["activities"]
   controls?: string
@@ -146,20 +151,24 @@ export function ChatProcessButton({ expanded, disabled, completed, duration, act
 }) {
   const { t } = useTranslation()
   const activity = activities?.[0]
-  const title = completed
-    ? (duration ? t("presentation.processDuration", { duration }) : t("presentation.processCompleted"))
-    : processGroupTitle(t, activities)
+  const title = !summary ? processGroupTitle(t, activities)
+    : summary === "failed" ? t("chat.modelAttempts.failed")
+    : summary === "beforeApproval" ? t("presentation.processBeforeApproval")
+    : summary === "cancelledWithFailures" ? t("presentation.stoppedWithFailures")
+    : summary === "cancelled" ? t("chat.turnState.cancelled")
+    : duration ? t("presentation.processDuration", { duration }) : t("presentation.processCompleted")
   return <button type="button" aria-expanded={expanded} aria-controls={controls}
-    disabled={disabled} onClick={onToggle} data-chat-process-toggle data-chat-turn-summary={completed || undefined}
+    disabled={disabled} onClick={onToggle} data-chat-process-toggle data-chat-turn-summary={summary ? true : undefined}
+    data-chat-turn-state={summary === "cancelled" || summary === "cancelledWithFailures" ? "cancelled" : undefined}
     data-process-activity={activity}
     className={cn("focus-visible:outline-2 focus-visible:outline-ring",
-      completed ? "chat-turn-summary" : "chat-process-disclosure chat-process-group-trigger")}>
-    {!completed && <ChatProcessRowIcon>
+      summary ? "chat-turn-summary" : "chat-process-disclosure chat-process-group-trigger")}>
+    {!summary && <ChatProcessRowIcon>
       {activity === "context" ? <IconContextInjectionOutlineRegular size={14} />
         : activity === "analysis" ? <BrainCircuitIcon />
           : activity ? <ToolActionIcon kind={activity} /> : <ListTreeIcon />}
     </ChatProcessRowIcon>}
-    <span className="chat-process-ellipsis" title={completed ? undefined : title}>{title}</span>
-    {completed && <ChevronDownIcon aria-hidden="true" className={cn("ms-1 size-3.5 shrink-0 motion-safe:transition-transform", expanded && "rotate-180")} />}
+    <span className="chat-process-ellipsis" title={summary ? undefined : title}>{title}</span>
+    {summary && <ChevronDownIcon aria-hidden="true" className={cn("ms-1 size-3.5 shrink-0 motion-safe:transition-transform", expanded && "rotate-180")} />}
   </button>
 }

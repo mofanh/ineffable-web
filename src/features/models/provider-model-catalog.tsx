@@ -124,6 +124,8 @@ export function ProviderModelCatalog({ selection, protocol, limit, disabled, act
                 <FormField label={t("modelCenter.contextWindow")}>
                   <FormControl>
                     <Input type="number" min={1} max={MAX_TOKEN_LIMIT} value={details.context_window_tokens ?? ""}
+                      placeholder={model.window_hint && t(model.window_hint.source === "estimated"
+                        ? "modelCenter.estimatedWindow" : "modelCenter.catalogWindow", { tokens: model.window_hint.tokens })}
                       onChange={event => setDetails({ context_window_tokens: event.target.value ? Number(event.target.value) : null })} />
                   </FormControl>
                 </FormField>

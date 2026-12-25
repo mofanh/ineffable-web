@@ -1,7 +1,41 @@
 import { createContext, useContext, type RefObject, type ReactNode } from "react"
 
 export const NewSessionAction = createContext<RefObject<(() => void) | null> | null>(null)
+type ChatSelection = {
+  session: string
+  conversation: string | null
+  draft: string | null
+  readOnly: boolean
+  environment: string | null
+  model: string | null
+  label?: string
+}
+
+// Only open details subscribe. Changing a chat setting must not rerender the frame.
+export function createChatSelection() {
+  let current: ChatSelection | null = null
+  const listeners = new Set<() => void>()
+  const notify = () => listeners.forEach(listener => listener())
+  return {
+    snapshot: () => current,
+    subscribe(listener: () => void) {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    },
+    publish(value: ChatSelection) {
+      current = value
+      notify()
+      return () => {
+        if (current !== value) return
+        current = null
+        notify()
+      }
+    },
+  }
+}
+
 export const ConversationReturnContext = createContext<{
+  selection: ReturnType<typeof createChatSelection>
   registerSidebarConversation: (id: string) => () => void
   setHasDraft: (hasDraft: boolean) => void
 } | null>(null)

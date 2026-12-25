@@ -302,6 +302,7 @@ function getMessageReasoningContent(message: ConversationMessageRecord) {
 function hasRenderableConversationMessageContent(
   message: ConversationMessageRecord
 ) {
+  if (message.message_type === "process_summary") return true
   if (message.message_type === "goal_control") {
     return Boolean(readGoalCommandRecord(message.metadata_json))
   }
@@ -357,7 +358,7 @@ export function projectConversationMessageEvents(
   )
 }
 
-function buildAssistantEntryFromMessages(
+export function buildAssistantEntryFromMessages(
   messages: ConversationMessageRecord[],
   buildSegments = true
 ): AssistantEntry {
@@ -437,7 +438,9 @@ function buildAssistantEntryFromMessages(
   const subagentOrder: string[] = []
 
 
-  const historyEvents = projectConversationMessageEvents(messages, runId)
+  const historyProcess = messages.find(message => message.message_type === "process_summary")
+  const historyEvents = projectConversationMessageEvents(historyProcess
+    ? messages.filter(message => message !== historyProcess) : messages, runId)
 
   historyEvents.forEach((event) => {
     // Each canonical/projected message is an independent segment. Never collapse
@@ -523,6 +526,7 @@ function buildAssistantEntryFromMessages(
     canonicalReplyTo: canonicalReplyTo(messages.find(message => Number.isSafeInteger(message.canonical_seq) &&
       message.metadata_json?.response_to_message_seq != null)?.metadata_json),
     historyMessages: messages,
+    ...(historyProcess ? { historyProcess } : {}),
     timelineSeq,
     timelineUnitId,
     status: "done",
@@ -532,9 +536,47 @@ function buildAssistantEntryFromMessages(
   }
 }
 
+function rawHistorySegment(entry: AssistantEntry): AssistantEntry | undefined {
+  return entry.segments ? entry.segments.legacy : entry
+}
+
+/** A tail refresh owns its covered rows. Preserve the previously loaded raw
+ * prefix even when the same page also contains identified model segments. */
+export function patchAssistantHistory(previous: AssistantEntry, next: AssistantEntry): AssistantEntry {
+  // A later live handoff can overlap an older, settled turn. Its raw tail
+  // must not overwrite a whole-turn locator, nor can a locator erase a live pane.
+  if (next.historyProcess && !previous.historyProcess) return previous
+  if (previous.historyProcess && !next.historyProcess && previous.runStatus === next.runStatus &&
+    (previous.canonicalMessageSeqEnd ?? -1) >= (next.canonicalMessageSeqEnd ?? 0)) return previous
+  const prior = rawHistorySegment(previous)
+  const incoming = rawHistorySegment(next)
+  if (prior?.historyMessages?.length && incoming?.historyMessages?.length) {
+    const ids = new Set(incoming.historyMessages.map(message => message.id))
+    const overlap = prior.historyMessages.findIndex(message => ids.has(message.id))
+    const first = Math.min(...incoming.historyMessages.map(message => message.canonical_seq ?? Infinity))
+    const prefix = overlap >= 0 ? prior.historyMessages.slice(0, overlap)
+      : prior.historyMessages.filter(message => message.canonical_seq != null &&
+          Number.isFinite(first) && message.canonical_seq < first)
+    const legacy = prependUnsegmentedHistory(incoming, { ...prior, historyMessages: prefix })
+    if (!previous.segments && !next.segments) return legacy
+    next = { ...next, segments: { ...next.segments, legacy } }
+  }
+  return previous.segments || next.segments ? mergeAssistantSegments(previous, next) : next
+}
+
 /** Prepend only unseen message identities; preserve the current live pane tail. */
 export function prependAssistantHistory(current: AssistantEntry, older: AssistantEntry): AssistantEntry {
-  if (current.segments || older.segments) return mergeAssistantSegments(current, { ...older, status: current.status, eventCoverage: current.eventCoverage }, false)
+  if (!current.segments && !older.segments) return prependUnsegmentedHistory(current, older)
+  // A page containing only raw canonical rows has no segments object. Merge
+  // these rows into the same slot used by an unsplit mixed history page.
+  const prefix = rawHistorySegment(older)
+  if (!prefix) return mergeAssistantSegments(current, older, false)
+  const tail = rawHistorySegment(current)
+  const legacy = tail ? prependUnsegmentedHistory(tail, prefix) : prefix
+  return mergeAssistantSegments({ ...current, segments: { ...current.segments, legacy } }, older, false)
+}
+
+function prependUnsegmentedHistory(current: AssistantEntry, older: AssistantEntry) {
   const loaded = new Set(current.historyMessages?.map(message => message.id))
   const missing = older.historyMessages?.filter(message => !loaded.has(message.id)) ?? []
   if (!missing.length) return current
@@ -574,6 +616,21 @@ export function mapConversationMessagesToEntries(
   const appendApproval = (target: ChatEntry[], approval: ApprovalEntry, message: ConversationMessageRecord) => {
     if (seenApprovals.has(approval.id)) return
     seenApprovals.add(approval.id)
+    if (message.message_type === "process_summary") {
+      const need = message.metadata_json?.blocking_need as { first_result_seq?: number; payload?: { batch_size?: number } }
+      const first = need?.first_result_seq
+      const size = need?.payload?.batch_size ?? 1
+      const replay = message.run_id && message.metadata_json?.history_replay_run === message.run_id ? message.run_id : undefined
+      const end = replay ? Number(message.metadata_json?.history_position) : message.canonical_seq
+      // A canonical message contains all calls. Event replay emits one
+      // occurrence per call before the first settlement.
+      const start = first && first - (replay ? size : 1)
+      if (start && first && Number.isSafeInteger(first) && Number.isSafeInteger(size) && size > 0 &&
+          start >= Number(message.metadata_json?.history_first_seq) && first + size - 1 <= (end ?? 0)) {
+        approval.historyBatch = { view: "process", conversation: message.conversation_id,
+          marker: message.id, replay, from: start, through: first + size - 1, detail: true }
+      }
+    }
     target.push({ ...approval, timelineSeq: message.timeline_seq })
   }
 
@@ -612,7 +669,7 @@ export function mapConversationMessagesToEntries(
       // The first settlement in an approval batch also carries the human need.
       // Keep the complete batch in its reply and give the approval its own row.
       const approvalEntry = approvalNeedFromMessage(message)
-      const carriesTool = message.message_type === "tool_call" ||
+      const carriesTool = message.message_type === "process_summary" || message.message_type === "tool_call" ||
         ((message.role === "tool" || message.message_type === "tool_result") &&
           Boolean(message.metadata_json?.tool_call_id || message.metadata_json?.transcript_occurrence_id))
       if (approvalEntry && !carriesTool) {

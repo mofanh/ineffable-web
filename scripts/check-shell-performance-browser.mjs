@@ -35,7 +35,7 @@ const measurementPlugin = {
     }
     // Only expose the real selection command in this test build; it still updates
     // the production identity/version used by both sender and receiver.
-    if (path === "src/features/auth/app-session.tsx") code = code.replace("<AuthSessionContext.Provider value={authValue}>", "<AuthSessionContext.Provider value={authValue}>{(window.__shellSelectConversation = selectConversation, window.__shellSelection = getConversationSelectionIdentity, window.__shellRefreshConversations = refreshConversationList, null)}")
+    if (path === "src/features/auth/app-session.tsx") code = code.replace("<AuthSessionContext.Provider value={authValue}>", "<AuthSessionContext.Provider value={authValue}>{(window.__shellSelectConversation = selectConversation, window.__shellSelection = getConversationSelectionIdentity, window.__shellRefreshConversations = refreshConversationList, window.__shellConversations = conversationValue, null)}")
     if (!production && path === "src/features/chat/gateway-chat-sidebar.tsx") {
       const marker = "newSessionAction.current = startNewChat"
       assert.ok(code.includes(marker), "instrument the real sidebar's new-session command")
@@ -139,6 +139,35 @@ try {
     await page.keyboard.press("Escape")
     await page.getByRole("dialog").waitFor({ state: "hidden" })
     assert.equal(await node.evaluate(el => el.isConnected), true)
+    if (!open) {
+      // Re-read the same page while editing. A nested update must still publish
+      // even if row IDs, titles and the conversation timestamp haven't changed.
+      const admission = { conversation_id: "poll", generation: 1, revision: 1, queued_count: 0, consuming_count: 0, queue_paused: false }
+      const directory = { id: "dir", environment_id: "machine", path: ".", title: "Original", created_at: "2026-09-23T00:00:00Z" }
+      const row = { id: "poll", title: "Poll", working_directory_id: directory.id, created_at: directory.created_at, updated_at: directory.created_at, admission }
+      let reads = 0
+      await page.route("**/gateway/v1/conversations/list*", route => {
+        reads++
+        return route.fulfill({ json: { conversations: [row], working_directories: [directory] } })
+      })
+      const refresh = () => page.evaluate(() => window.__shellRefreshConversations({ preserveSelection: true }))
+      await refresh()
+      await page.waitForFunction(() => window.__shellConversations.conversations[0]?.admission?.revision === 1)
+      const before = await page.evaluateHandle(() => window.__shellConversations)
+      const firstReads = reads
+      await refresh()
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+      assert.ok(reads > firstReads, "same data was actually fetched")
+      assert.ok(await page.evaluate(value => value === window.__shellConversations, before), "unchanged poll preserves the session projection")
+      await before.dispose()
+      admission.revision++
+      await refresh()
+      await page.waitForFunction(() => window.__shellConversations.conversations[0]?.admission?.revision === 2)
+      directory.title = "Renamed"
+      await refresh()
+      await page.waitForFunction(() => window.__shellConversations.workingDirectories[0]?.title === "Renamed")
+      assert.equal(await composer.inputValue(), "KEEP_SIDEBAR_DRAFT")
+    }
     assert.deepEqual(fixture.errors, [])
     assert.deepEqual(fixture.unexpected, [])
     await page.close()
