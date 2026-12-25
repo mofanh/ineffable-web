@@ -48,6 +48,8 @@ export type ApprovalEntry = {
   historyBatch?: import("./model/history-process").ProcessRange
   needId: string
   action: string
+  pluginInstall?: import("./model/personal-plugin-install").PersonalPluginInstall | null
+  packageTarget?: { id: string; digest: string }
   operations?: { callId: string; action: string; name: string; input: string; providerId?: string; capabilityId?: string }[]
   planReview?: import("./api/conversation-planning").PlanReview
   approvalId?: string | null

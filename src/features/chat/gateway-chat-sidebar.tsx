@@ -67,6 +67,7 @@ import {
   ChatComposer,
   type PreInputQueueItem,
 } from "@/features/chat/components/chat-composer"
+import { projectPluginApproval } from "./model/personal-plugin-install"
 import { ChatMessageList, type ChatMessageListHandle } from "@/features/chat/components/chat-message-list"
 import { ChatScrollBody } from "@/features/chat/components/chat-scroll-body"
 import { ConversationStatisticsDock } from "@/features/chat/components/conversation-statistics"
@@ -361,6 +362,7 @@ export function GatewayChatSidebar({
   const {
     accessToken,
     currentSessionId,
+    currentUser,
     workspaces,
     conversations,
     currentSubagent,
@@ -1742,9 +1744,11 @@ export function GatewayChatSidebar({
   const conversationEntries = React.useMemo(
     () =>
       displayedConversationId === currentConversationId
-        ? projectAcceptedRunStatus(entries, selectedRuntime?.currentRun)
+        ? projectPluginApproval(projectAcceptedRunStatus(entries, selectedRuntime?.currentRun), selectedPendingApproval,
+          selectedConversation?.current_run?.pending_need, currentUser?.email || currentUser?.id)
         : [],
-    [currentConversationId, displayedConversationId, entries, selectedRuntime?.currentRun]
+    [currentConversationId, displayedConversationId, entries, selectedRuntime?.currentRun, selectedPendingApproval,
+      selectedConversation?.current_run?.pending_need, currentUser]
   )
   const activePlanApproval = selectedPendingApproval?.planReview ? conversationEntries.find(
     entry => entry.role === "approval" && entry.id === selectedPendingApproval.id
@@ -1809,6 +1813,12 @@ export function GatewayChatSidebar({
     [renderedEntryLimit, displayTurns, interactingRows]
   )
   const currentRunId = selectedRuntime?.currentRun?.id ?? null
+  // The install call can be folded into the approval continuation. A terminal
+  // run invalidates the shared catalog once; it is not evidence of installation.
+  const deliveredRun = currentRunId && selectedRuntime?.lifecycle === "completed" &&
+    conversationEntries.some(row => row.role === "approval" && row.status === "approved" && row.packageTarget && row.runId === currentRunId)
+    ? currentRunId : null
+  React.useEffect(() => { if (deliveredRun) void reloadPackages?.() }, [deliveredRun, reloadPackages])
   const currentPlanTool = React.useMemo(() => latestPlanTool(conversationEntries, currentRunId), [conversationEntries, currentRunId])
   const renderedEntryCount = renderedEntries.length
   const hasHiddenLoadedEntries = renderedEntries.length < displayTurns.length
@@ -3749,7 +3759,7 @@ export function GatewayChatSidebar({
   async function handleResolveApproval(entryId: string, approved: boolean, feedback?: string) {
     if (!accessToken) return
     const entry = currentApproval(entryId)
-    if (!entry?.runId) return
+    if (!entry?.runId || (approved && entry.pluginInstall === null)) return
     const targetConversationId = currentConversationIdRef.current
     if (!targetConversationId) return
     const generation = ++humanInputSubmissionGenerationRef.current

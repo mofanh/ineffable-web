@@ -363,7 +363,19 @@ export type AutomationRun = {
   error?: string | null
 }
 
+export type ModelLimit = {
+  code?: string
+  http_code?: string
+  type?: string
+  limit_window_minutes?: number
+  resets_at?: number
+  resets_in_seconds?: number
+  reset_seconds?: number
+  reset_time?: string
+}
+
 export type ConversationRunSummary = {
+  model_limit?: ModelLimit
   failure_code?: string | null
   id: string
   status: string

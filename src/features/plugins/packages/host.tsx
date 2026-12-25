@@ -140,7 +140,8 @@ export function PackageHost({ children }: { children: ReactNode }) {
       return { installation, module: modules.get(key), key }
     })
   return <PackageContext.Provider value={{ catalog, active, retry, changed, revalidate: refresh }}>
-    {active.map(({ key, installation }) => <Activation key={key} session={session} locale={locale} installation={installation}
+    {active.filter(({ installation }) => installation.manifest.api_version !== 3)
+      .map(({ key, installation }) => <Activation key={key} session={session} locale={locale} installation={installation}
       publish={module => setModules(old => {
         if (module === undefined && !old.has(key)) return old
         const next = new Map(old)

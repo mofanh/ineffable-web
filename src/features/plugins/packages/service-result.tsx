@@ -3,6 +3,7 @@ import { PluginFacts } from "../plugin-details"
 import { serviceOperations, type Receipt } from "./api"
 import { usePackageHost } from "./host"
 import { decodeServiceResult } from "./service-output"
+import { conforms } from "./typed"
 
 export function ServiceResult({ receipt, id, disclosure }: {
   receipt: Receipt
@@ -28,8 +29,18 @@ export function ServiceResult({ receipt, id, disclosure }: {
     </ol>
   </details> : null
   if (receipt.status !== "succeeded") return steps
-  const operation = serviceOperations(installation.manifest).find(([key]) => key === receipt.action)?.[1]
-  const result = decodeServiceResult(operation?.output, receipt.result)
+  const { manifest } = installation
+  if (manifest.api_version === 3) {
+    const schema = manifest.operations[receipt.action]?.output
+    const value = receipt.result
+    if (!schema || receipt.plugin_id !== id || !conforms(schema, value)) return hidden
+    return <div data-package-output={receipt.action}>
+      <PluginFacts rows={schema.required.map(key => [key, <span className="wrap-anywhere whitespace-pre-wrap" data-package-value={key}>{String(value[key])}</span>])} />
+      {steps}
+    </div>
+  }
+  const operation = serviceOperations(manifest).find(([key]) => key === receipt.action)?.[1]
+  const result = decodeServiceResult(typeof operation?.output === "string" ? operation.output : undefined, receipt.result)
   if (!result) return hidden
   const format = (value: number) => value.toLocaleString(i18n.language)
   if (result.kind === "FileCounts") {

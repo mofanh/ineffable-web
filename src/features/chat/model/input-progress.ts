@@ -1,3 +1,5 @@
+import type { ModelLimit } from "@/lib/api/api-client"
+import { parseModelLimit } from "./model-failure-presentation.ts"
 import { imageReferences, type ImageReference } from "@/lib/image-reference"
 
 export type AgentReport = { task_id: string; child_conversation_id?: string; name: string; content: string; delivery_epoch: number | null }
@@ -20,6 +22,7 @@ export type InputProgress = {
   can_retry_input?: boolean
   is_run_trigger?: boolean
   run_error_code?: string | null
+  model_limit?: ModelLimit
   execution_epoch: number | null
   run_version: number | null
 }
@@ -59,6 +62,7 @@ export function parseInputProgress(value: unknown): InputProgress | undefined {
     run_id: typeof item.run_id === "string" ? item.run_id : null,
     can_retry_input: item.can_retry_input === true,
     is_run_trigger: item.is_run_trigger === true,
+    model_limit: item.run_state === "failed" ? parseModelLimit(item.model_limit, item.run_error_code) : undefined,
     run_error_code: typeof item.run_error_code === "string" ? item.run_error_code : null,
     run_state: typeof item.run_state === "string" ? item.run_state : null,
     execution_epoch: typeof item.execution_epoch === "number" ? item.execution_epoch : null,

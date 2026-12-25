@@ -14,7 +14,7 @@ export function FailedTurnNotice({ failure, onRetry }: {
   const reason = modelFailureTranslationKey(failure.code)
   const input = failure.input
   const capped = reason === "outputLimit"
-  const details = failure.details && JSON.stringify(failure.details)
+  const details = JSON.stringify(failure.limit ?? failure.details)
   return <div role="status" data-chat-turn-state="failed"
     className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
     {reason ? <div className="@container w-full">
@@ -24,17 +24,19 @@ export function FailedTurnNotice({ failure, onRetry }: {
           <span className={`mr-1.5 font-semibold ${capped ? "text-amber-700 dark:text-amber-400" : "text-destructive"}`}>
             {capped ? t("chat.turnState.outputLimitTitle") : t("chat.turnState.failureTitle")}
           </span>
-          <span className="text-muted-foreground">{t(`chat.gateway.modelFailure.${reason}`)}</span>
-          {!capped && details && details !== "{}" &&
-            <code className="ms-1.5 text-xs text-muted-foreground">{details}</code>}
+          {!failure.limit && <span className="text-muted-foreground">{t(`chat.gateway.modelFailure.${reason}`)}</span>}
+          {!capped && details && details !== "{}" && <code className="ms-1.5 whitespace-pre-wrap text-xs text-muted-foreground">
+            {details}
+          </code>}
         </div>
-        {!capped && <code className="col-start-2 text-xs leading-5 text-muted-foreground [overflow-wrap:anywhere] @sm:col-start-3">
+        {!capped && !failure.limit && <code className="col-start-2 text-xs leading-5 text-muted-foreground [overflow-wrap:anywhere] @sm:col-start-3">
           {failure.code}
         </code>}
       </div>
     </div> : <span className="flex min-w-0 items-center gap-1.5 text-destructive">
       <CircleAlertIcon className="size-4 shrink-0" aria-hidden="true" />
       {failure.code === "definition_fingerprint_mismatch" ? t("chat.turnState.agentChanged")
+        : failure.code === "run_lease_expired" ? t("chat.turnState.executionInterrupted")
         : t("chat.turnState.failed")}
     </span>}
     {input && onRetry && <Button type="button" variant="ghost" size="sm"

@@ -34,6 +34,21 @@ export function readPlanReviewRecord(value: unknown): PlanReview | undefined {
   return { id: record.id, markdown: record.markdown, plan_revision: record.plan_revision }
 }
 
+export function deliveryOperation(raw: unknown) {
+  if (!Array.isArray(raw)) return
+  return raw.map(objectValue).find(op => op?.provider_id === "gateway-plugin-delivery" && op.operation === "plugin.submit_draft")
+}
+
+// The slim history index only carries a pointer. It cannot authorize a
+// decision, mark a tool successful or supply the name of an installed plugin.
+function packageTarget(payload: Record<string, unknown> | null) {
+  const ops = payload?.operations
+  const target = objectValue(ops === undefined ? payload?.package_target :
+    Array.isArray(ops) && ops.length === 1 ? deliveryOperation(ops)?.confirmation : null)
+  const id = stringValue(target?.id), digest = stringValue(target?.digest)
+  if (/^personal\.[0-9a-f]{32}$/.test(id) && /^[0-9a-f]{64}$/.test(digest)) return { id, digest }
+}
+
 // The need contains only the operations that require a decision. Do not infer
 // them from the first settlement, the agent's description or the batch order.
 function approvalOperations(raw: unknown): ApprovalEntry["operations"] {
@@ -100,6 +115,10 @@ export function approvalNeedFromRaw(
     needId: needId || approvalId || executionSessionId,
     action,
     operations: approvalOperations(payload?.operations),
+    // A settlement can precede the authoritative run lifecycle. Reserve the
+    // approval for that projection; never render a generic Allow in between.
+    pluginInstall: deliveryOperation(payload?.operations) || payload?.package_target ? null : undefined,
+    packageTarget: packageTarget(payload),
     planReview: action === "plan_review" ? readPlanReviewRecord(payload) : undefined,
     approvalId: approvalId || null,
     executionSessionId: executionSessionId || null,

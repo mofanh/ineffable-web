@@ -839,7 +839,7 @@ try {
     digest: "a".repeat(64), approved: true, enabled: true, active: true, revision: "signed-revision",
     config: {}, previous_digest: null, issue: null,
   }
-  await scoped.route("**/plugins/packages", route => route.fulfill({ json: {
+  await scoped.route("**/plugins/packages?manifest_version=3", route => route.fulfill({ json: {
     admin: false, available: [], installed: [...builtinPackages(), signedCodex],
   } }))
   await scoped.route("**/plugins/packages/subagent-codex/module?*", route => route.fulfill({ json: {
@@ -893,7 +893,7 @@ try {
   const historyViews = () => Array.from({ length: 20 }, (_, n) =>
     installedView({ ...sampleManifest, id: "fixture.daily-" + n, name: "Daily activity " + n },
       n !== 0 || firstEnabled ? "installed-" + n : "new-revision", n !== 0 || firstEnabled))
-  await history.route("**" + packagePath, route => route.fulfill({ json: {
+  await history.route("**" + packagePath + "?manifest_version=3", route => route.fulfill({ json: {
     admin: false, installed: [...builtinPackages(), ...historyViews()], available: historyViews().map(row => workbenchRelease(row.manifest)),
   } }))
   await mockModules(history, historyViews)
@@ -905,7 +905,7 @@ try {
   })
   const delayedToggle = Promise.withResolvers()
   const toggleStarted = Promise.withResolvers()
-  await history.route("**" + packagePath + "/change", async route => {
+  await history.route("**" + packagePath + "/change?manifest_version=3", async route => {
     const { action, id, revision, operation_id } = route.request().postDataJSON()
     assert.deepEqual([action, id, revision], ["disable", "fixture.daily-0", "installed-0"])
     toggleStarted.resolve()
@@ -945,12 +945,12 @@ try {
   await last.tap()
   const rows = history.getByRole("spinbutton", { name: "Rows per page" })
   assert.equal(await rows.isDisabled(), true, "single in-flight change blocks overlapping writes")
-  const refreshed = history.waitForResponse(response => response.url().endsWith(packagePath))
+  const refreshed = history.waitForResponse(response => response.url().endsWith(packagePath + "?manifest_version=3"))
   delayedToggle.resolve()
   await refreshed
   await active.getByRole("switch").and(history.locator(":enabled")).waitFor()
   await rows.fill("17")
-  const reread = history.waitForResponse(response => response.url().endsWith(packagePath))
+  const reread = history.waitForResponse(response => response.url().endsWith(packagePath + "?manifest_version=3"))
   await history.evaluate(() => window.dispatchEvent(new Event("online")))
   await reread
   assert.equal(await rows.inputValue(), "17", "a catalog refresh preserves the current revision's draft")
@@ -991,7 +991,7 @@ try {
 
   const revoked = await browser.newPage()
   const revocation = await setup(revoked)
-  await revoked.route("**" + packagePath, route => route.fulfill({ json: {
+  await revoked.route("**" + packagePath + "?manifest_version=3", route => route.fulfill({ json: {
     admin: false, available: [], installed: builtinPackages().filter(row => row.builtin !== "long-task"),
   } }))
   await revoked.goto(base + "/plugins?plugin=long-task")
@@ -1000,7 +1000,7 @@ try {
   await revoked.getByRole("button", { name: "Back to plugins", exact: true }).click()
   await revoked.getByRole("link", { name: /^Subagents/ }).waitFor()
   assert.equal(await revoked.getByRole("link", { name: "Long tasks", exact: true }).count(), 0)
-  await revoked.unroute("**" + packagePath)
+  await revoked.unroute("**" + packagePath + "?manifest_version=3")
   await revoked.reload()
   await revoked.getByRole("link", { name: "Long tasks", exact: true }).waitFor()
   await revoked.close()
@@ -1044,11 +1044,11 @@ try {
     assert.equal(route.request().method(), "GET")
     return route.fulfill({ json: { exports: [oldManifest], sources: [] } })
   })
-  await native.route("**" + packagePath, route => route.fulfill({ json: {
+  await native.route("**" + packagePath + "?manifest_version=3", route => route.fulfill({ json: {
     admin: false, available: [manifest, customManifest].map(workbenchRelease), installed: [...builtinPackages(), installed, custom].filter(Boolean),
   } }))
   await mockModules(native, () => [installed, custom].filter(Boolean))
-  await native.route("**" + packagePath + "/change", async route => {
+  await native.route("**" + packagePath + "/change?manifest_version=3", async route => {
     const body = route.request().postDataJSON()
     const { id, action, operation_id, config } = body
     const definition = id === manifest.id ? manifest : customManifest
@@ -1145,7 +1145,7 @@ try {
   await nativeDetail.getByRole("button", { name: "Save", exact: true }).click()
   await saveStarted.promise
   assert.equal(await nativeDetail.getByRole("spinbutton", { name: "Rows per page" }).isDisabled(), true)
-  const changed = native.waitForResponse(response => response.url().endsWith(packagePath))
+  const changed = native.waitForResponse(response => response.url().endsWith(packagePath + "?manifest_version=3"))
   saveResponse.resolve()
   await changed
   assert.equal(installed.config.page_size, 3)

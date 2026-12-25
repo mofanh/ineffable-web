@@ -10,6 +10,7 @@ import { notify } from "@/lib/app/notifications"
 import { captureAuthSession } from "@/lib/api/auth-session-runtime"
 import { detailPath, directoryOperations, packageUrl, type Installation, type Session } from "./api"
 import { DirectoryOperations } from "./directory-operations"
+import { TypedOperations } from "./typed-operations"
 import { usePackageHost } from "./host"
 import { PackageHistory, type usePackageOperations } from "./operations"
 import { renderPackage, type PackageView } from "./sandbox"
@@ -30,7 +31,10 @@ export function PackagePage({ id, session, operations }: Props & { id: string })
     </Button>}>
     {operations.feedback}
     <ErrorState error={catalog?.error} onRetry={catalog?.reload} />
-    {mounted && module ? <PackageContent key={JSON.stringify([session.expectedSessionId, id,
+    {mounted?.installation.manifest.api_version === 3 && mounted.installation.binding ?
+      <TypedOperations key={JSON.stringify([session.expectedSessionId, id, mounted.installation.revision, mounted.installation.binding])}
+        installation={mounted.installation} session={session} operations={operations} />
+      : mounted && module ? <PackageContent key={JSON.stringify([session.expectedSessionId, id,
       mounted.installation.revision, mounted.installation.digest, mounted.installation.binding])}
       installation={mounted.installation} module={module} session={session} operations={operations} />
       : mounted && module === null ? <ErrorState error={t("packages.webFailed")} onRetry={() => host?.retry(id)} />

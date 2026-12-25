@@ -8,6 +8,8 @@ import { Button } from "@/components/ui/button"
 import type { ToolCallView } from "../chat-pane-state"
 import type { ApprovalEntry } from "../gateway-chat-types"
 import { hasOriginalApprovalTarget } from "../model/chat-parsing"
+import { PluginInstallDetails } from "./plugin-install-details"
+import { PersonalPluginLinks } from "@/features/plugins/personal-plugin-links"
 import { getToolCallPresentation } from "../model/tool-call-presentation"
 
 export function ToolApprovalCard({ entry, tools, accessToken, canRespond, onApprove, onReject }: {
@@ -35,6 +37,7 @@ export function ToolApprovalCard({ entry, tools, accessToken, canRespond, onAppr
       entry = { ...entry, operations: approval.operations }
     }
   }
+  if (!decision && !canRespond && entry.pluginInstall === null) return null
   const StatusIcon = entry.status === "approved" ? CheckIcon : entry.status === "rejected" ? XIcon : ShieldAlertIcon
   // Use the resolved operation and frozen arguments even before history arrives.
   // Older needs without structured operations keep their original tool details.
@@ -54,6 +57,7 @@ export function ToolApprovalCard({ entry, tools, accessToken, canRespond, onAppr
       !hasOriginalApprovalTarget(operation.action, original.input, operation.input))
     return { tool, operation, original, needsOriginal, missingTarget, view: getToolCallPresentation({ ...tool, output: "" }) }
   })
+  const install = entry.pluginInstall
   const missingTarget = requests.some(request => request.missingTarget)
   const summary = requests.length === 1
     ? requests[0].view.terminalCommand?.command || requests[0].view.title
@@ -108,20 +112,23 @@ export function ToolApprovalCard({ entry, tools, accessToken, canRespond, onAppr
           <ShieldAlertIcon aria-hidden="true" className="size-4 shrink-0" />
           {t("chat.messages.approvalWaiting")}
         </p>
-        {details}
-        {missingTarget && <p role="status" className="text-xs text-muted-foreground">{t("chat.messages.approvalMissingTarget")}</p>}
+        {install ? <PluginInstallDetails install={install} /> : install === null
+          ? <p role="alert" className="text-sm wrap-anywhere">{t("packages.invalidDelivery")}</p> : details}
+        {install === undefined && missingTarget && <p role="status" className="text-xs text-muted-foreground">{t("chat.messages.approvalMissingTarget")}</p>}
         <div className="flex flex-wrap items-center gap-2">
-          <Button type="button" size="sm" disabled={busy || !canRespond || missingTarget} onClick={() => onApprove(entry.id)}>
+          <Button type="button" size="sm" className={install ? "h-auto max-w-full whitespace-normal wrap-anywhere max-md:min-h-11" : undefined}
+            disabled={busy || !canRespond || install === null || (!install && missingTarget)} onClick={() => onApprove(entry.id)}>
             {entry.status === "approving" ? <Loader2Icon className="size-3.5 animate-spin" /> : <CheckIcon className="size-3.5" />}
-            {t("chat.messages.approve")}
+            {install ? t(install.previousVersion ? "packages.confirmUpgrade" : "packages.confirmInstall") : t("chat.messages.approve")}
           </Button>
-          <Button type="button" size="sm" variant="outline" disabled={busy || !canRespond} onClick={() => onReject(entry.id)}>
+          <Button type="button" size="sm" variant="outline" className={install ? "max-md:min-h-11" : undefined} disabled={busy || !canRespond} onClick={() => onReject(entry.id)}>
             {entry.status === "rejecting" ? <Loader2Icon className="size-3.5 animate-spin" /> : <XIcon className="size-3.5" />}
             {t("chat.messages.reject")}
           </Button>
         </div>
       </div>
     )}
+    {entry.status === "approved" && entry.packageTarget && <PersonalPluginLinks {...entry.packageTarget} />}
     {entry.error && <p role="alert" className="mt-1 wrap-anywhere text-xs text-destructive">{entry.error}</p>}
   </div>
 }

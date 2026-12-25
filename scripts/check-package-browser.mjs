@@ -4,6 +4,7 @@ import { existsSync } from "node:fs"
 import { chromium } from "playwright-core"
 import { createServer, preview } from "vite"
 import { installShellFixture } from "./shell-performance-fixture.mjs"
+import { verifyPersonalDelivery } from "./package-delivery-fixture.mjs"
 import { verifyPackageServices } from "./package-service-fixture.mjs"
 import { verifyOfficialPackages } from "./package-official-fixture.mjs"
 
@@ -175,7 +176,7 @@ try {
   loadingFailure = false
   await page.getByRole("button", { name: "Retry", exact: true }).click()
   await main.waitFor()
-  await page.route("**" + root + "/fixture.report/invoke", route => route.abort(), { times: 1 })
+  await page.route("**" + root + "/fixture.report/invoke?manifest_version=3", route => route.abort(), { times: 1 })
   await page.route("**" + root + "/receipts/*", route => route.fulfill({ status: 404, json: { error: "receipt not found" } }), { times: 1 })
   await main.locator("input[type=file]").setInputFiles({ name: "test.txt", mimeType: "text/plain", buffer: Buffer.from("x") })
   await main.locator("button[type=submit]").click()
@@ -214,7 +215,7 @@ try {
   let connected
   let bindCount = 0
   let creationCount = 0
-  await channels.route("**" + root, route => route.fulfill({ json: { admin: true, available: [], installed: [adapter] } }))
+  await channels.route("**" + root + "?manifest_version=3", route => route.fulfill({ json: { admin: true, available: [], installed: [adapter] } }))
   await channels.route("**" + root + "/" + protocol + "/module?*", route =>
     route.fulfill({ json: { web: secureView, digest: adapter.digest, revision: adapter.revision } }))
   await channels.route("**/gateway/v1/workspaces/list*", route => route.fulfill({ json: { workspaces: [] } }))
@@ -275,7 +276,7 @@ try {
       permissions: ["channels.adapter"], channel: { transport } },
   }))
   await channels.route("**/gateway/v1/plugins/delegation*", route => route.fulfill({ json: { targets: [], plugins: [] } }))
-  await channels.route("**" + root, route => route.fulfill({ json: { admin: false, available, installed: [] } }))
+  await channels.route("**" + root + "?manifest_version=3", route => route.fulfill({ json: { admin: false, available, installed: [] } }))
   await channels.goto(base + "/plugins")
   for (const [id, name] of pending) {
     await channels.locator(`[data-package-install="${id}"]`).click()
@@ -287,6 +288,7 @@ try {
   }
   assert.deepEqual(channelFixture.errors, [])
   assert.deepEqual(channelFixture.unexpected, [])
+  await verifyPersonalDelivery(browser, base)
   await verifyPackageServices(await browser.newContext({ viewport: { width: 390, height: 844 } }), base)
   await verifyOfficialPackages(await browser.newContext({ viewport: { width: 390, height: 844 } }), base)
   console.log("Signed-package browser fixture passed", { production, actionCount })

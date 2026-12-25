@@ -193,6 +193,22 @@ try {
   assert.equal(await failure.count(), 1)
   const retry = failure.getByRole("button", { name: "Try again" })
   const partialHistory = messages
+  for (const [run_error_code, expected] of [
+    ["model_rate_limited", { code: "model_cooldown", reset_seconds: 184718, reset_time: "51h18m37s" }],
+    ["model_rate_limited", { type: "usage_limit_reached", limit_window_minutes: 10080, resets_at: 1798343460, resets_in_seconds: 212455 }],
+    ["model_quota_exhausted", { code: "insufficient_quota" }],
+  ]) {
+    messages = [{ ...failedInput, metadata_json: { input_progress: {
+      ...failedInput.metadata_json.input_progress, run_error_code,
+      model_limit: { ...expected, message: "private-limit", last_upstream_error: "private-limit" },
+    } } }, partialHistory[1]]
+    await page.reload()
+    await page.getByRole("button", { name: "Select first", exact: true }).click()
+    assert.deepEqual(JSON.parse(await failure.locator("code").textContent()), expected)
+    assert.doesNotMatch(await failure.innerText(), /private-limit|no quota left|cooling down|7-day usage|estimated retry|model_rate_limited/)
+    assert.equal(await retry.count(), 1)
+    assert.equal(sends.length, 1)
+  }
   messages = [{ ...failedInput, metadata_json: { input_progress: {
     ...failedInput.metadata_json.input_progress, run_error_code: "model_output_limit",
   } } }, partialHistory[1]]
@@ -212,6 +228,18 @@ try {
   await failure.getByText(/The agent changed/).waitFor()
   assert.equal(await failure.count(), 1)
   assert.equal(await retry.count(), 1)
+  messages = [{ ...failedInput, metadata_json: { input_progress: {
+    ...failedInput.metadata_json.input_progress, run_error_code: "run_lease_expired",
+  } } }]
+  await page.reload()
+  await page.getByRole("button", { name: "Select first", exact: true }).click()
+  await failure.getByText(/This run was interrupted. Check which actions completed/).waitFor()
+  assert.equal(await failure.count(), 1)
+  await retry.click()
+  const interruptedRetry = page.getByRole("alertdialog")
+  await interruptedRetry.getByText(/Actions may run again/).waitFor()
+  await interruptedRetry.getByRole("button", { name: "Cancel" }).click()
+  assert.equal(sends.length, 1, "recovery and cancelling retry never replay the original operation")
   for (const source of [{ goal_source: { id: "g", round: 1, round_limit: 3, revision: 1 } },
     { agent_report: { task_id: "child", name: "Child", content: "Completed" } }, {}]) {
     messages = [{ ...failedInput, metadata_json: { input_progress: {
