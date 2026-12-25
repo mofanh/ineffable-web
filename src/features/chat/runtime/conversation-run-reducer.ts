@@ -142,6 +142,12 @@ function reduceAdmission(state: ConversationRunRuntime, raw: unknown): Conversat
   return { ...state, admission }
 }
 
+function modelLimitFromFailure(event: GatewayChatStreamEvent) {
+  const failure = event.metadata?.failure as { category?: unknown; model_failure?: { category?: unknown; limit?: unknown } } | undefined
+  if (event.event === "run.failed" && failure?.category === "model_rate_limited" &&
+      failure.model_failure?.category === "rate_limited") return parseModelLimit(failure.model_failure.limit)
+}
+
 export function reduceConversationRunRuntime(
   state: ConversationRunRuntime,
   action: RuntimeAction
@@ -255,7 +261,19 @@ export function reduceConversationRunRuntime(
     return { ...state, lastSeq: seq, measurementSeq: accepted ? seq : state.measurementSeq }
   }
   const lifecycle = lifecycleFromEvent(action.event.event)
-  if (lifecycle && !acceptsRunLifecycleEvent(state, action.event)) return { ...state, lastSeq: seq }
+  if (lifecycle && !acceptsRunLifecycleEvent(state, action.event)) {
+    // A list snapshot can cover this exact terminal event before SSE delivers
+    // its diagnostics. Enrich only that failure, without replaying the lifecycle.
+    const run = state.currentRun
+    if (lifecycle === "failed" && run?.status === "failed" && run.id === identity.runId &&
+        epoch != null && epoch === run.execution_epoch && seq === run.lifecycle_seq &&
+        run.version != null && run.version === validCounter(action.event.metadata?.run_version) &&
+        !run.model_limit && (!run.failure_code || run.failure_code === "model_rate_limited")) {
+      const limit = modelLimitFromFailure(action.event)
+      if (limit) return { ...state, lastSeq: seq, currentRun: { ...run, failure_code: "model_rate_limited", model_limit: limit } }
+    }
+    return { ...state, lastSeq: seq }
+  }
   if (state.runId && state.runId !== identity.runId) {
     if (!lifecycle) return { ...state, lastSeq: seq }
     state = { ...createConversationRunRuntime(state.conversationId), admission: state.admission, lastSeq: state.lastSeq, connection: state.connection }
@@ -283,11 +301,10 @@ export function reduceConversationRunRuntime(
   const metadata = action.event.metadata
   const startedAt = nextLifecycle === "running" && typeof metadata?.started_at === "string" && Number.isFinite(Date.parse(metadata.started_at))
     ? metadata.started_at : undefined
-  const failure = metadata?.failure as { category?: unknown; model_failure?: { category?: unknown; limit?: unknown } } | undefined
+  const failure = metadata?.failure as { category?: unknown } | undefined
   const currentRun = lifecycle ? {
     ...(state.currentRun ?? { id: identity.runId, is_live: false, is_streaming: false, accepts_guided_input: false }),
-    model_limit: lifecycle === "failed" && failure?.category === "model_rate_limited" &&
-      failure.model_failure?.category === "rate_limited" ? parseModelLimit(failure.model_failure.limit) : undefined,
+    model_limit: modelLimitFromFailure(action.event),
     failure_code: lifecycle === "failed" && typeof failure?.category === "string" ? failure.category : null,
     status: nextLifecycle === "running" ? "streaming" : nextLifecycle,
     ...(!state.currentRun?.started_at && startedAt ? { started_at: startedAt } : {}),

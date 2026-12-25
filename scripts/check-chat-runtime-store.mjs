@@ -44,6 +44,15 @@ assert.equal(state.terminalEventSeen, false)
   const failed = reduceConversationRunRuntime(state, { type: "event", event: terminal })
   assert.deepEqual(failed.currentRun.model_limit, limit)
   const run = { id: "run-a", status: "failed", execution_epoch: 1, lifecycle_seq: 2 }
+  const early = reduceConversationRunRuntime(state, { type: "run-snapshot", run: { ...run, version: 3 } })
+  terminal.metadata.run_version = 3
+  const patch = reduceConversationRunRuntime(early, { type: "event", event: terminal })
+  assert.deepEqual(patch.currentRun.model_limit, limit)
+  assert.equal(patch.lifecycleSeq, early.lifecycleSeq)
+  for (const mismatch of [{ execution_epoch: 2 }, { run_version: 4 }]) {
+    const other = { ...terminal, metadata: { ...terminal.metadata, ...mismatch } }
+    assert.equal(reduceConversationRunRuntime(early, { type: "event", event: other }).currentRun.model_limit, undefined)
+  }
   const same = reduceConversationRunRuntime(failed, { type: "run-snapshot", run })
   assert.deepEqual(same.currentRun.model_limit, limit)
   const next = reduceConversationRunRuntime(same, { type: "run-snapshot", run: { ...run, id: "run-b", lifecycle_seq: 3 } })
