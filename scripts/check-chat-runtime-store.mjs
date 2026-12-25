@@ -37,7 +37,7 @@ assert.equal(state.terminalEventSeen, false)
 
 {
   const terminal = event("conversation-a", "run-a", 2, "run.failed")
-  const limit = { reason: "usage_limit_reached", retry_at_ms: 1798343460000, window_minutes: 10080 }
+  const limit = { type: "usage_limit_reached", resets_at: 1798343460, limit_window_minutes: 10080 }
   terminal.metadata.execution_epoch = 1
   terminal.metadata.failure = { category: "model_rate_limited", model_failure: {
     category: "rate_limited", limit: { ...limit, provider_message: "private" } } }
@@ -55,6 +55,14 @@ assert.equal(state.terminalEventSeen, false)
   }
   const same = reduceConversationRunRuntime(failed, { type: "run-snapshot", run })
   assert.deepEqual(same.currentRun.model_limit, limit)
+  const changed = reduceConversationRunRuntime(failed, { type: "run-snapshot", run: { ...run, failure_code: "model_quota_exhausted" } })
+  assert.equal(changed.currentRun.model_limit, undefined)
+  const quota = { code: "insufficient_quota" }
+  terminal.metadata.failure = { category: "model_quota_exhausted", model_failure: {
+    category: "quota_exhausted", limit: { ...quota, message: "private" } } }
+  const later = reduceConversationRunRuntime(early, { type: "event", event: terminal })
+  assert.deepEqual(later.currentRun.model_limit, quota)
+  assert.equal(later.currentRun.failure_code, "model_quota_exhausted")
   const next = reduceConversationRunRuntime(same, { type: "run-snapshot", run: { ...run, id: "run-b", lifecycle_seq: 3 } })
   assert.equal(next.currentRun.model_limit, undefined)
 }

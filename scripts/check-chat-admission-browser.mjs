@@ -193,16 +193,19 @@ try {
   assert.equal(await failure.count(), 1)
   const retry = failure.getByRole("button", { name: "Try again" })
   const partialHistory = messages
-  for (const [reason, label] of [["model_cooldown", "cooling down"], ["usage_limit_reached", "7-day usage limit"]]) {
+  for (const [run_error_code, expected] of [
+    ["model_rate_limited", { code: "model_cooldown", reset_seconds: 184718, reset_time: "51h18m37s" }],
+    ["model_rate_limited", { type: "usage_limit_reached", limit_window_minutes: 10080, resets_at: 1798343460, resets_in_seconds: 212455 }],
+    ["model_quota_exhausted", { code: "insufficient_quota" }],
+  ]) {
     messages = [{ ...failedInput, metadata_json: { input_progress: {
-      ...failedInput.metadata_json.input_progress, run_error_code: "model_rate_limited",
-      model_limit: { reason, retry_at_ms: 1798343460000, window_minutes: 10080, last_upstream_error: "private-limit" },
+      ...failedInput.metadata_json.input_progress, run_error_code,
+      model_limit: { ...expected, message: "private-limit", last_upstream_error: "private-limit" },
     } } }, partialHistory[1]]
     await page.reload()
     await page.getByRole("button", { name: "Select first", exact: true }).click()
-    await failure.getByText(new RegExp(label)).waitFor()
-    assert.match(await failure.innerText(), /estimated retry time.*2026/)
-    assert.doesNotMatch(await failure.innerText(), /private-limit|no quota left/)
+    assert.deepEqual(JSON.parse(await failure.locator("code").textContent()), expected)
+    assert.doesNotMatch(await failure.innerText(), /private-limit|no quota left|cooling down|7-day usage|estimated retry|model_rate_limited/)
     assert.equal(await retry.count(), 1)
     assert.equal(sends.length, 1)
   }

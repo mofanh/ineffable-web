@@ -62,8 +62,7 @@ export function parseInputProgress(value: unknown): InputProgress | undefined {
     run_id: typeof item.run_id === "string" ? item.run_id : null,
     can_retry_input: item.can_retry_input === true,
     is_run_trigger: item.is_run_trigger === true,
-    model_limit: item.run_state === "failed" && item.run_error_code === "model_rate_limited"
-      ? parseModelLimit(item.model_limit) : undefined,
+    model_limit: item.run_state === "failed" ? parseModelLimit(item.model_limit, item.run_error_code) : undefined,
     run_error_code: typeof item.run_error_code === "string" ? item.run_error_code : null,
     run_state: typeof item.run_state === "string" ? item.run_state : null,
     execution_epoch: typeof item.execution_epoch === "number" ? item.execution_epoch : null,

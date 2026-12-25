@@ -2,9 +2,6 @@ import type { ModelLimit } from "@/lib/api/api-client"
 
 type ModelFailureTranslationKey =
   | "rateLimited"
-  | "usageLimit"
-  | "weeklyUsageLimit"
-  | "modelCooldown"
   | "authenticationFailed"
   | "permissionDenied"
   | "resourceNotFound"
@@ -36,24 +33,35 @@ const STANDARD_MODEL_FAILURES: Record<string, ModelFailureTranslationKey> = {
   model_provider_error: "providerError",
 }
 
-// The same diagnostic travels through the terminal event and the accepted input.
-// Never spread upstream JSON, and never restart a relative timer on refresh.
-export function parseModelLimit(value: unknown): ModelLimit | undefined {
-  if (!value || typeof value !== "object") return
-  const { reason, retry_at_ms, window_minutes } = value as Partial<ModelLimit>
-  if (reason !== "model_cooldown" && reason !== "usage_limit_reached" && reason !== "rate_limited") return
-  const limit: ModelLimit = { reason }
-  if (typeof retry_at_ms === "number" && Number.isSafeInteger(retry_at_ms) &&
-    retry_at_ms > 0 && retry_at_ms < 1e14) limit.retry_at_ms = retry_at_ms
-  if (reason === "usage_limit_reached" && typeof window_minutes === "number" &&
-    Number.isSafeInteger(window_minutes) && window_minutes > 0 && window_minutes <= 366 * 1440) limit.window_minutes = window_minutes
-  return limit
+export function modelFailureTranslationKey(category: string | null): ModelFailureTranslationKey | null {
+  return category && Object.hasOwn(STANDARD_MODEL_FAILURES, category) ? STANDARD_MODEL_FAILURES[category] : null
 }
 
-export function modelFailureTranslationKey(category: string | null, limit?: ModelLimit): ModelFailureTranslationKey | null {
-  if (category === "model_rate_limited") {
-    if (limit?.reason === "model_cooldown") return "modelCooldown"
-    if (limit?.reason === "usage_limit_reached") return limit.window_minutes === 7 * 1440 ? "weeklyUsageLimit" : "usageLimit"
+const RATE_CODES = new Set(["rate_limit_error", "rate_limit_exceeded", "usage_limit_reached", "model_cooldown"])
+const QUOTA_CODES = new Set(["billing_hard_limit_reached", "insufficient_quota"])
+
+// Both history and SSE carry the public subset of the original error object.
+// Copy only recognized fields, in their original units, for this failure.
+export function parseModelLimit(value: unknown, category: unknown): ModelLimit | undefined {
+  if (!value || typeof value !== "object") return
+  const allowed = category === "model_rate_limited" ? RATE_CODES : category === "model_quota_exhausted" ? QUOTA_CODES : null
+  if (!allowed) return
+  const fields = value as ModelLimit
+  const limit: ModelLimit = {}
+  for (const key of ["code", "http_code", "type"] as const) {
+    const text = fields[key]
+    if (typeof text === "string" && allowed.has(text)) limit[key] = text
   }
-  return category && Object.hasOwn(STANDARD_MODEL_FAILURES, category) ? STANDARD_MODEL_FAILURES[category] : null
+  if (!limit.code && !limit.http_code && !limit.type) return
+  for (const [key, max] of [
+    ["limit_window_minutes", 366 * 1440], ["resets_at", 9_999_999_999],
+    ["resets_in_seconds", 366 * 86400], ["reset_seconds", 366 * 86400],
+  ] as const) {
+    const n = fields[key]
+    if (typeof n === "number" && Number.isSafeInteger(n) && n >= 0 && n <= max) limit[key] = n
+  }
+  const text = fields.reset_time
+  if (typeof text === "string" && text.length > 0 && text.length <= 18 &&
+    /^(?:[0-9]{1,5}h)?(?:[0-9]{1,5}m)?(?:[0-9]{1,5}s)?$/.test(text)) limit.reset_time = text
+  return limit
 }

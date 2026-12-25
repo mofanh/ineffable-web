@@ -80,7 +80,7 @@ export function failedTurnRows(rows: readonly ChatEntry[], steps?: ModelAttempts
     if (!live && receipt && receipt.run_state !== "failed") continue
     const matches = epoch == null || receipt?.execution_epoch === epoch
     const code = live?.failure_code ?? (matches ? receipt?.run_error_code : null) ?? attempt?.error_code
-    const limit = code === "model_rate_limited"
+    const limit = code === "model_rate_limited" || code === "model_quota_exhausted"
       ? live?.model_limit ?? (matches && receipt?.run_error_code === code ? receipt.model_limit : undefined)
       : undefined
     notices.set(key, {

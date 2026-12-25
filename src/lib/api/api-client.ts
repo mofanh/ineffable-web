@@ -364,9 +364,14 @@ export type AutomationRun = {
 }
 
 export type ModelLimit = {
-  reason: "rate_limited" | "usage_limit_reached" | "model_cooldown"
-  retry_at_ms?: number
-  window_minutes?: number
+  code?: string
+  http_code?: string
+  type?: string
+  limit_window_minutes?: number
+  resets_at?: number
+  resets_in_seconds?: number
+  reset_seconds?: number
+  reset_time?: string
 }
 
 export type ConversationRunSummary = {

@@ -144,8 +144,11 @@ function reduceAdmission(state: ConversationRunRuntime, raw: unknown): Conversat
 
 function modelLimitFromFailure(event: GatewayChatStreamEvent) {
   const failure = event.metadata?.failure as { category?: unknown; model_failure?: { category?: unknown; limit?: unknown } } | undefined
-  if (event.event === "run.failed" && failure?.category === "model_rate_limited" &&
-      failure.model_failure?.category === "rate_limited") return parseModelLimit(failure.model_failure.limit)
+  const code = failure?.category
+  if (event.event !== "run.failed" || typeof code !== "string" || typeof failure?.model_failure?.category !== "string" ||
+      code !== `model_${failure.model_failure.category}`) return
+  const limit = parseModelLimit(failure.model_failure.limit, code)
+  if (limit) return { code, limit }
 }
 
 export function reduceConversationRunRuntime(
@@ -174,8 +177,8 @@ export function reduceConversationRunRuntime(
     const startedAt = run.started_at ?? (sameRun ? state.currentRun?.started_at : undefined)
     const failureCode = !epochChanged && lifecycle === "failed"
       ? run.failure_code ?? state.currentRun?.failure_code : run.failure_code
-    const limit = lifecycle === "failed" && failureCode === "model_rate_limited"
-      ? parseModelLimit(run.model_limit) ?? (!epochChanged ? state.currentRun?.model_limit : undefined) : undefined
+    const previousLimit = !epochChanged && failureCode === state.currentRun?.failure_code ? state.currentRun?.model_limit : undefined
+    const limit = lifecycle === "failed" ? parseModelLimit(run.model_limit ?? previousLimit, failureCode) : undefined
     return { ...state, currentRun: startedAt === run.started_at && failureCode === run.failure_code && limit === run.model_limit
       ? run : { ...run, started_at: startedAt, failure_code: failureCode, model_limit: limit },
       runId: run.id, executionEpoch: epoch ?? (sameRun ? state.executionEpoch : null),
@@ -268,9 +271,11 @@ export function reduceConversationRunRuntime(
     if (lifecycle === "failed" && run?.status === "failed" && run.id === identity.runId &&
         epoch != null && epoch === run.execution_epoch && seq === run.lifecycle_seq &&
         run.version != null && run.version === validCounter(action.event.metadata?.run_version) &&
-        !run.model_limit && (!run.failure_code || run.failure_code === "model_rate_limited")) {
-      const limit = modelLimitFromFailure(action.event)
-      if (limit) return { ...state, lastSeq: seq, currentRun: { ...run, failure_code: "model_rate_limited", model_limit: limit } }
+        !run.model_limit) {
+      const diagnostic = modelLimitFromFailure(action.event)
+      if (diagnostic && (!run.failure_code || run.failure_code === diagnostic.code)) {
+        return { ...state, lastSeq: seq, currentRun: { ...run, failure_code: diagnostic.code, model_limit: diagnostic.limit } }
+      }
     }
     return { ...state, lastSeq: seq }
   }
@@ -304,7 +309,7 @@ export function reduceConversationRunRuntime(
   const failure = metadata?.failure as { category?: unknown } | undefined
   const currentRun = lifecycle ? {
     ...(state.currentRun ?? { id: identity.runId, is_live: false, is_streaming: false, accepts_guided_input: false }),
-    model_limit: modelLimitFromFailure(action.event),
+    model_limit: modelLimitFromFailure(action.event)?.limit,
     failure_code: lifecycle === "failed" && typeof failure?.category === "string" ? failure.category : null,
     status: nextLifecycle === "running" ? "streaming" : nextLifecycle,
     ...(!state.currentRun?.started_at && startedAt ? { started_at: startedAt } : {}),
