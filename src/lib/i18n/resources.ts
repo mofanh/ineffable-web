@@ -2058,7 +2058,11 @@ export const resources = {
           httpsRequired: "当前连接不安全，无法发送消息。请通过 HTTPS 地址访问；本机开发可使用 localhost。",
           unsupportedBrowser: "当前浏览器不支持发送消息所需的功能，请更新浏览器后重试。",
           modelFailure: {
-            rateLimited: "模型服务请求过于频繁，请稍后重试。",
+            rateLimited: "模型服务暂时限制了请求，请稍后重试。",
+            usageLimit: "模型服务报告当前周期用量已达上限。",
+            weeklyUsageLimit: "模型服务报告 7 天用量已达上限。",
+            modelCooldown: "请求被代理拦截，当时这条模型线路处于冷却期。",
+            retryEstimate: "当时预计可在 {{time}} 重试。",
             authenticationFailed: "模型服务认证失败，请检查模型配置或联系管理员。",
             permissionDenied: "当前模型服务拒绝了此请求，请检查访问权限。",
             resourceNotFound: "请求的模型或上游资源不存在。",
@@ -5083,6 +5087,10 @@ export const resources = {
           unsupportedBrowser: "This browser lacks a feature required to send messages. Update your browser and try again.",
           modelFailure: {
             rateLimited: "The model service is rate limited. Try again later.",
+            usageLimit: "The model service reported a usage limit for this period.",
+            weeklyUsageLimit: "The model service reported that the 7-day usage limit was reached.",
+            modelCooldown: "The proxy rejected the request because the model route was cooling down.",
+            retryEstimate: "The estimated retry time was {{time}}.",
             authenticationFailed: "Model service authentication failed. Check the model configuration or contact an administrator.",
             permissionDenied: "The model service denied this request. Check its access permissions.",
             resourceNotFound: "The requested model or upstream resource was not found.",

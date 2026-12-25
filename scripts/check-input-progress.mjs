@@ -132,6 +132,14 @@ assert.deepEqual([...failedTurnRows([failedInput, partial, lastPartial])], [["b"
 assert.equal(failedTurnRows([failedInput, partial], undefined, { id: "r", status: "completed", execution_epoch: 3 }).size, 0)
 assert.deepEqual([...failedTurnRows([failedInput, partial], undefined, { id: "r", status: "failed", execution_epoch: 3 })],
   [["a", { code: null, input: undefined }]])
+const hint = { reason: "model_cooldown", retry_at_ms: 1798343460000 }
+const limited = { ...failedInput, inputProgress: parseInputProgress({ ...failedInput.inputProgress,
+  run_error_code: "model_rate_limited", model_limit: { ...hint, message: "private" } }) }
+assert.deepEqual(failedTurnRows([limited, partial]).get("a").limit, hint)
+assert.equal(failedTurnRows([limited, partial], undefined,
+  { id: "r", status: "failed", execution_epoch: 3, failure_code: "model_rate_limited" }).get("a").limit, undefined)
+assert.equal(failedTurnRows([limited, partial], undefined,
+  { id: "r", status: "failed", execution_epoch: 2, failure_code: "model_quota_exhausted" }).get("a").limit, undefined)
 const cappedInput = { ...failedInput, inputProgress: { ...failedInput.inputProgress, run_error_code: "model_output_limit" } }
 assert.deepEqual([...failedTurnRows([cappedInput, partial, lastPartial])],
   [["b", { code: "model_output_limit", input: cappedInput }]])

@@ -363,7 +363,14 @@ export type AutomationRun = {
   error?: string | null
 }
 
+export type ModelLimit = {
+  reason: "rate_limited" | "usage_limit_reached" | "model_cooldown"
+  retry_at_ms?: number
+  window_minutes?: number
+}
+
 export type ConversationRunSummary = {
+  model_limit?: ModelLimit
   failure_code?: string | null
   id: string
   status: string

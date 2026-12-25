@@ -35,6 +35,21 @@ state = reduceConversationRunRuntime(state, {
 assert.equal(state.lifecycle, "running")
 assert.equal(state.terminalEventSeen, false)
 
+{
+  const terminal = event("conversation-a", "run-a", 2, "run.failed")
+  const limit = { reason: "usage_limit_reached", retry_at_ms: 1798343460000, window_minutes: 10080 }
+  terminal.metadata.execution_epoch = 1
+  terminal.metadata.failure = { category: "model_rate_limited", model_failure: {
+    category: "rate_limited", limit: { ...limit, provider_message: "private" } } }
+  const failed = reduceConversationRunRuntime(state, { type: "event", event: terminal })
+  assert.deepEqual(failed.currentRun.model_limit, limit)
+  const run = { id: "run-a", status: "failed", execution_epoch: 1, lifecycle_seq: 2 }
+  const same = reduceConversationRunRuntime(failed, { type: "run-snapshot", run })
+  assert.deepEqual(same.currentRun.model_limit, limit)
+  const next = reduceConversationRunRuntime(same, { type: "run-snapshot", run: { ...run, id: "run-b", lifecycle_seq: 3 } })
+  assert.equal(next.currentRun.model_limit, undefined)
+}
+
 const afterTransportClose = reduceConversationRunRuntime(state, {
   type: "transport_closed",
 })

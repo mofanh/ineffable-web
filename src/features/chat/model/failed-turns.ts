@@ -1,4 +1,4 @@
-import type { ConversationModelAttempt, ConversationRunSummary } from "@/lib/api/api-client"
+import type { ConversationModelAttempt, ConversationRunSummary, ModelLimit } from "@/lib/api/api-client"
 import { chatEntryIdentity, type ChatEntry, type UserEntry } from "../gateway-chat-types"
 import { hasModelRetry, modelStepKey, unrepresentedModelAttempts, type ModelAttemptGroup, type ModelAttemptsByStep } from "./conversation-model-measurements"
 
@@ -16,6 +16,7 @@ function attemptDetails(attempt: ConversationModelAttempt) {
 }
 
 export type FailedTurn = {
+  limit?: ModelLimit
   retryStep?: string
   details?: ReturnType<typeof attemptDetails>
   code: string | null
@@ -79,8 +80,12 @@ export function failedTurnRows(rows: readonly ChatEntry[], steps?: ModelAttempts
     if (!live && receipt && receipt.run_state !== "failed") continue
     const matches = epoch == null || receipt?.execution_epoch === epoch
     const code = live?.failure_code ?? (matches ? receipt?.run_error_code : null) ?? attempt?.error_code
+    const limit = code === "model_rate_limited"
+      ? live?.model_limit ?? (matches && receipt?.run_error_code === code ? receipt.model_limit : undefined)
+      : undefined
     notices.set(key, {
       code: code ?? null,
+      ...(limit && { limit }),
       ...(attempt && attempt.error_code === code ? {
         details: attemptDetails(attempt),
         ...(candidate && hasModelRetry(candidate.group) ? { retryStep: candidate.step } : {}),

@@ -1,3 +1,4 @@
+import { parseModelLimit } from "../model/model-failure-presentation.ts"
 import { normalizeConversationAdmission, type ConversationAdmissionSummary } from "../../../lib/api/chat/conversation-admission.ts"
 import type { ConversationRunSummary } from "@/lib/api/api-client"
 import type { GatewayChatStreamEvent } from "@/lib/api/chat/gateway-events"
@@ -167,8 +168,10 @@ export function reduceConversationRunRuntime(
     const startedAt = run.started_at ?? (sameRun ? state.currentRun?.started_at : undefined)
     const failureCode = !epochChanged && lifecycle === "failed"
       ? run.failure_code ?? state.currentRun?.failure_code : run.failure_code
-    return { ...state, currentRun: startedAt === run.started_at && failureCode === run.failure_code
-      ? run : { ...run, started_at: startedAt, failure_code: failureCode },
+    const limit = lifecycle === "failed" && failureCode === "model_rate_limited"
+      ? parseModelLimit(run.model_limit) ?? (!epochChanged ? state.currentRun?.model_limit : undefined) : undefined
+    return { ...state, currentRun: startedAt === run.started_at && failureCode === run.failure_code && limit === run.model_limit
+      ? run : { ...run, started_at: startedAt, failure_code: failureCode, model_limit: limit },
       runId: run.id, executionEpoch: epoch ?? (sameRun ? state.executionEpoch : null),
       runVersion: version ?? (sameRun ? state.runVersion : null), lifecycleSeq: seq, lifecycle,
       terminalEventSeen: isTerminal(lifecycle),
@@ -205,7 +208,7 @@ export function reduceConversationRunRuntime(
       activityVersion: action.executionEpoch != null && action.executionEpoch > (state.executionEpoch ?? 0)
         ? 0 : state.activityVersion,
       currentRun: action.executionEpoch != null && action.executionEpoch > (state.executionEpoch ?? 0) && state.currentRun
-        ? { ...state.currentRun, failure_code: null, status: "streaming", execution_epoch: action.executionEpoch, pending_need: null, accepts_guided_input: false } : state.currentRun,
+        ? { ...state.currentRun, failure_code: null, model_limit: undefined, status: "streaming", execution_epoch: action.executionEpoch, pending_need: null, accepts_guided_input: false } : state.currentRun,
       lifecycle: action.executionEpoch != null && action.executionEpoch > (state.executionEpoch ?? 0) ? "running" : state.lifecycle,
       connection: "connecting",
       error: null,
@@ -280,9 +283,11 @@ export function reduceConversationRunRuntime(
   const metadata = action.event.metadata
   const startedAt = nextLifecycle === "running" && typeof metadata?.started_at === "string" && Number.isFinite(Date.parse(metadata.started_at))
     ? metadata.started_at : undefined
-  const failure = metadata?.failure as { category?: unknown } | undefined
+  const failure = metadata?.failure as { category?: unknown; model_failure?: { category?: unknown; limit?: unknown } } | undefined
   const currentRun = lifecycle ? {
     ...(state.currentRun ?? { id: identity.runId, is_live: false, is_streaming: false, accepts_guided_input: false }),
+    model_limit: lifecycle === "failed" && failure?.category === "model_rate_limited" &&
+      failure.model_failure?.category === "rate_limited" ? parseModelLimit(failure.model_failure.limit) : undefined,
     failure_code: lifecycle === "failed" && typeof failure?.category === "string" ? failure.category : null,
     status: nextLifecycle === "running" ? "streaming" : nextLifecycle,
     ...(!state.currentRun?.started_at && startedAt ? { started_at: startedAt } : {}),

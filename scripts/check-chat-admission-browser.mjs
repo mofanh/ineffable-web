@@ -193,6 +193,19 @@ try {
   assert.equal(await failure.count(), 1)
   const retry = failure.getByRole("button", { name: "Try again" })
   const partialHistory = messages
+  for (const [reason, label] of [["model_cooldown", "cooling down"], ["usage_limit_reached", "7-day usage limit"]]) {
+    messages = [{ ...failedInput, metadata_json: { input_progress: {
+      ...failedInput.metadata_json.input_progress, run_error_code: "model_rate_limited",
+      model_limit: { reason, retry_at_ms: 1798343460000, window_minutes: 10080, last_upstream_error: "private-limit" },
+    } } }, partialHistory[1]]
+    await page.reload()
+    await page.getByRole("button", { name: "Select first", exact: true }).click()
+    await failure.getByText(new RegExp(label)).waitFor()
+    assert.match(await failure.innerText(), /estimated retry time.*2026/)
+    assert.doesNotMatch(await failure.innerText(), /private-limit|no quota left/)
+    assert.equal(await retry.count(), 1)
+    assert.equal(sends.length, 1)
+  }
   messages = [{ ...failedInput, metadata_json: { input_progress: {
     ...failedInput.metadata_json.input_progress, run_error_code: "model_output_limit",
   } } }, partialHistory[1]]
